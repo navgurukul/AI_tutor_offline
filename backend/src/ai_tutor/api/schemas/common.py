@@ -1,0 +1,18 @@
+"""Types shared by the HTTP models (03 §1)."""
+
+from typing import Annotated, Literal
+
+from fastapi import Path, Query
+from pydantic import Field
+
+HEX_ID_PATTERN = r"^[0-9a-f]{32}$"
+
+HexId = Annotated[str, Field(pattern=HEX_ID_PATTERN)]
+HexIdPath = Annotated[str, Path(pattern=HEX_ID_PATTERN)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+BookId = Annotated[
+    str, Field(pattern=r"^(cbse-[0-9]{4}-g(8|9|10|11|12)-[a-z0-9-]+|s-[0-9a-f]{12})$")
+]
+Grade = Annotated[int, Field(ge=8, le=12, description="CBSE class. v1 serves Classes 8 to 12.")]
+InputMode = Literal["voice", "text"]
+LibraryName = Literal["curated", "student"]

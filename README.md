@@ -34,6 +34,19 @@ task test    # run all test suites
 
 These commands arrive with the `Taskfile.yml`; they are not wired up yet.
 
+### Backend today
+
+The conversation routes (sessions, turns and speech) are in place with hardcoded responses from
+`backend/src/ai_tutor/api/stubs.py`, so the UI can be built against the v1 contract. Each stub is
+replaced when its real service lands.
+
+```bash
+cd backend
+uv sync
+uv run uvicorn ai_tutor.api.main:create_app --factory --reload   # http://localhost:8000/docs
+uv run pytest
+```
+
 ## Documentation
 
 Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.md), in particular

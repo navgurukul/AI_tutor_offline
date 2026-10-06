@@ -67,3 +67,4 @@ telemetry/*.csv
 # Packaging output
 packaging/installer/out/
 *.msi
+todo.txt

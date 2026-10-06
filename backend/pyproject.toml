@@ -1,0 +1,34 @@
+[project]
+name = "ai-tutor-backend"
+version = "0.1.0"
+description = "tutor-api and its components for the offline AI Tutor."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.142.2",
+    "pydantic>=2.13.5",
+    "python-multipart>=0.0.32",
+    "uvicorn>=0.54.0",
+    "websockets>=17.2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.13.1",
+    "pytest>=9.1.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ai_tutor"
+
+[tool.pytest.ini_options]
+testpaths = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true

@@ -1,0 +1,69 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+
+# Go / launcher
+launcher/bin/
+*.exe
+*.test
+*.out
+
+# Generated code
+frontend/src/api/types.gen.ts
+
+# Large artefacts: pinned by URL + SHA-256, fetched by tasks, never committed
+*.gguf
+*.onnx
+*.bin
+*.safetensors
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.pdf
+!backend/**/testing/**/*.pdf
+!backend/**/tests/**/*.pdf
+models/
+data/
+
+# Runtime output
+logs/
+*.log
+telemetry/*.csv
+
+# Packaging output
+packaging/installer/out/
+*.msi

@@ -1,0 +1,239 @@
+:root {
+  color-scheme: light dark;
+  --font-sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --surface-muted: #edf1f4;
+  --border: #d8dee5;
+  --text: #17202b;
+  --text-muted: #566273;
+  --primary: #0f766e;
+  --primary-hover: #0c5f58;
+  --primary-soft: #ddf2ee;
+  --primary-ink: #0b4a45;
+  --on-primary: #ffffff;
+  --danger: #b42318;
+  --danger-soft: #fdedeb;
+  --focus: #2563eb;
+
+  --radius: 14px;
+  --radius-lg: 20px;
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --shadow: 0 1px 3px rgb(15 23 42 / 0.07), 0 10px 30px rgb(15 23 42 / 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1318;
+    --surface: #161d24;
+    --surface-muted: #1e2730;
+    --border: #2b3642;
+    --text: #e5ebf1;
+    --text-muted: #9ba8b5;
+    --primary: #2fb5a5;
+    --primary-hover: #52c7b9;
+    --primary-soft: #12332f;
+    --primary-ink: #c6efe9;
+    --on-primary: #05201c;
+    --danger: #f97066;
+    --danger-soft: #3b1714;
+    --focus: #60a5fa;
+    --shadow-sm: none;
+    --shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 106.25%; /* 17px: easy to read at 1280×800 (01 §5.3) */
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Logo */
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+
+.logo-mark {
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: none;
+}
+
+.logo-mark rect {
+  fill: var(--primary);
+}
+
+.logo-mark path {
+  fill: none;
+  stroke: var(--on-primary);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0 1.15rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.button svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.button-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.button-secondary {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.button-secondary:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.button-quiet {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.button-quiet:hover:not(:disabled) {
+  background: var(--border);
+}
+
+/* Banner */
+
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.8rem 0.9rem 0.8rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+}
+
+.banner-icon {
+  display: flex;
+  margin-top: 0.1rem;
+  color: var(--danger);
+}
+
+.banner-icon svg,
+.banner-dismiss svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.banner-text {
+  flex: 1;
+}
+
+.banner-detail {
+  margin: 0;
+  font-weight: 600;
+}
+
+.banner-hint {
+  margin: 0.15rem 0 0;
+  color: var(--text-muted);
+}
+
+.banner-dismiss {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: -0.25rem -0.25rem 0 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.banner-dismiss:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

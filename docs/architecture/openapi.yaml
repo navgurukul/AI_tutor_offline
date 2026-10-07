@@ -1,0 +1,1097 @@
+openapi: 3.1.0
+info:
+  title: AI Tutor API
+  version: 1.0.0-draft
+  summary: Local API between the AI Tutor window and the tutor-api backend.
+  description: |
+    Every endpoint is served on the loopback interface only, by the same process that serves the UI.
+    Design-first contract: the FastAPI app must match this file (see docs/architecture/03-api-design.md §7).
+
+    Two parts of the API are not fully expressible in OpenAPI and are specified in 03-api-design.md:
+    - the Server-Sent Event streams (event names and payloads are listed under `x-sse-events` on each operation),
+    - the WebSocket `/api/v1/speech/stt/stream` (see `x-websockets` at the bottom of this file).
+
+    Errors are `application/problem+json` with a stable `code`.
+servers:
+  - url: http://127.0.0.1:8756
+    description: Packaged build
+  - url: http://localhost:8000
+    description: Development
+tags:
+  - name: system
+  - name: sessions
+  - name: turns
+  - name: speech
+  - name: library
+  - name: telemetry
+  - name: dev
+    description: Development builds only. Return 404 when PACKAGED=true.
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Process is up
+      description: Unversioned on purpose; the launcher polls it. Says nothing about models.
+      responses:
+        '200':
+          description: The process is serving requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /api/v1/ready:
+    get:
+      tags: [system]
+      operationId: getReady
+      summary: Per-component readiness
+      description: |
+        `ready` is true when the chat model, the embedding model and the library are ready.
+        Speech components can be `degraded` or `unavailable` while `ready` is true: the tutor then works by text only.
+      responses:
+        '200':
+          description: Ready to answer questions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+        '503':
+          description: Not ready yet, or a required component is unavailable. Same body.
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+
+  /api/v1/system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: Versions of the app, payload, corpus and models
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemInfo' }
+
+  /api/v1/system/events:
+    get:
+      tags: [system]
+      operationId: streamSystemEvents
+      summary: Readiness changes and shutdown notices, as Server-Sent Events
+      description: |
+        The UI opens this stream when the window loads and keeps it open. The first event is the current
+        readiness. The backend counts open streams to know whether a window is open; the launcher's idle
+        shutdown depends on it (12-launcher.md §7). Reconnect after 2 s if the stream drops.
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+      x-sse-events:
+        readiness.changed: { $ref: '#/components/schemas/Readiness' }
+        shutdown.pending: { $ref: '#/components/schemas/ShutdownPendingEvent' }
+
+  /api/v1/sessions:
+    post:
+      tags: [sessions]
+      operationId: createSession
+      summary: Start a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionCreate' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: /api/v1/sessions/{session_id}
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      summary: Recent sessions on this laptop, newest first
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+    delete:
+      tags: [sessions]
+      operationId: clearSessions
+      summary: Clear all history on this laptop
+      description: Deletes every session and turn. Used by the "Clear history" control for shared laptops.
+      responses:
+        '204': { description: Cleared }
+
+  /api/v1/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [sessions]
+      operationId: getSession
+      summary: One session
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [sessions]
+      operationId: updateSession
+      summary: Change the grade or subject
+      description: Takes effect from the next turn. History is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [sessions]
+      operationId: deleteSession
+      summary: Delete a session and its turns
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/sessions/{session_id}/turns:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [turns]
+      operationId: createTurn
+      summary: Ask a question
+      description: |
+        Streams the answer as Server-Sent Events when `Accept: text/event-stream` (the default).
+        Returns the finished turn as JSON when `Accept: application/json`.
+        Abort the request to cancel; the backend stops generation and records the turn as `cancelled`.
+        Only one turn runs at a time on a laptop.
+        (OpenAPI ignores `Accept` as a declared parameter, so the negotiation is described here and by the two response media types.)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnCreate' }
+      responses:
+        '200':
+          description: The answer stream, or the finished turn.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE stream. See x-sse-events for the event names and their `data` schemas.
+            application/json:
+              schema: { $ref: '#/components/schemas/Turn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      x-sse-events:
+        turn.started: { $ref: '#/components/schemas/TurnStartedEvent' }
+        retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
+        answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
+        answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
+        error: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [turns]
+      operationId: listTurns
+      summary: The session's turns, oldest first
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/sessions/{session_id}/turns/{turn_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    get:
+      tags: [turns]
+      operationId: getTurn
+      summary: One turn
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Turn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/speech/stt:
+    post:
+      tags: [speech]
+      operationId: transcribeClip
+      summary: Transcribe one WAV clip
+      description: For tests and as a fallback. The UI normally streams through the WebSocket (x-websockets).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                  description: WAV, 16 kHz, mono, 16-bit PCM, at most 30 s.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transcript' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/speech/tts:
+    post:
+      tags: [speech]
+      operationId: synthesize
+      summary: Synthesize one sentence
+      description: |
+        Send one sentence at a time, already split by the UI. The backend normalizes the text for speech
+        (numbers, units, formulas, symbols) before synthesis; see 04-speech-pipeline.md §6.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TtsRequest' }
+      responses:
+        '200':
+          description: WAV audio, mono, 16-bit PCM, at the voice's sample rate (22050 Hz for the default voice).
+          headers:
+            X-Audio-Duration-Ms:
+              schema: { type: integer }
+            X-Synthesis-Ms:
+              schema: { type: integer }
+          content:
+            audio/wav:
+              schema: { type: string, format: binary }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/speech/voices:
+    get:
+      tags: [speech]
+      operationId: listVoices
+      summary: Available voices
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VoiceList' }
+
+  /api/v1/library/catalog:
+    get:
+      tags: [library]
+      operationId: getCatalog
+      summary: Grades and subjects with book counts, for the pickers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Catalog' }
+
+  /api/v1/library/books:
+    get:
+      tags: [library]
+      operationId: listBooks
+      summary: Books in both libraries
+      parameters:
+        - name: grade
+          in: query
+          schema: { $ref: '#/components/schemas/Grade' }
+        - name: subject
+          in: query
+          schema: { type: string }
+        - name: library
+          in: query
+          schema: { $ref: '#/components/schemas/LibraryName' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookList' }
+    post:
+      tags: [library]
+      operationId: uploadBook
+      summary: Upload a textbook PDF and start ingestion
+      description: |
+        Returns 202 with a job. The book appears in listings with status `ingesting` and becomes searchable
+        only when the job is `done`. Duplicates are detected by SHA-256 across both libraries.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/BookUpload' }
+      responses:
+        '202':
+          description: Accepted, ingestion queued.
+          headers:
+            Location:
+              schema: { type: string }
+              description: /api/v1/library/jobs/{job_id}
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/library/books/{book_id}:
+    parameters:
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [library]
+      operationId: getBook
+      summary: One book
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [library]
+      operationId: deleteBook
+      summary: Remove a student book
+      description: Curated books cannot be deleted (403 BOOK_READ_ONLY).
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/library/jobs:
+    get:
+      tags: [library]
+      operationId: listJobs
+      summary: Ingestion jobs, newest first
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, finished, all]
+            default: all
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobList' }
+
+  /api/v1/library/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [library]
+      operationId: getJob
+      summary: One job
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/library/jobs/{job_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [library]
+      operationId: streamJobEvents
+      summary: Job progress as Server-Sent Events
+      description: First event is the current snapshot. The stream closes after a terminal event.
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+      x-sse-events:
+        job.progress: { $ref: '#/components/schemas/Job' }
+        job.completed: { $ref: '#/components/schemas/Job' }
+        job.failed: { $ref: '#/components/schemas/Job' }
+        job.cancelled: { $ref: '#/components/schemas/Job' }
+
+  /api/v1/library/jobs/{job_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [library]
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      description: The partial book is rolled back. Returns the job as it is now; it reaches `cancelled` shortly after.
+      responses:
+        '202':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/telemetry/turns:
+    post:
+      tags: [telemetry]
+      operationId: recordClientTimings
+      summary: UI-side timings for one turn
+      description: Appended to logs/turns-frontend.csv. Timings only, never question or answer text.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientTurnTimings' }
+      responses:
+        '204': { description: Recorded }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/v1/dev/search:
+    post:
+      tags: [dev]
+      operationId: devSearch
+      summary: Search the libraries directly
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DevSearchRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevSearchResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/dev/groundedness/{turn_id}:
+    parameters:
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [dev]
+      operationId: devGradeTurn
+      summary: Grade a gold-set turn claim by claim
+      responses:
+        '200':
+          description: Grading report (shape owned by the groundedness harness)
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  parameters:
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/HexId' }
+    TurnId:
+      name: turn_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/HexId' }
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/HexId' }
+    BookId:
+      name: book_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/BookId' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+
+  headers:
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema: { type: integer }
+    RequestId:
+      description: Echo of the request's X-Request-ID, or a generated one.
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request body could not be used.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Not allowed (for example BOOK_READ_ONLY, CROSS_SITE_REJECTED).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Unknown id.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: TURN_IN_PROGRESS, BOOK_DUPLICATE or JOB_NOT_CANCELLABLE.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: UPLOAD_TOO_LARGE.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnsupportedMediaType:
+      description: UNSUPPORTED_MEDIA_TYPE.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationFailed:
+      description: VALIDATION_FAILED, with the failing fields in `errors`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServiceUnavailable:
+      description: A required component is not available (LLM_UNAVAILABLE, LLM_LOADING, LIBRARY_UNAVAILABLE, STT_UNAVAILABLE, TTS_UNAVAILABLE).
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    HexId:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      examples: ['5f0c2a9d1b7e4c3a8f6d2e1b0a9c8d7e']
+    BookId:
+      type: string
+      pattern: '^(cbse-[0-9]{4}-g(8|9|10|11|12)-[a-z0-9-]+|s-[0-9a-f]{12})$'
+      description: Curated books use a catalog key; student books use "s-" and 12 hex characters of the PDF's SHA-256.
+      examples: ['cbse-2026-g10-science', 's-3fa94c0be21d']
+    Grade:
+      type: integer
+      minimum: 8
+      maximum: 12
+      description: CBSE class. v1 serves Classes 8 to 12.
+    LibraryName:
+      type: string
+      enum: [curated, student]
+    Timestamp:
+      type: string
+      format: date-time
+      examples: ['2026-10-06T09:14:03Z']
+
+    Problem:
+      type: object
+      required: [type, title, status, code, detail]
+      properties:
+        type: { type: string, examples: ['urn:ai-tutor:error:book-duplicate'] }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Stable machine-readable code. See 03-api-design.md §5 for the list.
+          examples: [BOOK_DUPLICATE]
+        detail: { type: string, description: Written for a student or teacher. }
+        hint: { type: [string, 'null'], description: What to do about it. }
+        request_id: { type: string }
+        errors:
+          type: array
+          description: Present for VALIDATION_FAILED.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, const: ok }
+        version: { type: string, examples: ['1.0.0'] }
+
+    ComponentStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [loading, ready, degraded, unavailable]
+        model: { type: [string, 'null'] }
+        detail: { type: [string, 'null'] }
+        hint: { type: [string, 'null'] }
+
+    LibraryStatus:
+      allOf:
+        - $ref: '#/components/schemas/ComponentStatus'
+        - type: object
+          properties:
+            curated_books: { type: integer }
+            student_books: { type: integer }
+            chunks: { type: integer }
+            corpus_version: { type: [string, 'null'], examples: ['cbse-2026.1'] }
+
+    Readiness:
+      type: object
+      required: [ready, components]
+      properties:
+        ready: { type: boolean }
+        components:
+          type: object
+          required: [llm, embedder, stt, tts, library]
+          properties:
+            llm: { $ref: '#/components/schemas/ComponentStatus' }
+            embedder: { $ref: '#/components/schemas/ComponentStatus' }
+            stt: { $ref: '#/components/schemas/ComponentStatus' }
+            tts: { $ref: '#/components/schemas/ComponentStatus' }
+            library: { $ref: '#/components/schemas/LibraryStatus' }
+
+    ShutdownPendingEvent:
+      type: object
+      required: [reason, seconds]
+      properties:
+        reason:
+          type: string
+          enum: [idle, update, quit, signout]
+        seconds: { type: integer, minimum: 0, description: Seconds until the backend stops. }
+
+    SystemInfo:
+      type: object
+      required: [app_version, api_version, packaged, models]
+      properties:
+        app_version: { type: string }
+        api_version: { type: string, const: v1 }
+        payload_version: { type: [string, 'null'] }
+        corpus_version: { type: [string, 'null'] }
+        ollama_version: { type: [string, 'null'] }
+        packaged: { type: boolean }
+        models:
+          type: object
+          properties:
+            llm: { type: string }
+            embedder: { type: string }
+            stt: { type: [string, 'null'] }
+            tts_voice: { type: [string, 'null'] }
+
+    Profile:
+      type: object
+      required: [grade, subject]
+      properties:
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject:
+          type: string
+          description: Subject id from the catalog.
+          examples: [science]
+        display_name:
+          type: [string, 'null']
+          maxLength: 40
+          description: Shown on screen only. Optional.
+
+    SessionCreate:
+      type: object
+      required: [profile]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+
+    SessionUpdate:
+      type: object
+      required: [profile]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+
+    Session:
+      type: object
+      required: [session_id, profile, language, turn_count, created_at, updated_at]
+      properties:
+        session_id: { $ref: '#/components/schemas/HexId' }
+        profile: { $ref: '#/components/schemas/Profile' }
+        language: { type: string, const: en-IN }
+        turn_count: { type: integer }
+        preview: { type: [string, 'null'], description: First question, truncated. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/Session' }
+
+    TurnCreate:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 1000 }
+        input_mode:
+          type: string
+          enum: [voice, text]
+          default: text
+
+    Source:
+      type: object
+      required: [book_id, title, grade, subject, heading, page_start, page_end, library, distance]
+      properties:
+        book_id: { $ref: '#/components/schemas/BookId' }
+        title: { type: string }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string }
+        chapter: { type: [string, 'null'] }
+        heading: { type: string }
+        page_start: { type: integer }
+        page_end: { type: integer }
+        library: { $ref: '#/components/schemas/LibraryName' }
+        distance: { type: number, description: Cosine distance; lower is closer. }
+
+    Usage:
+      type: object
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+
+    TurnTimings:
+      type: object
+      properties:
+        retrieval_ms: { type: integer }
+        prefill_ms: { type: integer }
+        ttft_ms: { type: integer }
+        total_ms: { type: integer }
+
+    Turn:
+      type: object
+      required: [turn_id, session_id, seq, question, input_mode, status, sources, model, created_at]
+      properties:
+        turn_id: { $ref: '#/components/schemas/HexId' }
+        session_id: { $ref: '#/components/schemas/HexId' }
+        seq: { type: integer, minimum: 1 }
+        question: { type: string }
+        input_mode: { type: string, enum: [voice, text] }
+        status:
+          type: string
+          enum: [streaming, completed, cancelled, failed]
+        answer: { type: [string, 'null'] }
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/Source' }
+        model: { type: string }
+        usage:
+          oneOf:
+            - $ref: '#/components/schemas/Usage'
+            - type: 'null'
+        timings:
+          oneOf:
+            - $ref: '#/components/schemas/TurnTimings'
+            - type: 'null'
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        completed_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+
+    TurnList:
+      type: object
+      required: [turns]
+      properties:
+        turns:
+          type: array
+          items: { $ref: '#/components/schemas/Turn' }
+
+    TurnStartedEvent:
+      type: object
+      required: [turn_id, session_id, model, created_at]
+      properties:
+        turn_id: { $ref: '#/components/schemas/HexId' }
+        session_id: { $ref: '#/components/schemas/HexId' }
+        model: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+
+    RetrievalCompletedEvent:
+      type: object
+      required: [sources, context_chars, retrieval_ms, follow_up]
+      properties:
+        sources:
+          type: array
+          description: Empty when nothing in the textbooks was close enough.
+          items: { $ref: '#/components/schemas/Source' }
+        context_chars: { type: integer }
+        retrieval_ms: { type: integer }
+        follow_up: { type: boolean }
+
+    AnswerDeltaEvent:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+
+    AnswerCompletedEvent:
+      type: object
+      required: [turn_id, answer, finish_reason, usage, timings]
+      properties:
+        turn_id: { $ref: '#/components/schemas/HexId' }
+        answer: { type: string }
+        finish_reason: { type: string, enum: [stop, length] }
+        usage: { $ref: '#/components/schemas/Usage' }
+        timings: { $ref: '#/components/schemas/TurnTimings' }
+
+    Transcript:
+      type: object
+      required: [text, duration_ms, decode_ms, model]
+      properties:
+        text: { type: string, description: Empty when nothing intelligible was heard. }
+        duration_ms: { type: integer }
+        decode_ms: { type: integer }
+        model: { type: string }
+
+    TtsRequest:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 600 }
+        voice_id: { type: [string, 'null'], description: Defaults to the configured voice. }
+        speed: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
+
+    Voice:
+      type: object
+      required: [voice_id, name, language, sample_rate, default]
+      properties:
+        voice_id: { type: string, examples: [en_IN-indian_accent_60] }
+        name: { type: string }
+        language: { type: string, examples: [en-IN] }
+        sample_rate: { type: integer, examples: [22050] }
+        default: { type: boolean }
+
+    VoiceList:
+      type: object
+      required: [voices]
+      properties:
+        voices:
+          type: array
+          items: { $ref: '#/components/schemas/Voice' }
+
+    Catalog:
+      type: object
+      required: [board, grades]
+      properties:
+        board: { type: string, const: CBSE }
+        grades:
+          type: array
+          items:
+            type: object
+            required: [grade, subjects]
+            properties:
+              grade: { $ref: '#/components/schemas/Grade' }
+              subjects:
+                type: array
+                items:
+                  type: object
+                  required: [subject, name, curated_books, student_books]
+                  properties:
+                    subject: { type: string, examples: [physics] }
+                    name: { type: string, examples: [Physics] }
+                    curated_books: { type: integer }
+                    student_books: { type: integer }
+
+    BookWarning:
+      type: object
+      required: [code, detail]
+      properties:
+        code: { type: string, examples: [CHAPTER_SKIPPED] }
+        detail: { type: string }
+
+    Book:
+      type: object
+      required: [book_id, title, grade, subject, library, status, pages, chunk_count, warnings, created_at]
+      properties:
+        book_id: { $ref: '#/components/schemas/BookId' }
+        title: { type: string }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string }
+        part: { type: [integer, 'null'] }
+        edition: { type: [string, 'null'] }
+        library: { $ref: '#/components/schemas/LibraryName' }
+        status: { type: string, enum: [ingesting, active, failed] }
+        pages: { type: integer }
+        chunk_count: { type: integer }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BookWarning' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+
+    BookList:
+      type: object
+      required: [books]
+      properties:
+        books:
+          type: array
+          items: { $ref: '#/components/schemas/Book' }
+
+    BookUpload:
+      type: object
+      required: [file, grade, subject]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PDF, at most 80 MB and 600 pages. Checked by content, not by file name.
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string }
+        title: { type: string, maxLength: 120 }
+
+    JobError:
+      type: object
+      required: [code, detail]
+      properties:
+        code: { type: string, examples: [BOOK_UNREADABLE] }
+        detail: { type: string }
+        hint: { type: [string, 'null'] }
+
+    Job:
+      type: object
+      required: [job_id, filename, title, grade, subject, status, stage_detail, progress, chunks_done, warnings, created_at]
+      properties:
+        job_id: { $ref: '#/components/schemas/HexId' }
+        book_id:
+          oneOf:
+            - $ref: '#/components/schemas/BookId'
+            - type: 'null'
+        filename: { type: string }
+        title: { type: string }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string }
+        status:
+          type: string
+          enum: [queued, validating, extracting, embedding, indexing, done, failed, cancelled]
+        stage_detail: { type: string, examples: ['Embedding 412 of 730 passages'] }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        pages: { type: [integer, 'null'] }
+        chunks_total: { type: [integer, 'null'] }
+        chunks_done: { type: integer }
+        paused: { type: boolean, description: True while waiting for a student's turn to finish. }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BookWarning' }
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/JobError'
+            - type: 'null'
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        started_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        finished_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+
+    JobAccepted:
+      type: object
+      required: [job]
+      properties:
+        job: { $ref: '#/components/schemas/Job' }
+
+    JobList:
+      type: object
+      required: [jobs]
+      properties:
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/Job' }
+
+    ClientTurnTimings:
+      type: object
+      required: [turn_id, session_id]
+      description: Column names match logs/turns-frontend.csv; never repurpose one.
+      properties:
+        turn_id: { $ref: '#/components/schemas/HexId' }
+        session_id: { $ref: '#/components/schemas/HexId' }
+        input_mode: { type: string, enum: [voice, text] }
+        stt_final_ms: { type: [integer, 'null'], description: Student stopped speaking to final transcript. }
+        ttft_ms: { type: [integer, 'null'], description: Question sent to first token painted. }
+        first_sentence_ms: { type: [integer, 'null'] }
+        first_audio_ms: { type: [integer, 'null'] }
+        full_reply_ms: { type: [integer, 'null'] }
+        fully_spoken_ms: { type: [integer, 'null'] }
+        answer_chars: { type: [integer, 'null'] }
+
+    DevSearchRequest:
+      type: object
+      required: [query, grade]
+      properties:
+        query: { type: string, minLength: 1 }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: [string, 'null'] }
+        k: { type: integer, minimum: 1, maximum: 20, default: 5 }
+
+    DevSearchResponse:
+      type: object
+      required: [hits]
+      properties:
+        hits:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Source'
+              - type: object
+                properties:
+                  text: { type: string }
+
+x-websockets:
+  /api/v1/speech/stt/stream:
+    summary: Stream microphone audio for one utterance, receive the transcript.
+    spec: docs/architecture/03-api-design.md §4
+    client-messages:
+      start: { type: start, sample_rate: 16000, language: en }
+      audio: binary little-endian 16-bit mono PCM, 20-100 ms per frame, at most 64 KB
+      stop: { type: stop }
+    server-messages:
+      ready: { type: ready, model: string, sample_rate: integer }
+      speech_started: { type: speech_started, at_ms: integer }
+      partial: { type: partial, text: string }
+      final: { type: final, text: string, reason: 'silence | stop | max_length', duration_ms: integer, decode_ms: integer }
+      error: { type: error, code: string, detail: string }
+    close-codes:
+      '1000': normal
+      '1008': origin rejected
+      '1011': internal error
+      '4400': bad start message
+      '4503': STT unavailable

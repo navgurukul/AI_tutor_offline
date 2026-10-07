@@ -1,0 +1,46 @@
+import { send } from '../http';
+import { readEvents } from '../sse';
+import type {
+  AnswerCompletedEvent,
+  AnswerDeltaEvent,
+  Problem,
+  RetrievalCompletedEvent,
+  TurnCreate,
+  TurnStartedEvent,
+} from '../types';
+
+/** The answer stream's events (03 §3), named as on the wire. */
+export type TurnEvent =
+  | { type: 'turn.started'; data: TurnStartedEvent }
+  | { type: 'retrieval.completed'; data: RetrievalCompletedEvent }
+  | { type: 'answer.delta'; data: AnswerDeltaEvent }
+  | { type: 'answer.completed'; data: AnswerCompletedEvent }
+  | { type: 'error'; data: Problem };
+
+const TURN_EVENTS = new Set<string>([
+  'turn.started',
+  'retrieval.completed',
+  'answer.delta',
+  'answer.completed',
+  'error',
+]);
+
+/** Asks a question and yields the answer's events as they arrive. Abort `signal` to stop it. */
+export async function* askQuestion(
+  sessionId: string,
+  turn: TurnCreate,
+  signal: AbortSignal,
+): AsyncGenerator<TurnEvent> {
+  const response = await send(`/api/v1/sessions/${sessionId}/turns`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(turn),
+    signal,
+  });
+  if (!response.body) throw new Error('The answer stream has no body.');
+
+  for await (const { event, data } of readEvents(response.body)) {
+    // Clients ignore event types they don't know (03 §1).
+    if (TURN_EVENTS.has(event)) yield { type: event, data: JSON.parse(data) } as TurnEvent;
+  }
+}

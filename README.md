@@ -47,6 +47,27 @@ uv run uvicorn ai_tutor.api.main:create_app --factory --reload   # http://localh
 uv run pytest
 ```
 
+### Frontend today
+
+The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
+answer stream in with the textbook pages it came from. Every conversation is Class 10 Science for
+now; choosing a class and subject, and voice, come later. With the backend running on port 8000:
+
+```bash
+cd frontend
+pnpm install
+pnpm dev          # http://127.0.0.1:5173, with /api proxied to the backend
+pnpm test         # unit tests (Vitest)
+pnpm e2e          # end-to-end in Chrome (Playwright); starts both servers itself
+```
+
+If port 5173 is taken, use another one for both: `pnpm dev --port 5174` and
+`UI_PORT=5174 pnpm e2e`.
+
+The API types in `frontend/src/api/types.gen.ts` are generated from
+[`docs/architecture/openapi.yaml`](docs/architecture/openapi.yaml) by `pnpm gen:api`, which `dev`,
+`build` and `typecheck` run first.
+
 ## Documentation
 
 Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.md), in particular

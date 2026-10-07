@@ -25,7 +25,7 @@ from ai_tutor.api.schemas.turns import (
 )
 
 CHAT_MODEL = "qwen3.5:2b-q4_K_M"
-STT_MODEL = "whisper-base.en-int8"
+STT_MODEL = "indian-english-zipformer-int8"
 STT_SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 22050
 

@@ -8,7 +8,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // In development tutor-api runs on its own port; packaged, it serves the UI itself (03 §1).
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    proxy: { '/api': { target: 'http://127.0.0.1:8000', ws: true } },
   },
   test: {
     include: ['src/**/*.test.ts'],

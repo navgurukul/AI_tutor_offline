@@ -1,0 +1,12 @@
+profile = "dev"
+
+[speech_to_text]
+provider = "sherpa"
+model = "indian-english-zipformer-int8"
+model_dir = "{models}/stt/indian-english-zipformer-int8"
+vad_min_silence_ms = 1200
+threads = 2
+sample_rate = 16000
+feature_dim = 80
+max_utterance_s = 30
+preload = true

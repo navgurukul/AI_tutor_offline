@@ -2,40 +2,8 @@ import asyncio
 
 import pytest
 
-from ai_tutor.speech.ports import TranscriptUpdate
-from ai_tutor.speech.service import SpeechService, SpeechStreamBusy
-
-
-class FakeStream:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def accept_audio(self, samples: memoryview) -> None:
-        del samples
-
-    def finish(self, reason: str = "stop") -> TranscriptUpdate:
-        return TranscriptUpdate(text="", final=True, reason=reason)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class FakeSpeechToText:
-    blocking = True
-    model_id = "fake"
-    max_utterance_s = 30
-
-    def __init__(self) -> None:
-        self.stream = FakeStream()
-
-    def create_stream(self) -> FakeStream:
-        return self.stream
-
-    def health(self) -> tuple[bool, str | None]:
-        return True, None
-
-    def close(self) -> None:
-        return None
+from ai_tutor.speech import SpeechService, SpeechStreamBusy
+from ai_tutor.speech.testing import FakeSpeechToText
 
 
 def test_speech_service_allows_one_active_stream() -> None:

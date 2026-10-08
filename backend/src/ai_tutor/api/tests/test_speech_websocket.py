@@ -9,7 +9,7 @@ import pytest
 
 from ai_tutor.api.routes.v1 import router as v1_router
 from ai_tutor.speech import latency_log
-from ai_tutor.speech.ports import TranscriptUpdate
+from ai_tutor.speech import TranscriptUpdate
 
 
 class FixtureStream:

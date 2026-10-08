@@ -26,9 +26,7 @@ from ai_tutor.api.schemas.speech import (
     TtsRequest,
     VoiceList,
 )
-from ai_tutor.speech.protocol import validate_pcm_frame
-from ai_tutor.speech.latency_log import append_latency_record
-from ai_tutor.speech.service import SpeechStreamBusy
+from ai_tutor.speech import SpeechStreamBusy, append_latency_record, validate_pcm_frame
 
 # Uvicorn's configured error logger is the terminal sink in the dev/runtime setup.
 logger = logging.getLogger("uvicorn.error")

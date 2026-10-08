@@ -23,6 +23,7 @@ const chromePath = [
   join(homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
 ].find((path) => path && existsSync(path));
 const children = new Set();
+const chromeProcessGroups = new Set();
 let requestedSignal;
 
 if (!chromePath) {
@@ -54,6 +55,27 @@ function stop(child) {
   }
 }
 
+function signalProcessGroup(processGroupId, signal) {
+  try {
+    process.kill(-processGroupId, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+
+async function waitForProcessGroupClose(processGroupId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(-processGroupId, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') return;
+      if (error.code !== 'EPERM') throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 function kill(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   try {
@@ -70,13 +92,19 @@ function waitForClose(child) {
   return new Promise((resolve) => child.once('close', resolve));
 }
 
+const signalHandlers = new Map();
 const signalReceived = new Promise((resolve) => {
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => {
+    const handler = () => {
       requestedSignal = signal;
       for (const child of children) stop(child);
+      for (const processGroupId of chromeProcessGroups) {
+        signalProcessGroup(processGroupId, 'SIGTERM');
+      }
       resolve();
-    });
+    };
+    signalHandlers.set(signal, handler);
+    process.once(signal, handler);
   }
 });
 
@@ -157,8 +185,11 @@ async function main() {
     '--no-first-run',
     '--no-default-browser-check',
   ], { stdio: 'ignore' });
+  if (chrome.pid) chromeProcessGroups.add(chrome.pid);
 
-  await Promise.race([waitForClose(vite), waitForClose(chrome), signalReceived]);
+  // Chrome can hand the app window to an existing browser process and exit;
+  // Vite or an explicit shutdown signal controls the lifetime of this session.
+  await Promise.race([waitForClose(vite), signalReceived]);
 }
 
 try {
@@ -167,8 +198,14 @@ try {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
+  for (const [signal, handler] of signalHandlers) {
+    process.removeListener(signal, handler);
+  }
   const runningChildren = [...children];
   for (const child of runningChildren) stop(child);
+  for (const processGroupId of chromeProcessGroups) {
+    signalProcessGroup(processGroupId, 'SIGTERM');
+  }
   await Promise.all(runningChildren.map(async (child) => {
     await Promise.race([
       waitForClose(child),
@@ -177,6 +214,12 @@ try {
     if (child.exitCode === null && child.signalCode === null) kill(child);
     await waitForClose(child);
   }));
+  await Promise.all([...chromeProcessGroups].map(async (processGroupId) => {
+    await waitForProcessGroupClose(processGroupId, 3000);
+    signalProcessGroup(processGroupId, 'SIGKILL');
+    await waitForProcessGroupClose(processGroupId, 1000);
+  }));
+  chromeProcessGroups.clear();
   if (requestedSignal === 'SIGINT') process.exitCode = 130;
   if (requestedSignal === 'SIGTERM') process.exitCode = 143;
 }

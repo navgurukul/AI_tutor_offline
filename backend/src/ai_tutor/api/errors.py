@@ -8,7 +8,9 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ai_tutor.api.middleware.request_id import HEADER
 from ai_tutor.api.schemas.common import Problem
+from ai_tutor.common import logs
 from ai_tutor.common.errors import TutorError
 
 PROBLEM_JSON = "application/problem+json"
@@ -27,6 +29,7 @@ def problem(error: TutorError) -> Problem:
         code=error.code,
         detail=error.detail,
         hint=error.hint,
+        request_id=logs.request_id.get(),
     )
 
 
@@ -38,7 +41,11 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception) -> JSONResponse:
         # Starlette raises the exception again after this response, so the server logs it.
-        return _problem_response(internal_error())
+        # This response is sent outside the request id middleware, so it adds the header itself.
+        response = _problem_response(internal_error())
+        if rid := logs.request_id.get():
+            response.headers[HEADER] = rid
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_failed(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -51,6 +58,7 @@ def install(app: FastAPI) -> None:
                 "status": 422,
                 "code": "VALIDATION_FAILED",
                 "detail": "A field is missing or out of range.",
+                **({"request_id": rid} if (rid := logs.request_id.get()) else {}),
                 "errors": [
                     {"field": _field(error["loc"]), "message": error["msg"]}
                     for error in exc.errors()

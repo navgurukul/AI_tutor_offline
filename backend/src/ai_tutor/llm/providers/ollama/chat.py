@@ -180,7 +180,8 @@ def _decode(line: str) -> dict[str, Any] | None:
     try:
         chunk = json.loads(line)
     except ValueError:
-        logger.warning("Skipping a malformed line from Ollama: %s", line[:200])
+        # Its length only: a line of the answer stream may hold answer text (15 §8).
+        logger.warning("Skipping a malformed line from Ollama (%d characters)", len(line))
         return None
     return chunk if isinstance(chunk, dict) else None
 

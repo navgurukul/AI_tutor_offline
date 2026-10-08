@@ -26,3 +26,11 @@ budget_chars      = 1000
 
 [prompts]
 template_set = "poc-v1"
+
+[logging]
+level           = "INFO"
+levels          = ""           # per logger, such as "ai_tutor.tutor=DEBUG" for each turn's stages
+console         = "pretty"
+file            = true         # backend/logs/backend.log, or in AITUTOR_LOG_DIR
+turn_csv        = true         # backend/logs/turns-backend.csv
+capture_prompts = true         # backend/logs/prompts.jsonl: your own questions, on your machine

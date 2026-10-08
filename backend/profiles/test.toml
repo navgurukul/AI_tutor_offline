@@ -8,3 +8,6 @@ delay_ms = 40
 
 [knowledge_base]
 provider = "sample"
+
+[logging]
+level = "WARNING"

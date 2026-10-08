@@ -2,7 +2,7 @@
 
 **Version 0.1, initial draft for team review · 6 Oct 2026**
 
-The architecture of the production offline AI Tutor in one file: the overview and reading guide, documents 01–14, the decision records, the changelog and the API contract. The pack was written as separate documents (`README.md`, `01`–`14`, `adr/`, `openapi.yaml`, `CHANGELOG.md`); this file combines them for review in one place.
+The architecture of the production offline AI Tutor in one file: the overview and reading guide, documents 01–15, the decision records, the changelog and the API contract. The pack was written as separate documents (`README.md`, `01`–`14`, `adr/`, `openapi.yaml`, `CHANGELOG.md`); this file combines them for review in one place.
 
 ## Contents
 
@@ -21,6 +21,7 @@ The architecture of the production offline AI Tutor in one file: the overview an
 - [12 · Launcher and process supervisor](#12--launcher-and-process-supervisor)
 - [13 · textbook-ingest library](#13--textbook-ingest-library)
 - [14 · Modularity: ports, providers and profiles](#14--modularity-ports-providers-and-profiles)
+- [15 · Logging and measurement](#15--logging-and-measurement)
 - [Decision records (ADRs)](#decision-records-adrs)
   - [ADR-0001 · Borderless Chrome/Edge window, not Electron](#adr-0001--borderless-chromeedge-window-not-electron)
   - [ADR-0002 · Speech runs in the backend: sherpa-onnx STT, Piper TTS](#adr-0002--speech-runs-in-the-backend-sherpa-onnx-stt-piper-tts)
@@ -82,6 +83,7 @@ POC and from the decisions taken on 5–6 Oct 2026:
 | 12 | [Launcher and process supervisor](#12--launcher-and-process-supervisor) | Why `launch.ps1` is replaced, and how `AITutor.exe` starts, supervises, updates and stops the stack. Read with 08. | Packaging, backend |
 | 13 | [textbook-ingest library](#13--textbook-ingest-library) | The library that cleans and chunks PDFs: stages, API, options, errors, CLI, gaps. Read with 05. | Backend, content |
 | 14 | [Modularity: ports, providers and profiles](#14--modularity-ports-providers-and-profiles) | How the LLM engine, the model and every part of RAG are swapped with minimal effort: ports, providers, profiles, conformance kits, swap playbooks. Read with 07. | Everyone |
+| 15 | [Logging and measurement](#15--logging-and-measurement) | What is logged and measured: the event log, the turn record and its CSV columns, how evaluation numbers are computed, and how to investigate a slow or failed turn. Read with 02 and 10. | Backend, frontend, QA |
 | ADR | [Decision records](#decision-records-adrs) | Why each major choice was made, and what was rejected | Everyone |
 
 ### Decision records
@@ -125,6 +127,7 @@ POC and from the decisions taken on 5–6 Oct 2026:
 | 09 | Architecture, with legal for §4.3 and §5 |
 | 10 | QA lead |
 | 11 | Engineering manager |
+| 15 | Backend lead, with the QA lead for §6 |
 
 Replace roles with names once the team is staffed.
 
@@ -177,7 +180,7 @@ Replace roles with names once the team is staffed.
 |---|---|
 | Turn | One student question and the tutor's answer to it |
 | TTFT | Time to first token: from the backend receiving a question to the first word of the answer |
-| First audio | From the student finishing a question to the first sound of the spoken answer |
+| First audio | From the question being sent to the first sound of the spoken answer. For a spoken question the student also waits `stt_final_ms` before it (15 §6.1). |
 | Curated library | The CBSE textbooks the content team builds and ships with each release |
 | Student library | Textbooks a student adds on their own laptop |
 | Chunk | A passage of a textbook (about 700 characters) that retrieval can return |
@@ -686,6 +689,7 @@ Precedence: an allowed environment override, then the profile, then the provider
 | `PACKAGED` | Launcher | Turns on the local-only guard, turns off `/docs` and dev routes |
 | `AITUTOR_CONTROL_TOKEN` | Launcher, at each start | Required by `/internal/*` (12 §7). Unset in development, which turns those routes off. |
 | `AITUTOR__<SECTION>__<KEY>` | Launcher, from the site allow-list | Overrides one profile value (14 §5) |
+| `AITUTOR_RUN_LABEL` | A developer or the evals tool | Names a measurement run, such as `exp007-k3`, in `app.started` and every turn row (15 §3.5) |
 
 **Where the POC's settings went**
 
@@ -733,12 +737,14 @@ Rules:
 
 ### 10. Logging and telemetry
 
+Specified in full in [15 · Logging and measurement](#15--logging-and-measurement). In short:
+
 | Output | Format | Content | Retention |
 |---|---|---|---|
-| `logs\backend.log` | JSON lines, rotating 10 MB × 5 | Level, logger, message, `request_id`, `turn_id`, durations | Rotation |
-| `logs\turns-backend.csv` | CSV, one row per turn | Timings and sizes only: `retrieval_ms`, `prefill_ms`, `ttft_ms`, `total_ms`, token counts, `context_chars`, `answer_chars`; v1 adds `profile` and `chat_model` at the end | 90 days |
-| `logs\turns-frontend.csv` | CSV, one row per turn | `first_sentence_ms`, `first_audio_ms`, `full_reply_ms`, `fully_spoken_ms` | 90 days |
-| `logs\prompts.jsonl` | JSON lines | Full prompts. **Development only**: off when `PACKAGED` | n/a |
+| `logs\backend.log` | JSON lines, rotating 10 MB × 5 | Level, logger, message, event name and fields, `request_id`, `session_id`, `turn_id` (15 §3) | Rotation |
+| `logs\turns-backend.csv` | CSV, one row per turn, whether it completed, was cancelled or failed | Timings and sizes only: the POC's columns, then `profile`, `chat_model` and the columns in 15 §4.2 | 90 days |
+| `logs\turns-frontend.csv` | CSV, one row per turn | What the student felt: `ttft_ms` (painted), `first_sentence_ms`, `first_audio_ms`, `full_reply_ms`, `fully_spoken_ms` (15 §5) | 90 days |
+| `logs\prompts.jsonl` | JSON lines | Full prompts and answers. **Development only**: refused when `PACKAGED` | n/a |
 
 The CSVs never contain question or answer text. They are what every latency claim in this
 project has been measured from, so their columns are a contract: add columns at the end and
@@ -2433,6 +2439,8 @@ Rules:
 | `logs\turns-backend.csv` | tutor-api | Per-turn timings and sizes, no text | 90 days |
 | `logs\turns-frontend.csv` | tutor-api, from the UI | UI-side timings, no text | 90 days |
 
+What the backend's files contain, and the rules that keep student text out of them, are in 15.
+
 **Collect logs for support** in the tray menu (or `AITutor.exe --collect-logs`) zips `logs\`,
 `config\`, the installed versions, and machine
 facts (CPU, RAM total and free, Windows build, browser versions) into one file on the desktop for
@@ -3704,6 +3712,485 @@ For `ChatModel`, `llm/providers/openai_compat` is built in M1 far enough to pass
 - **Discipline.** The import rules (07 §4) and the conformance kits are what keep the design honest.
   Both run in CI on every pull request.
 
+## 15 · Logging and measurement
+
+> **Status:** Draft v0.1 · **Owner:** Backend lead, with the QA lead for §6 · **Last reviewed:** not yet
+
+Logging has two jobs here, and this document designs both:
+
+- **Investigation.** A developer finds out what happened in one turn, on their own machine or
+  from a pilot laptop's log bundle: where the time went, what failed, and in what order.
+- **Evaluation.** The numbers that every latency claim and release gate (10 §6) is measured from:
+  `ttft_ms`, `first_audio_ms` and the rest, recorded the same way on every run so two runs can be
+  compared.
+
+It builds on what the POC already measures (`apps/backend/app/services/turnlog.py`,
+`packaging/windows/benchmark.py`) and replaces the summary in 02 §10. Where the code lives is
+added to 07 in a later change.
+
+### 1. Rules
+
+1. **One turn, one record.** Every turn that starts produces exactly one record, whether it
+   completes, is cancelled or fails. The CSV row and the log line are written from that record, so
+   they never disagree.
+2. **One name, one meaning.** A field has the same name and definition in the log, the CSV, the
+   API and the evaluation report. The unit is in the name: `_ms`, `_s`, `_mb`, `_chars`,
+   `_tokens`.
+3. **Local files only.** Nothing is sent anywhere (01 §3). The UI reports to the backend over
+   loopback, and the backend writes to the log directory.
+4. **No student text.** Logs and CSVs carry ids, counts, lengths, durations and codes, never what
+   a student asked or was told (§8).
+5. **Logging never slows or stops a lesson.** Files are written off the event loop, and a failed
+   write is a warning, not an error the student sees (§9).
+6. **Measure both halves.** The backend measures where the time goes. The UI measures what the
+   student feels. They join on `turn_id`.
+
+### 2. Outputs
+
+| Output | Written by | Format | For | On in |
+|---|---|---|---|---|
+| `logs\backend.log` | tutor-api | JSON lines, rotating 10 MB × 5 | Investigation: every event, with its ids | dev, packaged |
+| Console | tutor-api | One readable line per event | A developer watching a run | dev |
+| `logs\turns-backend.csv` | tutor-api, from the turn record | CSV, one row per turn (§4) | Evaluation: where the time went | dev, packaged |
+| `logs\turns-frontend.csv` | tutor-api, from the UI's report | CSV, one row per turn (§5) | Evaluation: what the student felt | dev, packaged |
+| `logs\prompts.jsonl` | tutor-api | JSON lines: the exact messages, options and answer of each turn | Prompt and retrieval debugging | **dev only** (§8) |
+
+`launcher.log`, `ollama.log` and `backend.stdio.log` are unchanged (08 §6, 12 §8).
+
+```mermaid
+flowchart LR
+  subgraph laptop["One laptop"]
+    UI["Tutor UI<br/>turn clock"] -- "turn request, X-Request-ID" --> MW["tutor-api<br/>request middleware"]
+    UI -- "POST /telemetry/turns" --> TEL["telemetry route"]
+    MW --> TS["TurnService<br/>marks → turn record"]
+    TS --> TL["TurnLog<br/>writer thread"]
+    TL --> CB["turns-backend.csv"]
+    TL --> BL["backend.log"]
+    TEL --> CF["turns-frontend.csv"]
+    MW --> BL
+    TS -. "dev only" .-> PL["prompts.jsonl"]
+  end
+  CB --> EV["evals tool<br/>joins on turn_id"]
+  CF --> EV
+  RR["run results<br/>question ids → turn_ids"] --> EV
+  EV --> REP["report: n, p50, p90"]
+  BL --> DEV["developer: console, jq"]
+```
+
+### 3. The event log
+
+#### 3.1 Line shape
+
+Every line is one JSON object (wrapped here to fit):
+
+```json
+{"ts":"2026-10-08T09:41:12.503Z","level":"INFO","logger":"ai_tutor.api.telemetry.turns",
+ "event":"turn.completed","msg":"turn completed: ttft 4120 ms, total 12950 ms",
+ "request_id":"7f3c0d9e21ab","session_id":"5be1…","turn_id":"9a1e…",
+ "ttft_ms":4120,"total_ms":12950,"retrieval_ms":64,"prefill_ms":3870,"load_ms":3,"…":"…"}
+```
+
+| Field | When | Meaning |
+|---|---|---|
+| `ts` | Always | UTC, ISO 8601, milliseconds |
+| `level` | Always | `DEBUG`, `INFO`, `WARNING` or `ERROR` (§3.4) |
+| `logger` | Always | The module's logger name, such as `ai_tutor.tutor.turns` |
+| `msg` | Always | A sentence for a person |
+| `event` | Event lines | A stable dotted name from §3.3, for tools and `jq` |
+| `request_id`, `session_id`, `turn_id`, `job_id` | When known | Taken from the context (§3.2), never passed by hand |
+| `exc` | Errors | Exception type, message and stack |
+| Event fields | Event lines | snake_case, with the unit in the name, as listed in §3.3 |
+
+Plain lines such as `logger.warning("Ollama is not reachable at %s: %s", host, error)` stay as
+they are and get the context ids automatically. An **event** is for a line that a tool or a
+person will filter on. It is written with a small helper so its fields stay structured:
+
+```python
+logger = logging.getLogger(__name__)
+log_event(logger, "model.warmed", chat_model=model.id, warm_ms=812)
+```
+
+The dev console shows the same line in a readable form: the sentence, or the event and its
+fields when it has no sentence of its own.
+
+```text
+09:41:12.503 INFO    api.telemetry.turns  turn completed: ttft 4120 ms, total 12950 ms, prompt 402 tokens, answer 650 chars  turn=9a1e4c2b
+09:41:08.447 DEBUG   tutor.turns  turn.stage stage=streaming at_ms=4120  turn=9a1e4c2b
+```
+
+#### 3.2 Context ids
+
+| Id | Set by | Lives for |
+|---|---|---|
+| `request_id` | Request middleware: the `X-Request-ID` header if it is 8–64 letters, digits or `-`, else a new one. Echoed in the response and in problem+json for a 500 (02 §9). | One HTTP request or stream |
+| `session_id` | The routes, from the path | The request |
+| `turn_id` | TurnService, when `start()` accepts a turn | The turn's request and stream |
+| `job_id` | IngestionService | One ingestion job |
+
+The ids live in `contextvars`, and a logging filter copies them onto every record. Three rules
+keep them attached:
+
+- The middleware is pure ASGI, not Starlette's `BaseHTTPMiddleware`. It has to see the end of an
+  SSE stream to time it and to notice a client that went away, and it must not wrap the stream.
+- Work sent to a thread pool (speech, SQLite) runs inside `contextvars.copy_context().run`, as
+  `asyncio.to_thread` does. `loop.run_in_executor` alone does not copy the context.
+- The ingest worker process (ADR-0007) sends its records to the API process over its job pipe,
+  and they are written to `backend.log` with the job's `job_id`.
+
+A test checks that every line of a turn, from the request to `turn.completed`, carries its
+`request_id` and `turn_id`.
+
+#### 3.3 Event catalogue
+
+| Event | Level | When | Fields |
+|---|---|---|---|
+| `app.started` | INFO | Logging is configured | `app_version`, `profile`, `profile_hash`, `packaged`, `run_label`, `python`, `os`, `cpu`, `logical_cpus`, `ram_total_mb`, `ram_free_mb`, `log_dir` |
+| `model.warmed` | INFO | Warm-up finished | `chat_model`, `warm_ms` (wall time: Ollama reports `load_duration` 0 on a load-only call, POC), `model_digest` when the provider knows it |
+| `model.warm_failed` | WARNING | Warm-up failed | `chat_model`, `code` |
+| `app.ready` | INFO | Every component reports ready | `startup_ms`, from the start of the lifespan |
+| `http.request` | INFO; DEBUG for `/ready`, `/health` and telemetry posts | A request or stream ends | `method`, `route` (the template, not the path), `status`, `duration_ms`, `client_gone` |
+| `turn.refused` | INFO | `start()` refuses a question | `code`: `TURN_IN_PROGRESS`, `MODEL_UNAVAILABLE`, `SESSION_NOT_FOUND` |
+| `turn.stage` | DEBUG | A turn reaches a mark (§4.1) | `stage`, `at_ms` since the turn started |
+| `turn.completed` | INFO, or WARNING when slow | A turn ends, whatever its status | Every `turns-backend.csv` column, plus `slow`: the thresholds it crossed (§3.5) |
+| `client.timings` | DEBUG | The UI posts its timings | The `turns-frontend.csv` row |
+| `ui.error` | WARNING | The UI reports an error (§5.3) | `event`, `message`, `turn_id` |
+| `stt.final` | INFO | A transcript is final | `audio_ms`, `decode_ms`, `stt_final_ms`, `reason` |
+| `tts.clip` | DEBUG | A clip is synthesized | `chars`, `synth_ms`, `audio_ms` |
+| `ingest.stage` | INFO | An ingestion stage ends | `stage`, `stage_ms`, `pages`, `chunks` |
+| `ingest.finished` | INFO, or WARNING when failed | A job ends | `status`, `total_ms`, `pages`, `chunks`, `code` |
+| `retention.purged` | INFO | The history purge runs (06 §7) | `sessions`, `turns` |
+
+Speech and ingestion events are specified now so their names are settled. They are implemented
+with those components.
+
+#### 3.4 Levels
+
+| Level | Meaning | Examples |
+|---|---|---|
+| `ERROR` | A bug or a broken install. Someone should look at it. | An unexpected exception (with its stack), a migration that failed |
+| `WARNING` | Handled, but the student noticed or the tutor was degraded | Model unreachable, a turn failed or was slow, a log write failed |
+| `INFO` | One line per thing that happened, at the level of a request, a turn or a job | `turn.completed`, `http.request`, `model.warmed` |
+| `DEBUG` | Detail for one investigation | `turn.stage`, polls, the UI's posted timings |
+
+**Never one line per token**, at any level: an answer is about 400 of them.
+
+#### 3.5 Configuration
+
+A `[logging]` section in the profile (14 §5), overridable like any other key, for example
+`AITUTOR__LOGGING__LEVEL=DEBUG`:
+
+```toml
+[logging]
+level           = "INFO"                        # for every ai_tutor.* logger
+levels          = "ai_tutor.tutor=DEBUG"        # per logger, comma-separated, optional
+console         = "pretty"                      # pretty | json | off
+file            = true                          # backend.log in the log directory
+turn_csv        = true                          # turns-backend.csv and turns-frontend.csv
+capture_prompts = true                          # prompts.jsonl; refused when PACKAGED
+slow_ttft_ms    = 6500                          # the p90 targets in 01 §5.1: a turn over
+slow_total_ms   = 20000                         # either is logged at WARNING
+```
+
+| Setting | dev | test | reference-8gb (packaged) |
+|---|---|---|---|
+| `level` | INFO | WARNING | INFO |
+| `console` | pretty | off: pytest captures logs | off: the launcher already captures standard output in `backend.stdio.log` |
+| `file`, `turn_csv` | on, in `backend/logs/` | off: tests use an in-memory `TurnLog` | on, in `AITUTOR_LOG_DIR` |
+
+A profile without a `[logging]` section logs to the console only, at INFO.
+| `capture_prompts` | on | off | refused |
+
+The log directory is `AITUTOR_LOG_DIR` (02 §8), or `backend/logs/` in development, which git
+ignores. `AITUTOR_RUN_LABEL` names a run (for example `exp007-k3`). It goes into `app.started` and
+every turn row, so a developer's A/B runs on one machine stay apart.
+
+#### 3.6 Writing
+
+- Handlers sit behind a `QueueHandler`. The event loop only enqueues a record, and one
+  `QueueListener` thread formats it and writes it to the console and the file.
+- `uvicorn` and `uvicorn.error` go through the same handlers. Uvicorn's access log is turned off:
+  `http.request` replaces it, with the request id and the route template.
+- Logging is configured when the app starts (its lifespan) and put back when it stops, so
+  `uvicorn --factory` in development, the packaged entry point and the tests behave the same.
+  Uvicorn's first two lines come before that and keep its own format.
+
+### 4. The turn record
+
+#### 4.1 Clock and marks
+
+TurnService takes `time.perf_counter()` marks as a turn runs. Every backend duration is the
+difference between two of them, or a time the engine reports.
+
+```text
+ start() called     accepted        retrieved                        first token          last token
+      │── accept_ms ──│── retrieval_ms ──│── prompt, then engine: load_ms + prefill_ms ──│── generation_ms ──│
+      │──────────────────────────────── ttft_ms ─────────────────────────────────────────│
+      │──────────────────────────────────────────── total_ms ───────────────────────────────────────────────│
+```
+
+The clock starts when `start()` is called, the first line of the route, which is "backend
+receives question" in 01 §5.1. `accept_ms` covers the session lookup and the model health check.
+`retrieval_ms` is measured inside the `KnowledgeBase` provider. `load_ms`, `prefill_ms` and
+`generation_ms` come from the provider's `UsageReport`, so they keep their meaning when the
+engine changes (14 §3).
+
+#### 4.2 `turns-backend.csv`
+
+The POC's columns come first, in the POC's order. Columns are added only at the end and never
+repurposed (02 §10).
+
+| # | Column | Meaning | Since |
+|---|---|---|---|
+| 1 | `ts_utc` | When the row was written (the turn's end), UTC, to the second | POC |
+| 2 | `turn_id` | | POC |
+| 3 | `session_id` | | POC |
+| 4 | `question_chars` | Length of the question. Never its text. | POC |
+| 5 | `history_msgs` | Earlier questions carried into the prompt. Always 0 since v1 sends every question on its own (02 §5); the POC carried 1 for a follow-up and counted messages before 17 Sep. | POC |
+| 6 | `retrieval_ms` | Embed, search and merge, measured by the `KnowledgeBase` provider. The POC also counted fitting the excerpts, which takes under a millisecond. | POC |
+| 7 | `sources` | Passages retrieved, including any the budget cut | POC |
+| 8 | `context_chars` | Excerpt characters in the prompt, after the budget | POC |
+| 9 | `prompt_tokens` | Tokens the engine had to prefill | POC |
+| 10 | `prefill_ms` | Engine-reported time reading the prompt | POC |
+| 11 | `ttft_ms` | `start()` called → first answer token (§4.1) | POC |
+| 12 | `completion_tokens` | | POC |
+| 13 | `generation_ms` | Engine-reported time writing the answer | POC |
+| 14 | `tokens_per_second` | `completion_tokens` ÷ `generation_ms` | POC |
+| 15 | `load_ms` | Engine-reported model load; near zero when the model was already in memory | POC |
+| 16 | `total_ms` | `start()` called → last token | POC |
+| 17 | `answer_chars` | Length of the answer | POC |
+| 18 | `profile` | Profile name | v1 (02 §10) |
+| 19 | `chat_model` | `ChatModel.id`, such as `ollama:qwen2.5:1.5b` | v1 (02 §10) |
+| 20 | `status` | `completed`, `cancelled` or `failed` | New |
+| 21 | `finish_reason` | `stop` or `length`; empty unless completed | New |
+| 22 | `error_code` | The `TutorError` code of a failed turn, `INTERNAL` for a bug | New |
+| 23 | `last_stage` | How far the turn got: `accepted`, `retrieved`, `streaming` or `done` | New |
+| 24 | `accept_ms` | `start()` called → accepted | New |
+| 25 | `passages_read` | Passages given to the model, after the budget (the POC benchmark's name) | New |
+| 26 | `prompt_chars` | Characters in all the messages sent. Beside `prompt_tokens` it shows prefix reuse (§7). | New |
+| 27 | `max_gap_ms` | Longest pause between two answer deltas: a stall | New |
+| 28 | `idle_s` | Seconds since the previous turn ended; empty for the first turn after start | New |
+| 29 | `power` | `ac` or `battery` as the turn starts running; empty where unknown (read on Windows only) | New |
+| 30 | `free_ram_mb` | Available physical memory as the turn starts running (read on Windows and Linux) | New |
+| 31 | `template_set` | The prompt template set | New |
+| 32 | `profile_hash` | First 12 hex digits of the SHA-256 of the profile after overrides and before paths are filled in, so the same settings hash the same on every laptop | New |
+| 33 | `app_version` | The backend's version; in development with the git commit, such as `0.1.0+27fe940` | New |
+| 34 | `run_label` | `AITUTOR_RUN_LABEL`, or empty | New |
+
+Columns 28–30 are there because the slow turns on school laptops are mostly explained by the
+machine, not the code: back-to-back questions throttle the CPU by 21–27 % (exp006), and battery
+power and memory pressure slow it further.
+
+#### 4.3 Cancelled and failed turns
+
+The record is written in the turn's `finally`, so a turn the student stopped and a turn that
+failed both get a row. Their durations are filled up to `last_stage` and left empty after it. A
+question refused by `start()` never became a turn: it is a `turn.refused` event, not a row.
+
+#### 4.4 File rules (carried over from the POC)
+
+- The header is written when the file is created. A file whose header differs from the current
+  columns is set aside as `turns-backend-old-<stamp>.csv` and a new one started. Appending under an
+  older header shifts every value along and still looks plausible: the POC benchmark hit this once.
+- At the first write of a new month the file is set aside as `turns-backend-<yyyy-mm>.csv`, so the
+  launcher can delete files older than 90 days (06 §7).
+- UTF-8 with a byte-order mark (`utf-8-sig`), so Excel reads it correctly. Python writes the mark
+  only when the file is new.
+- Empty cell for an unknown value; `1`/`0` for booleans.
+- `TurnLog.record()` only enqueues. A failed write logs one warning and the turn carries on.
+
+### 5. UI measurements
+
+#### 5.1 `turns-frontend.csv`
+
+The UI keeps a turn clock on `performance.now()`. Every duration counts from **sent**: just
+before the turn request goes out, after any session creation, so the first question of a
+conversation is not charged for making the session.
+
+| # | Column | Meaning | Since |
+|---|---|---|---|
+| 1 | `ts_utc` | Written by the backend when the row arrives | POC |
+| 2 | `turn_id` | From `turn.started` | POC |
+| 3 | `session_id` | | POC |
+| 4 | `ttft_ms` | Sent → first token **painted** (the next animation frame after it is rendered). Not the backend's `ttft_ms`: the report always says which one it means (§6). | POC |
+| 5 | `first_sentence_ms` | Sent → first sentence handed to the voice | POC |
+| 6 | `first_audio_ms` | Sent → the first clip's `playing` event | POC |
+| 7 | `full_reply_ms` | Sent → last token painted | POC |
+| 8 | `fully_spoken_ms` | Sent → the last clip's `ended` event | POC |
+| 9 | `answer_chars` | | POC |
+| 10 | `input_mode` | `voice` or `text` | v1 (`openapi.yaml`) |
+| 11 | `stt_final_ms` | Last voiced audio frame → final transcript. Measured by the speech component and sent in the WebSocket `final` message; the UI passes it on. | v1 (`openapi.yaml`) |
+| 12 | `status` | `completed`, `cancelled` (the student pressed Stop or asked again) or `failed` | New |
+
+The file follows the rules in §4.4.
+
+#### 5.2 Sending
+
+The UI posts `ClientTurnTimings` once per turn, when it ends for any reason, with
+`keepalive: true` so a page being closed still sends it. It never waits for the answer and never
+shows an error for it. The route keeps only the known fields and clamps ids to what the backend
+issues (POC, `routers/telemetry.py`).
+
+#### 5.3 UI logs
+
+- `lib/logger.ts` writes to the browser console in development, including the POC's `[timing]`
+  lines.
+- On a pilot laptop nobody can open DevTools, so UI warnings and errors are posted to the backend
+  (`POST /api/v1/telemetry/events`, proposed for M1) and logged as `ui.error`. A message is cut to
+  300 characters and the endpoint takes at most 20 per minute. The UI never puts a question or an
+  answer in one.
+
+#### 5.4 Developer overlay
+
+`?debug=1` on the tutor screen shows the last turn's numbers next to the answer: the backend
+timings from `answer.completed` and the UI's own marks. A developer sees where the time went
+without opening a file. It shows numbers only, so it is safe in any build.
+
+### 6. Evaluation numbers
+
+#### 6.1 Where each number comes from
+
+| Number | File and column | Clock | Target |
+|---|---|---|---|
+| `stt_final_ms` | `turns-frontend.csv` `stt_final_ms` | Backend speech | 01 §5.1 |
+| `ttft_ms` | `turns-backend.csv` `ttft_ms` | Backend | 01 §5.1 |
+| `first_audio_ms` | `turns-frontend.csv` `first_audio_ms` | UI | 01 §5.1 |
+| `full_reply_ms` | `turns-frontend.csv` `full_reply_ms` | UI | 01 §5.1 |
+| Spoken wait | `stt_final_ms` + `first_audio_ms`: student stops speaking → first sound | Both | 04 §8 |
+| Overhead | backend `ttft_ms` − `accept_ms` − `retrieval_ms` − `load_ms` − `prefill_ms`: time no stage explains | Backend | – |
+| Delivery | UI `ttft_ms` − backend `ttft_ms`: transport and rendering | Both | – |
+
+The report computes the last three. They are not CSV columns.
+
+#### 6.2 Identifying a run
+
+- The evals tool (10 §5) keeps its own results file: run id, label, question id and the `turn_id`
+  each question got. It joins that to both CSVs on `turn_id`, as the POC benchmark does.
+- Each row carries `profile`, `profile_hash`, `chat_model`, `template_set`, `app_version` and
+  `run_label`, so a row can be traced to the settings that produced it without the run's notes.
+- The report starts with the machine facts from `app.started` and the `model_digest` from
+  `model.warmed`.
+
+#### 6.3 Report rules
+
+1. Every number is reported as n, p50, p90 and mean. Percentiles use the nearest rank. With fewer
+   than 10 turns, p90 is shown as "–".
+2. **Grounded turns only** (`passages_read` > 0). An ungrounded turn prefills about 130 tokens
+   instead of about 650 and finishes in a fifth of the time (POC benchmark). Ungrounded turns are
+   counted, not averaged in.
+3. **Warm turns only.** A turn with `load_ms` over 500 is cold and is reported on its own line (the
+   500 is an estimate; check it in M0).
+4. **Topic questions and follow-ups separately**, as the question set labels them, because prefix
+   reuse differs by model (D-1).
+5. **Completed turns only.** Cancelled and failed turns are reported as rates.
+6. **Paced like a student** (10 §4). The report shows the median `idle_s` and any turn on battery,
+   so a throttled run is visible.
+7. **Like for like.** Two runs are compared only on the same machine, question set and pacing. The
+   report prints `profile_hash`, `chat_model` and `app_version` for both and flags every difference
+   except the one under test.
+
+### 7. Investigation playbook
+
+| Symptom | Look at | What it tells you |
+|---|---|---|
+| One answer was slow | Its `turn.completed` line or CSV row | The largest of `accept_ms`, `retrieval_ms`, `load_ms`, `prefill_ms`, `generation_ms` is where the time went. A large overhead (§6.1) points at our code or the HTTP hop to the engine. |
+| The first answer after start was slow | `load_ms`, and `model.warmed` | The question beat the warm-up, or the warm-up failed. |
+| Answers became slow mid-session | `load_ms` over 500 on a later turn | The model was unloaded and loaded again: `keep_alive` expired, or a request used other options. Ollama keys a loaded model by its options, `num_ctx` included. |
+| Follow-ups are slower than topic questions | `prompt_tokens` against `prompt_chars` | A prompt that grew by a little but prefilled in full means no prefix reuse (D-1). |
+| Slow on some laptops or at some times | `power`, `free_ram_mb`, `idle_s` | Battery, memory pressure, or throttling after questions in quick succession. |
+| The answer paused mid-way | `max_gap_ms`, then `ollama.log` at that time | The engine stalled; the UI did not. |
+| The screen felt slower than the numbers | Delivery (§6.1); `first_audio_ms` − `first_sentence_ms` | Transport or rendering; or the voice was slow to synthesize. |
+| The answer was cut off | `finish_reason` = `length` | `generation.max_tokens` was reached. |
+| "The answer stopped" banner | `status` = `failed`, `error_code`, `last_stage`; `ollama.log` | Engine error, timeout, or a crash mid-stream, and at which stage. |
+| A 500 | The `ERROR` line with the request id from the problem+json | The stack trace. |
+| An odd answer (development) | `prompts.jsonl` for the `turn_id` | The exact messages and excerpts the model read. |
+
+Useful `jq` recipes:
+
+```sh
+jq -c 'select(.turn_id == "9a1e…")' logs/backend.log                         # one turn's whole story
+jq -c 'select(.event == "turn.completed" and .slow)
+       | {ts, turn_id, ttft_ms, load_ms, prefill_ms, power, idle_s}' logs/backend.log  # slow turns
+jq -c 'select(.level == "WARNING" or .level == "ERROR")' logs/backend.log      # everything that went wrong
+```
+
+### 8. Privacy rules
+
+- **Never** in a log or CSV: question, answer, transcript, passage or prompt text, audio, a display
+  name, or the name or title of a book or file a student added.
+- **Allowed:** random ids, counts, lengths, durations, error codes, model and profile names, and
+  curated book ids.
+- `prompts.jsonl` is for development. When `PACKAGED` is set, startup refuses `capture_prompts`
+  even if a profile asks for it, and logs a warning.
+- Our code never puts student text in a log argument or an exception message. A line received
+  from an engine is logged by its length only, because it may hold answer text.
+- **A sentinel test enforces this.** CI runs a turn with packaged settings, a marker string in the
+  question and another in the fake model's reply, then reads every file in the log directory:
+  neither marker may appear.
+- Because of these rules `logs\` can go into the support bundle (08 §6); `state\` still cannot
+  (09 §4).
+
+### 9. Cost rules
+
+- The event loop only enqueues. The file, the console and the CSVs are written by background
+  threads.
+- No line per token. Polls, SSE pings and system events log at `DEBUG`.
+- A failed log or CSV write never fails a request. The POC's rule: "a latency log must never be the
+  reason a lesson stops."
+- Logging costs under 1 ms of event-loop time per turn (estimate; measure it once in M0 with
+  logging on and off).
+
+### 10. What changes in the current code
+
+| # | Before | Change | Status |
+|---|---|---|---|
+| 1 | No logging set-up: uvicorn's defaults, plain text, console only | Configure from `[logging]` when the app starts: JSON file, readable console, queue (§3.5–§3.6) | Done |
+| 2 | No request id | Pure-ASGI middleware: `X-Request-ID`, context ids, `http.request` (§3.2); `request_id` in problem+json | Done |
+| 3 | `ttft_ms` and `total_ms` started in `TurnService.run()`, after `start()`'s model health check, so they read low by that round trip | Start the clock when `start()` is called; record `accept_ms` | Done |
+| 4 | Only completed turns were logged, as one free-text line | A turn record for every turn that started, written in `finally` (§4.3); `turn.refused` and `turn.stage` | Done |
+| 5 | `UsageReport` carried `generation_ms` and `load_ms`, but nothing recorded them | CSV columns 13–15 | Done |
+| 6 | The Ollama provider logged up to 200 characters of a malformed stream line, which may be answer text | Log its length only (§8) | Done |
+| 7 | Warm-up logged success without its duration | `model.warmed` with `warm_ms`, `model.warm_failed` with the code | Done |
+| 8 | The UI records no timings, and `/api/v1/telemetry/turns` is not implemented | Turn clock in the UI (§5), the telemetry route and `turns-frontend.csv` | To do |
+| 9 | `model.warmed` has no `model_digest` | The `ChatModel` port reports the model's revision when the engine knows it | To do |
+
+### 11. Contract and document changes
+
+Made in the same pull requests as the code (README § Working on this pack):
+
+- `openapi.yaml`: `ClientTurnTimings` gains `status`. The STT `final` message gains
+  `stt_final_ms`. `POST /api/v1/telemetry/events` is added for UI warnings and errors (M1).
+- 02 §8: `AITUTOR_RUN_LABEL` in the settings table (done; the `[logging]` keys are in §3.5).
+- 06 §7: the CSVs are set aside monthly, and the launcher deletes them after 90 days.
+- 07: where the logging, telemetry and evaluation code lives. **Added later.**
+- 10 §5: the report rules in §6.3 apply to every latency and memory suite.
+
+### 12. Alternatives considered
+
+- **OpenTelemetry.** A standard model for spans and metrics, but no collector runs on an offline
+  laptop, it adds pinned dependencies to every install, and a turn is one request in one process:
+  the marks in §4.1 give the same breakdown. Event and stage names are chosen so they could
+  become span names later.
+- **structlog or loguru.** A nicer API for one more dependency, and `common` must stay standard
+  library only (07 §4). A JSON formatter, a context filter and `log_event()` cover what is needed.
+- **A metrics endpoint (Prometheus style).** Nothing would scrape it, and counters and histograms
+  lose the per-turn rows the evaluations need: the p90 of 20 questions comes from the rows, not
+  from buckets.
+- **Measurements in `state.db`.** It holds student text and is excluded from the support bundle,
+  and the measurements must be in the bundle. A CSV also opens in a spreadsheet.
+- **Only `backend.log`, no CSVs.** Rotation at 50 MB loses history, and the CSVs are the format
+  every POC number was measured in.
+
+### 13. Open questions
+
+1. Should cancelled turns count toward latency at all? Proposed: no, reported as a rate (§6.3).
+2. Is 500 ms of `load_ms` the right line between cold and warm? Check against what Ollama reports
+   for a resident model on the reference laptop.
+3. Is the UI error endpoint needed for the pilot, or can it wait for M1?
+4. How many days does `backend.log` (5 × 10 MB) hold at INFO in a school day's use? The weekly
+   bundle review (11 §1) needs a full week. Measure in M0.
+5. `power` and `free_ram_mb` need Windows calls through `ctypes`. Keep them in the backend, or
+   have the launcher sample the machine and the backend read it?
+
 ## Decision records (ADRs)
 
 ### ADR-0001 · Borderless Chrome/Edge window, not Electron
@@ -4262,6 +4749,17 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
+  numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
+  (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV
+  columns, the UI's turn clock, the report rules for p50 and p90, an investigation playbook, and
+  privacy and cost rules. 02 §10 now points to it, and 08 §6 refers to it. The glossary's "First
+  audio" now matches 01 §5.1. Where the code lives goes into 07 later.
+- **15 · Logging and measurement, backend half implemented** for the turn and its LLM call
+  (15 §10, rows 1–7). The doc now matches the code where details settled: `levels` is a
+  comma-separated string, logging is configured in the app's lifespan, `history_msgs` is always 0,
+  the machine is read as a turn starts, and engine lines are logged by length in every build.
+  02 §8 lists `AITUTOR_RUN_LABEL`.
 - **Repository restructured by component.** Changed 07, 02 §1–§3, 14 and ADR-0010; rewrote and
   retitled ADR-0011; updated paths in the README, 01, 03–06, 08 and 10–13.
   - `backend/` and `frontend/` sit at the root, with `launcher/` beside them.

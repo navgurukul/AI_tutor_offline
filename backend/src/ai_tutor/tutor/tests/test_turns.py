@@ -1,11 +1,14 @@
-"""TurnService against the fakes: the turn's events, follow-ups, the gate and stopping."""
+"""TurnService against the fakes: the turn's events, the gate, stopping, and its record."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 
 import pytest
 
+from ai_tutor.common import logs
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, SessionNotFound, TurnInProgress
+from ai_tutor.common.telemetry import PromptCapture, TurnRecord
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm import ChatEvent, ChatRequest, Completed
 from ai_tutor.llm.testing import FakeChatModel
@@ -50,6 +53,21 @@ INERTIA = Passage(
 )
 
 
+class RecordingTurnLog:
+    def __init__(self, captures_prompts: bool = False) -> None:
+        self.captures_prompts = captures_prompts
+        self.records: list[TurnRecord] = []
+        self.logged_as: list[str | None] = []  # the turn id each record's log line carries
+        self.captures: list[PromptCapture] = []
+
+    def record(self, turn: TurnRecord) -> None:
+        self.records.append(turn)
+        self.logged_as.append(logs.turn_id.get())
+
+    def capture(self, prompt: PromptCapture) -> None:
+        self.captures.append(prompt)
+
+
 class Tutor:
     """A TurnService on the fakes, with one session open."""
 
@@ -58,11 +76,15 @@ class Tutor:
         chat: FakeChatModel | None = None,
         passages: tuple[Passage, ...] = (INERTIA,),
         policy: TurnPolicy | None = None,
+        captures_prompts: bool = False,
     ) -> None:
         self.chat = chat or FakeChatModel(REPLY)
         self.knowledge = FakeKnowledgeBase(passages)
         self.sessions = SessionService()
-        self.service = TurnService(self.chat, self.knowledge, self.sessions, policy or TurnPolicy())
+        self.log = RecordingTurnLog(captures_prompts)
+        self.service = TurnService(
+            self.chat, self.knowledge, self.sessions, policy or TurnPolicy(), self.log
+        )
         self.session = self.sessions.create(9, "science")
 
     async def ask(self, question: str) -> list[TurnEvent]:
@@ -189,6 +211,46 @@ async def test_a_turn_that_never_starts_streaming_frees_the_tutor_in_time(
     assert isinstance([event async for event in tutor.service.run(turn)][-1], AnswerFinished)
 
 
+async def test_a_turn_that_never_starts_streaming_is_recorded_when_the_next_replaces_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ai_tutor.tutor.turns._START_WITHIN_S", 0.0)
+    tutor = Tutor()
+    # In a task of its own, as its request's would be, so its ids stay out of the next turn's.
+    abandoned = await asyncio.create_task(
+        tutor.service.start(tutor.session.session_id, "What is inertia?")
+    )
+
+    await tutor.ask("What is mass?")
+
+    cancelled, completed = tutor.log.records
+    assert (cancelled.turn_id, cancelled.status, cancelled.last_stage) == (
+        abandoned.turn_id,
+        "cancelled",
+        "accepted",
+    )
+    assert (cancelled.ttft_ms, cancelled.answer_chars) == (None, None)
+    assert tutor.log.logged_as[0] == abandoned.turn_id
+    assert completed.status == "completed"
+
+
+async def test_a_turn_still_waiting_to_stream_at_shutdown_is_recorded_once() -> None:
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
+    waiting = await tutor.service.start(tutor.session.session_id, "What is mass?")
+
+    tutor.service.close()
+    tutor.service.close()
+
+    completed, cancelled = tutor.log.records
+    assert completed.status == "completed"
+    assert (cancelled.turn_id, cancelled.status, cancelled.last_stage) == (
+        waiting.turn_id,
+        "cancelled",
+        "accepted",
+    )
+
+
 async def test_stopping_an_answer_closes_the_model_stream_and_frees_the_tutor() -> None:
     tutor = Tutor(chat=FakeChatModel(REPLY, delay_s=0.01))
     turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
@@ -245,3 +307,128 @@ async def test_an_answer_the_engine_cut_short_is_a_timeout() -> None:
 async def test_an_unknown_session_is_refused() -> None:
     with pytest.raises(SessionNotFound):
         await Tutor().service.start("0" * 32, "What is inertia?")
+
+
+class SlowHealth(FakeChatModel):
+    async def health(self) -> ComponentHealth:
+        await asyncio.sleep(0.05)
+        return await super().health()
+
+
+async def test_a_completed_turn_leaves_one_record_of_timings_and_sizes() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+
+    [record] = tutor.log.records
+    assert (record.status, record.last_stage, record.finish_reason) == ("completed", "done", "stop")
+    assert (record.session_id, record.chat_model) == (tutor.session.session_id, "fake:scripted")
+    assert (record.template_set, record.error_code) == ("poc-v1", None)
+    assert record.question_chars == len("What is inertia?")
+    assert record.answer_chars == len(REPLY)
+    assert (record.sources, record.passages_read, record.history_msgs) == (1, 1, 0)
+    assert (
+        record.context_chars and record.prompt_chars and record.prompt_chars > record.context_chars
+    )
+    assert record.completion_tokens == len(REPLY.split())
+    assert record.ttft_ms is not None and record.total_ms is not None
+    assert record.accept_ms <= record.ttft_ms <= record.total_ms
+    assert record.max_gap_ms is not None
+    assert record.idle_s is None  # the first turn since start
+
+
+async def test_the_clock_starts_when_the_question_arrives_so_the_health_check_counts() -> None:
+    tutor = Tutor(chat=SlowHealth(REPLY))
+
+    finished = (await tutor.ask("What is inertia?"))[-1]
+
+    [record] = tutor.log.records
+    assert record.accept_ms >= 50
+    assert isinstance(finished, AnswerFinished)
+    assert finished.timings.ttft_ms is not None and finished.timings.ttft_ms >= record.accept_ms
+    assert finished.timings.ttft_ms == record.ttft_ms
+
+
+async def test_a_later_turn_records_how_long_the_tutor_was_idle() -> None:
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("What is mass?")
+
+    assert tutor.log.records[-1].idle_s is not None and tutor.log.records[-1].idle_s >= 0
+
+
+async def test_a_stopped_answer_is_recorded_as_cancelled_where_it_stopped() -> None:
+    tutor = Tutor(chat=FakeChatModel(REPLY, delay_s=0.01))
+    turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    events = tutor.service.run(turn)
+    async for event in events:
+        if isinstance(event, AnswerDelta):
+            break
+
+    await events.aclose()
+
+    [record] = tutor.log.records
+    assert (record.status, record.last_stage) == ("cancelled", "streaming")
+    assert record.ttft_ms is not None
+    assert (record.total_ms, record.finish_reason, record.completion_tokens) == (None, None, None)
+
+
+async def test_a_failure_mid_answer_is_recorded_with_its_code() -> None:
+    tutor = Tutor(chat=FakeChatModel(REPLY, fail_after_words=2))
+
+    with pytest.raises(ModelTimeout):
+        await tutor.ask("What is inertia?")
+
+    [record] = tutor.log.records
+    assert (record.status, record.last_stage, record.error_code) == (
+        "failed",
+        "streaming",
+        "LLM_TIMEOUT",
+    )
+
+
+async def test_a_bug_is_recorded_as_an_internal_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    tutor = Tutor()
+
+    async def broken(query: object) -> object:
+        raise RuntimeError("a bug in retrieval")
+
+    monkeypatch.setattr(tutor.knowledge, "retrieve", broken)
+
+    with pytest.raises(RuntimeError):
+        await tutor.ask("What is inertia?")
+
+    [record] = tutor.log.records
+    assert (record.status, record.last_stage, record.error_code) == (
+        "failed",
+        "accepted",
+        "INTERNAL",
+    )
+    assert record.retrieval_ms is None
+
+
+async def test_a_question_refused_before_it_started_leaves_no_record(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="ai_tutor")
+    tutor = Tutor(chat=FakeChatModel(REPLY, available=False))
+
+    with pytest.raises(ModelUnavailable):
+        await tutor.service.start(tutor.session.session_id, "What is inertia?")
+
+    assert tutor.log.records == []
+    [refused] = [r for r in caplog.records if getattr(r, "event", None) == "turn.refused"]
+    assert refused.__dict__["fields"] == {"code": "LLM_UNAVAILABLE"}
+
+
+async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> None:
+    quiet, capturing = Tutor(), Tutor(captures_prompts=True)
+
+    await quiet.ask("What is inertia?")
+    await capturing.ask("What is inertia?")
+
+    assert quiet.log.captures == []
+    [prompt] = capturing.log.captures
+    assert prompt.messages[-1] == ("user", "What is inertia?")
+    assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 400)

@@ -27,3 +27,5 @@ class Problem(BaseModel):
     code: str
     detail: str
     hint: str | None = None
+    # Matches the request's lines in backend.log (15 §3.2); left out when there is none.
+    request_id: str | None = Field(default=None, exclude_if=lambda value: value is None)

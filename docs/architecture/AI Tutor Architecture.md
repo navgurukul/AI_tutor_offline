@@ -597,7 +597,7 @@ already in `turns-backend.csv`.
 | 3 | Take the question as it is | No follow-up handling yet (D-9): the question alone is the search text, and nothing from earlier turns reaches the prompt. Passages repeated from the last turn keep their exact text (session excerpts). | – |
 | 4 | Retrieve | `KnowledgeBase.retrieve()`. The default composition embeds the query (nomic-embed-text with its `search_query:` prefix), searches both libraries in the grade partition with a subject filter, `k` = 2 each, merges by distance and drops anything over `max_distance` = 0.42 | `retrieval_ms`, `sources` |
 | 5 | Fit the excerpts | Core context building: each passage ≤ `context.passage_max_chars` (600) around the query; total ≤ `context.budget_chars` (1,000); cut the tail instead of dropping a passage | `context_chars` |
-| 6 | Build messages | From the profile's template set (`afe-parity-v1`): `[system]` + `[user: "Context:\n…\n\nQuestion: …"]`. Layout pinned by `test_prompt_layout`, run for every template set. | prompt log (dev only) |
+| 6 | Build messages | From the profile's template set (`poc-v1`): `[system: persona, then the excerpts]` + `[user: the question]` (05 §3). Layout pinned by `tutor/tests/test_prompts.py`, which builds every template set. | prompt log (dev only) |
 | 7 | Stream | `ChatModel.stream()` with `generation.temperature` 0.3 and `generation.max_tokens` 400. The Ollama provider adds its own options from its section: `num_ctx` 4096, `keep_alive` -1, `think: false`. | `ttft_ms`, `prefill_ms` |
 | 8 | Relay | Each token goes out as `answer.delta` immediately. No buffering. | – |
 | 9 | Finish | Persist the turn, emit `answer.completed` with the provider's `UsageReport` and the timings, write the CSV row, release the gate | `total_ms`, `answer_chars` |
@@ -756,9 +756,10 @@ echoed in the response and attached to every log line.
 
 These come from POC measurements. Treat breaking one as a design change that needs numbers.
 
-1. **Keep the system prompt identical byte for byte across turns** and put it first. A stable
-   prefix is what lets a cache-reusing model skip re-reading it. Any per-turn text (date, name,
-   excerpts) goes after it. `test_prompt_layout` pins this for every template set.
+1. **Keep the persona identical byte for byte across a session's turns** and put it first. A
+   stable prefix is what lets a cache-reusing model skip re-reading it. Any per-turn text (date,
+   name, excerpts) goes after it; in `poc-v1` the excerpts follow the persona in the same system
+   message. `tutor/tests/test_prompts.py` pins this.
 2. **Excerpt characters cost first-word time.** Do not raise `context.budget_chars` or
    `knowledge_base.k` without a latency measurement on the reference laptop.
 3. **Answer length costs whole-reply time** at about 15 ms per character. `generation.max_tokens`
@@ -1365,24 +1366,38 @@ milliseconds. The embedding call is most of `retrieval_ms`.
 
 ### 3. The prompt
 
-Built by `ai_tutor/tutor/prompts.py` from the profile's template set (`afe-parity-v1`; in the POC, `services/tutor.py`). The system prompt is AFE's text-chat
-prompt word for word (569 characters, adopted 1 Oct for parity). It tells the model to answer
-only from the Context section. The excerpts ride on the student message:
+Built by `ai_tutor/tutor/prompts.py` from the profile's template set, which is `poc-v1`, the
+only set today (in the POC, `services/tutor.py`). The wording is data in
+`ai_tutor/tutor/templates/poc-v1/`:
+
+- `system.txt` is the persona and the style rule: simple words, English, never invent facts, and
+  5 to 6 plain sentences of about 100 words. It asks for what the thing is, then how or why it
+  happens, one everyday example, and one sentence inviting further thought, with no headings,
+  labels or lists. It names the session's class and subject.
+- `context.txt` tells the model to use the student's textbook excerpts when relevant, preferring
+  their wording and examples to its own knowledge, and is followed by the excerpts.
+
+The excerpts follow the persona in the system message. The question is the whole student message:
 
 ```text
-[system]  SYSTEM_PROMPT                      ← identical every turn
-[user]    Context:
+[system]  Patient tutor for a Class 10 student. Subject: Science. …    ← the same every turn
+          Use the student's textbook excerpts when relevant, …
           [1] Science, Class 10 - Magnetic field and field lines - pp. 196-197
           <passage 1>
 
           [2] Science, Class 10 - Right-hand thumb rule - p. 199
           <passage 2>
-
-          Question: Why does a compass needle move near a wire carrying current?
+[user]    Why does a compass needle move near a wire carrying current?
 ```
 
-Every question is sent this way, follow-ups included: no earlier turn reaches the prompt (D-9).
-`tests/test_prompt_layout.py` pins the layout. Changing it is a
+The persona is identical for every question of a session, so a cache-reusing model keeps it. With
+no excerpts, the preamble is left out too. The excerpts never sit beside the question: when the
+POC carried follow-ups, excerpts there drowned them out (5 of 12 follow-ups answered from the
+conversation, against 11 of 12 with the excerpts in the system message; qwen3.5:2b on the
+reference laptop). There is never an assistant turn. Every question is sent this way, follow-ups
+included: no earlier turn reaches the prompt (D-9).
+
+`tutor/tests/test_prompts.py` pins the layout and builds every template set. Changing it is a
 latency change and needs a measurement (02 §11).
 
 ### 4. On-device ingestion (student books)
@@ -1985,7 +2000,7 @@ ai-tutor/
 │   │   │   ├── sessions.py                 SessionService: history window, excerpt reuse
 │   │   │   ├── passages.py                 context building: shorten, budget, format the excerpts
 │   │   │   ├── prompts.py                  message assembly from a template set
-│   │   │   ├── templates/                  template sets as data: afe-parity-v1/{system,follow_up,context}.txt
+│   │   │   ├── templates/                  template sets as data: poc-v1/{system,context}.txt
 │   │   │   └── tests/
 │   │   ├── rag/                            COMPONENT · retrieval over the curated and student libraries
 │   │   │   ├── ports.py                    KnowledgeBase, VectorIndex, LexicalIndex, Reranker, and their types
@@ -2269,7 +2284,7 @@ Paths starting `ai_tutor/` are under `backend/src/`.
 | `app/services/rag/followup.py` | Not carried over (05 §2) |
 | `app/services/rag/ingest.py` | `ai_tutor/ingestion/` (service, jobs, worker) and `ai_tutor/ingestion/providers/textbook_ingest/` |
 | `app/services/rag/pdf_text.py`, `chunking.py`, `quality.py` | **Not ported.** `textbook-ingest` replaced them. |
-| `app/services/tutor.py` (chat prompt) | `ai_tutor/tutor/templates/afe-parity-v1/` (wording) and `ai_tutor/tutor/prompts.py` (assembly) |
+| `app/services/tutor.py` (chat prompt) | `ai_tutor/tutor/templates/poc-v1/` (wording) and `ai_tutor/tutor/prompts.py` (assembly) |
 | `app/services/tutor.py` (quiz, explain) and `routers/tutor.py` | Parked; not ported for v1 |
 | `app/services/sessions.py` | `ai_tutor/tutor/sessions.py` and `ai_tutor/storage/providers/sqlite/` |
 | `app/services/turnlog.py`, `promptlog.py` | `ai_tutor/api/telemetry/` |
@@ -2641,7 +2656,7 @@ flowchart TB
 
 | Layer | Covers | Must include |
 |---|---|---|
-| Unit (components) | Each component's rules and workflow, in its `tests/` folder, with fakes | Prompt layout for every template set (`test_prompt_layout`), passage shortening and budget, speech text rules (one case per row of 04 §6.2), error mapping, governor rules, profile validation |
+| Unit (components) | Each component's rules and workflow, in its `tests/` folder, with fakes | Prompt layout for every template set (`tutor/tests/test_prompts.py`), passage shortening and budget, speech text rules (one case per row of 04 §6.2), error mapping, governor rules, profile validation |
 | Conformance kits | Every provider (14 §10) | The port's kit, against a real or recorded engine. The fakes pass the same kits. |
 | Unit (UI) | `sentences.ts`, `turnMachine.ts`, `sse.ts`, `http.ts` | Every transition in 04 §4; SSE frames split across chunks; problem+json parsing |
 | Integration | Adapters against real SQLite, the worker process, a fake Ollama server | Ingest a fixture PDF end to end; duplicate rejected; cancel mid-embedding rolls back; crash recovery marks jobs interrupted; search filters by grade, subject and `active` status; client disconnect stops generation and frees the turn gate |
@@ -3520,7 +3535,7 @@ passage_max_chars = 600
 budget_chars      = 1000
 
 [prompts]
-template_set = "afe-parity-v1"        # data files in ai_tutor/tutor/templates/
+template_set = "poc-v1"               # data files in ai_tutor/tutor/templates/
 
 [document_parser]
 provider            = "textbook-ingest"
@@ -3569,7 +3584,8 @@ Rules:
   column at the end of each turn CSV row, and in every index manifest.
 - **Prompt templates are data** (`ai_tutor/tutor/templates/<set>/system.txt` and
   `context.txt`), selected by `template_set`. A model that needs different wording gets a new
-  template set and a profile line, not a code change. `test_prompt_layout` runs against every set.
+  template set and a profile line, not a code change. `tutor/tests/test_prompts.py` builds every
+  set.
 
 ### 6. Registry and composition root
 

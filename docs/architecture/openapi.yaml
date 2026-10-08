@@ -761,7 +761,7 @@ components:
       type: object
       required: [question]
       properties:
-        question: { type: string, minLength: 1, maxLength: 1000 }
+        question: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
         input_mode:
           type: string
           enum: [voice, text]

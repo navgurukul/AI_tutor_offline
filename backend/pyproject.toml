@@ -11,10 +11,16 @@ dependencies = [
     "websockets>=17.2",
 ]
 
+[project.optional-dependencies]
+ollama = [
+    "httpx>=0.28.1",
+]
+
 [dependency-groups]
 dev = [
     "httpx2>=2.13.1",
     "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
 ]
 
 [build-system]
@@ -26,6 +32,7 @@ module-name = "ai_tutor"
 
 [tool.pytest.ini_options]
 testpaths = ["src", "tests"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100

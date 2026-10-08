@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 
 from fastapi import Path, Query
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 HEX_ID_PATTERN = r"^[0-9a-f]{32}$"
 
@@ -16,3 +16,14 @@ BookId = Annotated[
 Grade = Annotated[int, Field(ge=8, le=12, description="CBSE class. v1 serves Classes 8 to 12.")]
 InputMode = Literal["voice", "text"]
 LibraryName = Literal["curated", "student"]
+
+
+class Problem(BaseModel):
+    """An error, as problem+json (03 §5). `code` is what clients branch on."""
+
+    type: str
+    title: str
+    status: int
+    code: str
+    detail: str
+    hint: str | None = None

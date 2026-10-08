@@ -1,36 +1,25 @@
-"""Hardcoded responses for the conversation routes: sessions, turns and speech.
+"""Hardcoded responses for the routes whose services do not exist yet.
 
-They let the UI be built against the v1 contract before the tutor and speech components exist.
-Every call into this module stands in for a call to SessionService, TurnService or SpeechService
-(02 §3). Replace them one by one, and delete this module when nothing imports it.
+Asking a question (POST /turns) and creating or reading a session now run on the tutor
+component. Listing, changing and deleting sessions, reading past turns, and speech still come
+from here. Every call into this module stands in for a call to SessionService, TurnService or
+SpeechService (02 §3). Replace them one by one, and delete this module when nothing imports it.
 """
 
 import io
-import re
 import wave
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 from ai_tutor.api.schemas.common import InputMode
 from ai_tutor.api.schemas.sessions import Profile, Session
 from ai_tutor.api.schemas.speech import FinalReason, SttFinal, SttReady, Transcript, Voice
-from ai_tutor.api.schemas.turns import (
-    AnswerCompletedEvent,
-    RetrievalCompletedEvent,
-    Source,
-    Turn,
-    TurnStartedEvent,
-    TurnTimings,
-    Usage,
-)
+from ai_tutor.api.schemas.turns import Source, Turn, TurnTimings, Usage
 
 CHAT_MODEL = "qwen3.5:2b-q4_K_M"
 STT_MODEL = "whisper-base.en-int8"
 STT_SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 22050
 
-# Pause before each answer.delta so the UI sees a stream rather than one burst. Tests set it to 0.
-ANSWER_DELTA_DELAY_S = 0.04
 # The microphone stub ends the utterance after this much audio, as if the student went quiet.
 UTTERANCE_MS = 3000
 # Length of the silent TTS clip per character of text: about 15 characters a second.
@@ -62,22 +51,7 @@ _USAGE = Usage(prompt_tokens=402, completion_tokens=131)
 _TIMINGS = TurnTimings(retrieval_ms=64, prefill_ms=3870, ttft_ms=4120, total_ms=12950)
 
 
-def new_id() -> str:
-    return uuid4().hex
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)
-
-
 # Sessions
-
-
-def new_session(profile: Profile) -> Session:
-    now = utc_now()
-    return Session(
-        session_id=new_id(), profile=profile, turn_count=0, created_at=now, updated_at=now
-    )
 
 
 def session(session_id: str, profile: Profile = _PROFILE) -> Session:
@@ -141,29 +115,6 @@ def turn(
         timings=_TIMINGS,
         created_at=created_at,
         completed_at=created_at + timedelta(seconds=13),
-    )
-
-
-def turn_started(session_id: str, turn_id: str) -> TurnStartedEvent:
-    return TurnStartedEvent(
-        turn_id=turn_id, session_id=session_id, model=CHAT_MODEL, created_at=utc_now()
-    )
-
-
-def retrieval() -> RetrievalCompletedEvent:
-    return RetrievalCompletedEvent(
-        sources=[_SOURCE], context_chars=912, retrieval_ms=64, follow_up=False
-    )
-
-
-def answer_deltas() -> list[str]:
-    """ANSWER cut into words with their leading space, as a model streams tokens."""
-    return re.findall(r"\s*\S+", ANSWER)
-
-
-def answer_completed(turn_id: str) -> AnswerCompletedEvent:
-    return AnswerCompletedEvent(
-        turn_id=turn_id, answer=ANSWER, finish_reason="stop", usage=_USAGE, timings=_TIMINGS
     )
 
 

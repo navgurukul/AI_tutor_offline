@@ -1,16 +1,45 @@
 """Error responses as application/problem+json (03 §5).
 
-Only validation failures so far: the stubbed routes never fail on their own.
+The only place error responses are built: tutor errors from the components, validation
+failures from FastAPI, any other exception (a bug), and the `error` event of an answer stream.
 """
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ai_tutor.api.schemas.common import Problem
+from ai_tutor.common.errors import TutorError
+
 PROBLEM_JSON = "application/problem+json"
 
 
+def internal_error() -> TutorError:
+    """What a student sees for a bug. The details go to the log, never to the response."""
+    return TutorError("Something went wrong on the tutor's side.", "Please ask again.")
+
+
+def problem(error: TutorError) -> Problem:
+    return Problem(
+        type=f"urn:ai-tutor:error:{error.code.lower().replace('_', '-')}",
+        title=error.title,
+        status=error.status,
+        code=error.code,
+        detail=error.detail,
+        hint=error.hint,
+    )
+
+
 def install(app: FastAPI) -> None:
+    @app.exception_handler(TutorError)
+    async def tutor_error(request: Request, exc: TutorError) -> JSONResponse:
+        return _problem_response(exc)
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception) -> JSONResponse:
+        # Starlette raises the exception again after this response, so the server logs it.
+        return _problem_response(internal_error())
+
     @app.exception_handler(RequestValidationError)
     async def validation_failed(request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
@@ -28,6 +57,14 @@ def install(app: FastAPI) -> None:
                 ],
             },
         )
+
+
+def _problem_response(error: TutorError) -> JSONResponse:
+    return JSONResponse(
+        status_code=error.status,
+        media_type=PROBLEM_JSON,
+        content=problem(error).model_dump(),
+    )
 
 
 def _field(loc: tuple[str | int, ...]) -> str:

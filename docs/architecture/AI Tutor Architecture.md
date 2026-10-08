@@ -554,7 +554,7 @@ Paths are under `backend/src/ai_tutor/`.
 |---|---|---|---|
 | TurnService | Runs one turn: retrieve, build the prompt, stream, record timings, persist | `tutor/turns.py` | `routers/chat.py` |
 | Context building | Shortens passages, applies the character budget, formats the excerpts | `tutor/passages.py` | `services/rag/retrieval.py` |
-| SessionService | Sessions, history window, follow-up detection, excerpt reuse | `tutor/sessions.py`, `tutor/followup.py` | `services/sessions.py`, `rag/followup.py` |
+| SessionService | Sessions, excerpt reuse | `tutor/sessions.py` | `services/sessions.py`, `rag/followup.py` (not carried over, 05 §2) |
 | ComposedKnowledgeBase | The default `KnowledgeBase` provider: query text, embedding, search in both libraries, merge, cut-off | `rag/providers/composed/` | `services/rag/retrieval.py` |
 | IngestionService + JobQueue | Upload intake, duplicate check, jobs, worker process, hand-off to `KnowledgeBase` for embedding and indexing | `ingestion/service.py`, `jobs.py`, `worker.py` | `services/rag/ingest.py` |
 | SpeechService | STT streams, one-shot transcription, synthesis, voice list, thread pool | `speech/service.py` | `aibharat-stt` branch |
@@ -594,10 +594,10 @@ already in `turns-backend.csv`.
 |---|---|---|---|
 | 1 | Acquire the turn gate | One active turn per laptop. A second request gets `409 TURN_IN_PROGRESS`. | – |
 | 2 | Record the question | Append to the session, assign `turn_id`, emit `turn.started` | `turn_id` |
-| 3 | Decide if it is a follow-up | `is_context_dependent(question)`. A follow-up searches with the previous question too (`conversation.carry_followups`). Passages repeated from the last turn keep their exact text (session excerpts). | `history_msgs` |
+| 3 | Take the question as it is | No follow-up handling yet (D-9): the question alone is the search text, and nothing from earlier turns reaches the prompt. Passages repeated from the last turn keep their exact text (session excerpts). | – |
 | 4 | Retrieve | `KnowledgeBase.retrieve()`. The default composition embeds the query (nomic-embed-text with its `search_query:` prefix), searches both libraries in the grade partition with a subject filter, `k` = 2 each, merges by distance and drops anything over `max_distance` = 0.42 | `retrieval_ms`, `sources` |
 | 5 | Fit the excerpts | Core context building: each passage ≤ `context.passage_max_chars` (600) around the query; total ≤ `context.budget_chars` (1,000); cut the tail instead of dropping a passage | `context_chars` |
-| 6 | Build messages | From the profile's template set (`afe-parity-v1`): `[system]` + `[user: "Context:\n…\n\nQuestion: …"]`, the follow-up wrapper when step 3 says so. Layout pinned by `test_prompt_layout`, run for every template set. | prompt log (dev only) |
+| 6 | Build messages | From the profile's template set (`afe-parity-v1`): `[system]` + `[user: "Context:\n…\n\nQuestion: …"]`. Layout pinned by `test_prompt_layout`, run for every template set. | prompt log (dev only) |
 | 7 | Stream | `ChatModel.stream()` with `generation.temperature` 0.3 and `generation.max_tokens` 400. The Ollama provider adds its own options from its section: `num_ctx` 4096, `keep_alive` -1, `think: false`. | `ttft_ms`, `prefill_ms` |
 | 8 | Relay | Each token goes out as `answer.delta` immediately. No buffering. | – |
 | 9 | Finish | Persist the turn, emit `answer.completed` with the provider's `UsageReport` and the timings, write the CSV row, release the gate | `total_ms`, `answer_chars` |
@@ -700,7 +700,7 @@ Precedence: an allowed environment override, then the profile, then the provider
 | `RAG_EMBEDDING_MODEL`, `RAG_EMBEDDING_DIMS` | `embedding_model.model` (the provider reports `dims`) | nomic-embed-text, 768 |
 | `RAG_TOP_K`, `RAG_MAX_DISTANCE` | `knowledge_base.k`, `knowledge_base.max_distance` | 2, 0.42 |
 | `RAG_PASSAGE_MAX_CHARS`, `RAG_CONTEXT_MAX_CHARS` | `context.passage_max_chars`, `context.budget_chars` | 600, 1,000 |
-| `HISTORY_QUESTIONS`, `RAG_CARRY_FOLLOWUPS` | `conversation.history_questions`, `conversation.carry_followups` | 1, true |
+| `HISTORY_QUESTIONS`, `RAG_CARRY_FOLLOWUPS` | Not carried over: v1 has no follow-up handling yet (D-9) | – |
 | `RAG_CHUNK_CHARS`, `RAG_CHUNK_OVERLAP_CHARS`, `RAG_FILTER_CORPUS`, `RAG_EXERCISE_PAGE_RATIO` | `document_parser.*` | 700, 105, true, 0.40 |
 | `RAG_DB_PATH` | `knowledge_base.vector_index.curated_path` (and `student_path`, new) | `{content}/current/library.db` |
 | `STT_NUM_THREADS` | `speech_to_text.threads` (and `model`, `vad_min_silence_ms`, `max_utterance_s`) | 2 (whisper-base.en-int8, 700, 30) |
@@ -1303,7 +1303,7 @@ context building. Which parts can be swapped, and how, is in 14 §4.
 
 ```mermaid
 flowchart LR
-  q["Question<br/>+ previous question if follow-up"] --> e["Embed<br/>nomic-embed-text<br/>'search_query:' prefix"]
+  q["Question"] --> e["Embed<br/>nomic-embed-text<br/>'search_query:' prefix"]
   e --> c["KNN in curated library<br/>grade partition, subject filter, k=2"]
   e --> s["KNN in student library<br/>grade partition, subject filter, k=2"]
   c --> m["Merge by cosine distance<br/>keep best 2"]
@@ -1324,14 +1324,40 @@ flowchart LR
 | Grade filter | Session grade, as the vec0 partition key | – | A Class 9 question searches only Class 9 vectors |
 | Subject filter | Session subject, as a vec0 metadata column | – | New in v1; the POC filtered by grade only |
 
-**Follow-ups.** `followup.is_context_dependent` decides whether a question leans on the last
-one ("why?", "how can we reduce it?"). If it does, the search text includes the previous
-question (`conversation.carry_followups`); only the search changes, never the prompt. Passages already
-sent in the previous turn keep exactly the same shortened text (`session.excerpts`), so when
-retrieval returns the same passages the excerpt block is byte-identical. An identical prefix is
-what a cache-reusing model can skip re-reading. The POC measured follow-ups at 1.2–1.6 s to first word when the block was reused,
-against 3.8 s when it was not (18 Sep, qwen2.5:1.5b). qwen3.5 gets no benefit from this, because
-it cannot reuse its cache.
+**Follow-ups.** v1 searches every question on its own. The POC's word test
+(`rag/followup.py`), carried over at first, was removed on 8 Oct. It counted any question holding
+a word such as "it", "that" or "one" as a follow-up, so "What is photosynthesis and why is it
+important?" was searched with the previous topic in front. Until D-9 settles a replacement, a
+question that leaves its topic in the last turn ("How can we reduce it?") is searched without
+that topic, which is the exp004 failure: it retrieved soil erosion and the balanced-diet pyramid.
+
+Passages already sent in the previous turn keep exactly the same shortened text
+(`session.excerpts`), so when retrieval returns the same passages the excerpt block is
+byte-identical. An identical prefix is what a cache-reusing model can skip re-reading. The POC
+measured follow-ups at 1.2–1.6 s to first word when the block was reused, against 3.8 s when it
+was not (18 Sep, qwen2.5:1.5b). qwen3.5 gets nothing from this layout, as below.
+
+**Cache reuse, as measured.** What decides whether a prompt is read again:
+
+- Ollama reuses its cache only for a token-identical prefix, and the tokens a model generated are
+  in the cache too. A prompt that is exactly the last prompt, plus its answer, plus a new message
+  makes the engine read only the new message: qwen2.5:1.5b saved 91–93% of the prefill (dev Mac,
+  8 Oct), and the POC's template probe 94%.
+- qwen3.5 cannot rewind its recurrent (Gated DeltaNet) layers, so a prompt that differs from the
+  last one anywhere before its end is read in full, however much it shares. That is what the
+  single-turn layout above produces: 0% saved on the reference laptop (EXP-008), 3% on the dev Mac.
+- qwen3.5 can carry its state forward, though. On the dev Mac a replayed conversation sent as exact
+  ChatML text saved 91%, like qwen2.5. Through `/api/chat` the same replay saved only 45% (69% on
+  a third turn): Ollama's built-in qwen3.5 renderer drops the empty think block from a replayed
+  answer, so the prompt stops matching where that answer starts. Putting the block in the message,
+  or sending an empty `thinking` field, changed nothing. Getting it back means raw prompts from the
+  Ollama provider or a derived model with a plain template, as the POC did for Qwen3.
+- `prompt_tokens` (Ollama's `prompt_eval_count`) is the whole prompt, cached tokens included: it
+  was the same warm and cold. Reuse shows only in `prefill_ms`, per prompt token: about 10 ms cold
+  on the reference laptop, a fraction of that when the prefix was reused.
+
+The dev Mac numbers are medians of three runs with Ollama 0.32.15, the reference laptop's version,
+and are unconfirmed on the reference laptop, where Mac cache numbers have misled before (EXP-008).
 
 **Cost.** Search is about 1.7 ms over 5,091 chunks (measured). It grows linearly, and the
 grade partition keeps each search to one class's books, so the CBSE corpus stays in single-digit
@@ -1355,8 +1381,8 @@ only from the Context section. The excerpts ride on the student message:
           Question: Why does a compass needle move near a wire carrying current?
 ```
 
-For a follow-up, the question line becomes the follow-up wrapper (`FOLLOW_UP_PROMPT`) naming the
-previous question as background. `tests/test_prompt_layout.py` pins the layout. Changing it is a
+Every question is sent this way, follow-ups included: no earlier turn reaches the prompt (D-9).
+`tests/test_prompt_layout.py` pins the layout. Changing it is a
 latency change and needs a measurement (02 §11).
 
 ### 4. On-device ingestion (student books)
@@ -1843,9 +1869,10 @@ answer came from even after a student deletes the book.
 
 ### 4. Session memory versus history
 
-The tutor's **conversational memory** is small on purpose: the follow-up wrapper names only the
-previous question (`conversation.history_questions` = 1), and full earlier answers are never replayed. Replaying
-whole chat turns failed three ways on a 1.5B model in the POC. `turns` is **history for the
+The tutor has **no conversational memory** in v1: each question is searched and asked on its
+own, and earlier answers are never replayed (D-9). Replaying whole chat turns failed three ways on
+a 1.5B model in the POC. A replay that extends the last prompt exactly is nearly free to read
+(05 §2), but how a small model answers with one is unmeasured. `turns` is **history for the
 student to read**, not context for the model. Changing that is a prompt design change with a
 latency cost (02 §11).
 
@@ -1956,7 +1983,6 @@ ai-tutor/
 │   │   ├── tutor/                          COMPONENT · the turn workflow
 │   │   │   ├── turns.py                    TurnService: retrieve, build the prompt, stream, record, persist
 │   │   │   ├── sessions.py                 SessionService: history window, excerpt reuse
-│   │   │   ├── followup.py                 follow-up detection
 │   │   │   ├── passages.py                 context building: shorten, budget, format the excerpts
 │   │   │   ├── prompts.py                  message assembly from a template set
 │   │   │   ├── templates/                  template sets as data: afe-parity-v1/{system,follow_up,context}.txt
@@ -2082,7 +2108,7 @@ library.
 
 | Component | Folder (under `backend/src/ai_tutor/`) | Owns | Providers in v1 | May import |
 |---|---|---|---|---|
-| **tutor** | `tutor/` | The turn workflow: TurnService, SessionService, follow-up detection, context building, prompt templates | – (uses the other components' ports) | `rag`, `llm`, `storage`, `common` |
+| **tutor** | `tutor/` | The turn workflow: TurnService, SessionService, context building, prompt templates | – (uses the other components' ports) | `rag`, `llm`, `storage`, `common` |
 | **rag** | `rag/` | `KnowledgeBase`, `VectorIndex`, `LexicalIndex`, `Reranker` | `composed` (`KnowledgeBase`), `sqlite_vec` (`VectorIndex`) | `llm`, `common` |
 | **ingestion** | `ingestion/` | `DocumentParser`; IngestionService, JobQueue, the worker process | `textbook_ingest` | `rag`, `storage`, `common` |
 | **llm** | `llm/` | `ChatModel`, `EmbeddingModel` | `ollama`; `openai_compat` (M1, not shipped) | `common` |
@@ -2240,7 +2266,7 @@ Paths starting `ai_tutor/` are under `backend/src/`.
 | `app/services/ollama_client.py`, `rag/embeddings.py` | `ai_tutor/llm/providers/ollama/` |
 | `app/services/rag/store.py` | `ai_tutor/rag/providers/sqlite_vec/` |
 | `app/services/rag/retrieval.py` | `ai_tutor/rag/providers/composed/` (search, merge, cut-off) and `ai_tutor/tutor/passages.py` (shorten, budget, format) |
-| `app/services/rag/followup.py` | `ai_tutor/tutor/followup.py` |
+| `app/services/rag/followup.py` | Not carried over (05 §2) |
 | `app/services/rag/ingest.py` | `ai_tutor/ingestion/` (service, jobs, worker) and `ai_tutor/ingestion/providers/textbook_ingest/` |
 | `app/services/rag/pdf_text.py`, `chunking.py`, `quality.py` | **Not ported.** `textbook-ingest` replaced them. |
 | `app/services/tutor.py` (chat prompt) | `ai_tutor/tutor/templates/afe-parity-v1/` (wording) and `ai_tutor/tutor/prompts.py` (assembly) |
@@ -2615,7 +2641,7 @@ flowchart TB
 
 | Layer | Covers | Must include |
 |---|---|---|
-| Unit (components) | Each component's rules and workflow, in its `tests/` folder, with fakes | Prompt layout for every template set (`test_prompt_layout`), follow-up detection, passage shortening and budget, speech text rules (one case per row of 04 §6.2), error mapping, governor rules, profile validation |
+| Unit (components) | Each component's rules and workflow, in its `tests/` folder, with fakes | Prompt layout for every template set (`test_prompt_layout`), passage shortening and budget, speech text rules (one case per row of 04 §6.2), error mapping, governor rules, profile validation |
 | Conformance kits | Every provider (14 §10) | The port's kit, against a real or recorded engine. The fakes pass the same kits. |
 | Unit (UI) | `sentences.ts`, `turnMachine.ts`, `sse.ts`, `http.ts` | Every transition in 04 §4; SSE frames split across chunks; problem+json parsing |
 | Integration | Adapters against real SQLite, the worker process, a fake Ollama server | Ingest a fixture PDF end to end; duplicate rejected; cancel mid-embedding rolls back; crash recovery marks jobs interrupted; search filters by grade, subject and `active` status; client disconnect stops generation and frees the turn gate |
@@ -2804,7 +2830,7 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 
 | ID | Decision | Options | Decided by | Owner | Needed by |
 |---|---|---|---|---|---|
-| D-1 | Production chat model | qwen3.5:2b (current default; ~2.2 GiB on device; no cache reuse, follow-ups 2.7× slower to first word), qwen2.5:1.5b (~1.0 GiB; reuses cache), text-only qwen3.5 | Memory fit (01 §5.2), groundedness, latency on the 20-question set | AI lead | End of M0 |
+| D-1 | Production chat model | qwen3.5:2b (current default; ~2.2 GiB on device; no cache reuse in today's layout, follow-ups 2.7× slower to first word; an exact replay reused it on the dev Mac, 05 §2), qwen2.5:1.5b (~1.0 GiB; reuses cache), text-only qwen3.5 | Memory fit (01 §5.2), groundedness, latency on the 20-question set | AI lead | End of M0 |
 | D-2 | STT model | Whisper base.en, Moonshine base, streaming Zipformer | Gates in 04 §5.3 | Speech/ML | Mid M1 |
 | D-3 | Licences | espeak-ng (GPL-3.0), Indian_accent_60 (no licence), NCERT text redistribution | Legal | Management | Before pilot |
 | D-4 | History on shared laptops | Keep 30 days with Clear history; add "new student" mode; keep none | Privacy review, teacher feedback | Product | M2 |
@@ -2812,6 +2838,7 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 | D-6 | Minimum hardware | 4 cores + 8 GB only; also dual-core with a smaller model | Fleet survey, M0 baseline | Product + AI lead | End of M0 |
 | D-7 | Skip the model when nothing is found | Canned reply; always ask the model | Latency against small-talk handling | Product | M1 |
 | D-8 | Launcher language and code signing | Go (proposed in ADR-0009), C#/.NET, Python; the organisation's code-signing certificate | ADR-0009 review; certificate lead time is weeks | Packaging + management | Language by end of M0; certificate requested in M0 |
+| D-9 | Follow-up handling | None (v1 today: every question alone); search with and without the last turn's search and keep the closer result; replay earlier turns exactly as they went, so a cache-reusing model reads only the new message | Retrieval on exp004's pronoun threads and on topic switches, answer quality on a 1.5B model, follow-up first-word time on the reference laptop (05 §2) | AI lead | M1 |
 
 ### 6. Risks
 
@@ -3427,7 +3454,7 @@ flowchart TB
   ingest --> kb
   kb -. "default provider" .-> composed
   subgraph composed["ComposedKnowledgeBase · rag/providers/composed · strategy chosen in the profile"]
-    qb["Query text<br/>(follow-ups)"] --> emb["EmbeddingModel port"]
+    qb["Query text"] --> emb["EmbeddingModel port"]
     emb --> vi["VectorIndex port<br/>curated + student"]
     qb -. "hybrid strategy" .-> lex["LexicalIndex port"]
     vi --> merge["Merge · distance cut-off"]
@@ -3492,10 +3519,6 @@ student_path = "{state}/user-library.db"
 passage_max_chars = 600
 budget_chars      = 1000
 
-[conversation]
-history_questions = 1
-carry_followups   = true
-
 [prompts]
 template_set = "afe-parity-v1"        # data files in ai_tutor/tutor/templates/
 
@@ -3544,7 +3567,7 @@ Rules:
   allow-list permits (12 §5).
 - **The profile id travels with the data:** it appears in `/api/v1/system/info`, in a `profile`
   column at the end of each turn CSV row, and in every index manifest.
-- **Prompt templates are data** (`ai_tutor/tutor/templates/<set>/system.txt`, `follow_up.txt`,
+- **Prompt templates are data** (`ai_tutor/tutor/templates/<set>/system.txt` and
   `context.txt`), selected by `template_set`. A model that needs different wording gets a new
   template set and a profile line, not a code change. `test_prompt_layout` runs against every set.
 
@@ -3949,7 +3972,7 @@ repurposed (02 §10).
 | 6 | `retrieval_ms` | Embed, search and merge, measured by the `KnowledgeBase` provider. The POC also counted fitting the excerpts, which takes under a millisecond. | POC |
 | 7 | `sources` | Passages retrieved, including any the budget cut | POC |
 | 8 | `context_chars` | Excerpt characters in the prompt, after the budget | POC |
-| 9 | `prompt_tokens` | Tokens the engine had to prefill | POC |
+| 9 | `prompt_tokens` | The whole prompt as the engine counts it (Ollama's `prompt_eval_count`), cached tokens included | POC |
 | 10 | `prefill_ms` | Engine-reported time reading the prompt | POC |
 | 11 | `ttft_ms` | `start()` called → first answer token (§4.1) | POC |
 | 12 | `completion_tokens` | | POC |
@@ -3966,7 +3989,7 @@ repurposed (02 §10).
 | 23 | `last_stage` | How far the turn got: `accepted`, `retrieved`, `streaming` or `done` | New |
 | 24 | `accept_ms` | `start()` called → accepted | New |
 | 25 | `passages_read` | Passages given to the model, after the budget (the POC benchmark's name) | New |
-| 26 | `prompt_chars` | Characters in all the messages sent. Beside `prompt_tokens` it shows prefix reuse (§7). | New |
+| 26 | `prompt_chars` | Characters in all the messages sent | New |
 | 27 | `max_gap_ms` | Longest pause between two answer deltas: a stall | New |
 | 28 | `idle_s` | Seconds since the previous turn ended; empty for the first turn after start | New |
 | 29 | `power` | `ac` or `battery` as the turn starts running; empty where unknown (read on Windows only) | New |
@@ -4095,7 +4118,7 @@ The report computes the last three. They are not CSV columns.
 | One answer was slow | Its `turn.completed` line or CSV row | The largest of `accept_ms`, `retrieval_ms`, `load_ms`, `prefill_ms`, `generation_ms` is where the time went. A large overhead (§6.1) points at our code or the HTTP hop to the engine. |
 | The first answer after start was slow | `load_ms`, and `model.warmed` | The question beat the warm-up, or the warm-up failed. |
 | Answers became slow mid-session | `load_ms` over 500 on a later turn | The model was unloaded and loaded again: `keep_alive` expired, or a request used other options. Ollama keys a loaded model by its options, `num_ctx` included. |
-| Follow-ups are slower than topic questions | `prompt_tokens` against `prompt_chars` | A prompt that grew by a little but prefilled in full means no prefix reuse (D-1). |
+| Follow-ups are slower than topic questions | `prefill_ms` per `prompt_tokens` | Near a cold read's (about 10 ms a token on the reference laptop) means the prefix was not reused (D-1, 05 §2). `prompt_tokens` counts cached tokens too, so it cannot show reuse on its own. |
 | Slow on some laptops or at some times | `power`, `free_ram_mb`, `idle_s` | Battery, memory pressure, or throttling after questions in quick succession. |
 | The answer paused mid-way | `max_gap_ms`, then `ollama.log` at that time | The engine stalled; the UI did not. |
 | The screen felt slower than the numbers | Delivery (§6.1); `first_audio_ms` − `first_sentence_ms` | Transport or rendering; or the voice was slow to synthesize. |
@@ -4322,7 +4345,8 @@ deliberately, because of open output bugs on Intel Iris Xe), on port 11435.
 - One more process to start and supervise (the launcher does it).
 - Less control over llama.cpp internals than running it directly.
 - Behaviour depends on the model's architecture: qwen3.5 is partly recurrent, so Ollama cannot
-  reuse its cache between turns (follow-ups 2.7× slower to the first word than with qwen2.5), and it
+  reuse its cache for a prompt that differs from the last one before its end, which is every
+  follow-up in today's layout (2.7× slower to the first word than with qwen2.5; 05 §2), and it
   loads a ~1 GB vision tower even for text-only chat. Both feed decision D-1.
 - Because of the ports, running `llama-server` directly or another runtime is one new folder in
   `llm/providers/` and a profile change (14 §9). The planned `openai_compat` provider already covers
@@ -4601,8 +4625,8 @@ The full specification is [12 Launcher and process supervisor](#12--launcher-and
 The team changes engines often, and will keep doing so. In one month the POC tried qwen2.5:1.5b,
 qwen3.5:2b and Sarvam-1 as chat models, nomic-embed-text and bge-m3 for embeddings, browser speech
 and sherpa-onnx speech, and two PDF pipelines. Decisions D-1 (chat model) and D-2 (STT model) are
-still open, and the LLM engine itself may change: Ollama cannot reuse its cache for qwen3.5 and
-loads a vision tower the tutor never uses.
+still open, and the LLM engine itself may change: Ollama's qwen3.5 renderer stops its cache being
+reused for replayed answers (05 §2), and it loads a vision tower the tutor never uses.
 
 In the POC, engine code is mixed into the services: the turn route calls the Ollama client
 directly, retrieval calls sqlite-vec directly, and settings are flat environment variables. Each of

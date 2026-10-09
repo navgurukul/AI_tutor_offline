@@ -1276,6 +1276,23 @@ Out of scope for v1, but nothing in this design blocks it:
 
 > **Status:** Draft v0.1 · **Owner:** Content and ingestion, with backend · **Last reviewed:** not yet
 
+**Current implementation:** the student-library backend now uses the bundled
+`intfloat/multilingual-e5-small` snapshot (384 dimensions, `query: ` / `passage: ` prefixes)
+and sqlite-vec, rather than the nomic model in the original draft below. Library upload/job
+routes run ingestion asynchronously on one worker thread, with durable SQLite job snapshots,
+polling/SSE, cooperative cancellation and atomic publication of chunks/vectors.
+`POST /api/v1/rag/retrieve` exposes retrieval independently. The development profile's
+`knowledge_base.provider = "local"` adapts this same index to the async tutor retrieval port:
+uploaded books feed Ollama prompts and streamed source citations without blocking the event
+loop. The composition root owns one index and ingestion worker and closes them after use.
+The sample provider remains available in the test profile only, alongside the fake chat model.
+Embedding failures use `EMBEDDING_MODEL_UNAVAILABLE`; Ollama failures retain `LLM_UNAVAILABLE`
+and `LLM_TIMEOUT`. Both use the shared problem envelope and request ID.
+The current E5 API distance default is 0.9; tutor retrieval uses the profile's 0.7 cutoff and
+two passages. These thresholds need corpus calibration; the nomic cutoff below
+does not apply to E5. See the repository README and `openapi.yaml` for the implemented scope.
+Curated-library composition, worker-process timeouts and turn-priority scheduling remain planned.
+
 ### 1. Two libraries, one search
 
 | | Curated library | Student library |

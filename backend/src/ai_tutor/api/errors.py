@@ -1,8 +1,11 @@
+# backend\src\ai_tutor\api\errors.py
 """Error responses as application/problem+json (03 §5).
 
 The only place error responses are built: tutor errors from the components, validation
 failures from FastAPI, any other exception (a bug), and the `error` event of an answer stream.
 """
+
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,18 +17,40 @@ from ai_tutor.common import logs
 from ai_tutor.common.errors import TutorError
 
 PROBLEM_JSON = "application/problem+json"
+_STATUS = {
+    "BOOK_READ_ONLY": 403,
+    "BOOK_NOT_FOUND": 404,
+    "JOB_NOT_FOUND": 404,
+    "BOOK_DUPLICATE": 409,
+    "BOOK_INGESTING": 409,
+    "JOB_FINISHED": 409,
+    "BOOK_TOO_LARGE": 413,
+    "FILE_TOO_LARGE": 413,
+    "BOOK_FORMAT_UNSUPPORTED": 415,
+    "UNSUPPORTED_FORMAT": 415,
+    "VALIDATION_FAILED": 422,
+    "BOOK_UNREADABLE": 422,
+    "BOOK_TOO_LONG": 422,
+    "INVALID_INPUT_FILE": 422,
+    "DOCUMENT_UNREADABLE": 422,
+    "PASSWORD_PROTECTED": 422,
+    "SCANNED_DOCUMENT": 422,
+}
 
 
 def internal_error() -> TutorError:
     """What a student sees for a bug. The details go to the log, never to the response."""
-    return TutorError("Something went wrong on the tutor's side.", "Please ask again.")
+    return TutorError(
+        "INTERNAL", "Something went wrong on the tutor's side.", hint="Please ask again.",
+        status=500, title="Something went wrong",
+    )
 
 
 def problem(error: TutorError) -> Problem:
     return Problem(
         type=f"urn:ai-tutor:error:{error.code.lower().replace('_', '-')}",
         title=error.title,
-        status=error.status,
+        status=_STATUS.get(error.code, error.status),
         code=error.code,
         detail=error.detail,
         hint=error.hint,
@@ -36,6 +61,8 @@ def problem(error: TutorError) -> Problem:
 def install(app: FastAPI) -> None:
     @app.exception_handler(TutorError)
     async def tutor_error(request: Request, exc: TutorError) -> JSONResponse:
+        if _STATUS.get(exc.code, exc.status) >= 500:
+            logging.getLogger(__name__).error("%s: %s", exc.code, exc.detail, exc_info=True)
         return _problem_response(exc)
 
     @app.exception_handler(Exception)
@@ -69,7 +96,7 @@ def install(app: FastAPI) -> None:
 
 def _problem_response(error: TutorError) -> JSONResponse:
     return JSONResponse(
-        status_code=error.status,
+        status_code=_STATUS.get(error.code, error.status),
         media_type=PROBLEM_JSON,
         content=problem(error).model_dump(),
     )

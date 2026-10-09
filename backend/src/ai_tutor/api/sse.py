@@ -1,3 +1,4 @@
+# backend\src\ai_tutor\api\sse.py
 """Server-Sent Events framing for the API's streams (03 §3).
 
 Uses FastAPI's encoder so the wire format matches its native SSE responses, which turns cannot

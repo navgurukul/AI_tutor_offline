@@ -1,3 +1,4 @@
+# backend\src\ai_tutor\api\main.py
 """tutor-api: the FastAPI application."""
 
 import asyncio
@@ -21,6 +22,7 @@ from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
+from ai_tutor.rag.config import RagSettings
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +32,16 @@ DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
 DEFAULT_LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
 
-def create_app(profile: Profile | None = None) -> FastAPI:
+def create_app(
+    profile: Profile | RagSettings | None = None, *, rag_settings: RagSettings | None = None,
+) -> FastAPI:
+    # The RAG branch accepted settings positionally before runtime profiles were added.
+    if isinstance(profile, RagSettings):
+        if rag_settings is not None:
+            raise ValueError("Pass RAG settings either positionally or by keyword, not both.")
+        rag_settings, profile = profile, None
     profile = profile or load_profile(Path(os.environ.get("AITUTOR_PROFILE", DEFAULT_PROFILE)))
+    rag_settings = rag_settings or RagSettings.from_env()
     settings = read_settings(LoggingSettings, profile.section("logging", required=False), "logging")
 
     @asynccontextmanager
@@ -42,20 +52,31 @@ def create_app(profile: Profile | None = None) -> FastAPI:
         turn_log = FileTurnLog(settings, log_dir, run)
         try:
             _log_start(run, log_dir)
-            services = await build(profile, turn_log)
+            services = await build(profile, turn_log, rag_settings=rag_settings)
             app.state.services = services
-            warming = asyncio.create_task(_warm(services))
+            warming: asyncio.Task[None] | None = None
             try:
+                if services.rag is not None:
+                    app.state.rag = services.rag
+                    await services.rag.ingestion.start()
+                warming = asyncio.create_task(_warm(services))
                 yield
             finally:
-                warming.cancel()
-                await asyncio.wait([warming])  # it stops before the client it uses is closed
-                await services.aclose()
+                if warming is not None:
+                    warming.cancel()
+                    await asyncio.wait([warming])
+                try:
+                    await services.aclose()
+                finally:
+                    del app.state.services
+                    if services.rag is not None:
+                        del app.state.rag
         finally:
             turn_log.close()
             logs.close()
 
     app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
+    app.state.rag_settings = rag_settings
     errors.install(app)
     app.include_router(v1.router)
     app.add_middleware(RequestId)

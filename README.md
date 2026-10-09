@@ -36,15 +36,22 @@ These commands arrive with the `Taskfile.yml`; they are not wired up yet.
 
 ### Backend today
 
-The conversation routes (sessions, turns and speech) are in place with hardcoded responses from
-`backend/src/ai_tutor/api/stubs.py`, so the UI can be built against the v1 contract. Each stub is
-replaced when its real service lands.
+Questions are answered by a local model through [Ollama](https://ollama.com), with the POC's
+tutor prompt. Retrieval is faked for now: six passages from NCERT Science, Class 9 stand in for
+the real knowledge base (`backend/src/ai_tutor/rag/providers/sample/`). The other routes still
+return hardcoded responses from `backend/src/ai_tutor/api/stubs.py`.
+
+Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
+default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
+override a single value with a variable named after its key, such as
+`AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b`.
 
 ```bash
+ollama pull qwen3.5:2b-q4_K_M                                    # once; Ollama must be running
 cd backend
-uv sync
+uv sync --all-extras                                             # extras hold the engine libraries
 uv run uvicorn ai_tutor.api.main:create_app --factory --reload   # http://localhost:8000/docs
-uv run pytest
+uv run pytest                                                    # no Ollama needed
 ```
 
 ### Local RAG and textbook ingestion
@@ -110,19 +117,20 @@ offline API test. These tests require the bundled model snapshot; missing assets
 ### Frontend today
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
-answer stream in with the textbook pages it came from. Every conversation is Class 10 Science for
-now; choosing a class and subject, and voice, come later. With the backend running on port 8000:
+answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
+now, to match the sample passages; choosing a class and subject, and voice, come later. With the
+backend running on port 8000:
 
 ```bash
 cd frontend
 pnpm install
-pnpm dev          # http://127.0.0.1:5173, with /api proxied to the backend
+pnpm dev          # http://127.0.0.1:5173 (or --port 5174), with /api proxied to the backend
 pnpm test         # unit tests (Vitest)
-pnpm e2e          # end-to-end in Chrome (Playwright); starts both servers itself
+pnpm e2e          # end-to-end in Chrome (Playwright)
 ```
 
-If port 5173 is taken, use another one for both: `pnpm dev --port 5174` and
-`UI_PORT=5174 pnpm e2e`.
+`pnpm e2e` starts its own backend (on the test profile, so no Ollama) and UI on ports 8010 and
+5180, so it never collides with the servers you develop with.
 
 The API types in `frontend/src/api/types.gen.ts` are generated from
 [`docs/architecture/openapi.yaml`](docs/architecture/openapi.yaml) by `pnpm gen:api`, which `dev`,

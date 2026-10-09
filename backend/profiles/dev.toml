@@ -1,0 +1,36 @@
+# A developer's machine: Ollama on its default port, and six hardcoded textbook passages
+# standing in for retrieval until the real knowledge base lands. Override one value with an
+# environment variable named after its key path, such as AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b.
+profile = "dev"
+
+[chat_model]
+provider   = "ollama"
+host       = "http://127.0.0.1:11434"
+model      = "qwen3.5:2b-q4_K_M"   # D-1 for development
+num_ctx    = 4096
+keep_alive = "30m"
+think      = false
+
+[generation]
+temperature = 0.3
+max_tokens  = 400
+
+[knowledge_base]
+provider     = "sample"            # NCERT Science, Class 9: six passages
+k            = 2
+max_distance = 0.7
+
+[context]
+passage_max_chars = 600
+budget_chars      = 1000
+
+[prompts]
+template_set = "poc-v1"
+
+[logging]
+level           = "INFO"
+levels          = ""           # per logger, such as "ai_tutor.tutor=DEBUG" for each turn's stages
+console         = "pretty"
+file            = true         # backend/logs/backend.log, or in AITUTOR_LOG_DIR
+turn_csv        = true         # backend/logs/turns-backend.csv
+capture_prompts = true         # backend/logs/prompts.jsonl: your own questions, on your machine

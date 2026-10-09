@@ -1,52 +1,73 @@
-"""Speech: the microphone stream, one-shot transcription, synthesis and voices (03 §4)."""
+"""HTTP speech endpoints, including one-shot STT and synthesis stubs."""
 
-from fastapi import APIRouter, Response, UploadFile, WebSocket
-from pydantic import ValidationError
+from __future__ import annotations
 
+import io
+import json
+import wave
+
+from fastapi import APIRouter, Request, Response, UploadFile
 from ai_tutor.api import stubs
-from ai_tutor.api.schemas.speech import (
-    FinalReason,
-    SttSpeechStarted,
-    SttStart,
-    SttStop,
-    Transcript,
-    TtsRequest,
-    VoiceList,
-)
+from ai_tutor.api.routes.v1.speech_stream import stream_router
+from ai_tutor.api.schemas.speech import Transcript, TtsRequest, VoiceList
+from ai_tutor.speech import SpeechStreamBusy
 
 router = APIRouter(prefix="/speech", tags=["speech"])
-
-CLOSE_NORMAL = 1000
-CLOSE_BAD_START = 4400
-_BYTES_PER_MS = stubs.STT_SAMPLE_RATE * 2 // 1000  # 16-bit mono PCM
+router.include_router(stream_router)
+SAMPLE_RATE = stubs.STT_SAMPLE_RATE
 
 
-@router.websocket("/stt/stream")
-async def stream_transcription(websocket: WebSocket) -> None:
-    """One utterance per connection: `start`, PCM16 frames, then the `final` transcript."""
-    # The Origin check (09 §3) belongs to the security middleware, which does not exist yet.
-    await websocket.accept()
-    message = await websocket.receive()
-    if message["type"] == "websocket.disconnect":
-        return
+@router.post("/stt", operation_id="transcribeClip", response_model=Transcript)
+async def transcribe_clip(audio: UploadFile, request: Request):
+    """Transcribe a bounded 16 kHz mono PCM WAV clip using the streaming speech provider."""
+    service = request.app.state.speech_service
+    ready, hint = service.health()
+    if not ready:
+        return _problem(503, "STT_UNAVAILABLE", hint or "Speech recognition is unavailable.")
     try:
-        SttStart.model_validate_json(message.get("text") or "")
-    except ValidationError:
-        await websocket.close(code=CLOSE_BAD_START)
-        return
-    await websocket.send_text(stubs.stt_ready().model_dump_json())
+        max_pcm_bytes = SAMPLE_RATE * 2 * 30
+        max_wav_bytes = max_pcm_bytes + 64 * 1024
+        payload = await audio.read(max_wav_bytes + 1)
+        if len(payload) > max_wav_bytes:
+            return _problem(400, "BAD_REQUEST", "Audio clips may not exceed 30 seconds.")
+        with wave.open(io.BytesIO(payload), "rb") as clip:
+            if (
+                clip.getnchannels() != 1
+                or clip.getsampwidth() != 2
+                or clip.getframerate() != SAMPLE_RATE
+            ):
+                return _problem(400, "BAD_REQUEST", "Expected 16 kHz mono PCM16 WAV audio.")
+            if clip.getnframes() > SAMPLE_RATE * 30:
+                return _problem(400, "BAD_REQUEST", "Audio clips may not exceed 30 seconds.")
+            frames = clip.readframes(clip.getnframes())
+            if len(frames) != clip.getnframes() * 2 or len(frames) > max_pcm_bytes:
+                return _problem(400, "BAD_REQUEST", "The uploaded WAV payload is incomplete.")
+            duration_ms = clip.getnframes() * 1000 // SAMPLE_RATE
+    except (wave.Error, EOFError, OSError):
+        return _problem(400, "BAD_REQUEST", "The uploaded file is not a valid PCM WAV.")
 
-    utterance = await _receive_utterance(websocket)
-    if utterance is None:
-        return
-    reason, audio_ms = utterance
-    await websocket.send_text(stubs.stt_final(reason, audio_ms).model_dump_json())
-    await websocket.close(code=CLOSE_NORMAL)
-
-
-@router.post("/stt", operation_id="transcribeClip")
-async def transcribe_clip(audio: UploadFile) -> Transcript:
-    return stubs.transcript()
+    try:
+        stream = await service.create_stream()
+    except SpeechStreamBusy:
+        return _problem(503, "STT_BUSY", "Speech recognition is busy.")
+    try:
+        decode_ms = 0
+        for offset in range(0, len(frames), 640):
+            update = await service.accept_audio(stream, memoryview(frames[offset : offset + 640]))
+            if update and update.decode_ms is not None:
+                decode_ms = update.decode_ms
+            if update and update.final:
+                break
+        final = await service.finish(stream)
+        decode_ms = max(decode_ms, final.decode_ms or 0)
+        return Transcript(
+            text=final.text,
+            duration_ms=duration_ms,
+            decode_ms=decode_ms,
+            model=service.model_id,
+        )
+    finally:
+        await service.close_stream(stream)
 
 
 @router.post(
@@ -66,31 +87,17 @@ async def list_voices() -> VoiceList:
     return VoiceList(voices=stubs.voices())
 
 
-async def _receive_utterance(websocket: WebSocket) -> tuple[FinalReason, int] | None:
-    """Reads audio until the student taps Send or the stub's utterance length is reached.
-
-    Returns why it ended and how many milliseconds of audio arrived, or None if the UI left.
-    """
-    audio_bytes = 0
-    while True:
-        message = await websocket.receive()
-        if message["type"] == "websocket.disconnect":
-            return None
-        frame = message.get("bytes")
-        if frame is None:
-            if _is_stop(message.get("text")):
-                return "stop", audio_bytes // _BYTES_PER_MS
-            continue
-        if audio_bytes == 0:
-            await websocket.send_text(SttSpeechStarted(at_ms=0).model_dump_json())
-        audio_bytes += len(frame)
-        if audio_bytes // _BYTES_PER_MS >= stubs.UTTERANCE_MS:
-            return "silence", audio_bytes // _BYTES_PER_MS
-
-
-def _is_stop(text: str | None) -> bool:
-    try:
-        SttStop.model_validate_json(text or "")
-    except ValidationError:
-        return False
-    return True
+def _problem(status: int, code: str, detail: str) -> Response:
+    return Response(
+        content=json.dumps(
+            {
+                "type": f"urn:ai-tutor:error:{code.lower().replace('_', '-')}",
+                "title": "Speech request failed",
+                "status": status,
+                "code": code,
+                "detail": detail,
+            }
+        ),
+        status_code=status,
+        media_type="application/problem+json",
+    )

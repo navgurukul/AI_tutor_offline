@@ -6,6 +6,7 @@
   "scripts": {
     "gen:api": "openapi-typescript ../docs/architecture/openapi.yaml -o src/api/types.gen.ts",
     "dev": "pnpm gen:api && vite",
+    "dev:borderless": "node scripts/dev-borderless.mjs",
     "build": "pnpm typecheck && vite build",
     "typecheck": "pnpm gen:api && tsc -b",
     "lint": "oxlint",

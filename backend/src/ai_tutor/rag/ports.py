@@ -1,6 +1,7 @@
 """The rag component's ports (14 §3). Standard library only: engine types stay in providers.
 
-Only retrieval for now. Adding and removing books lands with the real knowledge base (05).
+This async retrieval port is adapted from the blocking library/ingestion port by the
+local provider; sample retrieval is retained for model-free tests.
 """
 
 from dataclasses import dataclass

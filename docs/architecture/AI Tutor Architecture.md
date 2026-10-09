@@ -1281,8 +1281,15 @@ Out of scope for v1, but nothing in this design blocks it:
 and sqlite-vec, rather than the nomic model in the original draft below. Library upload/job
 routes run ingestion asynchronously on one worker thread, with durable SQLite job snapshots,
 polling/SSE, cooperative cancellation and atomic publication of chunks/vectors.
-`POST /api/v1/rag/retrieve` exposes retrieval independently without replacing conversation stubs.
-The current E5 distance default is 0.9 and needs corpus calibration; the nomic cutoff below
+`POST /api/v1/rag/retrieve` exposes retrieval independently. The development profile's
+`knowledge_base.provider = "local"` adapts this same index to the async tutor retrieval port:
+uploaded books feed Ollama prompts and streamed source citations without blocking the event
+loop. The composition root owns one index and ingestion worker and closes them after use.
+The sample provider remains available in the test profile only, alongside the fake chat model.
+Embedding failures use `EMBEDDING_MODEL_UNAVAILABLE`; Ollama failures retain `LLM_UNAVAILABLE`
+and `LLM_TIMEOUT`. Both use the shared problem envelope and request ID.
+The current E5 API distance default is 0.9; tutor retrieval uses the profile's 0.7 cutoff and
+two passages. These thresholds need corpus calibration; the nomic cutoff below
 does not apply to E5. See the repository README and `openapi.yaml` for the implemented scope.
 Curated-library composition, worker-process timeouts and turn-priority scheduling remain planned.
 
@@ -3864,7 +3871,7 @@ fields when it has no sentence of its own.
 
 ```text
 09:41:12.503 INFO    api.telemetry.turns  turn completed: ttft 4120 ms, total 12950 ms, prompt 402 tokens, answer 650 chars  turn=9a1e4c2b
-09:41:08.447 DEBUG   tutor.turns  turn.stage stage=streaming at_ms=4120  turn=9a1e4c2b
+09:41:08.447 INFO    tutor.turns  turn.stage stage=streaming at_ms=4120 first_token_wait_ms=3980  turn=9a1e4c2b
 ```
 
 #### 3.2 Context ids
@@ -3899,7 +3906,14 @@ A test checks that every line of a turn, from the request to `turn.completed`, c
 | `app.ready` | INFO | Every component reports ready | `startup_ms`, from the start of the lifespan |
 | `http.request` | INFO; DEBUG for `/ready`, `/health` and telemetry posts | A request or stream ends | `method`, `route` (the template, not the path), `status`, `duration_ms`, `client_gone` |
 | `turn.refused` | INFO | `start()` refuses a question | `code`: `TURN_IN_PROGRESS`, `MODEL_UNAVAILABLE`, `SESSION_NOT_FOUND` |
-| `turn.stage` | DEBUG | A turn reaches a mark (§4.1) | `stage`, `at_ms` since the turn started |
+| `turn.stage` | INFO | A turn reaches a mark (§4.1): `accepted`, `retrieved`, `streaming`, `done`, or `abandoned` when the client left before the stream began | `stage`, `at_ms` since the turn started, plus the stage's own durations: `health_ms` (accepted); `stream_wait_ms`, `retrieve_call_ms`, `retrieval_ms`, `passages_found` (retrieved); `first_token_wait_ms` (streaming); `streaming_ms`, `load_ms`, `prefill_ms`, `generation_ms`, tokens, `tokens_per_s`, `max_gap_ms` (done) |
+| `turn.prompt` | INFO | The prompt is built and sent to the model | `build_ms`, `messages`, `prompt_chars` |
+| `rag.retrieved` | INFO | A retrieval ends, from a turn (`LocalKnowledgeBase`) or from `POST /rag/retrieve` | `retrieval_ms`, `passages`; turns also log `thread_wait_ms`, the wait for a worker thread |
+| `rag.searched` | INFO | The SQLite/E5 index answers a query | `grade`, `subject`, `k`, `chunks`, `embed_ms`, `lock_wait_ms` (the index lock, shared with ingestion), `search_ms` |
+| `embedding.loaded` | INFO | The E5 model is loaded into memory | `load_ms` |
+| `embedding.encoded` | INFO for queries, DEBUG for passages | Texts are embedded | `kind`, `texts`, `chars`, `lock_wait_ms`, `load_ms` (non-zero only on the call that loaded the model), `encode_ms` |
+| `embedding.warmed` | INFO | The startup warm-up loaded E5 and embedded one text, so the first question does not pay the load | `warm_ms` |
+| `embedding.warm_failed` | WARNING | The embedding warm-up failed; the first retrieval loads the model instead | `code` |
 | `turn.completed` | INFO, or WARNING when slow | A turn ends, whatever its status | Every `turns-backend.csv` column, plus `slow`: the thresholds it crossed (§3.5) |
 | `client.timings` | DEBUG | The UI posts its timings | The `turns-frontend.csv` row |
 | `ui.error` | WARNING | The UI reports an error (§5.3) | `event`, `message`, `turn_id` |
@@ -3918,8 +3932,8 @@ with those components.
 |---|---|---|
 | `ERROR` | A bug or a broken install. Someone should look at it. | An unexpected exception (with its stack), a migration that failed |
 | `WARNING` | Handled, but the student noticed or the tutor was degraded | Model unreachable, a turn failed or was slow, a log write failed |
-| `INFO` | One line per thing that happened, at the level of a request, a turn or a job | `turn.completed`, `http.request`, `model.warmed` |
-| `DEBUG` | Detail for one investigation | `turn.stage`, polls, the UI's posted timings |
+| `INFO` | One line per thing that happened, at the level of a request, a turn, a stage of a turn or a job | `turn.completed`, `turn.stage`, `rag.searched`, `http.request`, `model.warmed` |
+| `DEBUG` | Detail for one investigation | Passage embeddings during ingestion, polls, the UI's posted timings |
 
 **Never one line per token**, at any level: an answer is about 400 of them.
 

@@ -179,11 +179,14 @@ def _decode(line: str) -> dict[str, Any] | None:
         return None
     try:
         chunk = json.loads(line)
-    except ValueError:
+    except ValueError as error:
         # Its length only: a line of the answer stream may hold answer text (15 §8).
-        logger.warning("Skipping a malformed line from Ollama (%d characters)", len(line))
-        return None
-    return chunk if isinstance(chunk, dict) else None
+        logger.warning("Ollama sent a malformed stream line (%d characters)", len(line))
+        raise ModelUnavailable(*COULD_NOT_ANSWER) from error
+    if not isinstance(chunk, dict):
+        logger.warning("Ollama sent a non-object stream line")
+        raise ModelUnavailable(*COULD_NOT_ANSWER)
+    return chunk
 
 
 def _usage(done: Mapping[str, Any]) -> UsageReport:

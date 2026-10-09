@@ -3,21 +3,53 @@
 In memory until the storage component lands, so restarting the backend forgets them. The UI
 then starts a new session and asks again.
 
-A session never keeps the previous answer: sending it back cost about 3.9 s of prefill per
-turn in the POC. Each question is searched and asked on its own. A session keeps one thing:
+A session never sends the previous answer to the model: sending it back cost about 3.9 s of
+prefill per turn in the POC. Each question is searched and asked on its own. For the next turn a
+session keeps one thing:
 
   excerpts  what each passage was sent as, by chunk id, so a later question that retrieves the
             same passage sends the same text and the engine reuses its prompt cache.
+
+It also keeps its turns, for the history screens only (GET .../turns); they never reach a prompt.
 """
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import uuid4
 
-from ai_tutor.common.errors import SessionNotFound
+from ai_tutor.common.errors import SessionNotFound, TurnNotFound
+from ai_tutor.rag.ports import Passage
 
 NOT_FOUND = ("This conversation has ended.", "Start a new chat to keep going.")
+TURN_NOT_FOUND = ("That question is not in this conversation.", None)
+
+InputMode = Literal["voice", "text"]
+PastTurnStatus = Literal["streaming", "completed", "cancelled", "failed"]
+
+
+@dataclass
+class PastTurn:
+    """A turn as the history shows it. TurnService fills it in as the turn runs."""
+
+    turn_id: str
+    seq: int
+    question: str
+    input_mode: InputMode
+    model: str
+    created_at: datetime
+    status: PastTurnStatus = "streaming"
+    answer: str | None = None
+    sources: tuple[Passage, ...] = ()
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    # Present only for a completed turn, as in its answer.completed event.
+    retrieval_ms: int | None = None
+    prefill_ms: int | None = None
+    ttft_ms: int | None = None
+    total_ms: int | None = None
+    completed_at: datetime | None = None
 
 
 @dataclass
@@ -31,9 +63,13 @@ class Session:
     turn_count: int = 0
     preview: str | None = None  # the first question, for the history list
     excerpts: dict[str, str] = field(default_factory=dict)
+    turns: list[PastTurn] = field(default_factory=list)  # oldest first
 
 
 class SessionService:
+    """Keeps the sessions most recently active last, so the history lists them newest first and
+    the least recently active one is dropped first when there are too many."""
+
     def __init__(self, *, max_sessions: int = 200) -> None:
         self._max_sessions = max_sessions
         self._sessions: OrderedDict[str, Session] = OrderedDict()
@@ -43,23 +79,61 @@ class SessionService:
         session = Session(uuid4().hex, grade, subject, display_name, now, now)
         self._sessions[session.session_id] = session
         while len(self._sessions) > self._max_sessions:
-            self._sessions.popitem(last=False)  # the least recently used
+            self._sessions.popitem(last=False)  # the least recently active
         return session
 
     def get(self, session_id: str) -> Session:
         session = self._sessions.get(session_id)
         if session is None:
             raise SessionNotFound(*NOT_FOUND)
-        self._sessions.move_to_end(session_id)
         return session
+
+    def recent(self, limit: int | None = None) -> list[Session]:
+        """The sessions, most recently active first."""
+        sessions = list(reversed(self._sessions.values()))
+        return sessions if limit is None else sessions[:limit]
+
+    def update(
+        self, session_id: str, grade: int, subject: str, display_name: str | None
+    ) -> Session:
+        """Changes the profile from the next turn on. The turns so far are kept."""
+        session = self.get(session_id)
+        if (grade, subject) != (session.grade, session.subject):
+            session.excerpts = {}  # passages from another book would not come back
+        session.grade, session.subject, session.display_name = grade, subject, display_name
+        self._touch(session)
+        return session
+
+    def delete(self, session_id: str) -> None:
+        if self._sessions.pop(session_id, None) is None:
+            raise SessionNotFound(*NOT_FOUND)
+
+    def clear(self) -> None:
+        self._sessions.clear()
+
+    def turns(self, session_id: str, limit: int | None = None) -> list[PastTurn]:
+        """The session's turns, oldest first."""
+        turns = self.get(session_id).turns
+        return list(turns if limit is None else turns[:limit])
+
+    def turn(self, session_id: str, turn_id: str) -> PastTurn:
+        for turn in self.get(session_id).turns:
+            if turn.turn_id == turn_id:
+                return turn
+        raise TurnNotFound(*TURN_NOT_FOUND)
 
     def record_question(self, session: Session, question: str) -> int:
         """Counts the turn. Returns its number in the session, starting at 1."""
         session.turn_count += 1
-        session.updated_at = _now()
+        self._touch(session)
         if session.preview is None:
             session.preview = question[:120]
         return session.turn_count
+
+    def _touch(self, session: Session) -> None:
+        session.updated_at = _now()
+        if session.session_id in self._sessions:  # not if it was deleted meanwhile
+            self._sessions.move_to_end(session.session_id)
 
 
 def _now() -> datetime:

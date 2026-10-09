@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
-from ai_tutor.common.errors import ModelUnavailable
+from ai_tutor.common.errors import EmbeddingModelUnavailable
+from ai_tutor.common.profile import Profile
 from ai_tutor.rag.config import RagSettings
 from conftest import make_pdf
 
@@ -131,7 +132,7 @@ def test_ingestion_and_embedding_errors_are_explicit(client: TestClient):
     embedding = client.app.state.rag.knowledge_base.embedding
 
     def unavailable(texts):
-        raise ModelUnavailable("Restore the missing local E5 weights.")
+        raise EmbeddingModelUnavailable("Restore the missing local E5 weights.")
 
     embedding.embed_queries = unavailable
     retrieval = client.post("/api/v1/rag/retrieve", json={
@@ -199,7 +200,13 @@ def test_real_offline_api_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
-    app = create_app(RagSettings(db_path=tmp_path / "real.db"))
+    profile = Profile("test-local", {
+        "chat_model": {"provider": "fake", "reply": "Plants use sunlight to make food."},
+        "knowledge_base": {"provider": "local"},
+    })
+    app = create_app(profile, rag_settings=RagSettings(
+        model_path=RagSettings.from_env().model_path, db_path=tmp_path / "real.db",
+    ))
     with TestClient(app) as client:
         response = upload(client)
         assert response.status_code == 202
@@ -212,6 +219,18 @@ def test_real_offline_api_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
         assert response.json()["chunks"][0]["book_id"] == job["book_id"]
         assert "photosynthesis" in response.json()["chunks"][0]["text"]
         assert 0 <= response.json()["chunks"][0]["distance"] < 0.9
+        session = client.post("/api/v1/sessions", json={
+            "profile": {"grade": 10, "subject": "science"},
+        }).json()
+        turn = client.post(
+            f"/api/v1/sessions/{session['session_id']}/turns",
+            json={"question": "How do plants make food?"},
+            headers={"Accept": "application/json"},
+        )
+        assert turn.status_code == 200, turn.text
+        assert turn.json()["sources"][0]["book_id"] == job["book_id"]
+        prompt = client.app.state.services.chat_model.requests[-1]
+        assert "photosynthesis" in "\n".join(message.content for message in prompt.messages)
 
 
 def test_existing_conversation_and_speech_contracts(client: TestClient):

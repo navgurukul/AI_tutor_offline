@@ -31,6 +31,12 @@ class SessionNotFound(_ConversationError):
     title = "Session not found"
 
 
+class TurnNotFound(_ConversationError):
+    code = "TURN_NOT_FOUND"
+    status = 404
+    title = "Turn not found"
+
+
 class TurnInProgress(_ConversationError):
     code = "TURN_IN_PROGRESS"
     status = 409

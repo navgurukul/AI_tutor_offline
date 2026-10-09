@@ -6,6 +6,8 @@ synthetic text so they do not depend on what the sample retrieval returns.
 
 from dataclasses import replace
 
+import pytest
+
 from ai_tutor.rag import Passage
 from ai_tutor.tutor.passages import (
     format_excerpts,
@@ -60,6 +62,11 @@ def test_a_passage_that_matches_nothing_keeps_its_opening() -> None:
 
 def test_text_without_full_stops_still_fits() -> None:
     assert len(shorten_passage("x" * 1193, "anything", 600)) <= 600
+
+
+def test_tiny_limits_are_rejected_before_shortening() -> None:
+    with pytest.raises(ValueError, match="passage_max_chars must be at least 7"):
+        shorten_passage("x" * 100, "anything", 6)
 
 
 def test_the_top_passage_is_always_kept_even_over_budget() -> None:

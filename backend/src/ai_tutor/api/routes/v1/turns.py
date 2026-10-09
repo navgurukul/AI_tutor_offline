@@ -13,8 +13,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from ai_tutor import tutor
-from ai_tutor.api import errors, sse, stubs
-from ai_tutor.api.deps import Turns
+from ai_tutor.api import errors, sse
+from ai_tutor.api.deps import Sessions, Turns
 from ai_tutor.api.schemas.common import HexIdPath, InputMode, Limit
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
@@ -49,7 +49,7 @@ async def create_turn(
     """Streams the answer as Server-Sent Events, or returns the finished turn as JSON when the
     request sends `Accept: application/json`."""
     # Raises before anything streams, so these failures are plain HTTP errors (03 §3).
-    turn = await turns.start(session_id, body.question)
+    turn = await turns.start(session_id, body.question, body.input_mode)
     if _wants_json(request.headers.get("accept", "")):
         finished = await _run_to_end(turns, turn, body.input_mode)
         return JSONResponse(finished.model_dump(mode="json"))
@@ -57,13 +57,47 @@ async def create_turn(
 
 
 @router.get("", operation_id="listTurns")
-async def list_turns(session_id: HexIdPath, limit: Limit = 50) -> TurnList:
-    return TurnList(turns=stubs.session_turns(session_id)[:limit])
+async def list_turns(session_id: HexIdPath, sessions: Sessions, limit: Limit = 50) -> TurnList:
+    """The session's turns, oldest first."""
+    return TurnList(turns=[_turn(session_id, past) for past in sessions.turns(session_id, limit)])
 
 
 @router.get("/{turn_id}", operation_id="getTurn")
-async def get_turn(session_id: HexIdPath, turn_id: HexIdPath) -> Turn:
-    return stubs.turn(session_id, turn_id)
+async def get_turn(session_id: HexIdPath, turn_id: HexIdPath, sessions: Sessions) -> Turn:
+    return _turn(session_id, sessions.turn(session_id, turn_id))
+
+
+def _turn(session_id: str, past: tutor.PastTurn) -> Turn:
+    usage = (
+        Usage(prompt_tokens=past.prompt_tokens, completion_tokens=past.completion_tokens)
+        if past.prompt_tokens is not None and past.completion_tokens is not None
+        else None
+    )
+    timings = (
+        TurnTimings(
+            retrieval_ms=past.retrieval_ms,
+            prefill_ms=past.prefill_ms,
+            ttft_ms=past.ttft_ms,
+            total_ms=past.total_ms,
+        )
+        if past.total_ms is not None
+        else None
+    )
+    return Turn(
+        turn_id=past.turn_id,
+        session_id=session_id,
+        seq=past.seq,
+        question=past.question,
+        input_mode=past.input_mode,
+        status=past.status,
+        answer=past.answer,
+        sources=[_source(passage) for passage in past.sources],
+        model=past.model,
+        usage=usage,
+        timings=timings,
+        created_at=past.created_at,
+        completed_at=past.completed_at,
+    )
 
 
 def _wants_json(accept: str) -> bool:

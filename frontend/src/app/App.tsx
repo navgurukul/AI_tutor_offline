@@ -3,8 +3,8 @@ import { useState } from 'react';
 import type { Profile } from '../api/types';
 import { TutorPage } from '../features/tutor/TutorPage';
 
-// Students can't choose a class or subject yet. Every conversation is Class 9 Science, the book
-// the backend's sample passages come from until real retrieval lands.
+// Students can't choose a class or subject yet. Upload Class 9 Science books to the local
+// library for grounded answers; the test profile uses sample passages for this same class.
 const PROFILE: Profile = { grade: 9, subject: 'science' };
 
 export function App() {

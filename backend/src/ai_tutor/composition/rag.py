@@ -1,18 +1,28 @@
 """Composition root for local RAG providers and asynchronous ingestion."""
 
+import asyncio
 from dataclasses import dataclass
 
 from ai_tutor.ingestion.service import IngestionService
-from ai_tutor.rag import KnowledgeBase
+from ai_tutor.rag import LibraryKnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.storage import JobRepository
 
 
 @dataclass
 class RagComponents:
-    knowledge_base: KnowledgeBase
+    knowledge_base: LibraryKnowledgeBase
     jobs: JobRepository
     ingestion: IngestionService
+
+    async def aclose(self) -> None:
+        try:
+            await self.ingestion.close()
+        finally:
+            try:
+                await asyncio.to_thread(self.jobs.close)
+            finally:
+                await asyncio.to_thread(self.knowledge_base.close)
 
 
 def build_rag(settings: RagSettings) -> RagComponents:

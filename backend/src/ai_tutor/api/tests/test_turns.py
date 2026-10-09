@@ -129,6 +129,80 @@ def test_a_bug_mid_turn_is_a_500_problem_not_plain_text(
     assert response.json()["code"] == "INTERNAL"
 
 
+def test_the_turn_list_holds_this_sessions_turns_oldest_first(
+    client: TestClient, reply: str
+) -> None:
+    session_id, other = start_session(client), start_session(client)
+    streamed = parse_events(ask(client, session_id, "What is inertia?").text)
+    client.post(
+        f"/api/v1/sessions/{session_id}/turns",
+        json={"question": "What is mass?", "input_mode": "voice"},
+        headers={"Accept": "application/json"},
+    )
+    ask(client, other, "What is an atom?")
+
+    turns = client.get(f"/api/v1/sessions/{session_id}/turns").json()["turns"]
+
+    assert [(t["seq"], t["question"], t["input_mode"]) for t in turns] == [
+        (1, "What is inertia?", "text"),
+        (2, "What is mass?", "voice"),
+    ]
+    first = turns[0]
+    assert first["turn_id"] == streamed[0][2]["turn_id"]
+    assert (first["session_id"], first["status"], first["answer"]) == (
+        session_id,
+        "completed",
+        reply,
+    )
+    assert first["model"] == "fake:scripted"
+    assert first["sources"] == streamed[1][2]["sources"]
+    assert first["timings"] == streamed[-1][2]["timings"]
+    assert first["usage"] == streamed[-1][2]["usage"]
+    assert first["completed_at"] is not None
+    limited = client.get(f"/api/v1/sessions/{session_id}/turns", params={"limit": 1})
+    assert limited.json()["turns"] == turns[:1]
+    other_turns = client.get(f"/api/v1/sessions/{other}/turns").json()["turns"]
+    assert [t["question"] for t in other_turns] == ["What is an atom?"]
+
+
+def test_one_turn_can_be_read_back(client: TestClient) -> None:
+    session_id = start_session(client)
+    turn = ask(client, session_id, "What is inertia?", accept="application/json").json()
+
+    response = client.get(f"/api/v1/sessions/{session_id}/turns/{turn['turn_id']}")
+
+    assert response.status_code == 200
+    stored = response.json()
+    assert {key: stored[key] for key in ("turn_id", "seq", "question", "answer", "status")} == {
+        key: turn[key] for key in ("turn_id", "seq", "question", "answer", "status")
+    }
+
+
+def test_an_unknown_turn_is_a_404_problem(client: TestClient) -> None:
+    session_id, other = start_session(client), start_session(client)
+    turn_id = ask(client, other, "What is inertia?", accept="application/json").json()["turn_id"]
+
+    for path in (f"{session_id}/turns/{ID}", f"{session_id}/turns/{turn_id}"):
+        response = client.get(f"/api/v1/sessions/{path}")
+        assert response.status_code == 404
+        assert response.json()["code"] == "TURN_NOT_FOUND"
+    assert client.get(f"/api/v1/sessions/{ID}/turns").json()["code"] == "SESSION_NOT_FOUND"
+
+
+def test_a_failed_turn_is_listed_as_failed_with_its_partial_answer(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(fail_after_words=2)
+    session_id = start_session(client)
+    ask(client, session_id, "What is inertia?")
+
+    (turn,) = client.get(f"/api/v1/sessions/{session_id}/turns").json()["turns"]
+
+    assert turn["status"] == "failed"
+    assert turn["answer"]
+    assert turn["timings"] is None
+
+
 @pytest.mark.parametrize("question", ["", "   \n"])
 def test_an_empty_question_is_a_validation_problem(client: TestClient, question: str) -> None:
     response = ask(client, start_session(client), question)

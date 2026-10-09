@@ -107,6 +107,63 @@ uv sync --python 3.12 --group dev
 `uv sync` creates `backend/.venv` and installs the locked backend packages. The STT model is
 downloaded separately during setup; it is not downloaded automatically when the server starts.
 
+### Local RAG and textbook ingestion
+
+`uv sync` installs the bundled `textbook-ingest` wheel as a declared local dependency, alongside
+Sentence-Transformers and sqlite-vec. Keep the wheel in
+`backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`.
+
+The backend loads **intfloat/multilingual-e5-small** from
+`backend/src/ai_tutor/rag/models/embeddings/e5-small`, on CPU, once per application. It checks the
+tokenizer, weights, Sentence-Transformers modules and E5 configuration before loading with
+`local_files_only=True` and `trust_remote_code=False`. Query and document embeddings use `query: `
+and `passage: ` prefixes, 512-token maximum input and normalized 384-dimensional vectors.
+There is no runtime model download or substitute model. Restore the complete snapshot if model
+validation fails; model assets are ignored by Git and must be supplied separately.
+
+Optional environment settings:
+
+| Variable | Default |
+|---|---|
+| `AITUTOR_EMBEDDING_MODEL_PATH` | Bundled E5 directory above |
+| `AITUTOR_DB_PATH` | `backend/data/user-library.db` |
+
+Relative override paths are resolved against `backend`, not the shell working directory.
+The SQLite database holds student books, vectors, embedding provenance, job snapshots and queued
+PDF bytes. A database stamped with another model, an unverified populated index, or a previous
+plain-SQLite vector fallback is rejected with instructions to back it up and rebuild.
+
+The implemented API workflow (also available in FastAPI `/docs`):
+
+1. `POST /api/v1/library/books`: multipart `file`, `grade` (8-12), `subject` (lowercase subject id),
+   optional `title`. Accepts PDFs up to 80 MiB and 600 pages; returns **202** with `{job}` and a
+   `Location` pointing to the job. PDF bytes are checked rather than trusting its extension.
+2. `GET /api/v1/library/jobs/{job_id}`: poll `queued`, `validating`, `extracting`, `embedding`,
+   `indexing`, then `done`, `failed` or `cancelled`. Failures contain a stable error code and detail.
+   Job listing, SSE `/events`, and `POST .../cancel` are also implemented.
+3. `POST /api/v1/rag/retrieve`: JSON such as
+   `{"query":"How do plants make food?","grade":10,"subject":"science","k":4,"max_distance":0.9}`.
+   Returns `{chunks: [...]}` with book, chapter, heading, page numbers, text and cosine distance.
+4. `GET /api/v1/library/books` and `GET /api/v1/library/books/{book_id}` list/inspect books;
+   `DELETE /api/v1/library/books/{book_id}` removes an indexed student book and its vectors.
+
+Ingestion uses the wheel's `ingest_bytes`, `assess_fidelity` and `document_to_dict` APIs, rather
+than reimplementing PDF extraction. The worker runs blocking extraction and batched embedding
+off the API event loop; conversation and speech APIs are unchanged and remain available.
+Books become searchable through one atomic index transaction. Duplicate uploads are detected by
+SHA-256. One worker handles up to eight unfinished uploads; queued jobs resume after restart,
+and interrupted running jobs fail explicitly so their PDFs can be uploaded again.
+
+Current scope is **one backend process and the student library**. Curated-library composition,
+the catalog, LLM-grounded conversation replacement, process-isolated ingestion timeouts and turn
+priority are not yet implemented. Cancellation is cooperative between processing phases/batches,
+not an immediate interruption of PDF extraction. Shut down gracefully to finish the current
+phase and clean up the worker. The default E5 distance threshold needs corpus-specific evaluation.
+OCR needs separately installed Tesseract and Hindi/English language data; digital PDFs do not.
+LaTeX OCR is disabled to avoid optional model downloads, and office formats are not accepted by
+the upload endpoint. The copied download utility depends on external `registry` and benchmark
+modules that are not in this repository; application inference does not import that utility.
+
 The required model is the pinned `indian-english-zipformer-int8` Indian-English streaming model
 with Silero VAD. The setup tool reads `packaging/pins/stt-model.json`, downloads the exact pinned
 assets, verifies their size and SHA-256, and writes a manifest. It places them in:

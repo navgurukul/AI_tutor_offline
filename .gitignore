@@ -68,3 +68,8 @@ telemetry/*.csv
 packaging/installer/out/
 *.msi
 todo.txt
+
+# random
+backend/src/ai_tutor/rag/ingesttion_python_package_usage.md
+backend/src/ai_tutor/rag/download_models.py
+tree.txt

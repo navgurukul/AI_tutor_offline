@@ -1,3 +1,4 @@
+# backend\src\ai_tutor\api\stubs.py
 """Hardcoded responses for the conversation routes: sessions, turns and speech.
 
 They let the UI be built against the v1 contract before the tutor and speech components exist.

@@ -20,6 +20,7 @@ class FakeRecognitionStream:
 
 class FakeSpeechToText:
     blocking = True
+    provider_id = "fake"
     model_id = "fake"
     max_utterance_s = 30
 

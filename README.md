@@ -223,9 +223,10 @@ permission when prompted. Speak a short phrase; the browser streams microphone a
 backend, and recognized speech should appear in the composer as an editable transcript.
 
 Each STT WebSocket session appends a JSON record to
-`backend/logs/stt_latency.jsonl`. The log contains session timing and the final transcript when
-available, but never microphone audio. Treat it as sensitive runtime data. The `backend/logs/`
-directory and its contents are generated at runtime and intentionally ignored by Git.
+`backend/logs/stt_latency.jsonl`. The log contains session timing and aggregate audio metrics,
+but no transcript text or microphone audio. The writer is designed for the documented single
+Uvicorn worker; multi-worker deployments need separate per-process logs or a shared logging
+service. The `backend/logs/` directory is generated at runtime and intentionally ignored by Git.
 
 ## Offline behavior and platform note
 

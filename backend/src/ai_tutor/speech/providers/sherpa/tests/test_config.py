@@ -6,7 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from ai_tutor.speech.providers.sherpa.config import SherpaSttConfig
+from ai_tutor.speech.providers.sherpa.config import SherpaSttConfig, _sha256_file
+
+
+def test_incremental_hash_matches_sha256(tmp_path: Path, monkeypatch) -> None:
+    import ai_tutor.speech.providers.sherpa.config as config_module
+
+    sample = tmp_path / "sample.onnx"
+    sample.write_bytes(bytes(range(256)) * 5)
+    monkeypatch.setattr(config_module, "_HASH_CHUNK_BYTES", 137)
+
+    assert _sha256_file(sample) == hashlib.sha256(sample.read_bytes()).hexdigest()
 from ai_tutor.speech.providers.sherpa.recognizer import SherpaSpeechToText
 
 

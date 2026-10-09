@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from ai_tutor.speech.ports import RecognitionStream, SpeechToText, TranscriptUpdate
 
@@ -21,12 +22,14 @@ class SpeechService:
         return self.stt.model_id
 
     @property
+    def provider_id(self) -> str:
+        return self.stt.provider_id
+
+    @property
     def stt_max_utterance_bytes(self) -> int:
         return self.stt.max_utterance_s * 16000 * 2
 
     async def create_stream(self) -> RecognitionStream:
-        import asyncio
-
         if self._stream_active:
             raise SpeechStreamBusy
         self._stream_active = True
@@ -41,8 +44,6 @@ class SpeechService:
     async def accept_audio(
         self, stream: RecognitionStream, samples: memoryview
     ) -> TranscriptUpdate | None:
-        import asyncio
-
         return await asyncio.get_running_loop().run_in_executor(
             self._pool, stream.accept_audio, samples
         )
@@ -50,15 +51,11 @@ class SpeechService:
     async def finish(
         self, stream: RecognitionStream, reason: str = "stop"
     ) -> TranscriptUpdate:
-        import asyncio
-
         return await asyncio.get_running_loop().run_in_executor(
             self._pool, stream.finish, reason
         )
 
     async def close_stream(self, stream: RecognitionStream) -> None:
-        import asyncio
-
         try:
             await asyncio.get_running_loop().run_in_executor(self._pool, stream.close)
         finally:
@@ -70,3 +67,7 @@ class SpeechService:
     def close(self) -> None:
         self._pool.shutdown(wait=True, cancel_futures=True)
         self.stt.close()
+
+    async def aclose(self) -> None:
+        """Shut down native speech resources without blocking the event loop."""
+        await asyncio.to_thread(self.close)

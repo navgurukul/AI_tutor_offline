@@ -7,6 +7,16 @@ import hashlib
 import json
 from pathlib import Path
 
+_HASH_CHUNK_BYTES = 1024 * 1024
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as model_file:
+        while chunk := model_file.read(_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class SherpaSttConfig:
@@ -83,7 +93,7 @@ class SherpaSttConfig:
             expected = hashes.get(path.name)
             if not isinstance(expected, str) or len(expected) != 64:
                 raise ValueError(f"STT model manifest has no valid SHA-256 for {path.name}")
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = _sha256_file(path)
             if digest != expected.lower():
                 raise ValueError(
                     f"STT model asset hash mismatch for {path.name}: expected {expected}, "

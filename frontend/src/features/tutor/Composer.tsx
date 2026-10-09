@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 
 import { Button } from '../../components/Button';
 import { SendIcon, StopIcon } from '../../components/icons';
-import { openMicCapture, type MicCapture, type SttMessage } from '../voice/micCapture';
+import { MicButton } from '../voice/MicButton';
+import { useTranscriber } from '../voice/useTranscriber';
 
 const MAX_QUESTION_CHARS = 1000; // TurnCreate.question in the contract
 
@@ -14,51 +15,14 @@ interface ComposerProps {
 
 export function Composer({ busy, onAsk, onStop }: ComposerProps) {
   const [text, setText] = useState('');
-  const [listening, setListening] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [voiceError, setVoiceError] = useState('');
-  const capture = useRef<MicCapture | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const question = text.trim();
+  const transcriber = useTranscriber(setText);
 
   // Back in the box whenever an answer ends, ready for the next question.
   useEffect(() => {
     if (!busy) input.current?.focus();
   }, [busy]);
-
-  useEffect(() => () => capture.current?.close(), []);
-
-  async function toggleMicrophone() {
-    setVoiceError('');
-    if (capture.current) {
-      capture.current.stop();
-      return;
-    }
-    try {
-      setStarting(true);
-      setListening(true);
-      const opened = await openMicCapture((message: SttMessage) => {
-        if (message.type === 'partial' || message.type === 'final') setText(message.text);
-        if (message.type === 'error') {
-          setVoiceError(message.detail);
-          capture.current?.close();
-          capture.current = null;
-          setListening(false);
-        }
-        if (message.type === 'final') {
-          capture.current?.close();
-          capture.current = null;
-          setListening(false);
-        }
-      });
-      capture.current = opened;
-      setStarting(false);
-    } catch (error) {
-      setVoiceError(error instanceof Error ? error.message : 'Could not start microphone capture.');
-      setListening(false);
-      setStarting(false);
-    }
-  }
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -90,19 +54,17 @@ export function Composer({ busy, onAsk, onStop }: ComposerProps) {
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <Button variant="quiet" type="button" disabled={busy || starting} onClick={() => void toggleMicrophone()}>
-        {starting ? 'Starting…' : listening ? <><StopIcon /> Stop recording</> : 'Speak'}
-      </Button>
+      <MicButton status={transcriber.status} disabled={busy} onStart={() => void transcriber.start()} onStop={transcriber.stop} />
       {busy ? (
         <Button variant="quiet" onClick={onStop}>
           <StopIcon /> Stop
         </Button>
       ) : (
-        <Button type="submit" disabled={!question || listening}>
+        <Button type="submit" disabled={!question || transcriber.status !== 'idle'}>
           <SendIcon /> Send
         </Button>
       )}
-      {voiceError && <span className="voice-error" role="alert">{voiceError}</span>}
+      {transcriber.error && <span className="voice-error" role="alert">{transcriber.error}</span>}
     </form>
   );
 }

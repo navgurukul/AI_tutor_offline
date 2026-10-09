@@ -89,14 +89,6 @@ function getCommand(command) {
   return isWindows && command === 'pnpm' ? 'pnpm.cmd' : command;
 }
 
-// function start(command, args, options = {}) {
-//   const child = spawn(getCommand(command), args, {
-//     cwd: frontendDir,
-//     detached: !isWindows,
-//     stdio: 'inherit',
-//     ...options,
-//   });
-
 function start(command, args, options = {}) {
   const child = spawn(getCommand(command), args, {
     cwd: frontendDir,

@@ -1,18 +1,8 @@
-export type SttMessage =
-  | { type: 'ready'; model: string; sample_rate: number }
-  | { type: 'speech_started'; at_ms: number }
-  | { type: 'partial'; text: string }
-  | {
-      type: 'final';
-      text: string;
-      reason: 'silence' | 'stop' | 'max_length';
-      duration_ms: number;
-      decode_ms: number;
-    }
-  | { type: 'error'; code: string; detail: string };
+import { connectSttStream, type SttConnection, type SttMessage } from '../../api/ws';
+
+export type { SttMessage } from '../../api/ws';
 
 export interface MicCapture {
-  socket: WebSocket;
   stop: () => void;
   close: () => void;
 }
@@ -26,16 +16,17 @@ type StopSource =
   | 'track_ended'
   | 'audio_context_state';
 
-function parseMessage(data: string): SttMessage {
-  const value: unknown = JSON.parse(data);
-  if (typeof value !== 'object' || value === null || !('type' in value)) {
-    throw new Error('Speech service sent an invalid event.');
-  }
-  return value as SttMessage;
+function devLog(...values: unknown[]) {
+  if (import.meta.env.DEV) console.info(...values);
+}
+
+function devError(...values: unknown[]) {
+  if (import.meta.env.DEV) console.error(...values);
 }
 
 export async function openMicCapture(
   onMessage: (message: SttMessage) => void,
+  signal?: AbortSignal,
 ): Promise<MicCapture> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('This browser does not support microphone capture.');
@@ -44,52 +35,64 @@ export async function openMicCapture(
   const clientListeningStart = performance.now();
   const logStartup = (stage: string, stageStartedAt = clientListeningStart) => {
     const now = performance.now();
-    console.info('[STT][STARTUP]', {
+    devLog('[STT][STARTUP]', {
       stage,
       elapsedMs: elapsed(clientListeningStart, now),
       stageDurationMs: elapsed(stageStartedAt, now),
     });
   };
   const getUserMediaStartedAt = performance.now();
-  console.info('[STT][MIC] microphone requested', {
+  devLog('[STT][MIC] microphone requested', {
     startupElapsedMs: elapsed(clientListeningStart, getUserMediaStartedAt),
   });
   let media: MediaStream;
+  const mediaRequest = navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
   try {
-    media = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    media = await waitForAbort(mediaRequest, signal);
   } catch (error) {
-    console.error('[STT][MIC] microphone request failed', {
+    if (signal?.aborted) {
+      void mediaRequest.then(
+        (lateMedia) => lateMedia.getTracks().forEach((track) => track.stop()),
+        () => undefined,
+      );
+    }
+    devError('[STT][MIC] microphone request failed', {
       durationMs: elapsed(getUserMediaStartedAt, performance.now()),
       error,
     });
     throw error;
+  }
+  if (signal?.aborted) {
+    media.getTracks().forEach((track) => track.stop());
+    throw abortError();
   }
   logStartup('get_user_media_granted', getUserMediaStartedAt);
   const trackSettings = media.getAudioTracks().map((track) => ({
     trackId: track.id,
     ...track.getSettings(),
   }));
-  console.info('[STT][MIC] microphone granted', { trackSettings });
+  devLog('[STT][MIC] microphone granted', { trackSettings });
   const audioContextCreatedAt = performance.now();
-  const audioContext = new AudioContext();
+  let audioContext: AudioContext;
+  try {
+    audioContext = new AudioContext();
+  } catch (error) {
+    media.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
   logStartup('audio_context_created', audioContextCreatedAt);
-  // Use the browser's same origin. Vite proxies /api WebSockets in development;
-  // the packaged app serves the API and UI from the same loopback origin.
-  const socketUrl = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/speech/stt/stream`;
-  const socket = new WebSocket(socketUrl);
-  socket.binaryType = 'arraybuffer';
+  let connection: SttConnection | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   let worklet: AudioWorkletNode | undefined;
   let stopped = false;
-  let completed = false;
-  let closeRequested = false;
+  let transportFailed = false;
   let clientFirstAudio: number | undefined;
   let clientSpeechStarted: number | undefined;
   let clientFirstPartial: number | undefined;
@@ -110,11 +113,11 @@ export async function openMicCapture(
     blocksSent: audioPcmBlocksSent,
     samplesSent: audioSamplesSent,
     blocksDroppedBecauseSocketNotOpen,
-    bufferedAmount: socket.bufferedAmount,
-    readyState: socket.readyState,
+    bufferedAmount: connection?.bufferedAmount ?? 0,
+    readyState: connection?.readyState ?? null,
   });
   const stopCapture = (stopSource: StopSource, inferred = false) => {
-    console.info('[STT][MIC] capture stopped', {
+    devLog('[STT][MIC] capture stopped', {
       source: stopSource,
       sourceConfidence: inferred ? 'INFERRED' : 'OBSERVED',
       alreadyStopped: stopped,
@@ -129,16 +132,20 @@ export async function openMicCapture(
     if (audioContext.state !== 'closed') void audioContext.close();
   };
   const close = () => {
-    closeRequested = true;
+    signal?.removeEventListener('abort', onAbort);
     stopCapture(stopSourceHint ?? 'unmount', stopSourceHint === undefined);
-    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
-      socket.close();
-    }
+    connection?.close();
   };
+  const onAbort = () => close();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  if (signal?.aborted) {
+    close();
+    throw abortError();
+  }
 
   for (const track of media.getAudioTracks()) {
     track.addEventListener('ended', () => {
-      console.info('[STT][MIC] stop source observed', {
+      devLog('[STT][MIC] stop source observed', {
         source: 'track_ended' satisfies StopSource,
         trackId: track.id,
         captureStopped: stopped,
@@ -146,14 +153,14 @@ export async function openMicCapture(
       });
     });
     track.addEventListener('mute', () => {
-      console.info('[STT][MIC] track muted', { trackId: track.id });
+      devLog('[STT][MIC] track muted', { trackId: track.id });
     });
     track.addEventListener('unmute', () => {
-      console.info('[STT][MIC] track unmuted', { trackId: track.id });
+      devLog('[STT][MIC] track unmuted', { trackId: track.id });
     });
   }
   audioContext.addEventListener('statechange', () => {
-    console.info('[STT][AUDIO] AudioContext state changed', {
+    devLog('[STT][AUDIO] AudioContext state changed', {
       state: audioContext.state,
       ...(audioContext.state === 'closed'
         ? {
@@ -167,121 +174,50 @@ export async function openMicCapture(
 
   try {
     const audioContextResumeStartedAt = performance.now();
-    await audioContext.resume();
+    await waitForAbort(audioContext.resume(), signal);
     logStartup('audio_context_running', audioContextResumeStartedAt);
-    console.info('[STT][WS] connecting', socketUrl);
+    devLog('[STT][WS] connecting');
     const websocketConnectStartedAt = performance.now();
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('Tutor API connection timed out.')), 10000);
-      socket.addEventListener('open', () => {
-        window.clearTimeout(timeout);
-        console.info('[STT][WS] connected');
-        logStartup('websocket_connected', websocketConnectStartedAt);
-        resolve();
-      }, { once: true });
-      socket.addEventListener('error', () => {
-        window.clearTimeout(timeout);
-        reject(new Error('Could not connect to the speech service.'));
-      }, { once: true });
-    });
-    socket.addEventListener('error', () => {
-      console.error('[STT][WS] error', {
-        readyState: socket.readyState,
-        bufferedAmount: socket.bufferedAmount,
-        sessionDurationMs: elapsed(clientListeningStart, performance.now()),
-      });
-      stopSourceHint = 'error';
-    });
-
-    const ready = new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('Speech service did not become ready.')), 10000);
-      const onHandshakeMessage = (event: MessageEvent<string>) => {
-        let message: SttMessage;
-        try {
-          message = parseMessage(event.data);
-        } catch (error) {
-          window.clearTimeout(timeout);
-          socket.removeEventListener('message', onHandshakeMessage);
-          reject(error);
-          return;
-        }
-        if (message.type === 'ready') {
-          window.clearTimeout(timeout);
-          socket.removeEventListener('message', onHandshakeMessage);
-          resolve();
-          onMessage(message);
-        } else if (message.type === 'error') {
-          window.clearTimeout(timeout);
-          socket.removeEventListener('message', onHandshakeMessage);
-          reject(new Error(message.detail));
-        }
-      };
-      socket.addEventListener('message', onHandshakeMessage);
-    });
-    socket.addEventListener('message', (event: MessageEvent<string>) => {
-      try {
-        const message = parseMessage(event.data);
-        if (message.type !== 'ready') {
-          if (message.type === 'speech_started') {
-            clientSpeechStarted = performance.now();
-            console.info('[STT][WS] speech_started', message);
-          } else if (message.type === 'partial') {
-            clientFirstPartial ??= performance.now();
-            console.info('[STT][WS] partial mode=replace', message.text);
-          } else if (message.type === 'final') {
-            clientFinal = performance.now();
-            completed = true;
-            stopSourceHint = 'final_received';
-            console.info('[STT][WS] final mode=replace', message);
-            console.info('[STT][LATENCY]', {
-              captureStartToFirstAudioMs: elapsed(clientListeningStart, clientFirstAudio),
-              firstAudioToSpeechStartMs: elapsed(clientFirstAudio, clientSpeechStarted),
-              firstAudioToFirstPartialMs: elapsed(clientFirstAudio, clientFirstPartial),
-              firstAudioToFinalMs: elapsed(clientFirstAudio, clientFinal),
-              speechStartToFirstPartialMs: elapsed(clientSpeechStarted, clientFirstPartial),
-              speechStartToFinalMs: elapsed(clientSpeechStarted, clientFinal),
-              totalSessionMs: elapsed(clientListeningStart, clientFinal),
-            });
-          } else if (message.type === 'error') {
-            completed = true;
-            stopSourceHint = 'error';
-            console.error('[STT][WS] error', message);
-          }
-          onMessage(message);
-        }
-      } catch {
-        onMessage({ type: 'error', code: 'STT_BAD_EVENT', detail: 'Speech service sent an invalid event.' });
-      }
-    });
-    socket.addEventListener('close', (event: CloseEvent) => {
-      console.info('[STT][WS] closed', {
-        code: event.code,
-        reason: event.reason,
-        wasClean: event.wasClean,
-        completed,
-        closeRequested,
-        readyState: socket.readyState,
-        bufferedAmount: socket.bufferedAmount,
-        sessionDurationMs: elapsed(clientListeningStart, performance.now()),
-        workletBlocksReceived,
-        workletSamplesReceived,
-        blocksSent: audioPcmBlocksSent,
-        samplesSent: audioSamplesSent,
-        blocksDroppedBecauseSocketNotOpen,
-      });
-      stopCapture('ws_close');
-      if (!completed && !closeRequested) {
+    const readyWaitStartedAt = websocketConnectStartedAt;
+    connection = await connectSttStream((message: SttMessage) => {
+      if (message.type === 'ready') return;
+      if (message.type === 'speech_started') {
+        clientSpeechStarted = performance.now();
+        devLog('[STT][WS] speech_started', message);
+      } else if (message.type === 'partial') {
+        clientFirstPartial ??= performance.now();
+        devLog('[STT][WS] partial received');
+      } else if (message.type === 'final') {
+        clientFinal = performance.now();
+        stopSourceHint = 'final_received';
+        devLog('[STT][WS] final received', {
+          reason: message.reason,
+          durationMs: message.duration_ms,
+          decodeMs: message.decode_ms,
+        });
+        devLog('[STT][LATENCY]', {
+          captureStartToFirstAudioMs: elapsed(clientListeningStart, clientFirstAudio),
+          firstAudioToSpeechStartMs: elapsed(clientFirstAudio, clientSpeechStarted),
+          firstAudioToFirstPartialMs: elapsed(clientFirstAudio, clientFirstPartial),
+          firstAudioToFinalMs: elapsed(clientFirstAudio, clientFinal),
+          speechStartToFirstPartialMs: elapsed(clientSpeechStarted, clientFirstPartial),
+          speechStartToFinalMs: elapsed(clientSpeechStarted, clientFinal),
+          totalSessionMs: elapsed(clientListeningStart, clientFinal),
+        });
+      } else if (message.type === 'error') {
+        transportFailed = true;
         stopSourceHint = 'error';
-        onMessage({ type: 'error', code: 'STT_DISCONNECTED', detail: 'Speech connection closed before a transcript was received.' });
+        devError('[STT][WS] error', { code: message.code });
+        stopCapture('error');
       }
-    }, { once: true });
-    socket.send(JSON.stringify({ type: 'start', sample_rate: 16000, language: 'en-IN' }));
-    const readyWaitStartedAt = performance.now();
-    await ready;
+      onMessage(message);
+    }, signal);
+    logStartup('websocket_connected', websocketConnectStartedAt);
     logStartup('stt_ready', readyWaitStartedAt);
 
     const workletLoadStartedAt = performance.now();
-    await audioContext.audioWorklet.addModule('/pcm16-worklet.js');
+    await waitForAbort(audioContext.audioWorklet.addModule('/pcm16-worklet.js'), signal);
+    if (stopped || transportFailed) throw abortError();
     logStartup('audio_worklet_loaded', workletLoadStartedAt);
     source = audioContext.createMediaStreamSource(media);
     worklet = new AudioWorkletNode(audioContext, 'pcm16-worklet', {
@@ -295,9 +231,8 @@ export async function openMicCapture(
         const pcm = new Int16Array(event.data);
         workletBlocksReceived += 1;
         workletSamplesReceived += pcm.length;
-        if (socket.readyState === WebSocket.OPEN) {
+        if (connection?.sendAudio(event.data)) {
           clientFirstAudio ??= performance.now();
-          socket.send(event.data);
           audioPcmBlocksSent += 1;
           if (audioPcmBlocksSent === 1) logStartup('first_pcm_sent');
           audioSamplesSent += pcm.length;
@@ -316,12 +251,12 @@ export async function openMicCapture(
         };
         if (diagnostic.type === 'started') {
           logStartup('audio_worklet_started');
-          console.info('[STT][AUDIO] capture started', {
+          devLog('[STT][AUDIO] capture started', {
             audioContextState: audioContext.state,
             microphoneTracksActive: media.getTracks().every((track) => track.readyState === 'live'),
           });
         } else if (diagnostic.type === 'stats') {
-          console.info('[STT][AUDIO] frames_sent', {
+          devLog('[STT][AUDIO] frames_sent', {
             workletBlocksReceived,
             workletSamplesReceived,
             pcmBlocksSent: audioPcmBlocksSent,
@@ -332,8 +267,8 @@ export async function openMicCapture(
             workletTotalSamples: diagnostic.totalSamples,
             workletPcmBlocks: diagnostic.pcmBlocks,
             workletNonzeroSamples: diagnostic.totalNonzeroSamples,
-            websocketReadyState: socket.readyState,
-            bufferedAmount: socket.bufferedAmount,
+            websocketReadyState: connection?.readyState ?? null,
+            bufferedAmount: connection?.bufferedAmount ?? 0,
           });
         }
       }
@@ -341,24 +276,21 @@ export async function openMicCapture(
     source.connect(worklet);
     // The worklet emits silence to the output while remaining active for capture.
     worklet.connect(audioContext.destination);
-    console.info('[STT][MIC] capture started', {
+    devLog('[STT][MIC] capture started', {
       audioContextState: audioContext.state,
       sampleRate: audioContext.sampleRate,
-      websocketReadyState: socket.readyState,
+      websocketReadyState: connection?.readyState ?? null,
     });
 
     return {
-      socket,
       stop: () => {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'stop' }));
-          stopCapture('ui_click', true);
-        }
+        connection?.stop();
+        stopCapture('ui_click', true);
       },
       close,
     };
   } catch (error) {
-    console.error('[STT][MIC] capture setup failed', error);
+    devError('[STT][MIC] capture setup failed', error);
     stopSourceHint = 'error';
     stopCapture('error');
     close();
@@ -372,4 +304,27 @@ function elapsed(start: number | undefined, end: number | undefined): number | n
 
 function audioDurationMs(totalSamples: number): number {
   return totalSamples / 16000 * 1000;
+}
+
+function abortError(): DOMException {
+  return new DOMException('Microphone startup was cancelled.', 'AbortError');
+}
+
+function waitForAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }

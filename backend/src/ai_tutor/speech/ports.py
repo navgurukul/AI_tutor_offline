@@ -38,6 +38,7 @@ class SpeechToText(Protocol):
     """Streaming PCM16LE mono audio to transcript updates."""
 
     blocking: bool
+    provider_id: str
     model_id: str
     max_utterance_s: int
 

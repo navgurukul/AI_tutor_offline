@@ -1,50 +1,184 @@
 """tutor-api: the FastAPI application."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+import logging
+import os
+import platform
+import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
 from ai_tutor.api import errors
+from ai_tutor.api.middleware.request_id import RequestId
 from ai_tutor.api.routes import v1
 from ai_tutor.api.settings import ApiSettings
+from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
+from ai_tutor.common import machine
+from ai_tutor.common.errors import TutorError
+from ai_tutor.common.logs import log_event
+from ai_tutor.common.profile import Profile, load_profile
+from ai_tutor.common.providers import read_settings
+from ai_tutor.composition import Services, build
 from ai_tutor.composition.build import build_speech_service
-from ai_tutor.composition.rag import build_rag
+from ai_tutor.composition.rag import RagComponents, build_rag
 from ai_tutor.rag.config import RagSettings
 
+logger = logging.getLogger(__name__)
+DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
+DEFAULT_LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
-def create_app(rag_settings: RagSettings | None = None) -> FastAPI:
-    settings = rag_settings or RagSettings.from_env()
+
+def create_app(
+    profile: Profile | RagSettings | None = None, *, rag_settings: RagSettings | None = None,
+) -> FastAPI:
+    # Keep the legacy positional RagSettings form used by the library API tests.
+    if isinstance(profile, RagSettings):
+        if rag_settings is not None:
+            raise ValueError("Pass RAG settings either positionally or by keyword, not both.")
+        rag_settings, profile = profile, None
+    profile = profile or load_profile(Path(os.environ.get("AITUTOR_PROFILE", DEFAULT_PROFILE)))
+    rag_settings = rag_settings or RagSettings.from_env()
+    logging_settings = read_settings(
+        LoggingSettings, profile.section("logging", required=False), "logging"
+    )
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        app.state.settings = ApiSettings.from_env()
-        speech_service = build_speech_service()
-        app.state.speech_service = speech_service
-        components = await asyncio.to_thread(build_rag, settings)
-        app.state.rag = components
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        log_dir = Path(os.environ.get("AITUTOR_LOG_DIR") or DEFAULT_LOG_DIR)
+        run = RunIdentity.of(profile)
+        logs = configure_logging(logging_settings, log_dir)
+        turn_log = FileTurnLog(logging_settings, log_dir, run)
+        services: Services | None = None
+        rag: RagComponents | None = None
+        speech_service = None
+        warming: list[asyncio.Task[None]] = []
         try:
-            await components.ingestion.start()
+            _log_start(run, log_dir)
+            app.state.settings = ApiSettings.from_env()
+            # Keep the profile-driven tutor composition intact; the student-library RAG
+            # components remain a separate service used by the existing library/RAG routes.
+            services = await build(profile, turn_log)
+            app.state.services = services
+            try:
+                rag = await asyncio.to_thread(build_rag, rag_settings)
+            except Exception:
+                # Keep the profile-driven tutor available if optional local E5 assets are absent.
+                logger.exception("Local textbook RAG did not initialize")
+            else:
+                app.state.rag = rag
+                await rag.ingestion.start()
+                warming.append(asyncio.create_task(_warm_embedding(rag)))
+            try:
+                speech_service = await asyncio.to_thread(build_speech_service)
+            except Exception:
+                # Speech assets are provisioned separately; their absence must not block chat/RAG.
+                logger.exception("Offline speech recognition did not initialize")
+            app.state.speech_service = speech_service
+            warming.append(asyncio.create_task(_warm(services)))
             yield
         finally:
+            for task in warming:
+                task.cancel()
+            if warming:
+                await asyncio.gather(*warming, return_exceptions=True)
             try:
-                await components.ingestion.close()
-            finally:
-                try:
-                    await asyncio.to_thread(components.jobs.close)
-                finally:
+                if rag is not None:
                     try:
-                        await asyncio.to_thread(components.knowledge_base.close)
+                        await rag.ingestion.close()
                     finally:
                         try:
-                            await speech_service.aclose()
+                            await asyncio.to_thread(rag.jobs.close)
                         finally:
-                            del app.state.rag
-                            del app.state.speech_service
+                            await asyncio.to_thread(rag.knowledge_base.close)
+            finally:
+                try:
+                    if speech_service is not None:
+                        await speech_service.aclose()
+                finally:
+                    try:
+                        if services is not None:
+                            await services.aclose()
+                    finally:
+                        for state_name in ("speech_service", "rag", "services", "settings"):
+                            if hasattr(app.state, state_name):
+                                delattr(app.state, state_name)
+                        turn_log.close()
+                        logs.close()
 
     app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
-    app.state.rag_settings = settings
+    app.state.rag_settings = rag_settings
     errors.install(app)
     app.include_router(v1.router)
+    app.add_middleware(RequestId)
     return app
+
+
+def _log_start(run: RunIdentity, log_dir: Path) -> None:
+    """The facts a log needs to explain its own numbers later (15 §3.3)."""
+    log_event(
+        logger,
+        "app.started",
+        f"tutor-api {run.app_version} started (profile {run.profile})",
+        app_version=run.app_version,
+        profile=run.profile,
+        profile_hash=run.profile_hash,
+        packaged=run.packaged,
+        run_label=run.run_label,
+        python=platform.python_version(),
+        os=platform.platform(),
+        cpu=platform.processor() or platform.machine(),
+        logical_cpus=os.cpu_count(),
+        ram_total_mb=machine.ram_total_mb(),
+        ram_free_mb=machine.free_ram_mb(),
+        log_dir=str(log_dir),
+    )
+
+
+async def _warm_embedding(rag: RagComponents) -> None:
+    """Load E5 off the event loop so the first retrieval is responsive."""
+    warm = getattr(getattr(rag.knowledge_base, "embedding", None), "warm", None)
+    if warm is None:
+        return
+    try:
+        await asyncio.to_thread(warm)
+    except TutorError as error:
+        log_event(
+            logger,
+            "embedding.warm_failed",
+            f"The embedding model did not load: {error.detail}",
+            level=logging.WARNING,
+            code=error.code,
+        )
+    except Exception:
+        logger.exception("The embedding model did not load")
+
+
+async def _warm(services: Services) -> None:
+    """Load the configured chat model in the background."""
+    model = services.chat_model.id
+    started = time.perf_counter()
+    try:
+        await services.chat_model.warm()
+    except TutorError as error:
+        log_event(
+            logger,
+            "model.warm_failed",
+            f"{model} did not load: {error.detail}",
+            level=logging.WARNING,
+            chat_model=model,
+            code=error.code,
+        )
+    except Exception:
+        logger.exception("%s did not load", model)
+    else:
+        warm_ms = round((time.perf_counter() - started) * 1000)
+        log_event(
+            logger,
+            "model.warmed",
+            f"{model} is loaded in {warm_ms} ms (profile {services.profile})",
+            chat_model=model,
+            warm_ms=warm_ms,
+        )

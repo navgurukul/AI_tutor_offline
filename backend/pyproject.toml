@@ -17,11 +17,17 @@ dependencies = [
     "textbook-ingest==1.0.0",
 ]
 
+[project.optional-dependencies]
+ollama = [
+    "httpx>=0.28.1",
+]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.1,<1",
     "httpx2>=2.13.1",
     "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
 ]
 
 [build-system]
@@ -37,6 +43,7 @@ textbook-ingest = { path = "src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3
 [tool.pytest.ini_options]
 testpaths = ["src", "tests"]
 markers = ["model: requires local STT model assets"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100

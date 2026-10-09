@@ -9,7 +9,7 @@ import numpy as np
 from safetensors import SafetensorError
 from sentence_transformers import SentenceTransformer
 
-from ai_tutor.common.errors import ModelUnavailable
+from ai_tutor.common.errors import EmbeddingModelUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class E5Embedding:
         if not any((self.path / name).is_file() for name in ("model.safetensors", "pytorch_model.bin")):
             missing.append("model.safetensors (or pytorch_model.bin)")
         if missing:
-            raise ModelUnavailable(
+            raise EmbeddingModelUnavailable(
                 f"Incomplete E5 model at {self.path}: missing {', '.join(missing)}. "
                 "Restore the complete intfloat/multilingual-e5-small snapshot or set "
                 "AITUTOR_EMBEDDING_MODEL_PATH to its local directory."
@@ -63,7 +63,7 @@ class E5Embedding:
             ):
                 raise ValueError("expected the 384-dimensional E5 BERT with mean pooling")
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise ModelUnavailable(
+            raise EmbeddingModelUnavailable(
                 f"Invalid E5 model configuration at {self.path}: {exc}. "
                 "Restore the original intfloat/multilingual-e5-small snapshot."
             ) from exc
@@ -79,7 +79,7 @@ class E5Embedding:
                     raise ValueError("loaded model has an unexpected embedding dimension")
                 model.max_seq_length = 512
             except (OSError, RuntimeError, ValueError, KeyError, ImportError, SafetensorError) as exc:
-                raise ModelUnavailable(
+                raise EmbeddingModelUnavailable(
                     f"Cannot load local E5 model at {self.path}: {exc}. "
                     "Restore the model weights/tokenizer and run uv sync; no download was attempted."
                 ) from exc
@@ -98,9 +98,9 @@ class E5Embedding:
                     show_progress_bar=False, batch_size=16, convert_to_numpy=True,
                 )
             except (RuntimeError, ValueError, OSError) as exc:
-                raise ModelUnavailable(f"E5 inference failed: {exc}") from exc
+                raise EmbeddingModelUnavailable(f"E5 inference failed: {exc}") from exc
         if vectors.shape != (len(texts), self.dimensions) or not np.isfinite(vectors).all():
-            raise ModelUnavailable("E5 returned invalid embeddings; restore the local model.")
+            raise EmbeddingModelUnavailable("E5 returned invalid embeddings; restore the local model.")
         return vectors.tolist()
 
     def embed_queries(self, texts: list[str]) -> list[list[float]]:

@@ -20,7 +20,9 @@ SAMPLE_RATE = stubs.STT_SAMPLE_RATE
 @router.post("/stt", operation_id="transcribeClip", response_model=Transcript)
 async def transcribe_clip(audio: UploadFile, request: Request):
     """Transcribe a bounded 16 kHz mono PCM WAV clip using the streaming speech provider."""
-    service = request.app.state.speech_service
+    service = getattr(request.app.state, "speech_service", None)
+    if service is None:
+        return _problem(503, "STT_UNAVAILABLE", "Speech recognition is not configured or ready.")
     ready, hint = service.health()
     if not ready:
         return _problem(503, "STT_UNAVAILABLE", hint or "Speech recognition is unavailable.")

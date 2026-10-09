@@ -1,8 +1,7 @@
 """RAG component: ports and shared types.
 
-KnowledgeBase is the port that both the composed provider (default) and any future
-provider must implement.  The tutor component calls retrieve(); the ingestion component
-calls ingest_document() after parsing.
+KnowledgeBase is the async tutor retrieval port. LibraryKnowledgeBase is the blocking
+index/ingestion port; the local provider adapts it without blocking the API event loop.
 """
 
 from __future__ import annotations
@@ -11,6 +10,8 @@ import struct
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
+
+from ai_tutor.rag.ports import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 
 
 @dataclass
@@ -50,14 +51,14 @@ class EmbeddingModel(Protocol):
 
 
 @runtime_checkable
-class KnowledgeBase(Protocol):
+class LibraryKnowledgeBase(Protocol):
     """Port that the composed RAG provider (and any swap) must satisfy."""
 
     def retrieve(
         self,
         query: str,
         grade: int,
-        subject: str,
+        subject: str | None,
         k: int = 4,
         max_distance: float = 0.9,
     ) -> list[Chunk]:

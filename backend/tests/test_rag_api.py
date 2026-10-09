@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
-from ai_tutor.common.errors import ModelUnavailable
+from ai_tutor.common.errors import EmbeddingModelUnavailable
 from ai_tutor.rag.config import RagSettings
 from conftest import make_pdf
 
@@ -131,7 +131,7 @@ def test_ingestion_and_embedding_errors_are_explicit(client: TestClient):
     embedding = client.app.state.rag.knowledge_base.embedding
 
     def unavailable(texts):
-        raise ModelUnavailable("Restore the missing local E5 weights.")
+        raise EmbeddingModelUnavailable("Restore the missing local E5 weights.")
 
     embedding.embed_queries = unavailable
     retrieval = client.post("/api/v1/rag/retrieve", json={

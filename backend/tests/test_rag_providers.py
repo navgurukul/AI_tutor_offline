@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 import sqlite_vec
 
-from ai_tutor.common.errors import IndexUnavailable, ModelUnavailable, TutorError, UnreadableDocument
+from ai_tutor.common.errors import (
+    EmbeddingModelUnavailable,
+    IndexUnavailable,
+    TutorError,
+    UnreadableDocument,
+)
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.rag.chunking import chunk_document
 from ai_tutor.rag.config import RagSettings
@@ -46,7 +51,7 @@ def test_local_e5_real_embedding_without_network(monkeypatch: pytest.MonkeyPatch
 
 
 def test_missing_model_is_actionable(tmp_path: Path):
-    with pytest.raises(ModelUnavailable, match="AITUTOR_EMBEDDING_MODEL_PATH"):
+    with pytest.raises(EmbeddingModelUnavailable, match="AITUTOR_EMBEDDING_MODEL_PATH"):
         E5Embedding(tmp_path / "missing").embed_queries(["hello"])
 
 
@@ -62,7 +67,7 @@ def test_invalid_model_metadata(tmp_path: Path):
         destination.write_bytes((source / name).read_bytes() if name.endswith("config.json") else b"[]")
     (tmp_path / "model.safetensors").write_bytes(b"invalid")
     (tmp_path / ".download_complete").write_text(json.dumps({"repo": "different/model"}))
-    with pytest.raises(ModelUnavailable, match="original intfloat"):
+    with pytest.raises(EmbeddingModelUnavailable, match="original intfloat"):
         E5Embedding(tmp_path).embed_queries(["hello"])
 
 
@@ -76,7 +81,7 @@ def test_corrupt_model_weights_are_actionable(tmp_path: Path):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, target)
     (tmp_path / "model.safetensors").write_bytes(b"not-valid-safetensors")
-    with pytest.raises(ModelUnavailable, match="Restore the model weights"):
+    with pytest.raises(EmbeddingModelUnavailable, match="Restore the model weights"):
         E5Embedding(tmp_path).embed_queries(["test"])
 
 

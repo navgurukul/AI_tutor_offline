@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, problemFrom, send, toProblem } from './http';
+import { paths } from './paths';
 
 const LLM_LOADING = {
   type: 'urn:ai-tutor:error:llm-loading',
@@ -37,7 +38,7 @@ describe('send', () => {
   it('reports a backend that cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
 
-    await expect(send('/api/v1/sessions', {})).rejects.toMatchObject({
+    await expect(send(paths.sessions, {})).rejects.toMatchObject({
       problem: { code: 'UNREACHABLE' },
     });
   });
@@ -48,7 +49,7 @@ describe('send', () => {
     const abortError = new DOMException('The user aborted a request.', 'AbortError');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError));
 
-    await expect(send('/api/v1/sessions', { signal: controller.signal })).rejects.toBe(abortError);
+    await expect(send(paths.sessions, { signal: controller.signal })).rejects.toBe(abortError);
   });
 
   it('throws the problem from an error response', async () => {
@@ -57,7 +58,7 @@ describe('send', () => {
       vi.fn().mockResolvedValue(new Response(JSON.stringify(LLM_LOADING), { status: 503 })),
     );
 
-    const error = await send('/api/v1/sessions', {}).catch((e: unknown) => e);
+    const error = await send(paths.sessions, {}).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ApiError);
     expect(toProblem(error)).toEqual(LLM_LOADING);

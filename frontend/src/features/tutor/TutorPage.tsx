@@ -1,12 +1,16 @@
 import { useLayoutEffect, useRef } from 'react';
 
-import type { Profile } from '../../api/types';
-import { Banner } from '../../components/Banner';
-import { Button } from '../../components/Button';
-import { BookIcon, ChatIcon, FollowUpIcon, PlusIcon } from '../../components/icons';
-import { Logo } from '../../components/Logo';
+import type { Profile } from '@/api/types';
+import { Banner } from '@/components/Banner';
+import { Button } from '@/components/Button';
+import { PlusIcon } from '@/components/icons';
+import { Logo } from '@/components/Logo';
+
 import { AnswerBubble, QuestionBubble } from './ChatBubble';
 import { Composer } from './Composer';
+import { FOLLOW_LATEST_PX } from './constants';
+import { EmptyState } from './EmptyState';
+import { tutorMessages } from './messages';
 import { useTurn } from './useTurn';
 import './tutor.css';
 
@@ -31,7 +35,7 @@ export function TutorPage({ profile, profileName, onNewChat }: TutorPageProps) {
 
   function onScroll() {
     const el = scroller.current;
-    if (el) followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    if (el) followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_LATEST_PX;
   }
 
   function onAsk(question: string) {
@@ -47,7 +51,7 @@ export function TutorPage({ profile, profileName, onNewChat }: TutorPageProps) {
         <div className="tutor-header-actions">
           <span className="profile-badge">{profileName}</span>
           <Button variant="secondary" onClick={onNewChat}>
-            <PlusIcon /> <span className="button-label">New chat</span>
+            <PlusIcon /> <span className="button-label">{tutorMessages.newChat}</span>
           </Button>
         </div>
       </header>
@@ -57,7 +61,7 @@ export function TutorPage({ profile, profileName, onNewChat }: TutorPageProps) {
           {exchanges.length === 0 ? (
             <EmptyState book={profileName} />
           ) : (
-            <div className="conversation" role="log" aria-label="Conversation">
+            <div className="conversation" role="log" aria-label={tutorMessages.conversation}>
               {exchanges.map((exchange, index) => (
                 <div key={index} className="exchange">
                   <QuestionBubble text={exchange.question} />
@@ -73,32 +77,9 @@ export function TutorPage({ profile, profileName, onNewChat }: TutorPageProps) {
         <div className="tutor-footer-inner">
           {error && <Banner problem={error} onDismiss={dismissError} />}
           <Composer busy={phase !== 'idle'} onAsk={onAsk} onStop={stop} />
-          <p className="composer-hint">Press Enter to send · Shift + Enter for a new line</p>
+          <p className="composer-hint">{tutorMessages.composer.hint}</p>
         </div>
       </footer>
-    </div>
-  );
-}
-
-function EmptyState({ book }: { book: string }) {
-  return (
-    <div className="empty">
-      <h2>What would you like to learn?</h2>
-      <p>
-        Ask anything from your {book} textbook. I'll answer from the book and show you where to
-        read more.
-      </p>
-      <ul className="tips">
-        <li>
-          <ChatIcon /> Ask in your own words. You don't need the exact textbook terms.
-        </li>
-        <li>
-          <FollowUpIcon /> Not clear yet? Ask a follow-up and I'll explain more.
-        </li>
-        <li>
-          <BookIcon /> Check the pages I point to, to read more in your book.
-        </li>
-      </ul>
     </div>
   );
 }

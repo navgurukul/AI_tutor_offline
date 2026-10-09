@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Problem, Source } from '../../api/types';
+import type { Problem, Source } from '@/api/types';
 import { initialState, tutorReducer, type TutorAction, type TutorState } from './turnMachine';
 
 const SOURCE: Source = {

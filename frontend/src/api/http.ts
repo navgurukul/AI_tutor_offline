@@ -1,3 +1,4 @@
+import { INTERNAL, UNREACHABLE } from './problems';
 import type { Problem } from './types';
 
 /** A failed request. Carries the problem+json body the API sent (03 §5), or one made up here. */
@@ -10,24 +11,6 @@ export class ApiError extends Error {
     this.problem = problem;
   }
 }
-
-const UNREACHABLE: Problem = {
-  type: 'urn:ai-tutor:error:unreachable',
-  title: "Can't reach the tutor",
-  status: 0,
-  code: 'UNREACHABLE',
-  detail: "The tutor isn't responding.",
-  hint: 'Make sure the AI Tutor app is running, then try again.',
-};
-
-const INTERNAL: Problem = {
-  type: 'urn:ai-tutor:error:internal',
-  title: 'Something went wrong',
-  status: 500,
-  code: 'INTERNAL',
-  detail: 'Something went wrong.',
-  hint: 'Please try again.',
-};
 
 /** fetch() that throws an ApiError when the backend can't be reached or answers with an error. */
 export async function send(path: string, init: RequestInit): Promise<Response> {

@@ -1,4 +1,5 @@
 import { send } from '../http';
+import { paths } from '../paths';
 import { readEvents } from '../sse';
 import type {
   AnswerCompletedEvent,
@@ -9,21 +10,31 @@ import type {
   TurnStartedEvent,
 } from '../types';
 
-/** The answer stream's events (03 §3), named as on the wire. */
-export type TurnEvent =
-  | { type: 'turn.started'; data: TurnStartedEvent }
-  | { type: 'retrieval.completed'; data: RetrievalCompletedEvent }
-  | { type: 'answer.delta'; data: AnswerDeltaEvent }
-  | { type: 'answer.completed'; data: AnswerCompletedEvent }
-  | { type: 'error'; data: Problem };
+/** Each answer-stream event (03 §3), named as on the wire, with its data. */
+interface TurnEventData {
+  'turn.started': TurnStartedEvent;
+  'retrieval.completed': RetrievalCompletedEvent;
+  'answer.delta': AnswerDeltaEvent;
+  'answer.completed': AnswerCompletedEvent;
+  error: Problem;
+}
 
-const TURN_EVENTS = new Set<string>([
-  'turn.started',
-  'retrieval.completed',
-  'answer.delta',
-  'answer.completed',
-  'error',
-]);
+export type TurnEvent = {
+  [Type in keyof TurnEventData]: { type: Type; data: TurnEventData[Type] };
+}[keyof TurnEventData];
+
+// A Record, so the compiler insists every event above is listed here too.
+const TURN_EVENTS: Record<TurnEvent['type'], true> = {
+  'turn.started': true,
+  'retrieval.completed': true,
+  'answer.delta': true,
+  'answer.completed': true,
+  error: true,
+};
+
+function isTurnEvent(event: string): event is TurnEvent['type'] {
+  return Object.hasOwn(TURN_EVENTS, event);
+}
 
 /** Asks a question and yields the answer's events as they arrive. Abort `signal` to stop it. */
 export async function* askQuestion(
@@ -31,7 +42,7 @@ export async function* askQuestion(
   turn: TurnCreate,
   signal: AbortSignal,
 ): AsyncGenerator<TurnEvent> {
-  const response = await send(`/api/v1/sessions/${sessionId}/turns`, {
+  const response = await send(paths.turns(sessionId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(turn),
@@ -41,6 +52,6 @@ export async function* askQuestion(
 
   for await (const { event, data } of readEvents(response.body)) {
     // Clients ignore event types they don't know (03 §1).
-    if (TURN_EVENTS.has(event)) yield { type: event, data: JSON.parse(data) } as TurnEvent;
+    if (isTurnEvent(event)) yield { type: event, data: JSON.parse(data) } as TurnEvent;
   }
 }

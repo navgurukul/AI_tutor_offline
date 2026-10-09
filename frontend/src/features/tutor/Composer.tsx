@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 
-import { Button } from '../../components/Button';
-import { SendIcon, StopIcon } from '../../components/icons';
+import { Button } from '@/components/Button';
+import { SendIcon, StopIcon } from '@/components/icons';
 
-const MAX_QUESTION_CHARS = 1000; // TurnCreate.question in the contract
+import { MAX_QUESTION_CHARS } from './constants';
+import { tutorMessages } from './messages';
 
 interface ComposerProps {
   busy: boolean;
@@ -39,25 +40,25 @@ export function Composer({ busy, onAsk, onStop }: ComposerProps) {
   return (
     <form className="composer" onSubmit={submit}>
       <label htmlFor="question" className="visually-hidden">
-        Your question
+        {tutorMessages.composer.label}
       </label>
       <textarea
         id="question"
         ref={input}
         rows={1}
         maxLength={MAX_QUESTION_CHARS}
-        placeholder="Ask a question from your textbook…"
+        placeholder={tutorMessages.composer.placeholder}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
       />
       {busy ? (
         <Button variant="quiet" onClick={onStop}>
-          <StopIcon /> Stop
+          <StopIcon /> {tutorMessages.composer.stop}
         </Button>
       ) : (
         <Button type="submit" disabled={!question}>
-          <SendIcon /> Send
+          <SendIcon /> {tutorMessages.composer.send}
         </Button>
       )}
     </form>

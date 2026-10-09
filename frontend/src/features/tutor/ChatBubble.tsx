@@ -1,11 +1,13 @@
-import { LogoMark } from '../../components/Logo';
+import { LogoMark } from '@/components/Logo';
+
+import { tutorMessages } from './messages';
 import { SourceList } from './SourceList';
 import type { Exchange } from './turnMachine';
 
 export function QuestionBubble({ text }: { text: string }) {
   return (
     <p className="bubble bubble-question">
-      <span className="visually-hidden">You asked: </span>
+      <span className="visually-hidden">{tutorMessages.youAsked}</span>
       {text}
     </p>
   );
@@ -17,7 +19,7 @@ export function AnswerBubble({ exchange }: { exchange: Exchange }) {
   return (
     <article
       className="answer"
-      aria-label="Answer"
+      aria-label={tutorMessages.answer}
       aria-busy={status === 'waiting' || status === 'streaming'}
     >
       <LogoMark />
@@ -44,7 +46,7 @@ function Thinking() {
         <span />
         <span />
       </span>
-      Thinking…
+      {tutorMessages.thinking}
     </p>
   );
 }
@@ -53,11 +55,11 @@ function noteFor({ status, sources }: Exchange): string | null {
   switch (status) {
     case 'done':
       // The prompt keeps the model to the textbook, so with no passages it declines (02 §5).
-      return sources?.length === 0 ? "I couldn't find this in your textbooks." : null;
+      return sources?.length === 0 ? tutorMessages.notes.notInTextbooks : null;
     case 'stopped':
-      return 'You stopped this answer.';
+      return tutorMessages.notes.stopped;
     case 'failed':
-      return "This answer couldn't be finished.";
+      return tutorMessages.notes.failed;
     default:
       return null;
   }

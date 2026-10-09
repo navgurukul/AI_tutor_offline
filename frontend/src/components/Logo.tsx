@@ -1,3 +1,5 @@
+import { messages } from '@/constants/messages';
+
 export function LogoMark() {
   return (
     <svg className="logo-mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -12,7 +14,7 @@ export function Logo() {
   return (
     <span className="logo">
       <LogoMark />
-      <span className="logo-name">AI Tutor</span>
+      <span className="logo-name">{messages.common.appName}</span>
     </span>
   );
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
-import type { Profile } from '../api/types';
-import { TutorPage } from '../features/tutor/TutorPage';
+import type { Profile } from '@/api/types';
+import { TutorPage } from '@/features/tutor/TutorPage';
+import { messages } from '@/constants/messages';
 
 // Students can't choose a class or subject yet. Every conversation is Class 10 Science, the
 // first book of the curated corpus (05 §6).
@@ -15,7 +16,7 @@ export function App() {
     <TutorPage
       key={conversation}
       profile={PROFILE}
-      profileName="Class 10 Science"
+      profileName={messages.profile.defaultName}
       onNewChat={() => setConversation((n) => n + 1)}
     />
   );

@@ -1,5 +1,5 @@
-import type { TurnEvent } from '../../api/endpoints/turns';
-import type { Problem, Source } from '../../api/types';
+import type { TurnEvent } from '@/api/endpoints/turns';
+import type { Problem, Source } from '@/api/types';
 
 /** Where the turn is. The text-only states of 04 §4; voice adds listening, transcribing, speaking. */
 export type Phase = 'idle' | 'thinking' | 'answering';

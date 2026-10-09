@@ -1,19 +1,11 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 
-import { createSession } from '../../api/endpoints/sessions';
-import { askQuestion } from '../../api/endpoints/turns';
-import { toProblem } from '../../api/http';
-import type { Problem, Profile } from '../../api/types';
+import { createSession } from '@/api/endpoints/sessions';
+import { askQuestion } from '@/api/endpoints/turns';
+import { toProblem } from '@/api/http';
+import { STREAM_CUT } from '@/api/problems';
+import type { Profile } from '@/api/types';
 import { initialState, tutorReducer } from './turnMachine';
-
-const STREAM_CUT: Problem = {
-  type: 'urn:ai-tutor:error:stream-cut',
-  title: 'The answer stopped',
-  status: 0,
-  code: 'STREAM_CUT',
-  detail: 'The answer stopped before it was finished.',
-  hint: 'Please ask again.',
-};
 
 /** Runs a conversation's turns: asks over the answer stream, and stops on request. */
 export function useTurn(profile: Profile) {

@@ -1,12 +1,16 @@
 """Async tutor retrieval over the same local index used by ingestion and the RAG API."""
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass
 
+from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import ProfileError
-from ai_tutor.rag import LibraryKnowledgeBase
+from ai_tutor.rag import Chunk, LibraryKnowledgeBase
 from ai_tutor.rag.ports import Passage, RetrievalQuery, RetrievalResult
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -28,10 +32,15 @@ class LocalKnowledgeBase:
 
     async def retrieve(self, query: RetrievalQuery) -> RetrievalResult:
         started = time.perf_counter()
-        chunks = await asyncio.to_thread(
-            self._library.retrieve, query.text, query.grade, query.subject,
-            self._settings.k, self._settings.max_distance,
-        )
+        ran: list[float] = []
+
+        def search() -> list[Chunk]:
+            ran.append(time.perf_counter())
+            return self._library.retrieve(
+                query.text, query.grade, query.subject, self._settings.k, self._settings.max_distance,
+            )
+
+        chunks = await asyncio.to_thread(search)
         passages = tuple(
             Passage(
                 chunk_id=str(chunk.chunk_id), text=chunk.text, book_id=chunk.book_id,
@@ -43,4 +52,13 @@ class LocalKnowledgeBase:
             )
             for chunk in chunks
         )
-        return RetrievalResult(passages, round((time.perf_counter() - started) * 1000))
+        retrieval_ms = round((time.perf_counter() - started) * 1000)
+        log_event(
+            logger,
+            "rag.retrieved",
+            # Time spent waiting for a worker thread before the search started.
+            thread_wait_ms=round((ran[0] - started) * 1000),
+            retrieval_ms=retrieval_ms,
+            passages=len(passages),
+        )
+        return RetrievalResult(passages, retrieval_ms)

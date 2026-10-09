@@ -41,8 +41,10 @@ tutor prompt. The default development profile retrieves from the same local SQLi
 used by textbook uploads and the retrieval API. Upload a book matching the conversation's
 grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
-Session listing/updating/deletion, past-turn reads, and speech still use the explicitly scoped
-stubs in `backend/src/ai_tutor/api/stubs.py`; creating/reading sessions and answering turns are real.
+Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
+real and kept in memory for the life of the backend process. Only speech still uses the stubs in
+`backend/src/ai_tutor/api/stubs.py`. Every turn stage, retrieval, index search and embedding call
+is logged with its latency to `backend/logs/backend.log` (see the architecture doc, logging §3.3).
 
 Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
 default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
@@ -57,6 +59,48 @@ uv run uvicorn ai_tutor.api.main:create_app --factory --reload   # http://localh
 uv run pytest                                                    # no Ollama needed
 ```
 
+### Installing the backend step by step
+
+1. **Prerequisites**: Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/),
+   [Ollama](https://ollama.com/download) (running), and Node.js with pnpm for the frontend.
+   Install [Tesseract](https://github.com/tesseract-ocr/tesseract) with English and Hindi data
+   only if you need OCR for scanned PDFs.
+2. **Chat model**: `ollama pull qwen3.5:2b-q4_K_M`.
+3. **Python dependencies**, including the textbook ingestion library:
+
+   ```bash
+   cd backend
+   uv sync --all-extras
+   ```
+
+   The ingestion library is not on PyPI. It ships in this repository as
+   `backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`, and
+   `backend/pyproject.toml` points `textbook-ingest` at that file through `[tool.uv.sources]`.
+   `uv sync` therefore installs it automatically; do not move or rename the wheel. Check with
+   `uv run python -c "import textbook_ingest; print('ok')"`. Without uv, use a Python 3.12 venv:
+
+   ```bash
+   cd backend
+   pip install src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl
+   pip install -e ".[ollama]"            # pytest pytest-asyncio as well, to run the tests
+   ```
+4. **E5 embedding weights**: the repository contains the config and tokenizer files of
+   `backend/src/ai_tutor/rag/models/embeddings/e5-small/`, but not the 470 MB
+   `model.safetensors`, which is too large for Git and is shared separately. Copy it to:
+
+   ```text
+   backend/src/ai_tutor/rag/models/embeddings/e5-small/model.safetensors
+   ```
+
+   It must be the `intfloat/multilingual-e5-small` revision
+   `614241f622f53c4eeff9890bdc4f31cfecc418b3` (470,641,600 bytes, SHA-256
+   `1A55775F53449DAC10A2BCBC312469FAC40B96D53198C407081A831F81C98477`). On Windows, verify with
+   `Get-FileHash model.safetensors -Algorithm SHA256`; on Linux/macOS, `sha256sum model.safetensors`.
+   The same file can also be downloaded from that Hugging Face revision.
+5. **Run** `uv run uvicorn ai_tutor.api.main:create_app --factory --reload`. Startup logs
+   `embedding.warmed` once E5 has loaded. A missing or incomplete model fails with
+   `Incomplete E5 model at ...`, naming the missing file.
+
 ### Local RAG and textbook ingestion
 
 `uv sync` installs the bundled `textbook-ingest` wheel as a declared local dependency, alongside
@@ -69,7 +113,8 @@ tokenizer, weights, Sentence-Transformers modules and E5 configuration before lo
 `local_files_only=True` and `trust_remote_code=False`. Query and document embeddings use `query: `
 and `passage: ` prefixes, 512-token maximum input and normalized 384-dimensional vectors.
 There is no runtime model download or substitute model. Restore the complete snapshot if model
-validation fails; model assets are ignored by Git and must be supplied separately.
+validation fails. The small snapshot files are committed; only `model.safetensors` is supplied
+separately (see step 4 above).
 
 Optional environment settings:
 

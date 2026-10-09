@@ -58,6 +58,12 @@ frontend/src/api/types.gen.ts
 !backend/**/tests/**/*.pdf
 models/
 data/
+# E5 embedding model: small config/tokenizer files are committed; the weights
+# (model.safetensors, ~470 MB, still ignored by *.safetensors above) are shared separately.
+!backend/src/ai_tutor/rag/models/
+backend/src/ai_tutor/rag/models/.hf_cache/
+backend/src/ai_tutor/rag/models/**/.cache/
+backend/src/ai_tutor/rag/models/**/.eval_results/
 
 # Runtime output
 logs/
@@ -72,4 +78,7 @@ todo.txt
 # random
 backend/src/ai_tutor/rag/ingesttion_python_package_usage.md
 backend/src/ai_tutor/rag/download_models.py
+backend/src/ai_tutor/rag/tests/*.pyc
+backend/src/ai_tutor/rag/tests/pdfs/
+backend/src/ai_tutor/rag/tests/result/
 tree.txt

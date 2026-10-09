@@ -22,6 +22,7 @@ from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
+from ai_tutor.composition.rag import RagComponents
 from ai_tutor.rag.config import RagSettings
 
 logger = logging.getLogger(__name__)
@@ -54,17 +55,19 @@ def create_app(
             _log_start(run, log_dir)
             services = await build(profile, turn_log, rag_settings=rag_settings)
             app.state.services = services
-            warming: asyncio.Task[None] | None = None
+            warming: list[asyncio.Task[None]] = []
             try:
                 if services.rag is not None:
                     app.state.rag = services.rag
                     await services.rag.ingestion.start()
-                warming = asyncio.create_task(_warm(services))
+                    warming.append(asyncio.create_task(_warm_embedding(services.rag)))
+                warming.append(asyncio.create_task(_warm(services)))
                 yield
             finally:
-                if warming is not None:
-                    warming.cancel()
-                    await asyncio.wait([warming])
+                for task in warming:
+                    task.cancel()
+                if warming:
+                    await asyncio.wait(warming)
                 try:
                     await services.aclose()
                 finally:
@@ -102,6 +105,26 @@ def _log_start(run: RunIdentity, log_dir: Path) -> None:
         ram_free_mb=machine.free_ram_mb(),
         log_dir=str(log_dir),
     )
+
+
+async def _warm_embedding(rag: RagComponents) -> None:
+    """Loads E5 in the background. Without this, the first retrieval after startup, whether a
+    turn or /rag/retrieve, waits about 3 s for it."""
+    warm = getattr(getattr(rag.knowledge_base, "embedding", None), "warm", None)
+    if warm is None:
+        return
+    try:
+        await asyncio.to_thread(warm)
+    except TutorError as error:
+        log_event(
+            logger,
+            "embedding.warm_failed",
+            f"The embedding model did not load: {error.detail}",
+            level=logging.WARNING,
+            code=error.code,
+        )
+    except Exception:
+        logger.exception("The embedding model did not load")
 
 
 async def _warm(services: Services) -> None:

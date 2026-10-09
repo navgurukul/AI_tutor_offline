@@ -4,7 +4,6 @@
 from fastapi import APIRouter, Request, Response
 
 from ai_tutor import tutor
-from ai_tutor.api import stubs
 from ai_tutor.api.deps import Sessions
 from ai_tutor.api.schemas.common import HexIdPath, Limit
 from ai_tutor.api.schemas.sessions import (
@@ -30,13 +29,14 @@ async def create_session(
 
 
 @router.get("", operation_id="listSessions")
-async def list_sessions(limit: Limit = 50) -> SessionList:
-    return SessionList(sessions=stubs.recent_sessions()[:limit])
+async def list_sessions(sessions: Sessions, limit: Limit = 50) -> SessionList:
+    """The sessions, most recently active first."""
+    return SessionList(sessions=[_session(session) for session in sessions.recent(limit)])
 
 
 @router.delete("", status_code=204, operation_id="clearSessions")
-async def clear_sessions() -> None:
-    stubs.clear_sessions()
+async def clear_sessions(sessions: Sessions) -> None:
+    sessions.clear()
 
 
 @router.get("/{session_id}", operation_id="getSession")
@@ -45,13 +45,16 @@ async def get_session(session_id: HexIdPath, sessions: Sessions) -> Session:
 
 
 @router.patch("/{session_id}", operation_id="updateSession")
-async def update_session(session_id: HexIdPath, body: SessionUpdate) -> Session:
-    return stubs.session(session_id, body.profile)
+async def update_session(session_id: HexIdPath, body: SessionUpdate, sessions: Sessions) -> Session:
+    profile = body.profile
+    return _session(
+        sessions.update(session_id, profile.grade, profile.subject, profile.display_name)
+    )
 
 
 @router.delete("/{session_id}", status_code=204, operation_id="deleteSession")
-async def delete_session(session_id: HexIdPath) -> None:
-    stubs.delete_session(session_id)
+async def delete_session(session_id: HexIdPath, sessions: Sessions) -> None:
+    sessions.delete(session_id)
 
 
 def _session(session: tutor.Session) -> Session:

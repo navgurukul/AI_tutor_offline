@@ -23,7 +23,7 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from ai_tutor.common import logs, machine
@@ -41,7 +41,7 @@ from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDel
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
 from ai_tutor.tutor.prompts import TemplateSet, build_messages
-from ai_tutor.tutor.sessions import Session, SessionService
+from ai_tutor.tutor.sessions import InputMode, PastTurn, Session, SessionService
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,7 @@ class AcceptedTurn:
     created_at: datetime
     received: float  # time.perf_counter() when start() was called: the turn's clock starts here
     accept_ms: int
+    past: PastTurn  # the session's history entry, filled in as the turn runs
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,9 @@ class TurnService:
         self._waiting: tuple[AcceptedTurn, contextvars.Context] | None = None
         self._last_ended: float | None = None  # time.perf_counter() when the last turn ended
 
-    async def start(self, session_id: str, question: str) -> AcceptedTurn:
+    async def start(
+        self, session_id: str, question: str, input_mode: InputMode = "text"
+    ) -> AcceptedTurn:
         """Accepts a question if the session exists, no turn is running and the model is up.
 
         Raises SessionNotFound, TurnInProgress or ModelUnavailable otherwise, before anything
@@ -161,16 +164,28 @@ class TurnService:
         received = time.perf_counter()
         logs.session_id.set(session_id)
         try:
-            session, turn_id = await self._claim(session_id)
+            session, turn_id, health_ms = await self._claim(session_id)
         except TutorError as error:
             log_event(logger, "turn.refused", f"turn refused: {error.code}", code=error.code)
             raise
 
         question = question.strip()
         seq = self._sessions.record_question(session, question)
+        created_at = _now()
+        past = PastTurn(turn_id, seq, question, input_mode, self._chat.id, created_at)
+        session.turns.append(past)
         accept_ms = _ms_since(received, time.perf_counter())
-        log_event(logger, "turn.stage", level=logging.DEBUG, stage="accepted", at_ms=accept_ms)
-        turn = AcceptedTurn(turn_id, session, question, seq, _now(), received, accept_ms)
+        log_event(
+            logger,
+            "turn.stage",
+            stage="accepted",
+            at_ms=accept_ms,
+            health_ms=health_ms,
+            seq=seq,
+            question_chars=len(question),
+            input_mode=input_mode,
+        )
+        turn = AcceptedTurn(turn_id, session, question, seq, created_at, received, accept_ms, past)
         self._waiting = (turn, contextvars.copy_context())
         return turn
 
@@ -178,13 +193,14 @@ class TurnService:
         """Records a turn still waiting for its answer to start. Call it at shutdown."""
         self._abandon()
 
-    async def _claim(self, session_id: str) -> tuple[Session, str]:
+    async def _claim(self, session_id: str) -> tuple[Session, str, int]:
         session = self._sessions.get(session_id)
         if self._busy():
             raise TurnInProgress(*BUSY)
         self._abandon()  # a turn accepted earlier whose answer never started: this one replaces it
         turn_id = uuid4().hex
         self._claimed, self._claimed_at = turn_id, math.inf  # before the first await
+        checking = time.perf_counter()
         try:
             health = await self._chat.health()
             if health.status == "unavailable":
@@ -196,7 +212,7 @@ class TurnService:
             raise
         self._claimed_at = time.monotonic()
         logs.turn_id.set(turn_id)
-        return session, turn_id
+        return session, turn_id, _ms_since(checking, time.perf_counter())
 
     async def run(self, turn: AcceptedTurn) -> AsyncGenerator[TurnEvent, None]:
         """Retrieves, builds the prompt and streams the answer, as events."""
@@ -211,12 +227,15 @@ class TurnService:
             meter = self._meter(turn)
             request: ChatRequest | None = None
             parts: list[str] = []
+            sent: list[Passage] = []
             try:
                 yield TurnStarted(turn.turn_id, session.session_id, self._chat.id, turn.created_at)
 
+                asked = time.perf_counter()
                 found = await self._knowledge.retrieve(
                     RetrievalQuery(turn.question, session.grade, session.subject)
                 )
+                answered = time.perf_counter()
                 sent = prompt_passages(
                     found.passages,
                     turn.question,
@@ -226,9 +245,10 @@ class TurnService:
                 )
                 session.excerpts = {passage.chunk_id: passage.text for passage in sent}
                 excerpts = format_excerpts(sent)
-                meter.retrieved(found, len(sent), len(excerpts))
+                meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
                 yield SourcesFound(tuple(sent), len(excerpts), found.retrieval_ms)
 
+                building = time.perf_counter()
                 messages = build_messages(
                     self._templates,
                     grade=session.grade,
@@ -241,7 +261,7 @@ class TurnService:
                     temperature=self._policy.generation.temperature,
                     max_tokens=self._policy.generation.max_tokens,
                 )
-                meter.prompt(messages)
+                meter.prompt(messages, building)
                 completed: Completed | None = None
                 async with aclosing(self._chat.stream(request)) as stream:
                     async for event in stream:
@@ -271,6 +291,7 @@ class TurnService:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
+                meter.fill(turn.past, "".join(parts), tuple(sent))
                 if self._turn_log.captures_prompts and request is not None:
                     self._turn_log.capture(meter.capture(request, "".join(parts)))
 
@@ -285,6 +306,8 @@ class TurnService:
             return
         turn, context = self._waiting
         self._waiting = self._claimed = None
+        turn.past.status, turn.past.completed_at = "cancelled", _now()
+        context.run(log_event, logger, "turn.stage", stage="abandoned", level=logging.INFO)
         context.run(self._turn_log.record, self._meter(turn).record(answer_chars=0))
 
     def _meter(self, turn: AcceptedTurn) -> "_TurnMeter":
@@ -317,19 +340,54 @@ class _TurnMeter:
         self._max_gap_ms: int | None = None
         self._completed: Completed | None = None
         self._ended: float | None = None
+        # The meter is made as run() begins: the gap since start() is the wait for the stream.
+        self._run_started = time.perf_counter()
+        self._prompt_sent: float | None = None
 
-    def retrieved(self, found: RetrievalResult, passages_read: int, context_chars: int) -> None:
+    def retrieved(
+        self,
+        found: RetrievalResult,
+        passages_read: int,
+        context_chars: int,
+        *,
+        asked: float,
+        answered: float,
+    ) -> None:
         self._found, self._passages_read, self._context_chars = found, passages_read, context_chars
-        self._reached("retrieved", time.perf_counter())
+        now = time.perf_counter()
+        self._reached(
+            "retrieved",
+            now,
+            # accepted -> run() began: the HTTP response starting to stream
+            stream_wait_ms=_ms_since(self._turn.received, self._run_started) - self._turn.accept_ms,
+            # the knowledge base call as this turn waited for it, and as the knowledge base
+            # measured it; the difference is time spent before the search began
+            retrieve_call_ms=_ms_since(asked, answered),
+            retrieval_ms=found.retrieval_ms,
+            passages_found=len(found.passages),
+            passages_sent=passages_read,
+            context_chars=context_chars,
+            prep_ms=_ms_since(answered, now),
+        )
 
-    def prompt(self, messages: list[ChatMessage]) -> None:
+    def prompt(self, messages: list[ChatMessage], building: float) -> None:
         self._prompt_chars = sum(len(message.content) for message in messages)
+        self._prompt_sent = time.perf_counter()
+        log_event(
+            logger,
+            "turn.prompt",
+            build_ms=_ms_since(building, self._prompt_sent),
+            messages=len(messages),
+            prompt_chars=self._prompt_chars,
+        )
 
     def token(self) -> None:
         now = time.perf_counter()
         if self._last_token is None:
             self._first_token = now
-            self._reached("streaming", now)
+            sent = self._prompt_sent if self._prompt_sent is not None else now
+            # prompt sent -> first word: the model's queue, load and prefill
+            self._reached("streaming", now, first_token_wait_ms=_ms_since(sent, now))
         else:
             gap = _ms_since(self._last_token, now)
             self._max_gap_ms = gap if self._max_gap_ms is None else max(self._max_gap_ms, gap)
@@ -337,7 +395,43 @@ class _TurnMeter:
 
     def finished(self, completed: Completed) -> None:
         self._completed, self._ended = completed, time.perf_counter()
-        self._reached("done", self._ended)
+        usage = completed.usage
+        first = self._first_token if self._first_token is not None else self._ended
+        tokens_per_s = (
+            round(usage.completion_tokens * 1000 / usage.generation_ms, 1)
+            if usage.completion_tokens and usage.generation_ms
+            else None
+        )
+        self._reached(
+            "done",
+            self._ended,
+            streaming_ms=_ms_since(first, self._ended),
+            load_ms=usage.load_ms,
+            prefill_ms=usage.prefill_ms,
+            generation_ms=usage.generation_ms,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            tokens_per_s=tokens_per_s,
+            max_gap_ms=self._max_gap_ms,
+            finish_reason=completed.finish_reason,
+        )
+
+    def fill(self, past: PastTurn, answer: str, sources: tuple[Passage, ...]) -> None:
+        """Writes how the turn ended into the session's history entry."""
+        past.status = self.status
+        past.answer = answer or None
+        past.sources = sources
+        past.completed_at = _now()
+        if self._completed is not None:
+            usage = self._completed.usage
+            past.prompt_tokens, past.completion_tokens = (
+                usage.prompt_tokens,
+                usage.completion_tokens,
+            )
+        if self.status == "completed":
+            timings = self.timings()
+            past.retrieval_ms, past.prefill_ms = timings.retrieval_ms, timings.prefill_ms
+            past.ttft_ms, past.total_ms = timings.ttft_ms, timings.total_ms
 
     def failed(self, code: str) -> None:
         self.status, self._error_code = "failed", code
@@ -400,10 +494,11 @@ class _TurnMeter:
             answer=answer,
         )
 
-    def _reached(self, stage: TurnStage, at: float) -> None:
+    def _reached(self, stage: TurnStage, at: float, **fields: Any) -> None:
+        """Logs the stage with `at_ms` on the turn's clock and the stage's own durations."""
         self._stage = stage
         at_ms = _ms_since(self._turn.received, at)
-        log_event(logger, "turn.stage", level=logging.DEBUG, stage=stage, at_ms=at_ms)
+        log_event(logger, "turn.stage", stage=stage, at_ms=at_ms, **fields)
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)

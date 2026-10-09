@@ -64,13 +64,7 @@ def shorten_passage(text: str, query: str, limit: int) -> str:
     what precedes. Cut ends get an ellipsis so the model can tell it has an excerpt. A passage
     that matches nothing keeps its opening, and one that fits comes back unchanged.
     """
-    if not limit:
-        return text
-    if limit < _MIN_SHORTEN_LIMIT:
-        raise ValueError(
-            f"passage_max_chars must be at least {_MIN_SHORTEN_LIMIT}, got {limit}"
-        )
-    if len(text) <= limit:
+    if not limit or len(text) <= limit:
         return text
     flat = " ".join(text.split())
     if len(flat) <= limit:

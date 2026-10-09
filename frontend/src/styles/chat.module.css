@@ -1,0 +1,387 @@
+/* Styles for the chat feature, one section per page or component. */
+
+/* ---- ChatPage, Conversation ---- */
+
+/* The sidebar on the left, the conversation on the right. */
+.page {
+  display: flex;
+  height: 100%;
+}
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scroller {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--column-max);
+  margin: 0 auto;
+}
+
+/* Docked under the messages: the banner when something went wrong, then the text box. */
+.dock {
+  flex: none;
+  padding: var(--space-3) var(--space-5) var(--space-4);
+}
+
+/* ---- ChatSidebar, ChatHistoryList, HistoryRow ---- */
+
+/* Full width only for now. The design also has a 72 px rail from 1024 to 1199 px and a drawer
+   below 1024 px. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: none;
+  width: var(--sidebar-width);
+  height: 100%;
+  padding: var(--space-3);
+  border-right: var(--border-1) solid var(--gray-200);
+  background: var(--white);
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+}
+
+.historyHeading,
+.historyEmpty {
+  padding: 0 var(--space-3);
+  color: var(--gray-500);
+}
+
+/* Only the list scrolls, so New Chat stays in reach however many chats there are. The padding
+   leaves room for a row's focus ring; the negative margin keeps the rows where they would sit. */
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-height: 0;
+  margin: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
+  padding: var(--space-2);
+  overflow-y: auto;
+  scroll-padding: var(--space-2);
+}
+
+/* No shadows: these sit in a long scrolling list. */
+.historyRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--size-40);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--gray-900);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  font-weight: var(--weight-medium);
+  text-align: left;
+}
+
+.historyRow:hover {
+  background: var(--gray-100);
+}
+
+.historyRow:active {
+  background: var(--gray-200);
+}
+
+.historyRowActive,
+.historyRowActive:hover,
+.historyRowActive:active {
+  background: var(--lilac);
+  color: var(--purple-dark);
+  font-weight: var(--weight-bold);
+}
+
+.historyTitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--border-1) solid var(--gray-200);
+}
+
+.profileName {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ---- EmptyState ---- */
+
+.empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+/* Centred, and still reachable by scrolling when the window is short. */
+.emptyColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: var(--column-max);
+  margin: auto;
+}
+
+.greeting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  text-align: center;
+}
+
+.book {
+  color: var(--gray-700);
+}
+
+.ask {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: calc(var(--size-128) * 4);
+}
+
+.intro {
+  max-width: calc(var(--size-128) * 4);
+  color: var(--gray-500);
+  text-align: center;
+}
+
+/* ---- MessageList ---- */
+
+.list,
+.exchange {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ---- StudentMessage ---- */
+
+.row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The small corner points at the student. */
+.bubble {
+  max-width: 80%;
+  padding: var(--space-3);
+  border-radius: var(--radius-16) var(--radius-16) var(--radius-8) var(--radius-16);
+  background: var(--lilac);
+  color: var(--gray-900);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  /* Keeps the lines of a question typed with Shift+Enter. */
+  white-space: pre-wrap;
+}
+
+/* ---- TutorAnswer ---- */
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-width: var(--answer-max);
+}
+
+.body {
+  color: var(--gray-900);
+  overflow-wrap: anywhere;
+  /* Keeps the paragraphs the model writes. */
+  white-space: pre-wrap;
+}
+
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--gray-700);
+}
+
+.thinking svg {
+  width: var(--icon-16);
+  height: var(--icon-16);
+  color: var(--purple);
+  animation: spin 1s linear infinite;
+}
+
+/* Where the next words will appear while the answer streams. */
+.caret {
+  display: inline-block;
+  width: var(--border-3);
+  height: 1em;
+  margin-left: var(--space-1);
+  border-radius: var(--border-1);
+  background: var(--purple);
+  vertical-align: text-bottom;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+.note {
+  color: var(--gray-500);
+}
+
+.failed {
+  color: var(--error-text);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* ---- SourceList ---- */
+
+.sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 100%;
+}
+
+.source {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  color: var(--gray-700);
+  cursor: default;
+}
+
+.source svg {
+  flex: none;
+  width: var(--icon-16);
+  height: var(--icon-16);
+}
+
+.label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tooltip {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  z-index: 1;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-8);
+  background: var(--ink);
+  color: var(--white);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(var(--space-1));
+  pointer-events: none;
+  transition: transform var(--motion), opacity var(--motion);
+}
+
+.source:hover .tooltip {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---- MessageComposer ---- */
+
+.composer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--column-max);
+  padding: var(--space-2);
+  border: var(--border-2) solid transparent;
+  border-radius: var(--radius-24);
+  background: var(--white);
+  box-shadow: var(--elevation-3);
+}
+
+/* While the student types, the edge of the box turns purple. The field
+   inside has no ring of its own. */
+.composer:has(.input:focus) {
+  border-color: var(--purple);
+}
+
+/* Grows with the text, up to four lines. */
+.input {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  max-height: calc(var(--text-line) * 4 + var(--space-2) * 2);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--gray-900);
+  font-family: var(--font-text);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
+  font-weight: var(--weight-regular);
+  resize: none;
+  field-sizing: content;
+}
+
+.input:focus-visible {
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--gray-500);
+  opacity: 1;
+}
+
+/* Stop is a filled square, so it reads as stop at a glance. */
+.composer svg[class*='square'] {
+  fill: currentColor;
+}

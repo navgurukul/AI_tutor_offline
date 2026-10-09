@@ -1,6 +1,6 @@
 // Problems the UI makes up itself, in the API's problem+json shape (03 §5), so the banner shows
 // them like any other.
-import { messages } from '@/constants/messages';
+import { messages } from '@/shared/constants/messages';
 
 import type { Problem } from './types';
 

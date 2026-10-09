@@ -5,11 +5,11 @@ const ANSWER_START = 'A wire carrying current';
 const ANSWER_END = 'the needle swings the other way.';
 
 const answer = (page: Page) => page.getByRole('article', { name: 'Answer' }).last();
-const questionBox = (page: Page) => page.getByRole('textbox', { name: 'Your question' });
+const questionBox = (page: Page) => page.getByRole('textbox', { name: 'Type your question' });
 
 async function openTutor(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'What would you like to learn?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What do you want to understand today?' })).toBeVisible();
 }
 
 async function ask(page: Page, question: string) {
@@ -38,13 +38,15 @@ test('asks a question by text and streams the answer with its source', async ({ 
 
   await ask(page, 'Why does a compass needle move near a wire?');
 
-  await expect(page.getByText('Why does a compass needle move near a wire?')).toBeVisible();
+  await expect(
+    page.getByRole('log', { name: 'Conversation' }).getByText('Why does a compass needle move near a wire?'),
+  ).toBeVisible();
   // Mid-answer: the first words are on screen and the answer can be stopped.
   await expect(answer(page)).toContainText(ANSWER_START);
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
   // Finished: the whole answer, where to read more, and the box ready for the next question.
   await expect(answer(page)).toContainText(ANSWER_END);
-  await expect(answer(page)).toContainText('Science, Class 10 pp. 196–197');
+  await expect(answer(page)).toContainText('Science, Class 10 · pp. 196–197');
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
   await expect(questionBox(page)).toBeFocused();
 });
@@ -84,9 +86,9 @@ test('starts a new chat in a new session', async ({ page }) => {
   await ask(page, 'What is a magnet?');
   await expect(answer(page)).toContainText(ANSWER_END);
 
-  await page.getByRole('button', { name: 'New chat' }).click();
+  await page.getByRole('button', { name: 'New Chat' }).click();
 
-  await expect(page.getByRole('heading', { name: 'What would you like to learn?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What do you want to understand today?' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'Answer' })).toHaveCount(0);
   await ask(page, 'What is a compass?');
   await expect(answer(page)).toContainText(ANSWER_END);

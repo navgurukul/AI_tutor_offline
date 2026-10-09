@@ -1,23 +1,42 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { Profile } from '@/api/types';
-import { TutorPage } from '@/features/tutor/TutorPage';
-import { messages } from '@/constants/messages';
+import { findMockChat, MOCK_CHATS, MOCK_STUDENT } from '@/features/chat/mockChats';
+import { ChatPage } from '@/features/chat/pages/ChatPage';
+import { messages } from '@/shared/constants/messages';
+
+import { chatHash, NEW_CHAT_HASH, useHashRoute } from './routes';
 
 // Students can't choose a class or subject yet. Every conversation is Class 10 Science, the
 // first book of the curated corpus (05 §6).
 const PROFILE: Profile = { grade: 10, subject: 'science' };
 
 export function App() {
-  // A new key gives a new, empty conversation.
-  const [conversation, setConversation] = useState(0);
+  const { route, navigate } = useHashRoute();
+  const [newChatKey, setNewChatKey] = useState(0);
+
+  const activeChat = route.name === 'chat' ? (findMockChat(route.chatId) ?? null) : null;
+  // Any other address, or a chat that isn't in the history, opens a new chat.
+  const known = route.name === 'new-chat' || activeChat !== null;
+  useEffect(() => {
+    if (!known) navigate(NEW_CHAT_HASH, { replace: true });
+  }, [known, navigate]);
+
+  function newChat() {
+    setNewChatKey((key) => key + 1);
+    navigate(NEW_CHAT_HASH);
+  }
 
   return (
-    <TutorPage
-      key={conversation}
+    <ChatPage
       profile={PROFILE}
       profileName={messages.profile.defaultName}
-      onNewChat={() => setConversation((n) => n + 1)}
+      student={MOCK_STUDENT}
+      chats={MOCK_CHATS}
+      activeChat={activeChat}
+      newChatKey={newChatKey}
+      onNewChat={newChat}
+      onOpenChat={(chatId) => navigate(chatHash(chatId))}
     />
   );
 }

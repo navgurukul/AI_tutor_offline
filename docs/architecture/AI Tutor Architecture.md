@@ -2026,16 +2026,24 @@ ai-tutor/
 │   ├── package.json
 │   ├── pnpm-lock.yaml
 │   ├── src/
-│   │   ├── app/                            App.tsx, hash router (#/tutor, #/library, #/settings), providers
-│   │   ├── api/                            types.gen.ts (generated), http.ts, sse.ts, ws.ts, endpoints/
-│   │   ├── features/
-│   │   │   ├── tutor/                      TutorPage, ChatBubble, SourceList, useTurn, turnMachine, sentences
+│   │   ├── app/                            App.tsx, routes (#/chat, #/library, #/settings), providers
+│   │   ├── api/                            shared request layer only: httpClient.ts, sse.ts, ws.ts,
+│   │   │                                   types.gen.ts (generated), types.ts, problems.ts, paths.ts
+│   │   ├── features/                       each: pages/, components/, hooks/, <name>Api.ts,
+│   │   │   │                               <name>Types.ts, constants.ts, messages.ts
+│   │   │   ├── chat/                       ChatPage, MessageList, MessageComposer, SourceList, ChatSidebar,
+│   │   │   │                               useTurn, turnMachine, chatApi, sentences
 │   │   │   ├── voice/                      MicButton, micCapture, pcm16-worklet, useTranscriber, useTts, usePlayer
 │   │   │   ├── library/                    LibraryPage, UploadForm, BookCard, JobProgress, useJobEvents
-│   │   │   ├── profile/                    GradeSubjectPicker, useProfile
+│   │   │   ├── profiles/                   WelcomePage, CreateProfilePage, ProfilePickerPage, profileApi
 │   │   │   └── system/                     StatusBar, useSystemEvents
-│   │   ├── components/                     Button, Banner, Spinner, Dialog
-│   │   └── lib/                            telemetry.ts, time.ts, logger.ts
+│   │   ├── shared/                         used by two or more features; a feature never imports another
+│   │   │   ├── components/                 Button, IconButton, Banner, Spinner, Dialog
+│   │   │   ├── constants/                  messages.ts (text shared across the app)
+│   │   │   ├── hooks/
+│   │   │   └── utils/                      telemetry.ts, time.ts, logger.ts
+│   │   └── styles/                         all CSS: tokens.css, base.css, type.css (from the design prototype),
+│   │                                       components.module.css, and one <feature>.module.css per feature
 │   └── e2e/                                Playwright flows against the backend with backend/profiles/test.toml
 ├── launcher/                               AITutor.exe (Go, 12)
 │   ├── go.mod

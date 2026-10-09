@@ -29,6 +29,7 @@ from uuid import uuid4
 from ai_tutor.common import logs, machine
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TurnInProgress, TutorError
 from ai_tutor.common.logs import log_event
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.telemetry import (
     NoTurnLog,
     PromptCapture,
@@ -64,6 +65,10 @@ class ContextSettings:
     passage_max_chars: int = 600
     budget_chars: int = 1000  # every character of excerpt delays the first word
 
+    def __post_init__(self) -> None:
+        if self.passage_max_chars < 7:
+            raise ProfileError("context.passage_max_chars: expected 7 or more")
+
 
 @dataclass(frozen=True)
 class PromptSettings:
@@ -81,6 +86,9 @@ class TurnPolicy:
 class AcceptedTurn:
     turn_id: str
     session: Session
+    grade: int
+    subject: str
+    reuse: dict[str, str]
     question: str
     seq: int
     created_at: datetime
@@ -185,7 +193,19 @@ class TurnService:
             question_chars=len(question),
             input_mode=input_mode,
         )
-        turn = AcceptedTurn(turn_id, session, question, seq, created_at, received, accept_ms, past)
+        turn = AcceptedTurn(
+            turn_id,
+            session,
+            session.grade,
+            session.subject,
+            dict(session.excerpts),
+            question,
+            seq,
+            created_at,
+            received,
+            accept_ms,
+            past,
+        )
         self._waiting = (turn, contextvars.copy_context())
         return turn
 
@@ -233,7 +253,7 @@ class TurnService:
 
                 asked = time.perf_counter()
                 found = await self._knowledge.retrieve(
-                    RetrievalQuery(turn.question, session.grade, session.subject)
+                    RetrievalQuery(turn.question, turn.grade, turn.subject)
                 )
                 answered = time.perf_counter()
                 sent = prompt_passages(
@@ -241,9 +261,10 @@ class TurnService:
                     turn.question,
                     passage_max_chars=self._policy.context.passage_max_chars,
                     budget_chars=self._policy.context.budget_chars,
-                    reuse=session.excerpts,
+                    reuse=turn.reuse,
                 )
-                session.excerpts = {passage.chunk_id: passage.text for passage in sent}
+                if (session.grade, session.subject) == (turn.grade, turn.subject):
+                    session.excerpts = {passage.chunk_id: passage.text for passage in sent}
                 excerpts = format_excerpts(sent)
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
                 yield SourcesFound(tuple(sent), len(excerpts), found.retrieval_ms)
@@ -251,8 +272,8 @@ class TurnService:
                 building = time.perf_counter()
                 messages = build_messages(
                     self._templates,
-                    grade=session.grade,
-                    subject=session.subject,
+                    grade=turn.grade,
+                    subject=turn.subject,
                     question=turn.question,
                     excerpts=excerpts,
                 )

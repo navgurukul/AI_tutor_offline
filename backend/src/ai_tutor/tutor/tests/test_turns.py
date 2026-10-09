@@ -12,11 +12,12 @@ from ai_tutor.common.telemetry import PromptCapture, TurnRecord
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm import ChatEvent, ChatRequest, Completed
 from ai_tutor.llm.testing import FakeChatModel
-from ai_tutor.rag import Passage
+from ai_tutor.rag import Passage, RetrievalResult
 from ai_tutor.rag.testing import FakeKnowledgeBase
 from ai_tutor.tutor import (
     AnswerDelta,
     AnswerFinished,
+    ContextSettings,
     SessionService,
     SourcesFound,
     TurnEvent,
@@ -181,6 +182,19 @@ class SlowToCheck(FakeChatModel):
         return await super().health()
 
 
+class BlockingKnowledge(FakeKnowledgeBase):
+    def __init__(self, passages: tuple[Passage, ...]) -> None:
+        super().__init__(passages)
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def retrieve(self, query):  # type: ignore[override]
+        self.queries.append(query)
+        self.entered.set()
+        await self.release.wait()
+        return RetrievalResult(self.passages, retrieval_ms=0)
+
+
 async def test_two_questions_sent_at_once_are_not_both_accepted() -> None:
     """The second is refused as a plain error, before its answer would have streamed."""
     tutor = Tutor(chat=SlowToCheck(REPLY))
@@ -195,6 +209,31 @@ async def test_two_questions_sent_at_once_are_not_both_accepted() -> None:
     assert not isinstance(accepted, BaseException)
     assert tutor.session.turn_count == 1
     assert isinstance([event async for event in tutor.service.run(accepted)][-1], AnswerFinished)
+
+
+async def test_a_turn_uses_the_profile_it_was_accepted_with_if_the_session_is_patched_mid_run() -> None:
+    knowledge = BlockingKnowledge((INERTIA,))
+    sessions = SessionService()
+    log = RecordingTurnLog()
+    chat = FakeChatModel(REPLY)
+    service = TurnService(chat, knowledge, sessions, TurnPolicy(), log)
+    session = sessions.create(9, "science")
+    turn = await service.start(session.session_id, "What is inertia?")
+    events = service.run(turn)
+    assert isinstance(await anext(events), TurnStarted)
+    waiting_for_sources = asyncio.create_task(anext(events))
+    await knowledge.entered.wait()
+
+    sessions.update(session.session_id, 10, "physics", "Asha")
+    knowledge.release.set()
+
+    assert isinstance(await waiting_for_sources, SourcesFound)
+    assert isinstance([event async for event in events][-1], AnswerFinished)
+    assert knowledge.queries[-1].grade == 9
+    assert knowledge.queries[-1].subject == "science"
+    system, _ = chat.requests[-1].messages
+    assert system.content.startswith("Patient tutor for a Class 9 student. Subject: Science.")
+    assert session.excerpts == {}
 
 
 async def test_a_turn_that_never_starts_streaming_frees_the_tutor_in_time(
@@ -274,6 +313,11 @@ async def test_a_model_that_is_down_is_refused_before_anything_streams() -> None
 
     tutor.chat.available = True
     await tutor.service.start(tutor.session.session_id, "What is inertia?")  # not left busy
+
+
+def test_tiny_context_limits_are_rejected_when_a_policy_is_read() -> None:
+    with pytest.raises(ValueError, match="context.passage_max_chars: expected 7 or more"):
+        ContextSettings(passage_max_chars=6)
 
 
 async def test_a_failure_mid_answer_raises_after_the_words_so_far() -> None:

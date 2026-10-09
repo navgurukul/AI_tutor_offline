@@ -60,7 +60,7 @@ def create_app(
                 if services.rag is not None:
                     app.state.rag = services.rag
                     await services.rag.ingestion.start()
-                    warming.append(asyncio.create_task(_warm_embedding(services.rag)))
+                    await _warm_embedding(services.rag)
                 warming.append(asyncio.create_task(_warm(services)))
                 yield
             finally:

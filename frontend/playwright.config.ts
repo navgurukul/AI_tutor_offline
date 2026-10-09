@@ -1,6 +1,5 @@
 import { defineConfig } from '@playwright/test';
 
-const CI = Boolean(process.env.CI);
 // Ports of their own, so a test run never picks up the servers you develop with: the tests need
 // the backend on its test profile, whose fake model answers at once and the same way every time.
 const UI_PORT = 5180;
@@ -10,9 +9,9 @@ export default defineConfig({
   testDir: 'e2e',
   // One at a time: the backend runs one turn per laptop (02 §6).
   workers: 1,
-  forbidOnly: CI,
-  retries: CI ? 2 : 0,
-  reporter: CI ? 'github' : 'list',
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 2 : 0,
+  reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: `http://127.0.0.1:${UI_PORT}`,
     // The installed Chrome, which is what the app window runs in (ADR-0001).

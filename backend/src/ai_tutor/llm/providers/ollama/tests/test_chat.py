@@ -143,6 +143,14 @@ async def test_a_stream_that_ends_without_its_final_line_fails_the_answer() -> N
         await collect(model)
 
 
+@pytest.mark.parametrize("invalid", [b"not-json\n", b"[]\n"])
+async def test_a_malformed_stream_line_cannot_be_reported_as_a_success(invalid: bytes) -> None:
+    body = ndjson(word("Inertia")) + invalid + ndjson(DONE)
+    model = model_with(lambda _: httpx.Response(200, content=body))
+    with pytest.raises(ModelUnavailable):
+        await collect(model)
+
+
 class EndlessBody(httpx.AsyncByteStream):
     """A reply that never finishes, and remembers whether the connection was closed."""
 

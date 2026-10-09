@@ -11,14 +11,14 @@ from uuid import uuid4
 from ai_tutor.common.errors import IngestionCancelled, TutorError
 from ai_tutor.ingestion import DocumentParser
 from ai_tutor.ingestion.jobs import TERMINAL, IngestionJob, JobFailure
-from ai_tutor.rag import KnowledgeBase
+from ai_tutor.rag import LibraryKnowledgeBase
 from ai_tutor.storage import JobRepository
 
 logger = logging.getLogger(__name__)
 
 
 class IngestionService:
-    def __init__(self, parser: DocumentParser, kb: KnowledgeBase, jobs: JobRepository) -> None:
+    def __init__(self, parser: DocumentParser, kb: LibraryKnowledgeBase, jobs: JobRepository) -> None:
         self.parser = parser
         self.kb = kb
         self.jobs = jobs

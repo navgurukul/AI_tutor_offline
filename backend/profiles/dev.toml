@@ -11,10 +11,9 @@ feature_dim = 80
 max_utterance_s = 30
 preload = true
 
-# A developer's machine: Ollama on its default port, and six hardcoded textbook passages
-# standing in for retrieval until the real knowledge base lands. Override one value with an
+# A developer's machine: Ollama on its default port and the local SQLite/E5 textbook index.
+# Override one value with an
 # environment variable named after its key path, such as AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b.
-profile = "dev"
 
 [chat_model]
 provider   = "ollama"
@@ -29,7 +28,7 @@ temperature = 0.3
 max_tokens  = 400
 
 [knowledge_base]
-provider     = "sample"            # NCERT Science, Class 9: six passages
+provider     = "local"             # shared with the library and retrieval API
 k            = 2
 max_distance = 0.7
 

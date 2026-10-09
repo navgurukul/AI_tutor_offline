@@ -32,6 +32,7 @@ _STOPWORDS = frozenset(
 _MIN_PARTIAL_CHARS = 120
 # Only sentences this long count as repeats. Short ones ("For example,") recur everywhere.
 _DEDUPE_MIN_CHARS = 40
+_MIN_SHORTEN_LIMIT = 7  # minimum limit that still leaves room for split pieces to shrink safely
 
 
 def prompt_passages(

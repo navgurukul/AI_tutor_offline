@@ -23,7 +23,7 @@ from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
 from ai_tutor.composition.build import build_speech_service
-from ai_tutor.composition.rag import RagComponents, build_rag
+from ai_tutor.composition.rag import RagComponents
 from ai_tutor.rag.config import RagSettings
 
 logger = logging.getLogger(__name__)
@@ -58,16 +58,11 @@ def create_app(
         try:
             _log_start(run, log_dir)
             app.state.settings = ApiSettings.from_env()
-            # Keep the profile-driven tutor composition intact; the student-library RAG
-            # components remain a separate service used by the existing library/RAG routes.
-            services = await build(profile, turn_log)
+            # The profile-driven tutor and library routes share the same local RAG instance.
+            services = await build(profile, turn_log, rag_settings=rag_settings)
             app.state.services = services
-            try:
-                rag = await asyncio.to_thread(build_rag, rag_settings)
-            except Exception:
-                # Keep the profile-driven tutor available if optional local E5 assets are absent.
-                logger.exception("Local textbook RAG did not initialize")
-            else:
+            rag = services.rag
+            if rag is not None:
                 app.state.rag = rag
                 await rag.ingestion.start()
                 warming.append(asyncio.create_task(_warm_embedding(rag)))
@@ -85,28 +80,18 @@ def create_app(
             if warming:
                 await asyncio.gather(*warming, return_exceptions=True)
             try:
-                if rag is not None:
-                    try:
-                        await rag.ingestion.close()
-                    finally:
-                        try:
-                            await asyncio.to_thread(rag.jobs.close)
-                        finally:
-                            await asyncio.to_thread(rag.knowledge_base.close)
+                if speech_service is not None:
+                    await speech_service.aclose()
             finally:
                 try:
-                    if speech_service is not None:
-                        await speech_service.aclose()
+                    if services is not None:
+                        await services.aclose()
                 finally:
-                    try:
-                        if services is not None:
-                            await services.aclose()
-                    finally:
-                        for state_name in ("speech_service", "rag", "services", "settings"):
-                            if hasattr(app.state, state_name):
-                                delattr(app.state, state_name)
-                        turn_log.close()
-                        logs.close()
+                    for state_name in ("speech_service", "rag", "services", "settings"):
+                        if hasattr(app.state, state_name):
+                            delattr(app.state, state_name)
+                    turn_log.close()
+                    logs.close()
 
     app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
     app.state.rag_settings = rag_settings

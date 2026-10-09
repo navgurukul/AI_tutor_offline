@@ -28,7 +28,7 @@ def test_local_e5_real_embedding_without_network(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
-    embedding = E5Embedding(RagSettings().model_path)
+    embedding = E5Embedding(RagSettings.from_env().model_path)
     queries = np.array(embedding.embed_queries([
         "What is photosynthesis?",
         "\u092d\u093e\u0930\u0924 \u0915\u0940 \u0930\u093e\u091c\u0927\u093e\u0928\u0940 "
@@ -56,7 +56,7 @@ def test_missing_model_is_actionable(tmp_path: Path):
 
 
 def test_invalid_model_metadata(tmp_path: Path):
-    source = RagSettings().model_path
+    source = RagSettings.from_env().model_path
     for name in (
         "config.json", "modules.json", "sentence_bert_config.json", "tokenizer_config.json",
         "special_tokens_map.json", "tokenizer.json", "sentencepiece.bpe.model", "1_Pooling/config.json",
@@ -72,7 +72,7 @@ def test_invalid_model_metadata(tmp_path: Path):
 
 
 def test_corrupt_model_weights_are_actionable(tmp_path: Path):
-    source = RagSettings().model_path
+    source = RagSettings.from_env().model_path
     for file in source.rglob("*"):
         if file.is_file() and (
             file.parent == source or file.parent.name == "1_Pooling"
@@ -211,6 +211,7 @@ def test_model_mismatch_and_no_plain_sqlite_fallback(tmp_path: Path):
 
 
 def test_configuration_is_independent_of_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("AITUTOR_EMBEDDING_MODEL_PATH", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AITUTOR_DB_PATH", "data/test.db")
     settings = RagSettings.from_env()

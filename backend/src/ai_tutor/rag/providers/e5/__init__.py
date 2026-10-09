@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from pathlib import Path
 from threading import Lock
 
@@ -10,6 +11,7 @@ from safetensors import SafetensorError
 from sentence_transformers import SentenceTransformer
 
 from ai_tutor.common.errors import EmbeddingModelUnavailable
+from ai_tutor.common.logs import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +70,16 @@ class E5Embedding:
                 "Restore the original intfloat/multilingual-e5-small snapshot."
             ) from exc
 
+    def warm(self) -> None:
+        """Loads the model and runs one query through it, so the first real question does not
+        pay for either (about 3 s on a laptop CPU)."""
+        started = time.perf_counter()
+        self.embed_queries(["warm-up"])
+        log_event(logger, "embedding.warmed", model=self.model_id, warm_ms=_ms_since(started))
+
     def _load(self) -> SentenceTransformer:
         if self._model is None:
+            started = time.perf_counter()
             self.validate_files()
             try:
                 model = SentenceTransformer(
@@ -84,14 +94,25 @@ class E5Embedding:
                     "Restore the model weights/tokenizer and run uv sync; no download was attempted."
                 ) from exc
             self._model = model
-            logger.info("Loaded %s locally from %s", self.model_id, self.path)
+            log_event(
+                logger,
+                "embedding.loaded",
+                f"Loaded {self.model_id} locally from {self.path}",
+                model=self.model_id,
+                load_ms=_ms_since(started),
+            )
         return self._model
 
     def _encode(self, texts: list[str], prefix: str) -> list[list[float]]:
         if not texts or any(not text.strip() for text in texts):
             raise ValueError("Embedding input must contain non-empty text.")
+        asked = time.perf_counter()
         with self._lock:
+            # Waiting here means another encode (an ingestion batch, or the warm-up) holds E5.
+            locked = time.perf_counter()
+            loaded = self._model is not None
             model = self._load()
+            encoding = time.perf_counter()
             try:
                 vectors = model.encode(
                     [prefix + text for text in texts], normalize_embeddings=True,
@@ -99,6 +120,18 @@ class E5Embedding:
                 )
             except (RuntimeError, ValueError, OSError) as exc:
                 raise EmbeddingModelUnavailable(f"E5 inference failed: {exc}") from exc
+        log_event(
+            logger,
+            "embedding.encoded",
+            # Queries are one per question; document batches are many per ingestion.
+            level=logging.INFO if prefix == "query: " else logging.DEBUG,
+            kind=prefix.rstrip(": "),
+            texts=len(texts),
+            chars=sum(map(len, texts)),
+            lock_wait_ms=_ms_since(asked, locked),
+            load_ms=0 if loaded else _ms_since(locked, encoding),
+            encode_ms=_ms_since(encoding),
+        )
         if vectors.shape != (len(texts), self.dimensions) or not np.isfinite(vectors).all():
             raise EmbeddingModelUnavailable("E5 returned invalid embeddings; restore the local model.")
         return vectors.tolist()
@@ -108,3 +141,7 @@ class E5Embedding:
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._encode(texts, "passage: ")
+
+
+def _ms_since(start: float, end: float | None = None) -> int:
+    return round(((time.perf_counter() if end is None else end) - start) * 1000)

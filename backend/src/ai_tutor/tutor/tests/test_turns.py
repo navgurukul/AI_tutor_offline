@@ -311,7 +311,7 @@ async def test_an_unknown_session_is_refused() -> None:
 
 class SlowHealth(FakeChatModel):
     async def health(self) -> ComponentHealth:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.06)  # Windows timers can wake a few ms early; the test asserts 50
         return await super().health()
 
 

@@ -186,6 +186,15 @@
   text-align: center;
 }
 
+/* The text box on the empty chat, with the way back to the mic under it. */
+.typeBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+}
+
 /* ---- MessageList ---- */
 
 .list,
@@ -379,6 +388,13 @@
 .input::placeholder {
   color: var(--gray-500);
   opacity: 1;
+}
+
+/* The way back to speaking, in the mic's colour. */
+.composer .speak,
+.composer .speak:hover:not(:disabled) {
+  background: var(--lilac);
+  color: var(--purple-dark);
 }
 
 /* Stop is a filled square, so it reads as stop at a glance. */

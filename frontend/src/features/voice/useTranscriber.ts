@@ -4,41 +4,59 @@ import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
 
 export type TranscriberStatus = 'idle' | 'starting' | 'listening' | 'stopping';
 
-export function useTranscriber(onTranscript: (text: string) => void) {
+interface TranscriberCallbacks {
+  /** The words heard so far, while the student is still speaking. */
+  onPartial: (text: string) => void;
+  /** The whole transcript, once listening has ended. Empty when nothing was heard. */
+  onFinal: (text: string) => void;
+}
+
+/**
+ * Listens through the microphone and streams the audio to tutor-api's STT. `stop` ends listening
+ * and waits for the final transcript; `cancel` ends it and throws the words away.
+ */
+export function useTranscriber({ onPartial, onFinal }: TranscriberCallbacks) {
   const [status, setStatus] = useState<TranscriberStatus>('idle');
   const [error, setError] = useState('');
   const capture = useRef<MicCapture | null>(null);
   const startupAbort = useRef<AbortController | null>(null);
   const mounted = useRef(false);
+  // Each start gets a number, so a cancelled or replaced session can't report late.
   const generation = useRef(0);
-  const transcriptCallback = useRef(onTranscript);
-  transcriptCallback.current = onTranscript;
+  const callbacks = useRef({ onPartial, onFinal });
+  callbacks.current = { onPartial, onFinal };
+
+  const release = useCallback(() => {
+    generation.current += 1;
+    startupAbort.current?.abort();
+    startupAbort.current = null;
+    capture.current?.close();
+    capture.current = null;
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      generation.current += 1;
-      startupAbort.current?.abort();
-      startupAbort.current = null;
-      capture.current?.close();
-      capture.current = null;
+      release();
     };
-  }, []);
+  }, [release]);
+
+  const cancel = useCallback(() => {
+    release();
+    setStatus('idle');
+  }, [release]);
 
   const stop = useCallback(() => {
     if (status === 'starting') {
-      generation.current += 1;
-      startupAbort.current?.abort();
-      startupAbort.current = null;
-      setStatus('idle');
+      cancel();
       return;
     }
     if (status === 'listening') {
       setStatus('stopping');
       capture.current?.stop();
     }
-  }, [status]);
+  }, [status, cancel]);
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
@@ -50,7 +68,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     try {
       const opened = await openMicCapture((message: SttMessage) => {
         if (!mounted.current || generation.current !== current) return;
-        if (message.type === 'partial' || message.type === 'final') transcriptCallback.current(message.text);
+        if (message.type === 'partial') callbacks.current.onPartial(message.text);
         if (message.type === 'error') {
           setError(message.detail);
           capture.current?.close();
@@ -60,6 +78,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
           capture.current?.close();
           capture.current = null;
           setStatus('idle');
+          callbacks.current.onFinal(message.text);
         }
       }, controller.signal);
       if (!mounted.current || generation.current !== current) {
@@ -79,5 +98,5 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     }
   }, [status]);
 
-  return { status, error, start, stop };
+  return { status, error, start, stop, cancel };
 }

@@ -1,3 +1,4 @@
+import importlib
 from pathlib import Path
 from typing import Any
 
@@ -6,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
+from ai_tutor.common.profile import Profile
 from ai_tutor.composition.rag import RagComponents
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.ingestion.service import IngestionService
@@ -58,7 +60,11 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ingestion = IngestionService(TextbookIngestParser(settings.max_pages), kb, jobs)
         return RagComponents(kb, jobs, ingestion)
 
-    monkeypatch.setattr("ai_tutor.api.main.build_rag", build)
-    app = create_app(RagSettings(db_path=tmp_path / "library.db"))
+    monkeypatch.setattr(importlib.import_module("ai_tutor.composition.build"), "build_rag", build)
+    profile = Profile("test-local", {
+        "chat_model": {"provider": "fake", "reply": "Plants use sunlight to make food."},
+        "knowledge_base": {"provider": "local"},
+    })
+    app = create_app(profile, rag_settings=RagSettings(db_path=tmp_path / "library.db"))
     with TestClient(app) as test_client:
         yield test_client

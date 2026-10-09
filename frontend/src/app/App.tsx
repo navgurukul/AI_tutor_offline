@@ -7,9 +7,9 @@ import { messages } from '@/shared/constants/messages';
 
 import { chatHash, NEW_CHAT_HASH, useHashRoute } from './routes';
 
-// Students can't choose a class or subject yet. Every conversation is Class 10 Science, the
-// first book of the curated corpus (05 §6).
-const PROFILE: Profile = { grade: 10, subject: 'science' };
+// Students can't choose a class or subject yet. Upload Class 9 Science books to the local
+// library for grounded answers; the test profile uses sample passages for this same class.
+const PROFILE: Profile = { grade: 9, subject: 'science' };
 
 export function App() {
   const { route, navigate } = useHashRoute();

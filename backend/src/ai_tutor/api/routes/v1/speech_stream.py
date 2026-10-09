@@ -41,6 +41,11 @@ async def stream_transcription(websocket: WebSocket) -> None:
         await websocket.close(code=1008, reason="Origin is not allowed")
         return
     await websocket.accept()
+    service = getattr(websocket.app.state, "speech_service", None)
+    if service is None:
+        await _send_ws_error(websocket, "STT_UNAVAILABLE", "Speech recognition is not configured or ready.")
+        await websocket.close(code=4503)
+        return
     await SttWebSocketSession(websocket, settings).run()
 
 

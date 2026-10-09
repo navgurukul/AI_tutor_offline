@@ -6,7 +6,7 @@ export const messages = {
   },
   profile: {
     // Students can't choose a class or subject yet (see app/App.tsx).
-    defaultName: 'Class 10 Science',
+    defaultName: 'Class 9 Science',
   },
   // Problems the UI makes up itself; the API's own problems arrive already written (03 §5).
   errors: {

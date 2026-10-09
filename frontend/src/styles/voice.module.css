@@ -1,0 +1,176 @@
+/* Styles for the voice feature, one section per component. */
+
+/* ---- MicButton ---- */
+
+.mic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size-64);
+  height: var(--size-64);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: var(--purple);
+  color: var(--white);
+  box-shadow: var(--elevation-4);
+  /* Keeps the ripple with the mic: over its fill, under its icon. */
+  isolation: isolate;
+  transition: transform var(--motion), opacity var(--motion);
+}
+
+/* At rest a soft ring spreads out from the edge, to show the mic is ready. */
+.mic::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius-circle);
+  background: var(--purple);
+  opacity: 0;
+  pointer-events: none;
+  animation: ready calc(var(--motion-pulse) * 1.5) ease-out infinite;
+}
+
+.micListening::before,
+.mic[aria-disabled='true']::before {
+  animation: none;
+}
+
+.mic svg {
+  position: relative;
+  width: var(--icon-24);
+  height: var(--icon-24);
+}
+
+.micEmpty {
+  width: var(--size-128);
+  height: var(--size-128);
+}
+
+.micEmpty svg {
+  width: var(--icon-32);
+  height: var(--icon-32);
+}
+
+.mic:hover:not([aria-disabled='true']) {
+  transform: scale(1.04);
+}
+
+.mic:active:not([aria-disabled='true']) {
+  transform: scale(0.96);
+}
+
+.micListening {
+  background: var(--purple-dark);
+}
+
+.mic[aria-disabled='true'] {
+  background: var(--gray-200);
+  color: var(--gray-400);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* While listening, two rings travel from the icon to the edge. */
+.ring {
+  position: absolute;
+  inset: var(--space-1);
+  border: var(--border-2) solid var(--white-60);
+  border-radius: var(--radius-circle);
+  pointer-events: none;
+  animation: pulse var(--motion-pulse) ease-out infinite;
+}
+
+.ring + .ring {
+  transform: scale(0.76);
+  animation-delay: calc(var(--motion-pulse) / 2);
+}
+
+@keyframes pulse {
+  from {
+    transform: scale(0.5);
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes ready {
+  from {
+    transform: scale(1);
+    opacity: 0.4;
+  }
+
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+/* ---- VoiceInput ---- */
+
+.voice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.voiceEmpty {
+  gap: var(--space-3);
+}
+
+/* What the mic has heard, on the lilac of the message it will become. As wide as its words. */
+.heard {
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-16);
+  background: var(--lilac);
+  color: var(--gray-900);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Two lines at most. Once a long transcript fills both, the newest words stay in view. */
+.heardWords {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: calc(var(--text-lg-line) * 2);
+  overflow: hidden;
+}
+
+/* Keeps its line when it has nothing to say, so nothing below it jumps. */
+.caption {
+  min-height: var(--caption-line);
+  color: var(--gray-700);
+}
+
+.error {
+  min-height: var(--caption-line);
+  color: var(--error-text);
+  text-align: center;
+}
+
+/* Cancel, or the way over to typing: one row, so swapping them moves nothing. */
+.below {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--size-40);
+}
+
+/* ---- InputSwitch ---- */
+
+.switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  color: var(--gray-500);
+}

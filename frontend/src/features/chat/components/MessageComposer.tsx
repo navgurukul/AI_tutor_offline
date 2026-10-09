@@ -1,4 +1,4 @@
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, Mic, Square } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 
 import { IconButton } from '@/shared/components/IconButton';
@@ -11,9 +11,13 @@ interface MessageComposerProps {
   busy: boolean;
   onAsk: (question: string) => void;
   onStop: () => void;
+  /** Goes back to the mic. Left out where the way back is under the box. */
+  onSpeak?: () => void;
+  /** The label for the way back to the mic. */
+  speakLabel?: string;
 }
 
-export function MessageComposer({ busy, onAsk, onStop }: MessageComposerProps) {
+export function MessageComposer({ busy, onAsk, onStop, onSpeak, speakLabel }: MessageComposerProps) {
   const [text, setText] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const question = text.trim();
@@ -41,6 +45,11 @@ export function MessageComposer({ busy, onAsk, onStop }: MessageComposerProps) {
 
   return (
     <form className={styles.composer} onSubmit={submit}>
+      {onSpeak && speakLabel && (
+        <IconButton label={speakLabel} className={styles.speak} onClick={onSpeak}>
+          <Mic aria-hidden="true" />
+        </IconButton>
+      )}
       <textarea
         ref={input}
         className={styles.input}

@@ -1,29 +1,55 @@
-import { Square } from 'lucide-react';
+import { Check, Mic } from 'lucide-react';
+import type { ButtonHTMLAttributes } from 'react';
 
-import { Button } from '@/shared/components/Button';
+import styles from '@/styles/voice.module.css';
 
-import type { TranscriberStatus } from './useTranscriber';
+import { voiceMessages } from './messages';
 
-interface MicButtonProps {
-  status: TranscriberStatus;
-  disabled?: boolean;
-  onStart: () => void;
-  onStop: () => void;
+interface MicButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** The big mic on the empty chat, or the smaller one docked under the messages. */
+  size?: 'empty' | 'docked';
+  listening: boolean;
+  /**
+   * Off while the mic gets ready or an answer is on its way. Unlike `disabled`, the mic keeps
+   * keyboard focus, so Space works again the moment it can.
+   */
+  busy?: boolean;
 }
 
-export function MicButton({ status, disabled = false, onStart, onStop }: MicButtonProps) {
-  const busy = disabled || status === 'starting' || status === 'stopping';
-  const listening = status === 'listening';
+/** Tap once to listen, tap again to send. */
+export function MicButton({
+  size = 'docked',
+  listening,
+  busy = false,
+  className,
+  onClick,
+  ...props
+}: MicButtonProps) {
+  const classes = [
+    styles.mic,
+    size === 'empty' && styles.micEmpty,
+    listening && styles.micListening,
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <Button
-      variant="ghost"
+    <button
       type="button"
-      disabled={busy}
-      aria-label={status === 'starting' ? 'Starting…' : status === 'stopping' ? 'Finishing…' : listening ? 'Stop recording' : 'Speak'}
-      aria-pressed={listening || status === 'stopping'}
-      onClick={listening ? onStop : onStart}
+      className={classes}
+      aria-label={listening ? voiceMessages.mic.send : voiceMessages.mic.speak}
+      aria-pressed={listening}
+      aria-disabled={busy || undefined}
+      onClick={busy ? undefined : onClick}
+      {...props}
     >
-      {status === 'starting' ? 'Starting…' : status === 'stopping' ? 'Finishing…' : listening ? <><Square aria-hidden="true" /> Stop recording</> : 'Speak'}
-    </Button>
+      {listening && (
+        <>
+          <span className={styles.ring} aria-hidden="true" />
+          <span className={styles.ring} aria-hidden="true" />
+        </>
+      )}
+      {listening ? <Check aria-hidden="true" /> : <Mic aria-hidden="true" />}
+    </button>
   );
 }

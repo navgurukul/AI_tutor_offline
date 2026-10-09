@@ -10,7 +10,7 @@ from ai_tutor.api.schemas.common import BookId, Grade, HexId, InputMode, Library
 
 
 class TurnCreate(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
+    question: str = Field(min_length=1, max_length=1000, pattern=r"\S")  # not only spaces
     input_mode: InputMode = "text"
 
 

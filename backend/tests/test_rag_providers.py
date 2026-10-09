@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 import sqlite_vec
 
-from ai_tutor.common.errors import IndexUnavailable, ModelUnavailable, TutorError, UnreadableDocument
+from ai_tutor.common.errors import (
+    EmbeddingModelUnavailable,
+    IndexUnavailable,
+    TutorError,
+    UnreadableDocument,
+)
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.rag.chunking import chunk_document
 from ai_tutor.rag.config import RagSettings
@@ -23,7 +28,7 @@ def test_local_e5_real_embedding_without_network(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
-    embedding = E5Embedding(RagSettings().model_path)
+    embedding = E5Embedding(RagSettings.from_env().model_path)
     queries = np.array(embedding.embed_queries([
         "What is photosynthesis?",
         "\u092d\u093e\u0930\u0924 \u0915\u0940 \u0930\u093e\u091c\u0927\u093e\u0928\u0940 "
@@ -46,12 +51,12 @@ def test_local_e5_real_embedding_without_network(monkeypatch: pytest.MonkeyPatch
 
 
 def test_missing_model_is_actionable(tmp_path: Path):
-    with pytest.raises(ModelUnavailable, match="AITUTOR_EMBEDDING_MODEL_PATH"):
+    with pytest.raises(EmbeddingModelUnavailable, match="AITUTOR_EMBEDDING_MODEL_PATH"):
         E5Embedding(tmp_path / "missing").embed_queries(["hello"])
 
 
 def test_invalid_model_metadata(tmp_path: Path):
-    source = RagSettings().model_path
+    source = RagSettings.from_env().model_path
     for name in (
         "config.json", "modules.json", "sentence_bert_config.json", "tokenizer_config.json",
         "special_tokens_map.json", "tokenizer.json", "sentencepiece.bpe.model", "1_Pooling/config.json",
@@ -62,12 +67,12 @@ def test_invalid_model_metadata(tmp_path: Path):
         destination.write_bytes((source / name).read_bytes() if name.endswith("config.json") else b"[]")
     (tmp_path / "model.safetensors").write_bytes(b"invalid")
     (tmp_path / ".download_complete").write_text(json.dumps({"repo": "different/model"}))
-    with pytest.raises(ModelUnavailable, match="original intfloat"):
+    with pytest.raises(EmbeddingModelUnavailable, match="original intfloat"):
         E5Embedding(tmp_path).embed_queries(["hello"])
 
 
 def test_corrupt_model_weights_are_actionable(tmp_path: Path):
-    source = RagSettings().model_path
+    source = RagSettings.from_env().model_path
     for file in source.rglob("*"):
         if file.is_file() and (
             file.parent == source or file.parent.name == "1_Pooling"
@@ -76,7 +81,7 @@ def test_corrupt_model_weights_are_actionable(tmp_path: Path):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, target)
     (tmp_path / "model.safetensors").write_bytes(b"not-valid-safetensors")
-    with pytest.raises(ModelUnavailable, match="Restore the model weights"):
+    with pytest.raises(EmbeddingModelUnavailable, match="Restore the model weights"):
         E5Embedding(tmp_path).embed_queries(["test"])
 
 
@@ -206,6 +211,7 @@ def test_model_mismatch_and_no_plain_sqlite_fallback(tmp_path: Path):
 
 
 def test_configuration_is_independent_of_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("AITUTOR_EMBEDDING_MODEL_PATH", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AITUTOR_DB_PATH", "data/test.db")
     settings = RagSettings.from_env()

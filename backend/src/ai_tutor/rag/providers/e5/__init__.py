@@ -1,0 +1,110 @@
+"""Offline-only Sentence-Transformers adapter for intfloat/multilingual-e5-small."""
+
+import json
+import logging
+from pathlib import Path
+from threading import Lock
+
+import numpy as np
+from safetensors import SafetensorError
+from sentence_transformers import SentenceTransformer
+
+from ai_tutor.common.errors import ModelUnavailable
+
+logger = logging.getLogger(__name__)
+
+
+class E5Embedding:
+    model_id = "intfloat/multilingual-e5-small"
+    dimensions = 384
+
+    def __init__(self, model_path: Path) -> None:
+        self.path = model_path.resolve()
+        self._model: SentenceTransformer | None = None
+        self._lock = Lock()
+
+    def validate_files(self) -> None:
+        required = (
+            "config.json", "modules.json", "sentence_bert_config.json",
+            "tokenizer_config.json", "special_tokens_map.json", "tokenizer.json",
+            "sentencepiece.bpe.model", "1_Pooling/config.json",
+        )
+        missing = [name for name in required if not (self.path / name).is_file()]
+        if not any((self.path / name).is_file() for name in ("model.safetensors", "pytorch_model.bin")):
+            missing.append("model.safetensors (or pytorch_model.bin)")
+        if missing:
+            raise ModelUnavailable(
+                f"Incomplete E5 model at {self.path}: missing {', '.join(missing)}. "
+                "Restore the complete intfloat/multilingual-e5-small snapshot or set "
+                "AITUTOR_EMBEDDING_MODEL_PATH to its local directory."
+            )
+        try:
+            config = json.loads((self.path / "config.json").read_text(encoding="utf-8"))
+            pooling = json.loads((self.path / "1_Pooling/config.json").read_text(encoding="utf-8"))
+            modules = json.loads((self.path / "modules.json").read_text(encoding="utf-8"))
+            marker = self.path / ".download_complete"
+            if marker.exists():
+                provenance = json.loads(marker.read_text(encoding="utf-8"))
+                if not isinstance(provenance, dict) or provenance.get("repo") != self.model_id:
+                    raise ValueError("download provenance is not multilingual-e5-small")
+            expected = [
+                ("", "sentence_transformers.models.Transformer"),
+                ("1_Pooling", "sentence_transformers.models.Pooling"),
+                ("2_Normalize", "sentence_transformers.models.Normalize"),
+            ]
+            if [(m["path"], m["type"]) for m in modules] != expected:
+                raise ValueError("unexpected Sentence-Transformers module layout")
+            if (
+                config["model_type"] != "bert"
+                or config["hidden_size"] != self.dimensions
+                or pooling["word_embedding_dimension"] != self.dimensions
+                or not pooling["pooling_mode_mean_tokens"]
+                or config.get("auto_map")
+            ):
+                raise ValueError("expected the 384-dimensional E5 BERT with mean pooling")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ModelUnavailable(
+                f"Invalid E5 model configuration at {self.path}: {exc}. "
+                "Restore the original intfloat/multilingual-e5-small snapshot."
+            ) from exc
+
+    def _load(self) -> SentenceTransformer:
+        if self._model is None:
+            self.validate_files()
+            try:
+                model = SentenceTransformer(
+                    str(self.path), device="cpu", local_files_only=True, trust_remote_code=False,
+                )
+                if model.get_embedding_dimension() != self.dimensions:
+                    raise ValueError("loaded model has an unexpected embedding dimension")
+                model.max_seq_length = 512
+            except (OSError, RuntimeError, ValueError, KeyError, ImportError, SafetensorError) as exc:
+                raise ModelUnavailable(
+                    f"Cannot load local E5 model at {self.path}: {exc}. "
+                    "Restore the model weights/tokenizer and run uv sync; no download was attempted."
+                ) from exc
+            self._model = model
+            logger.info("Loaded %s locally from %s", self.model_id, self.path)
+        return self._model
+
+    def _encode(self, texts: list[str], prefix: str) -> list[list[float]]:
+        if not texts or any(not text.strip() for text in texts):
+            raise ValueError("Embedding input must contain non-empty text.")
+        with self._lock:
+            model = self._load()
+            try:
+                vectors = model.encode(
+                    [prefix + text for text in texts], normalize_embeddings=True,
+                    show_progress_bar=False, batch_size=16, convert_to_numpy=True,
+                )
+            except (RuntimeError, ValueError, OSError) as exc:
+                raise ModelUnavailable(f"E5 inference failed: {exc}") from exc
+        if vectors.shape != (len(texts), self.dimensions) or not np.isfinite(vectors).all():
+            raise ModelUnavailable("E5 returned invalid embeddings; restore the local model.")
+        return vectors.tolist()
+
+    def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        return self._encode(texts, "query: ")
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._encode(texts, "passage: ")

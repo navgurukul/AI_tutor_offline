@@ -9,10 +9,14 @@ dependencies = [
     "python-multipart>=0.0.32",
     "uvicorn>=0.54.0",
     "websockets>=17.2",
+    "sentence-transformers>=6.1.0,<7",
+    "sqlite-vec>=0.1.9,<0.2",
+    "textbook-ingest==1.0.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1,<1",
     "httpx2>=2.13.1",
     "pytest>=9.1.1",
 ]
@@ -23,6 +27,9 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "ai_tutor"
+
+[tool.uv.sources]
+textbook-ingest = { path = "src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["src", "tests"]

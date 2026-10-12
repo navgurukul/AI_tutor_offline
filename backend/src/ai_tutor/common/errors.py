@@ -1,14 +1,61 @@
-"""Component failures translated to problem responses at the API boundary."""
+"""Component failures carrying stable codes for the API's problem responses."""
 
 
 class TutorError(Exception):
-    def __init__(self, code: str, detail: str) -> None:
+    code = "INTERNAL"
+    status = 503
+    title = "Something went wrong"
+
+    def __init__(
+        self, code: str, detail: str, *, hint: str | None = None,
+        status: int = 503, title: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
+        self.hint = hint
+        self.status = status
+        self.title = title or code.replace("_", " ").capitalize()
 
 
-class ModelUnavailable(TutorError):
+class _ConversationError(TutorError):
+    def __init__(self, detail: str, hint: str | None = None) -> None:
+        super().__init__(
+            self.code, detail, hint=hint, status=self.status, title=self.title,
+        )
+
+
+class SessionNotFound(_ConversationError):
+    code = "SESSION_NOT_FOUND"
+    status = 404
+    title = "Session not found"
+
+
+class TurnNotFound(_ConversationError):
+    code = "TURN_NOT_FOUND"
+    status = 404
+    title = "Turn not found"
+
+
+class TurnInProgress(_ConversationError):
+    code = "TURN_IN_PROGRESS"
+    status = 409
+    title = "A question is already being answered"
+
+
+class ModelUnavailable(_ConversationError):
+    code = "LLM_UNAVAILABLE"
+    status = 503
+    title = "The AI model is not available"
+
+
+class ModelTimeout(_ConversationError):
+    code = "LLM_TIMEOUT"
+    status = 504
+    title = "The AI model stopped responding"
+
+
+class EmbeddingModelUnavailable(TutorError):
     def __init__(self, detail: str) -> None:
         super().__init__("EMBEDDING_MODEL_UNAVAILABLE", detail)
 

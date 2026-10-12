@@ -36,16 +36,70 @@ These commands arrive with the `Taskfile.yml`; they are not wired up yet.
 
 ### Backend today
 
-The conversation routes (sessions, turns and speech) are in place with hardcoded responses from
-`backend/src/ai_tutor/api/stubs.py`, so the UI can be built against the v1 contract. Each stub is
-replaced when its real service lands.
+Questions are answered by a local model through [Ollama](https://ollama.com), with the POC's
+tutor prompt. The default development profile retrieves from the same local SQLite/E5 index
+used by textbook uploads and the retrieval API. Upload a book matching the conversation's
+grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
+Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
+Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
+real and kept in memory for the life of the backend process. Only speech still uses the stubs in
+`backend/src/ai_tutor/api/stubs.py`. Every turn stage, retrieval, index search and embedding call
+is logged with its latency to `backend/logs/backend.log` (see the architecture doc, logging §3.3).
+
+Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
+default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
+override a single value with a variable named after its key, such as
+`AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b`.
 
 ```bash
+ollama pull qwen3.5:2b-q4_K_M                                    # once; Ollama must be running
 cd backend
-uv sync
+uv sync --all-extras                                             # extras hold the engine libraries
 uv run uvicorn ai_tutor.api.main:create_app --factory --reload   # http://localhost:8000/docs
-uv run pytest
+uv run pytest                                                    # no Ollama needed
 ```
+
+### Installing the backend step by step
+
+1. **Prerequisites**: Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/),
+   [Ollama](https://ollama.com/download) (running), and Node.js with pnpm for the frontend.
+   Install [Tesseract](https://github.com/tesseract-ocr/tesseract) with English and Hindi data
+   only if you need OCR for scanned PDFs.
+2. **Chat model**: `ollama pull qwen3.5:2b-q4_K_M`.
+3. **Python dependencies**, including the textbook ingestion library:
+
+   ```bash
+   cd backend
+   uv sync --all-extras
+   ```
+
+   The ingestion library is not on PyPI. It ships in this repository as
+   `backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`, and
+   `backend/pyproject.toml` points `textbook-ingest` at that file through `[tool.uv.sources]`.
+   `uv sync` therefore installs it automatically; do not move or rename the wheel. Check with
+   `uv run python -c "import textbook_ingest; print('ok')"`. Without uv, use a Python 3.12 venv:
+
+   ```bash
+   cd backend
+   pip install src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl
+   pip install -e ".[ollama]"            # pytest pytest-asyncio as well, to run the tests
+   ```
+4. **E5 embedding weights**: the repository contains the config and tokenizer files of
+   `backend/src/ai_tutor/rag/models/embeddings/e5-small/`, but not the 470 MB
+   `model.safetensors`, which is too large for Git and is shared separately. Copy it to:
+
+   ```text
+   backend/src/ai_tutor/rag/models/embeddings/e5-small/model.safetensors
+   ```
+
+   It must be the `intfloat/multilingual-e5-small` revision
+   `614241f622f53c4eeff9890bdc4f31cfecc418b3` (470,641,600 bytes, SHA-256
+   `1A55775F53449DAC10A2BCBC312469FAC40B96D53198C407081A831F81C98477`). On Windows, verify with
+   `Get-FileHash model.safetensors -Algorithm SHA256`; on Linux/macOS, `sha256sum model.safetensors`.
+   The same file can also be downloaded from that Hugging Face revision.
+5. **Run** `uv run uvicorn ai_tutor.api.main:create_app --factory --reload`. Startup logs
+   `embedding.warmed` once E5 has loaded. A missing or incomplete model fails with
+   `Incomplete E5 model at ...`, naming the missing file.
 
 ### Local RAG and textbook ingestion
 
@@ -59,7 +113,8 @@ tokenizer, weights, Sentence-Transformers modules and E5 configuration before lo
 `local_files_only=True` and `trust_remote_code=False`. Query and document embeddings use `query: `
 and `passage: ` prefixes, 512-token maximum input and normalized 384-dimensional vectors.
 There is no runtime model download or substitute model. Restore the complete snapshot if model
-validation fails; model assets are ignored by Git and must be supplied separately.
+validation fails. The small snapshot files are committed; only `model.safetensors` is supplied
+separately (see step 4 above).
 
 Optional environment settings:
 
@@ -95,8 +150,9 @@ SHA-256. One worker handles up to eight unfinished uploads; queued jobs resume a
 and interrupted running jobs fail explicitly so their PDFs can be uploaded again.
 
 Current scope is **one backend process and the student library**. Curated-library composition,
-the catalog, LLM-grounded conversation replacement, process-isolated ingestion timeouts and turn
-priority are not yet implemented. Cancellation is cooperative between processing phases/batches,
+the catalog, process-isolated ingestion timeouts and turn priority are not yet implemented. Conversation
+retrieval runs off the event loop and shares the upload index; it does not substitute sample
+passages when local retrieval fails. Cancellation is cooperative between processing phases/batches,
 not an immediate interruption of PDF extraction. Shut down gracefully to finish the current
 phase and clean up the worker. The default E5 distance threshold needs corpus-specific evaluation.
 OCR needs separately installed Tesseract and Hindi/English language data; digital PDFs do not.
@@ -110,19 +166,22 @@ offline API test. These tests require the bundled model snapshot; missing assets
 ### Frontend today
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
-answer stream in with the textbook pages it came from. Every conversation is Class 10 Science for
-now; choosing a class and subject, and voice, come later. With the backend running on port 8000:
+answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
+now; upload matching Class 9 Science books for the development profile. Offline speech input is
+available through Sherpa ONNX; choosing other grades and subjects remains future work. With the
+backend running on port 8000:
 
 ```bash
 cd frontend
 pnpm install
-pnpm dev          # http://127.0.0.1:5173, with /api proxied to the backend
+pnpm dev          # http://127.0.0.1:5173 (or --port 5174), with /api proxied to the backend
+pnpm dev:borderless # macOS: launch Chrome in app mode
 pnpm test         # unit tests (Vitest)
-pnpm e2e          # end-to-end in Chrome (Playwright); starts both servers itself
+pnpm e2e          # end-to-end in Chrome (Playwright)
 ```
 
-If port 5173 is taken, use another one for both: `pnpm dev --port 5174` and
-`UI_PORT=5174 pnpm e2e`.
+`pnpm e2e` starts its own backend (on the test profile, so no Ollama) and UI on ports 8010 and
+5180, so it never collides with the servers you develop with.
 
 The API types in `frontend/src/api/types.gen.ts` are generated from
 [`docs/architecture/openapi.yaml`](docs/architecture/openapi.yaml) by `pnpm gen:api`, which `dev`,
@@ -164,3 +223,34 @@ Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.m
 
 - Branch from `dev` for features; open pull requests into `dev`.
 - No model weights, databases or PDFs in git. They are pinned by URL and SHA-256 and fetched by tasks.
+
+
+## Offline Sherpa STT and Borderless Chrome
+
+The browser captures microphone audio through an AudioWorklet, converts it to 16 kHz mono PCM16,
+and streams it over `/api/v1/speech/stt/stream` to the local Sherpa ONNX recognizer with Silero VAD.
+The transcript returns to the editable question composer. Speech recognition runs locally after
+its dependencies and model assets have been provisioned. Each WebSocket session appends timing and
+audio metrics to `backend/logs/stt_latency.jsonl`; the log does not contain transcript text or
+microphone audio. The configured single Uvicorn worker owns this file.
+
+The pinned `indian-english-zipformer-int8` model is described in
+`packaging/pins/stt-model.json`. From `backend/`, install the project dependencies and provision
+and verify the model:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_stt_model
+uv run python -m ai_tutor.tools.check_environment
+```
+
+The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
+to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
+setup tool's generated `model-manifest.json`. The initial model download needs network access;
+normal transcription is local. The environment checker verifies Python, dependencies, configuration,
+manifest, and pinned asset hashes before reporting the speech setup ready.
+
+On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
+profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run
+`pnpm dev` and open the printed URL in Chrome or Edge; Borderless app mode is currently macOS-only.
+The Vite proxy preserves `API_TARGET` for tests and forwards WebSocket connections for STT.

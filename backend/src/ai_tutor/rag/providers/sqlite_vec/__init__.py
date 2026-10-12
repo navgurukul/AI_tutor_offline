@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 import sqlite_vec
 
 from ai_tutor.common.errors import IndexUnavailable, IngestionCancelled, TutorError
+from ai_tutor.common.logs import log_event
 from ai_tutor.rag import Chunk, EmbeddingModel, IngestedBook, pack_f32
 from ai_tutor.rag.chunking import ParsedDocument, chunk_document
 from ai_tutor.rag.config import RagSettings
@@ -134,25 +136,44 @@ class SqliteVecKnowledgeBase:
                 self._db = None
 
     def retrieve(
-        self, query: str, grade: int, subject: str, k: int = 4, max_distance: float = 0.9,
+        self, query: str, grade: int, subject: str | None, k: int = 4, max_distance: float = 0.9,
     ) -> list[Chunk]:
         if not query.strip() or not 1 <= k <= 100 or not 0 <= max_distance <= 2:
             raise ValueError("Query, k (1-100), and cosine distance (0-2) must be valid.")
+        started = time.perf_counter()
         vector = self.embedding.embed_queries([query])[0]
+        embedded = time.perf_counter()
         try:
             with self._lock:
+                # The lock is shared with ingestion, which holds it while writing a book.
+                locked = time.perf_counter()
+                subject_filter = "" if subject is None else "AND subject = ?"
+                parameters: list[object] = [pack_f32(vector), grade]
+                if subject is not None:
+                    parameters.append(subject)
                 rows = self._connect().execute("""
                     SELECT c.id, c.book_id, b.title, b.grade, b.subject, c.chapter, c.heading,
                            c.page_start, c.page_end, c.text, v.distance
                     FROM (
                         SELECT chunk_id, distance FROM chunk_vectors
-                        WHERE embedding MATCH ? AND grade = ? AND subject = ? AND k = ?
+                        WHERE embedding MATCH ? AND grade = ? """ + subject_filter + """ AND k = ?
                     ) v
                     JOIN chunks c ON c.id = v.chunk_id
                     JOIN books b ON b.book_id = c.book_id
                     WHERE b.status = 'active' AND v.distance <= ?
                     ORDER BY v.distance
-                """, (pack_f32(vector), grade, subject, k, max_distance)).fetchall()
+                """, (*parameters, k, max_distance)).fetchall()
+            log_event(
+                logger,
+                "rag.searched",
+                grade=grade,
+                subject=subject,
+                k=k,
+                chunks=len(rows),
+                embed_ms=_ms(started, embedded),
+                lock_wait_ms=_ms(embedded, locked),
+                search_ms=_ms(locked, time.perf_counter()),
+            )
             return [Chunk(
                 chunk_id=row["id"], book_id=row["book_id"], title=row["title"],
                 grade=row["grade"], subject=row["subject"], chapter=row["chapter"],
@@ -243,3 +264,7 @@ class SqliteVecKnowledgeBase:
             return [{**dict(row), "warnings": json.loads(row["warnings"])} for row in rows]
         except sqlite3.Error as exc:
             raise IndexUnavailable(f"Book listing failed: {exc}") from exc
+
+
+def _ms(start: float, end: float) -> int:
+    return round((end - start) * 1000)

@@ -1,0 +1,32 @@
+{
+  "model_id": "indian-english-zipformer-int8",
+  "candidate": true,
+  "license": "Apache-2.0",
+  "upstream": "https://huggingface.co/Akshatkasera007/STT-streaming-zipformer-indian-en",
+  "revision": "cacf6b88ddc98ac5d3b785e7e050726a35f0c81b",
+  "sample_rate": 16000,
+  "files": {
+    "encoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx": {
+      "sha256": "e828f992202ea789ef169a4c205502047a36e72974ad906e680fea783761b40e",
+      "size": 70097963
+    },
+    "decoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx": {
+      "sha256": "94e469437340393baa5ad70171c321a21bd8dc37b6dc9ee87eedbc59b98783bf",
+      "size": 540688
+    },
+    "joiner-epoch-10-avg-5-chunk-64-left-256.int8.onnx": {
+      "sha256": "eaeac84ef0b928bc923f3ff21ad81ece23e119932a11591e24ca8de2da8e91f3",
+      "size": 259416
+    },
+    "tokens.txt": {
+      "sha256": "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
+      "size": 5048
+    },
+    "silero_vad.onnx": {
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "size": 643854,
+      "upstream": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+    }
+  },
+  "layout": "backend/models/stt/indian-english-zipformer-int8/"
+}

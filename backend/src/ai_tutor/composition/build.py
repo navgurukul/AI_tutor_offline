@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import tomllib
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
 from ai_tutor.speech import SpeechService, create_speech_to_text
+from ai_tutor.speech.casing import make_transcript_case_restorer
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
@@ -27,6 +29,8 @@ from ai_tutor.tutor import (
     TurnPolicy,
     TurnService,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,23 @@ def build_speech_service() -> SpeechService | None:
     default_models_dir = Path(__file__).resolve().parents[3] / "models"
     models_dir = Path(os.environ.get("AITUTOR_MODELS_DIR", str(default_models_dir))).resolve()
     provider = create_speech_to_text(values, models_dir)
-    return SpeechService(provider, threads=int(values.get("threads", 2)))
+    try:
+        case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
+    except FileNotFoundError as exc:
+        logger.warning("stt.case_restoration_unavailable reason=%s", exc)
+        case_restorer = None
+    except Exception as exc:
+        # A casing model failure must not make microphone recognition unavailable.
+        logger.warning(
+            "stt.case_restoration_unavailable error=%s; raw Sherpa transcripts will be used",
+            type(exc).__name__,
+        )
+        case_restorer = None
+    return SpeechService(
+        provider,
+        threads=int(values.get("threads", 2)),
+        case_restorer=case_restorer,
+    )
 
 
 def _create(profile: Profile, section: str, component: str, factory: str) -> Any:

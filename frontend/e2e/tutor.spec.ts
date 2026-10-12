@@ -262,16 +262,19 @@ test('transcribes editable text, stops the stream, and cleans up on final', asyn
   await page.getByRole('button', { name: 'Speak' }).click();
   await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { speechSocketCount: number }).speechSocketCount)).toBe(1);
-  await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
-    .emitSpeechMessage({ type: 'partial', text: 'recognized words' }));
-  await expect(questionBox(page)).toHaveValue('recognized words');
+  for (const transcript of ['hello everyone', 'I am learning Python']) {
+    await page.evaluate((text) => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
+      .emitSpeechMessage({ type: 'partial', text }), transcript);
+    await expect(questionBox(page)).toHaveValue(transcript);
+  }
+  await expect(questionBox(page)).toHaveCSS('text-transform', 'none');
   await questionBox(page).fill('edited words');
   await page.getByRole('button', { name: 'Stop recording' }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse((window as unknown as { speechSocket: { sent: string[] } }).speechSocket.sent.at(-1) ?? '{}').type))
     .toBe('stop');
   await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
-    .emitSpeechMessage({ type: 'final', text: 'final words', reason: 'stop', duration_ms: 800, decode_ms: 20 }));
-  await expect(questionBox(page)).toHaveValue('final words');
+    .emitSpeechMessage({ type: 'final', text: 'today we are learning about AI', reason: 'stop', duration_ms: 800, decode_ms: 20 }));
+  await expect(questionBox(page)).toHaveValue('today we are learning about AI');
   await expect(page.getByRole('button', { name: 'Speak' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { speechTrackStops: number }).speechTrackStops)).toBe(1);
 });

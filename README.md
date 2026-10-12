@@ -216,14 +216,19 @@ and verify the model:
 ```bash
 uv sync --all-extras --group dev
 uv run python -m ai_tutor.tools.fetch_stt_model
+uv run python -m ai_tutor.tools.fetch_stt_case_model
 uv run python -m ai_tutor.tools.check_environment
 ```
 
 The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
 to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
 setup tool's generated `model-manifest.json`. The initial model download needs network access;
-normal transcription is local. The environment checker verifies Python, dependencies, configuration,
-manifest, and pinned asset hashes before reporting the speech setup ready.
+normal transcription and case restoration are local. The case-model setup command installs a
+pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. It restores casing only;
+original punctuation, spacing, and the raw Sherpa transcript are retained. Case restoration is
+contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
+The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
+asset hashes before reporting the speech setup ready.
 
 ### Offline Piper text-to-speech
 

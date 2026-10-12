@@ -24,6 +24,7 @@ class TranscriptUpdate:
     speech_seen: bool = False
     samples_since_text_change: int | None = None
     sherpa_endpoint_rule: str | None = None
+    raw_text: str | None = None
 
 
 class RecognitionStream(Protocol):

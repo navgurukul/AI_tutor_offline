@@ -1,0 +1,17 @@
+{
+  "model_id": "en_IN-indian_accent_60",
+  "upstream": "https://huggingface.co/navgurukul-ai/Indian_accent_60",
+  "revision": "757ef5fff0f95d39d9d3d89efd271f31b9c73d3c",
+  "files": {
+    "model.onnx": {
+      "path": "model.onnx",
+      "size": 63516050,
+      "sha256": "5fa27435a7759c77a9b10c1ef7ce6a0bb14e3f10c1c1b2d2ee9c008a673a6ca7"
+    },
+    "model.json": {
+      "path": "model.json",
+      "size": 7091,
+      "sha256": "fc1c99f3a7f2aa00e1986de5ab3203787007aa6e63bef406674d605448f9e1a6"
+    }
+  }
+}

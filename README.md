@@ -227,13 +227,22 @@ manifest, and pinned asset hashes before reporting the speech setup ready.
 
 ### Offline Piper text-to-speech
 
-Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. Install the optional
-runtime with `uv sync --all-extras --group dev`, then place the matching `model.onnx` and
-`model.json` files in `backend/models/tts/`. The backend loads these files at startup; this model
-directory is local-only and is not committed to Git. Override the directory with
+Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. From `backend/`,
+install the optional runtime and provision the matching `model.onnx` and `model.json` files with:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_tts_model
+```
+
+The command downloads the pinned files only when missing, verifies their SHA-256 hashes, and
+stores them where Piper is configured to load them. It needs network access on first setup; after
+that, Piper loads the local files offline and backend startup never downloads the model. The model
+directory is ignored by Git. Override the directory with
 `AI_TUTOR_TTS_MODEL_DIR`, or set `AI_TUTOR_TTS_MODEL_PATH` and `AI_TUTOR_TTS_CONFIG_PATH`
-individually. TTS failures are reported in development speech metrics while tutor text remains
-available.
+individually. Existing files with failed integrity checks are left untouched; move those files
+aside and rerun the command. Interrupted downloads remove their temporary files and can be retried.
+TTS failures are reported in development speech metrics while tutor text remains available.
 
 On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
 profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run

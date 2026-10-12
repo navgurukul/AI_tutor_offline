@@ -1,0 +1,23 @@
+/* As tall as the app. The banner takes what it needs and the screen gets
+   the rest, scrolling inside itself if it has to. */
+.layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* The warning is as wide as its words and sits in the middle. */
+.banner {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.screen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}

@@ -1,0 +1,153 @@
+/* Empty chat */
+.empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+/* Centred, and still reachable by scrolling when the window is short. */
+.emptyColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: var(--column-max);
+  margin: auto;
+}
+
+/* Layers that share one space: only one shows at a time, and swapping them
+   moves nothing around them. */
+.greeting,
+.ask,
+.below {
+  display: grid;
+  width: 100%;
+}
+
+.layer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.away {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.greeting .layer {
+  justify-content: center;
+  gap: var(--space-1);
+  text-align: center;
+}
+
+/* The text box sits in the middle of the room the big mic leaves. */
+.ask .layer {
+  justify-content: center;
+}
+
+.hello {
+  color: var(--gray-700);
+}
+
+/* What the mic has heard, on the lilac of the message it will become. As
+   wide as its words, never stretched. */
+.heard {
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-16);
+  background: var(--lilac);
+  color: var(--gray-900);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Two lines at most. Once a long transcript fills both, the newest words
+   stay in view and the oldest slide out above. */
+.heardWords {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: calc(var(--text-lg-line) * 2);
+  overflow: hidden;
+}
+
+.micBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Keeps its line when it has nothing to say. */
+.micCaption {
+  min-height: var(--caption-line);
+  color: var(--gray-700);
+}
+
+.otherWay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--gray-500);
+}
+
+.typeBox {
+  width: 100%;
+  max-width: calc(var(--size-128) * 4);
+}
+
+/* Messages */
+.scroller {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: var(--column-max);
+  margin: 0 auto;
+}
+
+/* Docked under the messages: the mic with the way into typing, or the text
+   box. The space above the mic is room for its ripple. */
+.dock {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: var(--space-3) var(--space-5);
+  margin-top: auto;
+}
+
+.typeDock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--column-max);
+}
+
+.voice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--column-max);
+}
+
+.voice .micBlock {
+  gap: var(--space-2);
+}

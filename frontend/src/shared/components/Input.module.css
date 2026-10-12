@@ -1,0 +1,46 @@
+.input {
+  width: 100%;
+  height: var(--size-48);
+  padding: 0 var(--space-3);
+  border: var(--border-1) solid var(--gray-300);
+  border-radius: var(--radius-8);
+  background: var(--white);
+  color: var(--gray-900);
+  font-family: var(--font-text);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
+  font-weight: var(--weight-regular);
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--gray-500);
+  opacity: 1;
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--gray-500);
+}
+
+/* The border thickens by one step, so the text is pulled back by the same
+   amount and doesn't shift. */
+.input:focus,
+.input[aria-invalid='true'] {
+  border-width: var(--border-2);
+  text-indent: calc(var(--border-1) * -1);
+  border-color: var(--purple);
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--error-text);
+}
+
+.input:disabled {
+  border-color: var(--gray-200);
+  background: var(--gray-100);
+  color: var(--gray-400);
+}
+
+.input:disabled::placeholder {
+  color: var(--gray-400);
+}

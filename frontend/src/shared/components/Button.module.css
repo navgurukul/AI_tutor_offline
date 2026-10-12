@@ -1,0 +1,122 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-text);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  transition: transform var(--motion), opacity var(--motion);
+}
+
+.button svg {
+  width: var(--icon-20);
+  height: var(--icon-20);
+}
+
+.button:active:not(:disabled, [aria-disabled='true']) {
+  transform: scale(0.97);
+}
+
+.block {
+  width: 100%;
+}
+
+/* Primary */
+.primary {
+  height: var(--size-48);
+  padding: 0 var(--space-4);
+  border: 0;
+  background: var(--purple);
+  color: var(--white);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
+}
+
+.primary:hover:not(:disabled, [aria-disabled='true']),
+.primary:active:not(:disabled, [aria-disabled='true']) {
+  background: var(--purple-dark);
+}
+
+.primary:disabled,
+.primary[aria-disabled='true'] {
+  background: var(--gray-200);
+  color: var(--gray-400);
+}
+
+/* Outline */
+.outline {
+  height: var(--size-48);
+  padding: 0 var(--space-4);
+  border: var(--border-1) solid var(--gray-300);
+  background: var(--white);
+  color: var(--gray-900);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
+  box-shadow: var(--elevation-1);
+}
+
+.outline:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--gray-100);
+}
+
+.outline:active:not(:disabled, [aria-disabled='true']) {
+  background: var(--gray-100);
+  box-shadow: none;
+}
+
+.outline:disabled,
+.outline[aria-disabled='true'] {
+  border-color: var(--gray-200);
+  color: var(--gray-400);
+  box-shadow: none;
+}
+
+/* Ghost */
+.ghost {
+  height: var(--size-40);
+  padding: 0 var(--space-3);
+  border: var(--border-1) solid var(--gray-300);
+  background: none;
+  color: var(--gray-700);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+}
+
+.ghost:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--gray-100);
+}
+
+.ghost:active:not(:disabled, [aria-disabled='true']) {
+  background: var(--gray-200);
+}
+
+.ghost:disabled,
+.ghost[aria-disabled='true'] {
+  border-color: var(--gray-200);
+  color: var(--gray-400);
+}
+
+/* Text: the quietest button, for actions that sit under something more
+   important, like the ones under an answer. */
+.text {
+  height: var(--size-40);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--gray-700);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+}
+
+.text:hover:not(:disabled, [aria-disabled='true']),
+.text:active:not(:disabled, [aria-disabled='true']) {
+  background: var(--ink-tint);
+  color: var(--gray-900);
+}
+
+.text:disabled,
+.text[aria-disabled='true'] {
+  color: var(--gray-400);
+}

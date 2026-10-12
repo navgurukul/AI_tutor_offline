@@ -1,24 +1,30 @@
-"""HTTP speech endpoints, including one-shot STT and synthesis stubs."""
+"""HTTP speech endpoints for Sherpa recognition and Piper synthesis."""
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 import wave
+from typing import cast
 
 from fastapi import APIRouter, Request, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
+
 from ai_tutor.api import stubs
 from ai_tutor.api.routes.v1.speech_stream import stream_router
-from ai_tutor.api.schemas.speech import Transcript, TtsRequest, VoiceList
+from ai_tutor.api.schemas.speech import Transcript, TtsRequest, Voice, VoiceList
 from ai_tutor.speech import SpeechStreamBusy
+from ai_tutor.speech.tts import SpeechUnavailable, TtsService
 
 router = APIRouter(prefix="/speech", tags=["speech"])
 router.include_router(stream_router)
 SAMPLE_RATE = stubs.STT_SAMPLE_RATE
+_logger = logging.getLogger("uvicorn.error")
 
 
-@router.post("/stt", operation_id="transcribeClip", response_model=Transcript)
-async def transcribe_clip(audio: UploadFile, request: Request):
+@router.post("/stt", operation_id="transcribeClip", response_model=None)
+async def transcribe_clip(audio: UploadFile, request: Request) -> Transcript | Response:
     """Transcribe a bounded 16 kHz mono PCM WAV clip using the streaming speech provider."""
     service = getattr(request.app.state, "speech_service", None)
     if service is None:
@@ -78,15 +84,95 @@ async def transcribe_clip(audio: UploadFile, request: Request):
     response_class=Response,
     responses={200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}},
 )
-async def synthesize(body: TtsRequest) -> Response:
-    audio, duration_ms = stubs.silent_wav(body.text)
-    headers = {"X-Audio-Duration-Ms": str(duration_ms), "X-Synthesis-Ms": "0"}
-    return Response(audio, media_type="audio/wav", headers=headers)
+async def synthesize(body: TtsRequest, request: Request) -> Response:
+    turn_id = request.headers.get("x-turn-id", "").strip() or "unknown"
+    chunk_id = request.headers.get("x-chunk-id", "").strip() or "unknown"
+    result = None
+    try:
+        service = _tts_service(request)
+        result = await run_in_threadpool(
+            service.synthesize, body.text, voice_id=body.voice_id, speed=body.speed
+        )
+        audio = result.audio
+        wav_data = _wav_bytes(
+            audio.data, audio.sample_rate, audio.channels, audio.sample_width_bytes
+        )
+        duration_ms = (
+            len(audio.data) * 1000 / (audio.sample_rate * audio.channels * audio.sample_width_bytes)
+        )
+    except Exception as exc:
+        payload = {
+            "event": "tts_synthesis",
+            "turn_id": turn_id,
+            "chunk_id": chunk_id,
+            "outcome": "error",
+            "text_chars": len(body.text),
+            "error_type": type(exc).__name__,
+            "error_message": "TTS synthesis request failed; exception details are omitted to protect text privacy",
+        }
+        if exc.__cause__ is not None:
+            payload["cause_type"] = type(exc.__cause__).__name__
+        if result is not None:
+            payload["synthesis_ms"] = round(result.duration_ms, 3)
+        _logger.error("%s", json.dumps(payload, separators=(",", ":"), sort_keys=True))
+        raise
+
+    _logger.info(
+        "%s",
+        json.dumps(
+            {
+                "event": "tts_synthesis",
+                "turn_id": turn_id,
+                "chunk_id": chunk_id,
+                "synthesis_ms": round(result.duration_ms, 3),
+                "audio_duration_ms": round(duration_ms, 3),
+                "outcome": "success",
+                "text_chars": len(body.text),
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+    )
+    headers = {
+        "X-Audio-Duration-Ms": str(round(duration_ms)),
+        "X-Synthesis-Ms": str(round(result.duration_ms)),
+    }
+    return Response(wav_data, media_type="audio/wav", headers=headers)
 
 
 @router.get("/voices", operation_id="listVoices")
-async def list_voices() -> VoiceList:
-    return VoiceList(voices=stubs.voices())
+async def list_voices(request: Request) -> VoiceList:
+    service = _tts_service(request)
+    voices = await run_in_threadpool(service.list_voices)
+    return VoiceList(
+        voices=[
+            Voice(
+                voice_id=voice.voice_id,
+                name=voice.name,
+                language=voice.language,
+                sample_rate=voice.sample_rate,
+                default=voice.default,
+            )
+            for voice in voices
+        ]
+    )
+
+
+def _tts_service(request: Request) -> TtsService:
+    service = cast(TtsService | None, getattr(request.app.state, "tts_service", None))
+    if service is None:
+        raise SpeechUnavailable("TTS runtime or model is unavailable")
+    return service
+
+
+def _wav_bytes(data: bytes, sample_rate: int, channels: int, sample_width_bytes: int) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(channels)
+        wav_file.setsampwidth(sample_width_bytes)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(data)
+    return buffer.getvalue()
 
 
 def _problem(status: int, code: str, detail: str) -> Response:

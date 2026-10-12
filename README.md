@@ -42,9 +42,11 @@ used by textbook uploads and the retrieval API. Upload a book matching the conve
 grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
 Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
-real and kept in memory for the life of the backend process. Only speech still uses the stubs in
-`backend/src/ai_tutor/api/stubs.py`. Every turn stage, retrieval, index search and embedding call
-is logged with its latency to `backend/logs/backend.log` (see the architecture doc, logging §3.3).
+real and kept in memory for the life of the backend process. Speech recognition uses Sherpa and
+speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
+STT sample-rate constant used by the speech routes. Every turn stage, retrieval, index search and
+embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
+logging §3.3).
 
 Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
 default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
@@ -241,14 +243,38 @@ and verify the model:
 ```bash
 uv sync --all-extras --group dev
 uv run python -m ai_tutor.tools.fetch_stt_model
+uv run python -m ai_tutor.tools.fetch_stt_case_model
 uv run python -m ai_tutor.tools.check_environment
 ```
 
 The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
 to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
 setup tool's generated `model-manifest.json`. The initial model download needs network access;
-normal transcription is local. The environment checker verifies Python, dependencies, configuration,
-manifest, and pinned asset hashes before reporting the speech setup ready.
+normal transcription and case restoration are local. The case-model setup command installs a
+pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. It restores casing only;
+original punctuation, spacing, and the raw Sherpa transcript are retained. Case restoration is
+contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
+The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
+asset hashes before reporting the speech setup ready.
+
+### Offline Piper text-to-speech
+
+Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. From `backend/`,
+install the optional runtime and provision the matching `model.onnx` and `model.json` files with:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_tts_model
+```
+
+The command downloads the pinned files only when missing, verifies their SHA-256 hashes, and
+stores them where Piper is configured to load them. It needs network access on first setup; after
+that, Piper loads the local files offline and backend startup never downloads the model. The model
+directory is ignored by Git. Override the directory with
+`AI_TUTOR_TTS_MODEL_DIR`, or set `AI_TUTOR_TTS_MODEL_PATH` and `AI_TUTOR_TTS_CONFIG_PATH`
+individually. Existing files with failed integrity checks are left untouched; move those files
+aside and rerun the command. Interrupted downloads remove their temporary files and can be retried.
+TTS failures are reported in development speech metrics while tutor text remains available.
 
 On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
 profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run

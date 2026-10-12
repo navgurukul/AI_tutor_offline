@@ -1,6 +1,7 @@
 """Small deterministic fakes for speech component tests."""
 
 from ai_tutor.speech import TranscriptUpdate
+from ai_tutor.speech.testing.tts_fakes import FakeTextToSpeech
 
 
 class FakeRecognitionStream:
@@ -35,3 +36,6 @@ class FakeSpeechToText:
 
     def close(self) -> None:
         return None
+
+
+__all__ = ["FakeRecognitionStream", "FakeSpeechToText", "FakeTextToSpeech"]

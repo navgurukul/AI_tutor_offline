@@ -135,6 +135,29 @@ test('asks a question by text and streams the answer with its textbook source', 
   await expect(questionBox(page)).toBeFocused();
 });
 
+test('keeps the full text stream moving while speech synthesis is still pending', async ({ page }) => {
+  let releaseTts!: () => void;
+  const pendingTts = new Promise<void>((resolve) => {
+    releaseTts = resolve;
+  });
+  let ttsRequests = 0;
+  await page.route('**/api/v1/speech/tts', async (route) => {
+    ttsRequests += 1;
+    await pendingTts;
+    await route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{}' });
+  });
+  await openTutor(page);
+
+  await ask(page, 'Why does a compass needle move near a wire?');
+
+  await expect.poll(() => ttsRequests).toBeGreaterThan(0);
+  await expect(answer(page)).toContainText(ANSWER_END);
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  releaseTts();
+});
+
 test('stops an answer midway', async ({ page }) => {
   await openTutor(page);
   await ask(page, 'What is inertia?');
@@ -239,16 +262,19 @@ test('transcribes editable text, stops the stream, and cleans up on final', asyn
   await page.getByRole('button', { name: 'Speak' }).click();
   await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { speechSocketCount: number }).speechSocketCount)).toBe(1);
-  await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
-    .emitSpeechMessage({ type: 'partial', text: 'recognized words' }));
-  await expect(questionBox(page)).toHaveValue('recognized words');
+  for (const transcript of ['hello everyone', 'I am learning Python']) {
+    await page.evaluate((text) => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
+      .emitSpeechMessage({ type: 'partial', text }), transcript);
+    await expect(questionBox(page)).toHaveValue(transcript);
+  }
+  await expect(questionBox(page)).toHaveCSS('text-transform', 'none');
   await questionBox(page).fill('edited words');
   await page.getByRole('button', { name: 'Stop recording' }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse((window as unknown as { speechSocket: { sent: string[] } }).speechSocket.sent.at(-1) ?? '{}').type))
     .toBe('stop');
   await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
-    .emitSpeechMessage({ type: 'final', text: 'final words', reason: 'stop', duration_ms: 800, decode_ms: 20 }));
-  await expect(questionBox(page)).toHaveValue('final words');
+    .emitSpeechMessage({ type: 'final', text: 'today we are learning about AI', reason: 'stop', duration_ms: 800, decode_ms: 20 }));
+  await expect(questionBox(page)).toHaveValue('today we are learning about AI');
   await expect(page.getByRole('button', { name: 'Speak' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { speechTrackStops: number }).speechTrackStops)).toBe(1);
 });

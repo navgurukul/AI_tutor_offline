@@ -24,7 +24,9 @@ from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
 from ai_tutor.composition.build import build_speech_service
 from ai_tutor.composition.rag import RagComponents
+from ai_tutor.composition.speech import create_tts_service
 from ai_tutor.rag.config import RagSettings
+from ai_tutor.speech.tts import TtsService
 
 logger = logging.getLogger(__name__)
 DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
@@ -32,7 +34,10 @@ DEFAULT_LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
 
 def create_app(
-    profile: Profile | RagSettings | None = None, *, rag_settings: RagSettings | None = None,
+    profile: Profile | RagSettings | None = None,
+    *,
+    rag_settings: RagSettings | None = None,
+    tts_service: TtsService | None = None,
 ) -> FastAPI:
     # Keep the legacy positional RagSettings form used by the library API tests.
     if isinstance(profile, RagSettings):
@@ -54,6 +59,7 @@ def create_app(
         services: Services | None = None
         rag: RagComponents | None = None
         speech_service = None
+        tts_runtime = tts_service
         warming: list[asyncio.Task[None]] = []
         try:
             _log_start(run, log_dir)
@@ -72,6 +78,18 @@ def create_app(
                 # Speech assets are provisioned separately; their absence must not block chat/RAG.
                 logger.exception("Offline speech recognition did not initialize")
             app.state.speech_service = speech_service
+            if tts_runtime is None:
+                try:
+                    tts_runtime = await asyncio.to_thread(create_tts_service)
+                except Exception as exc:  # noqa: BLE001
+                    # TTS is optional and isolated from STT, chat, and RAG startup.
+                    logger.warning(
+                        "Offline text-to-speech did not initialize (%s): %s; "
+                        "text responses remain available",
+                        type(exc).__name__,
+                        exc,
+                    )
+            app.state.tts_service = tts_runtime
             warming.append(asyncio.create_task(_warm(services)))
             yield
         finally:
@@ -87,7 +105,13 @@ def create_app(
                     if services is not None:
                         await services.aclose()
                 finally:
-                    for state_name in ("speech_service", "rag", "services", "settings"):
+                    for state_name in (
+                        "tts_service",
+                        "speech_service",
+                        "rag",
+                        "services",
+                        "settings",
+                    ):
                         if hasattr(app.state, state_name):
                             delattr(app.state, state_name)
                     turn_log.close()
@@ -95,6 +119,8 @@ def create_app(
 
     app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
     app.state.rag_settings = rag_settings
+    # Preserve dependency injection for clients that exercise routes without entering lifespan.
+    app.state.tts_service = tts_service
     errors.install(app)
     app.include_router(v1.router)
     app.add_middleware(RequestId)

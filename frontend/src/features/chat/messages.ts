@@ -6,6 +6,7 @@ export const chatMessages = {
     recentChats: 'Recent chats',
     empty: 'Your chats will show up here.',
     switchProfile: 'Switch',
+    untitled: 'New chat',
   },
   conversation: 'Conversation',
   empty: {

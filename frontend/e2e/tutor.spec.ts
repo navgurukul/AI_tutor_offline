@@ -9,8 +9,11 @@ const answer = (page: Page) => page.getByRole('article', { name: 'Answer' }).las
 const sourceList = (page: Page) => answer(page).getByRole('list', { name: 'From your textbook' });
 const questionBox = (page: Page) => page.getByRole('textbox', { name: 'Type your question' });
 
+// The dummy profile in src/features/chat/mockChats.ts, until tutor-api serves profiles.
+const PROFILE_ID = 'e4b7c2a19f3d4e6b8a0c5d7f9e1b3a26';
+
 async function openTutor(page: Page) {
-  await page.goto('/');
+  await page.goto(`/#/profiles/${PROFILE_ID}/chat`);
   await expect(page.getByRole('heading', { name: 'What do you want to understand today?' })).toBeVisible();
 }
 

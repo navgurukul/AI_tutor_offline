@@ -16,10 +16,19 @@ interface ChatSidebarProps {
   activeChatId: string | null;
   onNewChat: () => void;
   onOpenChat: (chatId: string) => void;
+  /** Back to the profile list, for the next student. */
+  onSwitch: () => void;
 }
 
 /** New Chat, the chats to go back to, and who is using the app. */
-export function ChatSidebar({ student, chats, activeChatId, onNewChat, onOpenChat }: ChatSidebarProps) {
+export function ChatSidebar({
+  student,
+  chats,
+  activeChatId,
+  onNewChat,
+  onOpenChat,
+  onSwitch,
+}: ChatSidebarProps) {
   const headingId = useId();
   const { sidebar } = chatMessages;
 
@@ -39,8 +48,9 @@ export function ChatSidebar({ student, chats, activeChatId, onNewChat, onOpenCha
       <div className={styles.profile}>
         <Avatar emoji={student.emoji} tint={student.tint} />
         <p className={`text-sm weight-bold ${styles.profileName}`}>{student.name}</p>
-        {/* Does nothing until the profile picker exists. */}
-        <Button variant="ghost">{sidebar.switchProfile}</Button>
+        <Button variant="ghost" onClick={onSwitch}>
+          {sidebar.switchProfile}
+        </Button>
       </div>
     </aside>
   );

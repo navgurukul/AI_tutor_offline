@@ -1,20 +1,34 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
 /** The screens, by their address after the `#`. */
-export type Route = { name: 'new-chat' } | { name: 'chat'; chatId: string } | { name: 'unknown' };
+export type Route =
+  | { name: 'start' }
+  | { name: 'welcome' }
+  | { name: 'profiles' }
+  | { name: 'new-profile' }
+  | { name: 'chat'; profileId: string; chatId: string | null }
+  | { name: 'unknown' };
 
-export const NEW_CHAT_HASH = '#/chat';
+export const hashes = {
+  welcome: '#/welcome',
+  profiles: '#/profiles',
+  newProfile: '#/profiles/new',
+  /** A profile's new chat, or one of its chats. */
+  chat: (profileId: string, chatId?: string | null) =>
+    `#/profiles/${profileId}/chat${chatId ? `/${chatId}` : ''}`,
+};
 
-export function chatHash(chatId: string): string {
-  return `${NEW_CHAT_HASH}/${chatId}`;
-}
-
-const CHAT_HASH = /^#\/chat\/([0-9a-f]{32})$/;
+const HEX = '[0-9a-f]{32}';
+const CHAT_HASH = new RegExp(`^#/profiles/(${HEX})/chat(?:/(${HEX}))?$`);
 
 export function parseRoute(hash: string): Route {
-  if (hash === NEW_CHAT_HASH) return { name: 'new-chat' };
-  const chatId = CHAT_HASH.exec(hash)?.[1];
-  return chatId ? { name: 'chat', chatId } : { name: 'unknown' };
+  if (hash === '' || hash === '#' || hash === '#/') return { name: 'start' };
+  if (hash === hashes.welcome) return { name: 'welcome' };
+  if (hash === hashes.profiles) return { name: 'profiles' };
+  if (hash === hashes.newProfile) return { name: 'new-profile' };
+  const chat = CHAT_HASH.exec(hash);
+  if (chat?.[1]) return { name: 'chat', profileId: chat[1], chatId: chat[2] ?? null };
+  return { name: 'unknown' };
 }
 
 function subscribe(onChange: () => void): () => void {

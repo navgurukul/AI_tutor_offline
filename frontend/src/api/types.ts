@@ -8,6 +8,7 @@ export type Problem = Schemas['Problem'];
 export type Profile = Schemas['Profile'];
 export type Session = Schemas['Session'];
 export type Source = Schemas['Source'];
+export type Turn = Schemas['Turn'];
 export type TurnCreate = Schemas['TurnCreate'];
 export type TurnStartedEvent = Schemas['TurnStartedEvent'];
 export type RetrievalCompletedEvent = Schemas['RetrievalCompletedEvent'];

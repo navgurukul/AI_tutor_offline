@@ -17,6 +17,8 @@ interface ChatPageProps {
   newChatKey: number;
   onNewChat: () => void;
   onOpenChat: (chatId: string) => void;
+  /** Back to the profile list. */
+  onSwitch: () => void;
 }
 
 /** The chat screen: the sidebar, and one conversation. */
@@ -29,6 +31,7 @@ export function ChatPage({
   newChatKey,
   onNewChat,
   onOpenChat,
+  onSwitch,
 }: ChatPageProps) {
   return (
     <div className={styles.page}>
@@ -38,6 +41,7 @@ export function ChatPage({
         activeChatId={activeChat?.id ?? null}
         onNewChat={onNewChat}
         onOpenChat={onOpenChat}
+        onSwitch={onSwitch}
       />
       <main className={styles.chat}>
         {/* A new key mounts a fresh conversation, which stops any answer in the old one. */}

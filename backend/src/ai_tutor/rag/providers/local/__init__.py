@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class LocalSettings:
     k: int = 2
-    max_distance: float = 0.7
+    max_distance: float = 0.17
 
     def __post_init__(self) -> None:
         if not 1 <= self.k <= 100:

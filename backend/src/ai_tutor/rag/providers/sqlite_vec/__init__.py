@@ -151,7 +151,7 @@ class SqliteVecKnowledgeBase:
                 parameters: list[object] = [pack_f32(vector), grade]
                 if subject is not None:
                     parameters.append(subject)
-                rows = self._connect().execute("""
+                nearest = self._connect().execute("""
                     SELECT c.id, c.book_id, b.title, b.grade, b.subject, c.chapter, c.heading,
                            c.page_start, c.page_end, c.text, v.distance
                     FROM (
@@ -160,15 +160,19 @@ class SqliteVecKnowledgeBase:
                     ) v
                     JOIN chunks c ON c.id = v.chunk_id
                     JOIN books b ON b.book_id = c.book_id
-                    WHERE b.status = 'active' AND v.distance <= ?
+                    WHERE b.status = 'active'
                     ORDER BY v.distance
-                """, (*parameters, k, max_distance)).fetchall()
+                """, (*parameters, k)).fetchall()
+            # Cut off here rather than in SQL, so the log shows how close the rejected ones came.
+            rows = [row for row in nearest if row["distance"] <= max_distance]
             log_event(
                 logger,
                 "rag.searched",
                 grade=grade,
                 subject=subject,
                 k=k,
+                max_distance=max_distance,
+                distances=[round(row["distance"], 3) for row in nearest],
                 chunks=len(rows),
                 embed_ms=_ms(started, embedded),
                 lock_wait_ms=_ms(embedded, locked),

@@ -30,7 +30,7 @@ max_tokens  = 400
 [knowledge_base]
 provider     = "local"             # shared with the library and retrieval API
 k            = 2
-max_distance = 0.7
+max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapter (05)
 
 [context]
 passage_max_chars = 600

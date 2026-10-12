@@ -2,9 +2,17 @@
 
 import time
 from collections.abc import Callable, Iterable
+from typing import Protocol, cast
 
-from ai_tutor.speech.ports import AudioClip, SpeechUnavailable, Voice
 from ai_tutor.speech.providers.piper.config import PiperConfig
+from ai_tutor.speech.tts import AudioClip, SpeechUnavailable, Voice
+
+
+class _PiperAudioChunk(Protocol):
+    sample_rate: int
+    sample_width: int
+    sample_channels: int
+    audio_int16_bytes: bytes
 
 
 class PiperProvider:
@@ -81,13 +89,14 @@ def _audio_clip(
     sample_width: int | None = None
     channels: int | None = None
     try:
-        for chunk in chunks:
+        for item in chunks:
+            chunk = cast(_PiperAudioChunk, item)
             if on_first_chunk is not None and sample_rate is None:
                 on_first_chunk()
-            chunk_rate = int(getattr(chunk, "sample_rate"))
-            chunk_width = int(getattr(chunk, "sample_width"))
-            chunk_channels = int(getattr(chunk, "sample_channels"))
-            chunk_data = bytes(getattr(chunk, "audio_int16_bytes"))
+            chunk_rate = int(chunk.sample_rate)
+            chunk_width = int(chunk.sample_width)
+            chunk_channels = int(chunk.sample_channels)
+            chunk_data = bytes(chunk.audio_int16_bytes)
             if sample_rate is None:
                 sample_rate, sample_width, channels = chunk_rate, chunk_width, chunk_channels
             elif (chunk_rate, chunk_width, chunk_channels) != (

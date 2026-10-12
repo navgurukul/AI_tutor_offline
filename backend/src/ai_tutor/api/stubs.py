@@ -1,3 +1,4 @@
+# backend\src\ai_tutor\api\stubs.py
 """Hardcoded responses for the conversation routes: sessions, turns and speech.
 
 They let the UI be built against the v1 contract before the tutor and speech components exist.
@@ -23,7 +24,7 @@ from ai_tutor.api.schemas.turns import (
 )
 
 CHAT_MODEL = "qwen3.5:2b-q4_K_M"
-STT_MODEL = "whisper-base.en-int8"
+STT_MODEL = "indian-english-zipformer-int8"
 STT_SAMPLE_RATE = 16000
 
 # Pause before each answer.delta so the UI sees a stream rather than one burst. Tests set it to 0.

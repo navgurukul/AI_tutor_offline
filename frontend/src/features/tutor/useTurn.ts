@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 
 import { createSession } from '../../api/endpoints/sessions';
 import { askQuestion } from '../../api/endpoints/turns';
-import { toProblem } from '../../api/http';
+import { ApiError, toProblem } from '../../api/http';
 import type { Problem, Profile } from '../../api/types';
 import { initialState, tutorReducer } from './turnMachine';
 import { BrowserAudioPlayer, SpeechPipeline } from './speechPipeline';
@@ -29,7 +29,7 @@ export function useTurn(profile: Profile) {
   useEffect(
     () => () => {
       running.current?.abort();
-      if (speech.current) void speech.current.close();
+      speech.current?.cancel();
     },
     [],
   );
@@ -37,6 +37,10 @@ export function useTurn(profile: Profile) {
   const ask = useCallback(
     async (question: string) => {
       if (running.current) return;
+      // A previous answer may still be playing after its response stream ended.
+      // A new question owns playback from this point onward.
+      speech.current?.cancel();
+      speech.current = null;
       const controller = new AbortController();
       running.current = controller;
       speech.current ??= new SpeechPipeline({
@@ -58,16 +62,27 @@ export function useTurn(profile: Profile) {
       speechPipeline.startFromUserGesture();
       dispatch({ type: 'asked', question });
       try {
-        const currentSessionId =
-          sessionId.current ?? (await createSession(profile)).session_id;
-        sessionId.current = currentSessionId;
-        let ended = false;
         const turn = { question, input_mode: 'text' } as const;
-        for await (const event of askQuestion(currentSessionId, turn, controller.signal)) {
-          dispatch(event);
-          if (event.type === 'turn.started') speechPipeline.beginTurn(event.data.turn_id);
-          if (event.type === 'answer.delta') await speechPipeline.push(event.data.text);
-          ended = event.type === 'answer.completed' || event.type === 'error';
+        let ended = false;
+        for (let attempt = 1; ; attempt++) {
+          sessionId.current ??= (await createSession(profile)).session_id;
+          try {
+            for await (const event of askQuestion(sessionId.current, turn, controller.signal)) {
+              dispatch(event);
+              if (event.type === 'turn.started') speechPipeline.beginTurn(event.data.turn_id);
+              if (event.type === 'answer.delta') await speechPipeline.push(event.data.text);
+              ended = event.type === 'answer.completed' || event.type === 'error';
+            }
+            break;
+          } catch (error) {
+            // The backend forgets its sessions when it restarts. Start a new one and ask again,
+            // once: the question had not been accepted, so nothing was shown for it yet.
+            if (attempt === 1 && isSessionGone(error)) {
+              sessionId.current = null;
+              continue;
+            }
+            throw error;
+          }
         }
         // The stream always ends with answer.completed or error (03 §3); otherwise it was cut.
         if (!ended) dispatch({ type: 'failed', problem: STREAM_CUT });
@@ -79,15 +94,28 @@ export function useTurn(profile: Profile) {
         );
       } finally {
         // Speech is optional and drains independently after the response UI becomes idle.
-        void speechPipeline.finishResponse().catch(() => undefined);
+        if (controller.signal.aborted) {
+          speechPipeline.cancel();
+          if (speech.current === speechPipeline) speech.current = null;
+        } else {
+          void speechPipeline.finishResponse().catch(() => undefined);
+        }
         running.current = null;
       }
     },
     [profile],
   );
 
-  const stop = useCallback(() => running.current?.abort(), []);
+  const stop = useCallback(() => {
+    running.current?.abort();
+    speech.current?.cancel();
+    speech.current = null;
+  }, []);
   const dismissError = useCallback(() => dispatch({ type: 'dismissed' }), []);
 
   return { ...state, ask, stop, dismissError };
+}
+
+function isSessionGone(error: unknown): boolean {
+  return error instanceof ApiError && error.problem.code === 'SESSION_NOT_FOUND';
 }

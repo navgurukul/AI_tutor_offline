@@ -1,0 +1,77 @@
+"""The llm component's ports (14 §3). Standard library only: engine types stay in providers."""
+
+from collections.abc import AsyncGenerator, Sequence
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from ai_tutor.common.types import ComponentHealth
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    messages: Sequence[ChatMessage]
+    temperature: float
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class ChatCapabilities:
+    streaming: bool
+    prefix_cache_reuse: bool  # can skip re-reading an unchanged prompt prefix
+    max_context_tokens: int
+    reports_prefill_timing: bool
+
+
+@dataclass(frozen=True)
+class UsageReport:
+    """Token counts and timings in the same terms for every engine, so the turn CSVs keep
+    their meaning when the engine changes. A timing is None when the engine does not report it."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    prefill_ms: int | None
+    generation_ms: int | None
+    load_ms: int | None
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class Completed:
+    usage: UsageReport
+    finish_reason: Literal["stop", "length"]
+
+
+ChatEvent = TextDelta | Completed
+
+
+class ChatModel(Protocol):
+    id: str  # such as "ollama:qwen3.5:2b-q4_K_M", recorded with every turn
+    capabilities: ChatCapabilities
+
+    async def warm(self) -> None:
+        """Loads the model so the first question does not pay for it."""
+        ...
+
+    async def health(self) -> ComponentHealth: ...
+
+    def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        """Yields TextDelta events, then exactly one Completed.
+
+        Closing the generator early (aclose) must stop the engine's work within a second.
+        Failures raise ModelUnavailable or ModelTimeout.
+        """
+        ...
+
+    async def aclose(self) -> None:
+        """Releases connections when the app stops."""
+        ...

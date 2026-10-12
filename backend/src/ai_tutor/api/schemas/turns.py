@@ -1,3 +1,4 @@
+# backend\src\ai_tutor\api\schemas\turns.py
 """HTTP models for /api/v1/sessions/{session_id}/turns and its answer stream (03 §3)."""
 
 from datetime import datetime
@@ -9,7 +10,7 @@ from ai_tutor.api.schemas.common import BookId, Grade, HexId, InputMode, Library
 
 
 class TurnCreate(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
+    question: str = Field(min_length=1, max_length=1000, pattern=r"\S")  # not only spaces
     input_mode: InputMode = "text"
 
 

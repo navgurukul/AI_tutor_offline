@@ -1,24 +1,24 @@
-from io import BytesIO
 import json
 import logging
 import sys
 import wave
+from io import BytesIO
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
-from ai_tutor.speech import AudioClip, SpeechService
+from ai_tutor.speech import AudioClip, TtsService
 from ai_tutor.speech.providers.piper import PiperConfig, PiperProvider
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
 
 
-def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog) -> None:
-    provider = FakeTextToSpeech(
-        audio=AudioClip(data=b"\x00\x00" * 11025, sample_rate=22050)
-    )
-    client = TestClient(create_app(speech_service=SpeechService(provider)))
+def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: Any) -> None:
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 11025, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
 
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         response = client.post(
@@ -54,10 +54,10 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog) 
     assert "Hello there." not in record.getMessage()
 
 
-def test_tts_api_logs_failure_without_request_text(caplog) -> None:
+def test_tts_api_logs_failure_without_request_text(caplog: Any) -> None:
     private_text = "Keep this tutor sentence private."
     provider = FakeTextToSpeech(failure=RuntimeError("provider unavailable"))
-    client = TestClient(create_app(speech_service=SpeechService(provider)))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
 
     with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
         response = client.post(
@@ -87,7 +87,7 @@ def test_tts_api_logs_failure_without_request_text(caplog) -> None:
 
 
 def test_voice_api_uses_speech_service() -> None:
-    client = TestClient(create_app(speech_service=SpeechService(FakeTextToSpeech())))
+    client = TestClient(create_app(tts_service=TtsService(FakeTextToSpeech())))
 
     response = client.get("/api/v1/speech/voices")
 
@@ -115,18 +115,18 @@ def test_speech_unavailable_does_not_prevent_api_startup() -> None:
 
 
 def test_api_integrates_service_with_piper_provider_and_mock_runtime(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     class MockPiperVoice:
         config = SimpleNamespace(sample_rate=22050)
 
         @classmethod
-        def load(cls, *, model_path: Path, config_path: Path):
+        def load(cls, *, model_path: Path, config_path: Path) -> "MockPiperVoice":
             assert model_path == tmp_path / "model.onnx"
             assert config_path == tmp_path / "model.json"
             return cls()
 
-        def synthesize(self, text: str, *, syn_config: object):
+        def synthesize(self, text: str, *, syn_config: object) -> list[SimpleNamespace]:
             assert text == "A provider integration sentence."
             return [
                 SimpleNamespace(
@@ -150,11 +150,9 @@ def test_api_integrates_service_with_piper_provider_and_mock_runtime(
     model_path.touch()
     config_path.write_text("{}", encoding="utf-8")
     provider = PiperProvider(PiperConfig(model_path=model_path, config_path=config_path))
-    client = TestClient(create_app(speech_service=SpeechService(provider)))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
 
-    response = client.post(
-        "/api/v1/speech/tts", json={"text": "A provider integration sentence."}
-    )
+    response = client.post("/api/v1/speech/tts", json={"text": "A provider integration sentence."})
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/wav"

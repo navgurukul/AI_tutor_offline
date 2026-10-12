@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -9,8 +10,8 @@ from ai_tutor.speech.providers.piper import PiperConfig, PiperProvider
 
 
 class FakePiperVoice:
-    load_calls: list[tuple[Path, Path]] = []
-    synth_calls: list[tuple[str, object]] = []
+    load_calls: ClassVar[list[tuple[Path, Path]]] = []
+    synth_calls: ClassVar[list[tuple[str, object]]] = []
 
     @classmethod
     def load(cls, *, model_path: Path, config_path: Path) -> "FakePiperVoice":
@@ -110,9 +111,7 @@ def test_invalid_model_or_config_is_mapped_to_speech_error(
     assert isinstance(error.value.__cause__, ValueError)
 
 
-def test_provider_loads_once_reuses_voice_and_converts_audio(
-    runtime: None, tmp_path: Path
-) -> None:
+def test_provider_loads_once_reuses_voice_and_converts_audio(runtime: None, tmp_path: Path) -> None:
     config = _config(tmp_path)
     provider = PiperProvider(config)
 

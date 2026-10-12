@@ -1,133 +1,70 @@
-"""Provider-independent TTS orchestration and incremental text chunking."""
+"""Speech workflow and lifecycle, independent of the recognition engine."""
 
-import re
-import time
-from collections.abc import Iterable
-from dataclasses import dataclass
+from __future__ import annotations
 
-from ai_tutor.speech.ports import AudioClip, SpeechUnavailable, TextToSpeech, Voice
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
+from ai_tutor.speech.ports import RecognitionStream, SpeechToText, TranscriptUpdate
 
 
-@dataclass(frozen=True)
-class SynthesisResult:
-    audio: AudioClip
-    started_at: float
-    completed_at: float
-    duration_ms: float
+class SpeechStreamBusy(RuntimeError):
+    """Raised when another recognition stream owns the local speech engine."""
 
 
 class SpeechService:
-    """Validates TTS input and delegates synthesis without exposing the provider."""
+    def __init__(self, stt: SpeechToText, threads: int = 2) -> None:
+        self.stt = stt
+        self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="speech")
+        self._stream_active = False
 
-    def __init__(self, provider: TextToSpeech) -> None:
-        self._provider = provider
+    @property
+    def model_id(self) -> str:
+        return self.stt.model_id
 
-    def synthesize(
-        self, text: str, *, voice_id: str | None = None, speed: float = 1.0
-    ) -> SynthesisResult:
-        if not isinstance(text, str):
-            raise TypeError("text must be a string")
-        normalized = " ".join(text.split())
-        if not normalized:
-            raise ValueError("text must not be empty")
-        if voice_id is not None and (not isinstance(voice_id, str) or not voice_id.strip()):
-            raise ValueError("voice_id must be a non-empty string when provided")
-        if not isinstance(speed, (int, float)) or not 0.5 <= speed <= 2.0:
-            raise ValueError("speed must be between 0.5 and 2.0")
+    @property
+    def provider_id(self) -> str:
+        return self.stt.provider_id
 
-        started_at = time.monotonic()
+    @property
+    def stt_max_utterance_bytes(self) -> int:
+        return self.stt.max_utterance_s * 16000 * 2
+
+    async def create_stream(self) -> RecognitionStream:
+        if self._stream_active:
+            raise SpeechStreamBusy
+        self._stream_active = True
         try:
-            audio = self._provider.synthesize(normalized, voice_id=voice_id, speed=float(speed))
-        except SpeechUnavailable:
+            return await asyncio.get_running_loop().run_in_executor(
+                self._pool, self.stt.create_stream
+            )
+        except Exception:
+            self._stream_active = False
             raise
-        except Exception as exc:
-            raise SpeechUnavailable("speech synthesis failed") from exc
-        completed_at = time.monotonic()
-        return SynthesisResult(
-            audio=audio,
-            started_at=started_at,
-            completed_at=completed_at,
-            duration_ms=max(0.0, (completed_at - started_at) * 1000),
+
+    async def accept_audio(
+        self, stream: RecognitionStream, samples: memoryview
+    ) -> TranscriptUpdate | None:
+        return await asyncio.get_running_loop().run_in_executor(
+            self._pool, stream.accept_audio, samples
         )
 
-    def list_voices(self) -> tuple[Voice, ...]:
+    async def finish(self, stream: RecognitionStream, reason: str = "stop") -> TranscriptUpdate:
+        return await asyncio.get_running_loop().run_in_executor(self._pool, stream.finish, reason)
+
+    async def close_stream(self, stream: RecognitionStream) -> None:
         try:
-            return self._provider.list_voices()
-        except SpeechUnavailable:
-            raise
-        except Exception as exc:
-            raise SpeechUnavailable("voice listing failed") from exc
+            await asyncio.get_running_loop().run_in_executor(self._pool, stream.close)
+        finally:
+            self._stream_active = False
 
+    def health(self) -> tuple[bool, str | None]:
+        return self.stt.health()
 
-class TextChunker:
-    """Accumulates text fragments and emits complete, reasonably sized speech chunks."""
+    def close(self) -> None:
+        self._pool.shutdown(wait=True, cancel_futures=True)
+        self.stt.close()
 
-    MIN_CHUNK_CHARS = 16
-    MAX_CHUNK_CHARS = 180
-
-    def __init__(self, *, min_chunk_chars: int = MIN_CHUNK_CHARS,
-                 max_chunk_chars: int = MAX_CHUNK_CHARS) -> None:
-        if min_chunk_chars < 1 or max_chunk_chars < min_chunk_chars:
-            raise ValueError("chunk limits must satisfy 1 <= min_chunk_chars <= max_chunk_chars")
-        self.min_chunk_chars = min_chunk_chars
-        self.max_chunk_chars = max_chunk_chars
-        self._pending = ""
-
-    def feed(self, fragment: str) -> list[str]:
-        """Add a text fragment and return chunks ready for synthesis."""
-        if not isinstance(fragment, str):
-            raise TypeError("fragment must be a string")
-        self._pending = _normalize_whitespace(self._pending + fragment)
-        return self._drain(final=False)
-
-    def flush(self) -> list[str]:
-        """Return any remaining text when the source stream ends."""
-        return self._drain(final=True)
-
-    def consume(self, fragments: Iterable[str]) -> list[str]:
-        """Consume a finite text stream and include its final partial chunk."""
-        chunks: list[str] = []
-        for fragment in fragments:
-            chunks.extend(self.feed(fragment))
-        chunks.extend(self.flush())
-        return chunks
-
-    def _drain(self, *, final: bool) -> list[str]:
-        chunks: list[str] = []
-        while self._pending:
-            boundary = _first_speakable_boundary(
-                self._pending, self.min_chunk_chars, self.max_chunk_chars
-            )
-            if boundary is None:
-                break
-            chunks.append(self._pending[:boundary].strip())
-            self._pending = _normalize_whitespace(self._pending[boundary:])
-        if final and self._pending:
-            chunks.append(self._pending.strip())
-            self._pending = ""
-        return [chunk for chunk in chunks if chunk]
-
-
-def _normalize_whitespace(text: str) -> str:
-    # Keep one separator between adjacent fragments without stripping a partial final word.
-    return re.sub(r"\s+", " ", text)
-
-
-def _first_speakable_boundary(text: str, minimum: int, maximum: int) -> int | None:
-    # Sentence punctuation is preferred; a comma/semicolon/colon is a fallback for long text.
-    for index, char in enumerate(text[:maximum]):
-        end = index + 1
-        if char in ".?!" and end >= minimum:
-            if end == len(text) or text[end].isspace():
-                return end
-    if len(text) < maximum:
-        return None
-    eligible = [
-        index + 1
-        for index, char in enumerate(text[:maximum])
-        if char in ",;:" and index + 1 >= minimum
-    ]
-    if eligible:
-        return eligible[0]
-    space = text.rfind(" ", 0, maximum + 1)
-    return space if space >= minimum else None
+    async def aclose(self) -> None:
+        """Shut down native speech resources without blocking the event loop."""
+        await asyncio.to_thread(self.close)

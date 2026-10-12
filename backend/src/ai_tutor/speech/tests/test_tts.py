@@ -1,6 +1,6 @@
 import pytest
 
-from ai_tutor.speech import AudioClip, SpeechService, SpeechUnavailable, TextChunker, Voice
+from ai_tutor.speech import AudioClip, SpeechUnavailable, TextChunker, TtsService, Voice
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
 
 
@@ -8,7 +8,7 @@ def test_service_synthesizes_and_returns_monotonic_timing() -> None:
     audio = AudioClip(b"wav data", sample_rate=22050)
     provider = FakeTextToSpeech(audio=audio)
 
-    result = SpeechService(provider).synthesize(
+    result = TtsService(provider).synthesize(
         "  Hello   there.  ", voice_id="en-IN-test", speed=1.25
     )
 
@@ -24,13 +24,13 @@ def test_service_rejects_empty_text(text: str) -> None:
     provider = FakeTextToSpeech()
 
     with pytest.raises(ValueError, match="must not be empty"):
-        SpeechService(provider).synthesize(text)
+        TtsService(provider).synthesize(text)
     assert provider.call_count == 0
 
 
 def test_service_can_synthesize_repeatedly() -> None:
     provider = FakeTextToSpeech()
-    service = SpeechService(provider)
+    service = TtsService(provider)
 
     service.synthesize("First.")
     service.synthesize("Second.")
@@ -42,14 +42,14 @@ def test_service_maps_provider_failure() -> None:
     provider = FakeTextToSpeech(failure=OSError("runtime unavailable"))
 
     with pytest.raises(SpeechUnavailable, match="synthesis failed") as error:
-        SpeechService(provider).synthesize("Hello.")
+        TtsService(provider).synthesize("Hello.")
 
     assert isinstance(error.value.__cause__, OSError)
 
 
 def test_service_lists_voices() -> None:
     voice = Voice("en-IN-test", "Test", "en-IN", 22050, default=True)
-    service = SpeechService(FakeTextToSpeech(voices=(voice,)))
+    service = TtsService(FakeTextToSpeech(voices=(voice,)))
 
     assert service.list_voices() == (voice,)
 

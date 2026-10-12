@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 
 import { Button } from '../../components/Button';
 import { SendIcon, StopIcon } from '../../components/icons';
+import { MicButton } from '../voice/MicButton';
+import { useTranscriber } from '../voice/useTranscriber';
 
 const MAX_QUESTION_CHARS = 1000; // TurnCreate.question in the contract
 
@@ -15,6 +17,7 @@ export function Composer({ busy, onAsk, onStop }: ComposerProps) {
   const [text, setText] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const question = text.trim();
+  const transcriber = useTranscriber(setText);
 
   // Back in the box whenever an answer ends, ready for the next question.
   useEffect(() => {
@@ -51,15 +54,17 @@ export function Composer({ busy, onAsk, onStop }: ComposerProps) {
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
       />
+      <MicButton status={transcriber.status} disabled={busy} onStart={() => void transcriber.start()} onStop={transcriber.stop} />
       {busy ? (
         <Button variant="quiet" onClick={onStop}>
           <StopIcon /> Stop
         </Button>
       ) : (
-        <Button type="submit" disabled={!question}>
+        <Button type="submit" disabled={!question || transcriber.status !== 'idle'}>
           <SendIcon /> Send
         </Button>
       )}
+      {transcriber.error && <span className="voice-error" role="alert">{transcriber.error}</span>}
     </form>
   );
 }

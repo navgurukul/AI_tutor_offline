@@ -25,8 +25,9 @@ class PiperConfig:
 
     @classmethod
     def from_environment(cls) -> "PiperConfig":
-        """Read runtime asset paths from environment, defaulting to relative development paths."""
-        model_dir = Path(os.environ.get("AI_TUTOR_TTS_MODEL_DIR", "models/tts"))
+        """Read local asset paths, defaulting to the backend's packaged model directory."""
+        backend_dir = Path(__file__).resolve().parents[5]
+        model_dir = Path(os.environ.get("AI_TUTOR_TTS_MODEL_DIR", backend_dir / "models/tts"))
         model_path = Path(os.environ.get("AI_TUTOR_TTS_MODEL_PATH", model_dir / "model.onnx"))
         return cls(
             model_path=model_path,

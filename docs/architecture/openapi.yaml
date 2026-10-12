@@ -12,6 +12,10 @@ info:
     - the WebSocket `/api/v1/speech/stt/stream` (see `x-websockets` at the bottom of this file).
 
     Errors are `application/problem+json` with a stable `code`.
+
+    The local RAG implementation serves student-library books and asynchronous ingestion jobs.
+    It uses intfloat/multilingual-e5-small (384 dimensions) and sqlite-vec; retrieval is exposed
+    independently at /api/v1/rag/retrieve. Curated library ingestion and catalog remain planned.
 servers:
   - url: http://127.0.0.1:8756
     description: Packaged build
@@ -23,6 +27,7 @@ tags:
   - name: turns
   - name: speech
   - name: library
+  - name: rag
   - name: telemetry
   - name: dev
     description: Development builds only. Return 404 when PACKAGED=true.
@@ -325,7 +330,7 @@ paths:
     get:
       tags: [library]
       operationId: listBooks
-      summary: Books in both libraries
+      summary: Books in the available libraries (currently student only)
       parameters:
         - name: grade
           in: query
@@ -347,8 +352,11 @@ paths:
       operationId: uploadBook
       summary: Upload a textbook PDF and start ingestion
       description: |
-        Returns 202 with a job. The book appears in listings with status `ingesting` and becomes searchable
-        only when the job is `done`. Duplicates are detected by SHA-256 across both libraries.
+        Returns 202 with a durable job. A serial background worker performs ingestion off the API
+        event loop. The book appears as `ingesting`, and its chunks and vectors are published atomically.
+        Duplicates are detected by SHA-256 in the student library and pending uploads.
+        Queued jobs survive restart; interrupted running jobs fail explicitly and can be retried.
+        At most eight unfinished uploads are accepted. Other APIs remain available during ingestion.
       requestBody:
         required: true
         content:
@@ -457,7 +465,10 @@ paths:
       tags: [library]
       operationId: cancelJob
       summary: Cancel a queued or running job
-      description: The partial book is rolled back. Returns the job as it is now; it reaches `cancelled` shortly after.
+      description: |
+        Cooperative cancellation is checked between extraction and embedding batches, and during indexing.
+        It cannot interrupt an extraction call or embedding batch already running. Partial index writes
+        are rolled back. If indexing has already committed, the job may still finish as done.
       responses:
         '202':
           description: Cancellation requested
@@ -466,6 +477,30 @@ paths:
               schema: { $ref: '#/components/schemas/Job' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/rag/retrieve:
+    post:
+      tags: [rag]
+      operationId: retrievePassages
+      summary: Retrieve citation-ready passages from indexed textbooks
+      description: |
+        Uses local E5 query embeddings and cosine-distance KNN with grade and subject filters.
+        Results are nearest-first; no matches is an empty chunks array. Model and index failures
+        are 503 problems, not empty search results. This operation does not generate an LLM answer.
+        The 0.9 default distance threshold is an initial E5 setting, not the older nomic calibration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetrieveRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetrieveResponse' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /api/v1/telemetry/turns:
     post:
@@ -761,7 +796,7 @@ components:
       type: object
       required: [question]
       properties:
-        question: { type: string, minLength: 1, maxLength: 1000 }
+        question: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
         input_mode:
           type: string
           enum: [voice, text]
@@ -1036,6 +1071,40 @@ components:
         jobs:
           type: array
           items: { $ref: '#/components/schemas/Job' }
+
+    RetrieveRequest:
+      type: object
+      required: [query, grade, subject]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z0-9-]+$' }
+        k: { type: integer, default: 4, minimum: 1, maximum: 20 }
+        max_distance: { type: number, default: 0.9, minimum: 0, maximum: 2 }
+
+    RetrievedChunk:
+      type: object
+      required: [chunk_id, book_id, title, grade, subject, chapter, heading, page_start, page_end, text, distance]
+      properties:
+        chunk_id: { type: integer }
+        book_id: { $ref: '#/components/schemas/BookId' }
+        title: { type: string }
+        grade: { $ref: '#/components/schemas/Grade' }
+        subject: { type: string }
+        chapter: { type: string }
+        heading: { type: string }
+        page_start: { type: integer }
+        page_end: { type: integer }
+        text: { type: string }
+        distance: { type: number, description: Cosine distance; lower is closer. }
+
+    RetrieveResponse:
+      type: object
+      required: [chunks]
+      properties:
+        chunks:
+          type: array
+          items: { $ref: '#/components/schemas/RetrievedChunk' }
 
     ClientTurnTimings:
       type: object

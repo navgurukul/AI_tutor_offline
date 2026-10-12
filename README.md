@@ -167,14 +167,15 @@ offline API test. These tests require the bundled model snapshot; missing assets
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
 answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
-now; upload Class 9 Science books for the development profile. Choosing a class and subject,
-and voice, come later. With the
+now; upload matching Class 9 Science books for the development profile. Offline speech input is
+available through Sherpa ONNX; choosing other grades and subjects remains future work. With the
 backend running on port 8000:
 
 ```bash
 cd frontend
 pnpm install
 pnpm dev          # http://127.0.0.1:5173 (or --port 5174), with /api proxied to the backend
+pnpm dev:borderless # macOS: launch Chrome in app mode
 pnpm test         # unit tests (Vitest)
 pnpm e2e          # end-to-end in Chrome (Playwright)
 ```
@@ -195,3 +196,34 @@ Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.m
 
 - Branch from `dev` for features; open pull requests into `dev`.
 - No model weights, databases or PDFs in git. They are pinned by URL and SHA-256 and fetched by tasks.
+
+
+## Offline Sherpa STT and Borderless Chrome
+
+The browser captures microphone audio through an AudioWorklet, converts it to 16 kHz mono PCM16,
+and streams it over `/api/v1/speech/stt/stream` to the local Sherpa ONNX recognizer with Silero VAD.
+The transcript returns to the editable question composer. Speech recognition runs locally after
+its dependencies and model assets have been provisioned. Each WebSocket session appends timing and
+audio metrics to `backend/logs/stt_latency.jsonl`; the log does not contain transcript text or
+microphone audio. The configured single Uvicorn worker owns this file.
+
+The pinned `indian-english-zipformer-int8` model is described in
+`packaging/pins/stt-model.json`. From `backend/`, install the project dependencies and provision
+and verify the model:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_stt_model
+uv run python -m ai_tutor.tools.check_environment
+```
+
+The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
+to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
+setup tool's generated `model-manifest.json`. The initial model download needs network access;
+normal transcription is local. The environment checker verifies Python, dependencies, configuration,
+manifest, and pinned asset hashes before reporting the speech setup ready.
+
+On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
+profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run
+`pnpm dev` and open the printed URL in Chrome or Edge; Borderless app mode is currently macOS-only.
+The Vite proxy preserves `API_TARGET` for tests and forwards WebSocket connections for STT.

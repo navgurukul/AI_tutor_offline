@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 import sqlite_vec
 
-from ai_tutor.common.errors import EmbeddingModelUnavailable, IndexUnavailable, TutorError, UnreadableDocument
+from ai_tutor.common.errors import (
+    EmbeddingModelUnavailable,
+    IndexUnavailable,
+    TutorError,
+    UnreadableDocument,
+)
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.rag.chunking import chunk_document
 from ai_tutor.rag.config import RagSettings

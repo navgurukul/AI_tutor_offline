@@ -17,6 +17,91 @@ async function ask(page: Page, question: string) {
   await questionBox(page).press('Enter');
 }
 
+async function installFakeSpeechApi(page: Page, holdSocketOpen = false) {
+  await page.addInitScript((shouldHoldSocketOpen) => {
+    const testWindow = window as unknown as {
+      speechSocket?: EventTarget & { readyState: number; sent: string[]; send: (data: string) => void; close: () => void };
+      speechTrackStops: number;
+      speechAudioContextCloses: number;
+      speechSocketCloses: number;
+      speechSocketCount: number;
+      holdSpeechSocketOpen: boolean;
+      emitSpeechMessage: (message: unknown) => void;
+      disconnectSpeech: () => void;
+    };
+    testWindow.speechTrackStops = 0;
+    testWindow.speechAudioContextCloses = 0;
+    testWindow.speechSocketCloses = 0;
+    testWindow.speechSocketCount = 0;
+    testWindow.holdSpeechSocketOpen = shouldHoldSocketOpen;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          const track = {
+            readyState: 'live',
+            stop: () => { testWindow.speechTrackStops += 1; },
+            getSettings: () => ({}),
+            addEventListener: () => undefined,
+          };
+          return { getTracks: () => [track], getAudioTracks: () => [track] };
+        },
+      },
+    });
+    class FakeAudioContext extends EventTarget {
+      state = 'running';
+      sampleRate = 48000;
+      destination = {};
+      audioWorklet = { addModule: async () => undefined };
+      resume = async () => undefined;
+      close = async () => { this.state = 'closed'; testWindow.speechAudioContextCloses += 1; };
+      createMediaStreamSource() { return { connect: () => undefined, disconnect: () => undefined }; }
+    }
+    class FakeAudioWorkletNode {
+      port = { onmessage: null as ((event: MessageEvent) => void) | null };
+      connect() { return undefined; }
+      disconnect() { return undefined; }
+    }
+    class FakeWebSocket extends EventTarget {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = FakeWebSocket.CONNECTING;
+      binaryType = 'blob';
+      bufferedAmount = 0;
+      sent: string[] = [];
+      constructor(url: string) {
+        super();
+        if (url.includes('/api/v1/speech/stt/stream')) testWindow.speechSocketCount += 1;
+        testWindow.speechSocket = this;
+        if (!testWindow.holdSpeechSocketOpen) {
+          window.setTimeout(() => {
+            this.readyState = FakeWebSocket.OPEN;
+            this.dispatchEvent(new Event('open'));
+          }, 0);
+        }
+      }
+      send(data: string) {
+        this.sent.push(data);
+        if (JSON.parse(data).type === 'start') {
+          this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'ready', model: 'fake', sample_rate: 16000 }) }));
+        }
+      }
+      close() {
+        testWindow.speechSocketCloses += 1;
+        this.readyState = FakeWebSocket.CLOSED;
+        this.dispatchEvent(new CloseEvent('close', { code: 1000, wasClean: true }));
+      }
+    }
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+    Object.defineProperty(window, 'AudioWorkletNode', { configurable: true, value: FakeAudioWorkletNode });
+    Object.defineProperty(window, 'WebSocket', { configurable: true, value: FakeWebSocket });
+    testWindow.emitSpeechMessage = (message) => testWindow.speechSocket?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    testWindow.disconnectSpeech = () => testWindow.speechSocket?.close();
+  }, holdSocketOpen);
+}
+
 /** Counts the sessions the page creates. */
 function countSessions(page: Page): { count: number } {
   const sessions = { count: 0 };
@@ -92,6 +177,99 @@ test('starts a new chat in a new session', async ({ page }) => {
   await ask(page, 'What is mass?');
   await expect(answer(page)).toContainText(ANSWER_END);
   expect(sessions.count).toBe(2);
+});
+
+test('releases a late microphone grant after the composer unmounts during startup', async ({ page }) => {
+  await page.addInitScript(() => {
+    const testWindow = window as unknown as {
+      resolveMicrophone?: (stream: MediaStream) => void;
+      microphoneStopCount: number;
+    };
+    testWindow.microphoneStopCount = 0;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: () =>
+          new Promise<MediaStream>((resolve) => {
+            testWindow.resolveMicrophone = resolve;
+          }),
+      },
+    });
+  });
+  await openTutor(page);
+  await page.getByRole('button', { name: 'Speak' }).click();
+  await expect(page.getByRole('button', { name: 'Starting…' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await expect(page.getByRole('heading', { name: 'What would you like to learn?' })).toBeVisible();
+  await page.evaluate(() => {
+    const testWindow = window as unknown as {
+      resolveMicrophone?: (stream: MediaStream) => void;
+      microphoneStopCount: number;
+    };
+    const track = { stop: () => { testWindow.microphoneStopCount += 1; } };
+    testWindow.resolveMicrophone?.({
+      getTracks: () => [track],
+    } as unknown as MediaStream);
+  });
+
+  await expect.poll(() =>
+    page.evaluate(
+      () => (window as unknown as { microphoneStopCount: number }).microphoneStopCount,
+    ),
+  ).toBe(1);
+});
+
+test('unmount during socket startup closes the acquired microphone and audio resources', async ({ page }) => {
+  await installFakeSpeechApi(page, true);
+  await openTutor(page);
+  await page.getByRole('button', { name: 'Speak' }).click();
+  await expect(page.getByRole('button', { name: 'Starting…' })).toBeVisible();
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await expect(page.getByRole('heading', { name: 'What would you like to learn?' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const testWindow = window as unknown as { speechTrackStops: number; speechAudioContextCloses: number; speechSocketCloses: number };
+    return [testWindow.speechTrackStops, testWindow.speechAudioContextCloses, testWindow.speechSocketCloses];
+  })).toEqual([1, 1, 1]);
+});
+
+test('transcribes editable text, stops the stream, and cleans up on final', async ({ page }) => {
+  await installFakeSpeechApi(page);
+  await openTutor(page);
+  await page.getByRole('button', { name: 'Speak' }).click();
+  await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { speechSocketCount: number }).speechSocketCount)).toBe(1);
+  await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
+    .emitSpeechMessage({ type: 'partial', text: 'recognized words' }));
+  await expect(questionBox(page)).toHaveValue('recognized words');
+  await questionBox(page).fill('edited words');
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse((window as unknown as { speechSocket: { sent: string[] } }).speechSocket.sent.at(-1) ?? '{}').type))
+    .toBe('stop');
+  await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
+    .emitSpeechMessage({ type: 'final', text: 'final words', reason: 'stop', duration_ms: 800, decode_ms: 20 }));
+  await expect(questionBox(page)).toHaveValue('final words');
+  await expect(page.getByRole('button', { name: 'Speak' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { speechTrackStops: number }).speechTrackStops)).toBe(1);
+});
+
+test('shows STT server errors and disconnects and releases microphone tracks', async ({ page }) => {
+  await installFakeSpeechApi(page);
+  await openTutor(page);
+  await page.getByRole('button', { name: 'Speak' }).click();
+  await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { emitSpeechMessage: (message: unknown) => void })
+    .emitSpeechMessage({ type: 'error', code: 'STT_IDLE_TIMEOUT', detail: 'No audio was received.' }));
+  await expect(page.getByRole('alert')).toHaveText('No audio was received.');
+  await expect(page.getByRole('button', { name: 'Speak' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { speechTrackStops: number }).speechTrackStops)).toBe(1);
+
+  await page.getByRole('button', { name: 'Speak' }).click();
+  await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { disconnectSpeech: () => void }).disconnectSpeech());
+  await expect(page.getByRole('alert')).toHaveText('Speech connection closed before a transcript was received.');
+  await expect(page.getByRole('button', { name: 'Speak' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { speechTrackStops: number }).speechTrackStops)).toBe(2);
 });
 
 test('carries on in a new session when the backend has forgotten the old one', async ({ page }) => {

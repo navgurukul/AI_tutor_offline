@@ -1,7 +1,12 @@
 """Turns a profile into running services: the only code that knows every component (07 §1)."""
 
+from __future__ import annotations
+
 import asyncio
+import os
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ai_tutor.common.profile import Profile, ProfileError
@@ -13,6 +18,7 @@ from ai_tutor.llm import ChatModel
 from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
+from ai_tutor.speech import SpeechService, create_speech_to_text
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
@@ -80,6 +86,21 @@ async def build(
                 await rag.aclose()
         raise
     return Services(profile.name, chat_model, sessions, turns, rag)
+
+
+def build_speech_service() -> SpeechService | None:
+    """Build the optional local speech provider from the selected application profile."""
+    default_profile = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
+    profile_path = Path(os.environ.get("AITUTOR_PROFILE", str(default_profile))).resolve()
+    with profile_path.open("rb") as profile_file:
+        profile_data = tomllib.load(profile_file)
+    values = profile_data.get("speech_to_text", {})
+    if not values:
+        return None
+    default_models_dir = Path(__file__).resolve().parents[3] / "models"
+    models_dir = Path(os.environ.get("AITUTOR_MODELS_DIR", str(default_models_dir))).resolve()
+    provider = create_speech_to_text(values, models_dir)
+    return SpeechService(provider, threads=int(values.get("threads", 2)))
 
 
 def _create(profile: Profile, section: str, component: str, factory: str) -> Any:

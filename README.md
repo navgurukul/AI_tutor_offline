@@ -42,9 +42,11 @@ used by textbook uploads and the retrieval API. Upload a book matching the conve
 grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
 Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
-real and kept in memory for the life of the backend process. Only speech still uses the stubs in
-`backend/src/ai_tutor/api/stubs.py`. Every turn stage, retrieval, index search and embedding call
-is logged with its latency to `backend/logs/backend.log` (see the architecture doc, logging §3.3).
+real and kept in memory for the life of the backend process. Speech recognition uses Sherpa and
+speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
+STT sample-rate constant used by the speech routes. Every turn stage, retrieval, index search and
+embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
+logging §3.3).
 
 Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
 default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
@@ -222,6 +224,16 @@ to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_v
 setup tool's generated `model-manifest.json`. The initial model download needs network access;
 normal transcription is local. The environment checker verifies Python, dependencies, configuration,
 manifest, and pinned asset hashes before reporting the speech setup ready.
+
+### Offline Piper text-to-speech
+
+Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. Install the optional
+runtime with `uv sync --all-extras --group dev`, then place the matching `model.onnx` and
+`model.json` files in `backend/models/tts/`. The backend loads these files at startup; this model
+directory is local-only and is not committed to Git. Override the directory with
+`AI_TUTOR_TTS_MODEL_DIR`, or set `AI_TUTOR_TTS_MODEL_PATH` and `AI_TUTOR_TTS_CONFIG_PATH`
+individually. TTS failures are reported in development speech metrics while tutor text remains
+available.
 
 On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
 profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run

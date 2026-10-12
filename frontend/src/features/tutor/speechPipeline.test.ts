@@ -198,6 +198,8 @@ describe('SpeechPipeline', () => {
     expect(calls).toEqual([sentence1, sentence2, sentence3]);
     expect(metrics.map(({ name }) => name)).toContain('first_speakable_chunk');
     expect(metrics.map(({ name }) => name)).toContain('playback_start');
+    expect(metrics.map(({ name }) => name)).toContain('tts_error');
+    expect(metrics.map(({ name }) => name)).toContain('playback_error');
   });
 
   it('keeps text intake non-blocking when the speech queue is full', async () => {

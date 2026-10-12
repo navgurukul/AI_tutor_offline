@@ -1,4 +1,4 @@
-"""HTTP speech endpoints, including one-shot STT and synthesis stubs."""
+"""HTTP speech endpoints for Sherpa recognition and Piper synthesis."""
 
 from __future__ import annotations
 

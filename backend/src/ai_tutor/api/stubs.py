@@ -1,9 +1,8 @@
 # backend\src\ai_tutor\api\stubs.py
-"""Hardcoded responses for the conversation routes: sessions, turns and speech.
+"""Legacy hardcoded API fixtures and compatibility constants.
 
-They let the UI be built against the v1 contract before the tutor and speech components exist.
-Every call into this module stands in for a call to SessionService, TurnService or SpeechService
-(02 §3). Replace them one by one, and delete this module when nothing imports it.
+The live speech routes use Sherpa and Piper providers. They import only ``STT_SAMPLE_RATE``
+from this module; the remaining fixture helpers are retained for tests and legacy callers.
 """
 
 import re

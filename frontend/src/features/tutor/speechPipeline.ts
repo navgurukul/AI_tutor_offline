@@ -14,7 +14,9 @@ export type SpeechMetricName =
   | 'playback_start'
   | 'audio_source_start'
   | 'audio_queue_depth'
-  | 'speech_chunk_dropped';
+  | 'speech_chunk_dropped'
+  | 'tts_error'
+  | 'playback_error';
 
 export interface SpeechMetric {
   name: SpeechMetricName;
@@ -160,6 +162,7 @@ export class SpeechPipeline {
           );
         } catch {
           // A failed phrase is skipped without changing the tutor's text stream.
+          this.metric('tts_error', chunk.turnId, chunk.chunkId);
         }
       }
     } finally {
@@ -179,6 +182,7 @@ export class SpeechPipeline {
         );
       } catch {
         // Browser audio failures are isolated from the response and later chunks.
+        this.metric('playback_error', chunk.turnId, chunk.chunkId);
       }
     }
   }

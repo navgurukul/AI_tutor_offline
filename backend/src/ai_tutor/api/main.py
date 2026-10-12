@@ -81,10 +81,13 @@ def create_app(
             if tts_runtime is None:
                 try:
                     tts_runtime = await asyncio.to_thread(create_tts_service)
-                except Exception:  # noqa: BLE001 — optional speech must never block tutor startup
+                except Exception as exc:  # noqa: BLE001
                     # TTS is optional and isolated from STT, chat, and RAG startup.
                     logger.warning(
-                        "Offline text-to-speech did not initialize; text responses remain available"
+                        "Offline text-to-speech did not initialize (%s): %s; "
+                        "text responses remain available",
+                        type(exc).__name__,
+                        exc,
                     )
             app.state.tts_service = tts_runtime
             warming.append(asyncio.create_task(_warm(services)))

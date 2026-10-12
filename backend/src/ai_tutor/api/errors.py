@@ -7,10 +7,27 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ai_tutor.speech import SpeechUnavailable
+
 PROBLEM_JSON = "application/problem+json"
 
 
 def install(app: FastAPI) -> None:
+    @app.exception_handler(SpeechUnavailable)
+    async def speech_unavailable(request: Request, exc: SpeechUnavailable) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            media_type=PROBLEM_JSON,
+            headers={"Retry-After": "5"},
+            content={
+                "type": "urn:ai-tutor:error:tts-unavailable",
+                "title": "Speech is unavailable",
+                "status": 503,
+                "code": "TTS_UNAVAILABLE",
+                "detail": "Text-to-speech is unavailable. The text response is still available.",
+            },
+        )
+
     @app.exception_handler(RequestValidationError)
     async def validation_failed(request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(

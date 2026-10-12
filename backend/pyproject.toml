@@ -11,6 +11,10 @@ dependencies = [
     "websockets>=17.2",
 ]
 
+[project.optional-dependencies]
+# ONNX Runtime 1.30 dropped macOS Intel wheels; this pin retains Intel and ARM Mac support.
+speech-piper = ["piper-tts==1.8.0", "onnxruntime==1.23.2"]
+
 [dependency-groups]
 dev = [
     "httpx2>=2.13.1",

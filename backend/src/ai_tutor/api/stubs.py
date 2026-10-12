@@ -5,15 +5,13 @@ Every call into this module stands in for a call to SessionService, TurnService 
 (02 §3). Replace them one by one, and delete this module when nothing imports it.
 """
 
-import io
 import re
-import wave
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from ai_tutor.api.schemas.common import InputMode
 from ai_tutor.api.schemas.sessions import Profile, Session
-from ai_tutor.api.schemas.speech import FinalReason, SttFinal, SttReady, Transcript, Voice
+from ai_tutor.api.schemas.speech import FinalReason, SttFinal, SttReady, Transcript
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     RetrievalCompletedEvent,
@@ -27,14 +25,11 @@ from ai_tutor.api.schemas.turns import (
 CHAT_MODEL = "qwen3.5:2b-q4_K_M"
 STT_MODEL = "whisper-base.en-int8"
 STT_SAMPLE_RATE = 16000
-TTS_SAMPLE_RATE = 22050
 
 # Pause before each answer.delta so the UI sees a stream rather than one burst. Tests set it to 0.
 ANSWER_DELTA_DELAY_S = 0.04
 # The microphone stub ends the utterance after this much audio, as if the student went quiet.
 UTTERANCE_MS = 3000
-# Length of the silent TTS clip per character of text: about 15 characters a second.
-SPEECH_MS_PER_CHAR = 65
 
 QUESTION = "Why does a compass needle move near a wire carrying current?"
 ANSWER = (
@@ -182,27 +177,3 @@ def stt_final(reason: FinalReason, audio_ms: int) -> SttFinal:
     # No audio means nothing was heard, which the UI shows as "I didn't catch that".
     text = QUESTION if audio_ms else ""
     return SttFinal(text=text, reason=reason, duration_ms=audio_ms, decode_ms=340)
-
-
-def voices() -> list[Voice]:
-    return [
-        Voice(
-            voice_id="en_IN-indian_accent_60",
-            name="Indian English",
-            language="en-IN",
-            sample_rate=TTS_SAMPLE_RATE,
-            default=True,
-        )
-    ]
-
-
-def silent_wav(text: str) -> tuple[bytes, int]:
-    """A silent WAV as long as `text` would take to say, and its duration in milliseconds."""
-    duration_ms = len(text) * SPEECH_MS_PER_CHAR
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as clip:
-        clip.setnchannels(1)
-        clip.setsampwidth(2)
-        clip.setframerate(TTS_SAMPLE_RATE)
-        clip.writeframes(bytes(TTS_SAMPLE_RATE * duration_ms // 1000 * 2))
-    return buffer.getvalue(), duration_ms

@@ -49,6 +49,29 @@ test('asks a question by text and streams the answer with its source', async ({ 
   await expect(questionBox(page)).toBeFocused();
 });
 
+test('keeps the full text stream moving while speech synthesis is still pending', async ({ page }) => {
+  let releaseTts!: () => void;
+  const pendingTts = new Promise<void>((resolve) => {
+    releaseTts = resolve;
+  });
+  let ttsRequests = 0;
+  await page.route('**/api/v1/speech/tts', async (route) => {
+    ttsRequests += 1;
+    await pendingTts;
+    await route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{}' });
+  });
+  await openTutor(page);
+
+  await ask(page, 'Why does a compass needle move near a wire?');
+
+  await expect.poll(() => ttsRequests).toBeGreaterThan(0);
+  await expect(answer(page)).toContainText(ANSWER_END);
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  releaseTts();
+});
+
 test('stops an answer midway', async ({ page }) => {
   await openTutor(page);
   await ask(page, 'What is a magnetic field?');

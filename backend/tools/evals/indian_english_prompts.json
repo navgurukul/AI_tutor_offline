@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "status": "prompt-catalog; recordings not yet available",
+  "recording_requirements": "Record each prompt as a consented 16 kHz mono PCM16 WAV in this directory, then fill its wav and reference fields in cases.json. Do not use synthetic voice for accent-accuracy claims.",
+  "cases": [
+    {"id":"normal-english-01","category":"normal_english","prompt":"What is photosynthesis?","wav":null,"reference":null},
+    {"id":"indian-accent-01","category":"indian_accented_english","prompt":"Please explain this topic one more time slowly.","wav":null,"reference":null},
+    {"id":"student-01","category":"realistic_student_speech","prompt":"I understood the first part, but I am confused about why the answer changes here.","wav":null,"reference":null},
+    {"id":"numbers-01","category":"numbers","prompt":"If twelve students share ninety-six notebooks, how many notebooks does each student get?","wav":null,"reference":null},
+    {"id":"technical-01","category":"technical_terminology","prompt":"A binary search tree has logarithmic lookup time when it is balanced.","wav":null,"reference":null},
+    {"id":"short-01","category":"short_question","prompt":"Why is the sky blue?","wav":null,"reference":null},
+    {"id":"long-01","category":"long_question","prompt":"Could you compare evaporation and condensation, and explain how temperature affects both processes in the water cycle?","wav":null,"reference":null},
+    {"id":"hinglish-01","category":"hindi_hinglish_code_switch","prompt":"Agar x ki value five hai, toh equation mein substitute karke answer kaise niklega?","wav":null,"reference":null},
+    {"id":"hinglish-02","category":"hindi_hinglish_code_switch","prompt":"Mujhe samajh nahi aaya ki denominator zero kyun nahi ho sakta.","wav":null,"reference":null}
+  ]
+}

@@ -1,7 +1,19 @@
+profile = "dev"
+
+[speech_to_text]
+provider = "sherpa"
+model = "indian-english-zipformer-int8"
+model_dir = "{models}/stt/indian-english-zipformer-int8"
+vad_min_silence_ms = 1200
+threads = 2
+sample_rate = 16000
+feature_dim = 80
+max_utterance_s = 30
+preload = true
+
 # A developer's machine: Ollama on its default port and the local SQLite/E5 textbook index.
 # Override one value with an
 # environment variable named after its key path, such as AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b.
-profile = "dev"
 
 [chat_model]
 provider   = "ollama"
@@ -18,7 +30,7 @@ max_tokens  = 400
 [knowledge_base]
 provider     = "local"             # shared with the library and retrieval API
 k            = 2
-max_distance = 0.7
+max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapter (05)
 
 [context]
 passage_max_chars = 600

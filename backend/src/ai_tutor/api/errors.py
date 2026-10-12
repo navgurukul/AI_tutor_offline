@@ -15,6 +15,7 @@ from ai_tutor.api.middleware.request_id import HEADER
 from ai_tutor.api.schemas.common import Problem
 from ai_tutor.common import logs
 from ai_tutor.common.errors import TutorError
+from ai_tutor.speech.tts import SpeechUnavailable
 
 PROBLEM_JSON = "application/problem+json"
 _STATUS = {
@@ -41,8 +42,11 @@ _STATUS = {
 def internal_error() -> TutorError:
     """What a student sees for a bug. The details go to the log, never to the response."""
     return TutorError(
-        "INTERNAL", "Something went wrong on the tutor's side.", hint="Please ask again.",
-        status=500, title="Something went wrong",
+        "INTERNAL",
+        "Something went wrong on the tutor's side.",
+        hint="Please ask again.",
+        status=500,
+        title="Something went wrong",
     )
 
 
@@ -59,10 +63,27 @@ def problem(error: TutorError) -> Problem:
 
 
 def install(app: FastAPI) -> None:
+    @app.exception_handler(SpeechUnavailable)
+    async def speech_unavailable(request: Request, exc: SpeechUnavailable) -> JSONResponse:
+        # TTS is optional. Do not expose model paths/provider internals or affect tutor routes.
+        error = TutorError(
+            "TTS_UNAVAILABLE",
+            "Speech synthesis is unavailable; the text response is still available.",
+            hint="Continue with the text response.",
+            status=503,
+            title="Speech is unavailable",
+        )
+        return _problem_response(error)
+
     @app.exception_handler(TutorError)
     async def tutor_error(request: Request, exc: TutorError) -> JSONResponse:
         if _STATUS.get(exc.code, exc.status) >= 500:
-            logging.getLogger(__name__).error("%s: %s", exc.code, exc.detail, exc_info=True)
+            logging.getLogger(__name__).error(
+                "%s: %s",
+                exc.code,
+                exc.detail,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
         return _problem_response(exc)
 
     @app.exception_handler(Exception)

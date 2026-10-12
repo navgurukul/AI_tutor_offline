@@ -1,52 +1,81 @@
-"""Speech: the microphone stream, one-shot transcription, synthesis and voices (03 §4)."""
+"""HTTP speech endpoints for Sherpa recognition and Piper synthesis."""
 
-from fastapi import APIRouter, Response, UploadFile, WebSocket
-from pydantic import ValidationError
+from __future__ import annotations
+
+import io
+import json
+import logging
+import wave
+from typing import cast
+
+from fastapi import APIRouter, Request, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ai_tutor.api import stubs
-from ai_tutor.api.schemas.speech import (
-    FinalReason,
-    SttSpeechStarted,
-    SttStart,
-    SttStop,
-    Transcript,
-    TtsRequest,
-    VoiceList,
-)
+from ai_tutor.api.routes.v1.speech_stream import stream_router
+from ai_tutor.api.schemas.speech import Transcript, TtsRequest, Voice, VoiceList
+from ai_tutor.speech import SpeechStreamBusy
+from ai_tutor.speech.tts import SpeechUnavailable, TtsService
 
 router = APIRouter(prefix="/speech", tags=["speech"])
+router.include_router(stream_router)
+SAMPLE_RATE = stubs.STT_SAMPLE_RATE
+_logger = logging.getLogger("uvicorn.error")
 
-CLOSE_NORMAL = 1000
-CLOSE_BAD_START = 4400
-_BYTES_PER_MS = stubs.STT_SAMPLE_RATE * 2 // 1000  # 16-bit mono PCM
 
-
-@router.websocket("/stt/stream")
-async def stream_transcription(websocket: WebSocket) -> None:
-    """One utterance per connection: `start`, PCM16 frames, then the `final` transcript."""
-    # The Origin check (09 §3) belongs to the security middleware, which does not exist yet.
-    await websocket.accept()
-    message = await websocket.receive()
-    if message["type"] == "websocket.disconnect":
-        return
+@router.post("/stt", operation_id="transcribeClip", response_model=None)
+async def transcribe_clip(audio: UploadFile, request: Request) -> Transcript | Response:
+    """Transcribe a bounded 16 kHz mono PCM WAV clip using the streaming speech provider."""
+    service = getattr(request.app.state, "speech_service", None)
+    if service is None:
+        return _problem(503, "STT_UNAVAILABLE", "Speech recognition is not configured or ready.")
+    ready, hint = service.health()
+    if not ready:
+        return _problem(503, "STT_UNAVAILABLE", hint or "Speech recognition is unavailable.")
     try:
-        SttStart.model_validate_json(message.get("text") or "")
-    except ValidationError:
-        await websocket.close(code=CLOSE_BAD_START)
-        return
-    await websocket.send_text(stubs.stt_ready().model_dump_json())
+        max_pcm_bytes = SAMPLE_RATE * 2 * 30
+        max_wav_bytes = max_pcm_bytes + 64 * 1024
+        payload = await audio.read(max_wav_bytes + 1)
+        if len(payload) > max_wav_bytes:
+            return _problem(400, "BAD_REQUEST", "Audio clips may not exceed 30 seconds.")
+        with wave.open(io.BytesIO(payload), "rb") as clip:
+            if (
+                clip.getnchannels() != 1
+                or clip.getsampwidth() != 2
+                or clip.getframerate() != SAMPLE_RATE
+            ):
+                return _problem(400, "BAD_REQUEST", "Expected 16 kHz mono PCM16 WAV audio.")
+            if clip.getnframes() > SAMPLE_RATE * 30:
+                return _problem(400, "BAD_REQUEST", "Audio clips may not exceed 30 seconds.")
+            frames = clip.readframes(clip.getnframes())
+            if len(frames) != clip.getnframes() * 2 or len(frames) > max_pcm_bytes:
+                return _problem(400, "BAD_REQUEST", "The uploaded WAV payload is incomplete.")
+            duration_ms = clip.getnframes() * 1000 // SAMPLE_RATE
+    except (wave.Error, EOFError, OSError):
+        return _problem(400, "BAD_REQUEST", "The uploaded file is not a valid PCM WAV.")
 
-    utterance = await _receive_utterance(websocket)
-    if utterance is None:
-        return
-    reason, audio_ms = utterance
-    await websocket.send_text(stubs.stt_final(reason, audio_ms).model_dump_json())
-    await websocket.close(code=CLOSE_NORMAL)
-
-
-@router.post("/stt", operation_id="transcribeClip")
-async def transcribe_clip(audio: UploadFile) -> Transcript:
-    return stubs.transcript()
+    try:
+        stream = await service.create_stream()
+    except SpeechStreamBusy:
+        return _problem(503, "STT_BUSY", "Speech recognition is busy.")
+    try:
+        decode_ms = 0
+        for offset in range(0, len(frames), 640):
+            update = await service.accept_audio(stream, memoryview(frames[offset : offset + 640]))
+            if update and update.decode_ms is not None:
+                decode_ms = update.decode_ms
+            if update and update.final:
+                break
+        final = await service.finish(stream)
+        decode_ms = max(decode_ms, final.decode_ms or 0)
+        return Transcript(
+            text=final.text,
+            duration_ms=duration_ms,
+            decode_ms=decode_ms,
+            model=service.model_id,
+        )
+    finally:
+        await service.close_stream(stream)
 
 
 @router.post(
@@ -55,42 +84,108 @@ async def transcribe_clip(audio: UploadFile) -> Transcript:
     response_class=Response,
     responses={200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}},
 )
-async def synthesize(body: TtsRequest) -> Response:
-    audio, duration_ms = stubs.silent_wav(body.text)
-    headers = {"X-Audio-Duration-Ms": str(duration_ms), "X-Synthesis-Ms": "0"}
-    return Response(audio, media_type="audio/wav", headers=headers)
+async def synthesize(body: TtsRequest, request: Request) -> Response:
+    turn_id = request.headers.get("x-turn-id", "").strip() or "unknown"
+    chunk_id = request.headers.get("x-chunk-id", "").strip() or "unknown"
+    result = None
+    try:
+        service = _tts_service(request)
+        result = await run_in_threadpool(
+            service.synthesize, body.text, voice_id=body.voice_id, speed=body.speed
+        )
+        audio = result.audio
+        wav_data = _wav_bytes(
+            audio.data, audio.sample_rate, audio.channels, audio.sample_width_bytes
+        )
+        duration_ms = (
+            len(audio.data) * 1000 / (audio.sample_rate * audio.channels * audio.sample_width_bytes)
+        )
+    except Exception as exc:
+        payload = {
+            "event": "tts_synthesis",
+            "turn_id": turn_id,
+            "chunk_id": chunk_id,
+            "outcome": "error",
+            "text_chars": len(body.text),
+            "error_type": type(exc).__name__,
+            "error_message": "TTS synthesis request failed; exception details are omitted to protect text privacy",
+        }
+        if exc.__cause__ is not None:
+            payload["cause_type"] = type(exc.__cause__).__name__
+        if result is not None:
+            payload["synthesis_ms"] = round(result.duration_ms, 3)
+        _logger.error("%s", json.dumps(payload, separators=(",", ":"), sort_keys=True))
+        raise
+
+    _logger.info(
+        "%s",
+        json.dumps(
+            {
+                "event": "tts_synthesis",
+                "turn_id": turn_id,
+                "chunk_id": chunk_id,
+                "synthesis_ms": round(result.duration_ms, 3),
+                "audio_duration_ms": round(duration_ms, 3),
+                "outcome": "success",
+                "text_chars": len(body.text),
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+    )
+    headers = {
+        "X-Audio-Duration-Ms": str(round(duration_ms)),
+        "X-Synthesis-Ms": str(round(result.duration_ms)),
+    }
+    return Response(wav_data, media_type="audio/wav", headers=headers)
 
 
 @router.get("/voices", operation_id="listVoices")
-async def list_voices() -> VoiceList:
-    return VoiceList(voices=stubs.voices())
+async def list_voices(request: Request) -> VoiceList:
+    service = _tts_service(request)
+    voices = await run_in_threadpool(service.list_voices)
+    return VoiceList(
+        voices=[
+            Voice(
+                voice_id=voice.voice_id,
+                name=voice.name,
+                language=voice.language,
+                sample_rate=voice.sample_rate,
+                default=voice.default,
+            )
+            for voice in voices
+        ]
+    )
 
 
-async def _receive_utterance(websocket: WebSocket) -> tuple[FinalReason, int] | None:
-    """Reads audio until the student taps Send or the stub's utterance length is reached.
-
-    Returns why it ended and how many milliseconds of audio arrived, or None if the UI left.
-    """
-    audio_bytes = 0
-    while True:
-        message = await websocket.receive()
-        if message["type"] == "websocket.disconnect":
-            return None
-        frame = message.get("bytes")
-        if frame is None:
-            if _is_stop(message.get("text")):
-                return "stop", audio_bytes // _BYTES_PER_MS
-            continue
-        if audio_bytes == 0:
-            await websocket.send_text(SttSpeechStarted(at_ms=0).model_dump_json())
-        audio_bytes += len(frame)
-        if audio_bytes // _BYTES_PER_MS >= stubs.UTTERANCE_MS:
-            return "silence", audio_bytes // _BYTES_PER_MS
+def _tts_service(request: Request) -> TtsService:
+    service = cast(TtsService | None, getattr(request.app.state, "tts_service", None))
+    if service is None:
+        raise SpeechUnavailable("TTS runtime or model is unavailable")
+    return service
 
 
-def _is_stop(text: str | None) -> bool:
-    try:
-        SttStop.model_validate_json(text or "")
-    except ValidationError:
-        return False
-    return True
+def _wav_bytes(data: bytes, sample_rate: int, channels: int, sample_width_bytes: int) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(channels)
+        wav_file.setsampwidth(sample_width_bytes)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(data)
+    return buffer.getvalue()
+
+
+def _problem(status: int, code: str, detail: str) -> Response:
+    return Response(
+        content=json.dumps(
+            {
+                "type": f"urn:ai-tutor:error:{code.lower().replace('_', '-')}",
+                "title": "Speech request failed",
+                "status": status,
+                "code": code,
+                "detail": detail,
+            }
+        ),
+        status_code=status,
+        media_type="application/problem+json",
+    )

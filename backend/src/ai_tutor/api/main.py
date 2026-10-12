@@ -1,4 +1,3 @@
-# backend\src\ai_tutor\api\main.py
 """tutor-api: the FastAPI application."""
 
 import asyncio
@@ -15,6 +14,7 @@ from fastapi import FastAPI
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
 from ai_tutor.api.routes import v1
+from ai_tutor.api.settings import ApiSettings
 from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
 from ai_tutor.common import machine
 from ai_tutor.common.errors import TutorError
@@ -22,64 +22,105 @@ from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
+from ai_tutor.composition.build import build_speech_service
 from ai_tutor.composition.rag import RagComponents
+from ai_tutor.composition.speech import create_tts_service
 from ai_tutor.rag.config import RagSettings
+from ai_tutor.speech.tts import TtsService
 
 logger = logging.getLogger(__name__)
-
-# backend/profiles/dev.toml. The launcher always names one with AITUTOR_PROFILE (02 §8).
 DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
-# backend/logs/, which git ignores. The launcher names the real one with AITUTOR_LOG_DIR.
 DEFAULT_LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
 
 def create_app(
-    profile: Profile | RagSettings | None = None, *, rag_settings: RagSettings | None = None,
+    profile: Profile | RagSettings | None = None,
+    *,
+    rag_settings: RagSettings | None = None,
+    tts_service: TtsService | None = None,
 ) -> FastAPI:
-    # The RAG branch accepted settings positionally before runtime profiles were added.
+    # Keep the legacy positional RagSettings form used by the library API tests.
     if isinstance(profile, RagSettings):
         if rag_settings is not None:
             raise ValueError("Pass RAG settings either positionally or by keyword, not both.")
         rag_settings, profile = profile, None
     profile = profile or load_profile(Path(os.environ.get("AITUTOR_PROFILE", DEFAULT_PROFILE)))
     rag_settings = rag_settings or RagSettings.from_env()
-    settings = read_settings(LoggingSettings, profile.section("logging", required=False), "logging")
+    logging_settings = read_settings(
+        LoggingSettings, profile.section("logging", required=False), "logging"
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_dir = Path(os.environ.get("AITUTOR_LOG_DIR") or DEFAULT_LOG_DIR)
         run = RunIdentity.of(profile)
-        logs = configure_logging(settings, log_dir)
-        turn_log = FileTurnLog(settings, log_dir, run)
+        logs = configure_logging(logging_settings, log_dir)
+        turn_log = FileTurnLog(logging_settings, log_dir, run)
+        services: Services | None = None
+        rag: RagComponents | None = None
+        speech_service = None
+        tts_runtime = tts_service
+        warming: list[asyncio.Task[None]] = []
         try:
             _log_start(run, log_dir)
+            app.state.settings = ApiSettings.from_env()
+            # The profile-driven tutor and library routes share the same local RAG instance.
             services = await build(profile, turn_log, rag_settings=rag_settings)
             app.state.services = services
-            warming: list[asyncio.Task[None]] = []
+            rag = services.rag
+            if rag is not None:
+                app.state.rag = rag
+                await rag.ingestion.start()
+                warming.append(asyncio.create_task(_warm_embedding(rag)))
             try:
-                if services.rag is not None:
-                    app.state.rag = services.rag
-                    await services.rag.ingestion.start()
-                    warming.append(asyncio.create_task(_warm_embedding(services.rag)))
-                warming.append(asyncio.create_task(_warm(services)))
-                yield
-            finally:
-                for task in warming:
-                    task.cancel()
-                if warming:
-                    await asyncio.wait(warming)
+                speech_service = await asyncio.to_thread(build_speech_service)
+            except Exception:
+                # Speech assets are provisioned separately; their absence must not block chat/RAG.
+                logger.exception("Offline speech recognition did not initialize")
+            app.state.speech_service = speech_service
+            if tts_runtime is None:
                 try:
-                    await services.aclose()
-                finally:
-                    del app.state.services
-                    if services.rag is not None:
-                        del app.state.rag
+                    tts_runtime = await asyncio.to_thread(create_tts_service)
+                except Exception as exc:  # noqa: BLE001
+                    # TTS is optional and isolated from STT, chat, and RAG startup.
+                    logger.warning(
+                        "Offline text-to-speech did not initialize (%s): %s; "
+                        "text responses remain available",
+                        type(exc).__name__,
+                        exc,
+                    )
+            app.state.tts_service = tts_runtime
+            warming.append(asyncio.create_task(_warm(services)))
+            yield
         finally:
-            turn_log.close()
-            logs.close()
+            for task in warming:
+                task.cancel()
+            if warming:
+                await asyncio.gather(*warming, return_exceptions=True)
+            try:
+                if speech_service is not None:
+                    await speech_service.aclose()
+            finally:
+                try:
+                    if services is not None:
+                        await services.aclose()
+                finally:
+                    for state_name in (
+                        "tts_service",
+                        "speech_service",
+                        "rag",
+                        "services",
+                        "settings",
+                    ):
+                        if hasattr(app.state, state_name):
+                            delattr(app.state, state_name)
+                    turn_log.close()
+                    logs.close()
 
     app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
     app.state.rag_settings = rag_settings
+    # Preserve dependency injection for clients that exercise routes without entering lifespan.
+    app.state.tts_service = tts_service
     errors.install(app)
     app.include_router(v1.router)
     app.add_middleware(RequestId)
@@ -108,8 +149,7 @@ def _log_start(run: RunIdentity, log_dir: Path) -> None:
 
 
 async def _warm_embedding(rag: RagComponents) -> None:
-    """Loads E5 in the background. Without this, the first retrieval after startup, whether a
-    turn or /rag/retrieve, waits about 3 s for it."""
+    """Load E5 off the event loop so the first retrieval is responsive."""
     warm = getattr(getattr(rag.knowledge_base, "embedding", None), "warm", None)
     if warm is None:
         return
@@ -128,7 +168,7 @@ async def _warm_embedding(rag: RagComponents) -> None:
 
 
 async def _warm(services: Services) -> None:
-    """Loads the model in the background, so the first question does not wait for it (02 §7)."""
+    """Load the configured chat model in the background."""
     model = services.chat_model.id
     started = time.perf_counter()
     try:
@@ -145,7 +185,6 @@ async def _warm(services: Services) -> None:
     except Exception:
         logger.exception("%s did not load", model)
     else:
-        # Wall time: Ollama reports a load_duration of 0 for a load-only request (POC).
         warm_ms = round((time.perf_counter() - started) * 1000)
         log_event(
             logger,

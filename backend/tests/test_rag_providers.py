@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 import socket
 import sqlite3
@@ -8,7 +9,12 @@ import numpy as np
 import pytest
 import sqlite_vec
 
-from ai_tutor.common.errors import EmbeddingModelUnavailable, IndexUnavailable, TutorError, UnreadableDocument
+from ai_tutor.common.errors import (
+    EmbeddingModelUnavailable,
+    IndexUnavailable,
+    TutorError,
+    UnreadableDocument,
+)
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.rag.chunking import chunk_document
 from ai_tutor.rag.config import RagSettings
@@ -144,6 +150,22 @@ def test_index_filters_reingestion_delete_and_persistence(tmp_path: Path):
         assert len(reopened.list_books()) == 2
     finally:
         reopened.close()
+
+
+def test_search_logs_how_close_the_nearest_came_even_when_cut_off(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+):
+    caplog.set_level(logging.INFO, logger="ai_tutor")
+    kb = SqliteVecKnowledgeBase(tmp_path / "library.db", FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document(), "a", "a", 10, "science")
+        assert len(kb.retrieve("photosynthesis", 10, "science", k=2, max_distance=0.1)) == 1
+        assert kb.retrieve("capital", 10, "science", k=2, max_distance=0.1) == []
+    finally:
+        kb.close()
+    found, cut_off = [r.fields for r in caplog.records if getattr(r, "event", None) == "rag.searched"]
+    assert (found["distances"], found["chunks"]) == ([0.0], 1)
+    assert (cut_off["distances"], cut_off["chunks"], cut_off["max_distance"]) == ([1.0], 0, 0.1)
 
 
 def test_failed_reingestion_is_atomic(tmp_path: Path):

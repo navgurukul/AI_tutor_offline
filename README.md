@@ -42,9 +42,11 @@ used by textbook uploads and the retrieval API. Upload a book matching the conve
 grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
 Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
-real and kept in memory for the life of the backend process. Only speech still uses the stubs in
-`backend/src/ai_tutor/api/stubs.py`. Every turn stage, retrieval, index search and embedding call
-is logged with its latency to `backend/logs/backend.log` (see the architecture doc, logging §3.3).
+real and kept in memory for the life of the backend process. Speech recognition uses Sherpa and
+speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
+STT sample-rate constant used by the speech routes. Every turn stage, retrieval, index search and
+embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
+logging §3.3).
 
 Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
 default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
@@ -167,14 +169,15 @@ offline API test. These tests require the bundled model snapshot; missing assets
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
 answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
-now; upload Class 9 Science books for the development profile. Choosing a class and subject,
-and voice, come later. With the
+now; upload matching Class 9 Science books for the development profile. Offline speech input is
+available through Sherpa ONNX; choosing other grades and subjects remains future work. With the
 backend running on port 8000:
 
 ```bash
 cd frontend
 pnpm install
 pnpm dev          # http://127.0.0.1:5173 (or --port 5174), with /api proxied to the backend
+pnpm dev:borderless # macOS: launch Chrome in app mode
 pnpm test         # unit tests (Vitest)
 pnpm e2e          # end-to-end in Chrome (Playwright)
 ```
@@ -186,6 +189,33 @@ The API types in `frontend/src/api/types.gen.ts` are generated from
 [`docs/architecture/openapi.yaml`](docs/architecture/openapi.yaml) by `pnpm gen:api`, which `dev`,
 `build` and `typecheck` run first.
 
+### Log viewer
+
+[`frontend/public/log-viewer.html`](frontend/public/log-viewer.html) shows what the backend
+logged:
+- the latency numbers against their targets
+- where each turn's time went
+- warnings and errors
+- runs compared side by side
+- in development, the exact prompts
+
+It is one file with no dependencies and no network access, and the build copies it next to the
+UI. It works from wherever the app is deployed, from a checkout, or next to an unzipped support
+bundle, and the backend doesn't need to be running.
+
+To open it with the logs already loaded and followed live, start it from `backend/`:
+
+```bash
+uv run python -m ai_tutor.api.telemetry.viewer    # backend/logs, or AITUTOR_LOG_DIR; --log-dir DIR for another
+```
+
+The command serves the page and the log folder, read-only, on 127.0.0.1 and opens the browser.
+It needs only the standard library, so it also runs on an installed laptop's bundled Python,
+where it opens `C:\ProgramData\AITutor\logs`.
+
+You can also double-click the file and choose a logs folder (a parent folder works too). Chrome
+remembers the folder: if you allow it on every visit, the folder opens without asking next time.
+
 ## Documentation
 
 Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.md), in particular
@@ -195,3 +225,58 @@ Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.m
 
 - Branch from `dev` for features; open pull requests into `dev`.
 - No model weights, databases or PDFs in git. They are pinned by URL and SHA-256 and fetched by tasks.
+
+
+## Offline Sherpa STT and Borderless Chrome
+
+The browser captures microphone audio through an AudioWorklet, converts it to 16 kHz mono PCM16,
+and streams it over `/api/v1/speech/stt/stream` to the local Sherpa ONNX recognizer with Silero VAD.
+The transcript returns to the editable question composer. Speech recognition runs locally after
+its dependencies and model assets have been provisioned. Each WebSocket session appends timing and
+audio metrics to `backend/logs/stt_latency.jsonl`; the log does not contain transcript text or
+microphone audio. The configured single Uvicorn worker owns this file.
+
+The pinned `indian-english-zipformer-int8` model is described in
+`packaging/pins/stt-model.json`. From `backend/`, install the project dependencies and provision
+and verify the model:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_stt_model
+uv run python -m ai_tutor.tools.fetch_stt_case_model
+uv run python -m ai_tutor.tools.check_environment
+```
+
+The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
+to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
+setup tool's generated `model-manifest.json`. The initial model download needs network access;
+normal transcription and case restoration are local. The case-model setup command installs a
+pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. It restores casing only;
+original punctuation, spacing, and the raw Sherpa transcript are retained. Case restoration is
+contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
+The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
+asset hashes before reporting the speech setup ready.
+
+### Offline Piper text-to-speech
+
+Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. From `backend/`,
+install the optional runtime and provision the matching `model.onnx` and `model.json` files with:
+
+```bash
+uv sync --all-extras --group dev
+uv run python -m ai_tutor.tools.fetch_tts_model
+```
+
+The command downloads the pinned files only when missing, verifies their SHA-256 hashes, and
+stores them where Piper is configured to load them. It needs network access on first setup; after
+that, Piper loads the local files offline and backend startup never downloads the model. The model
+directory is ignored by Git. Override the directory with
+`AI_TUTOR_TTS_MODEL_DIR`, or set `AI_TUTOR_TTS_MODEL_PATH` and `AI_TUTOR_TTS_CONFIG_PATH`
+individually. Existing files with failed integrity checks are left untouched; move those files
+aside and rerun the command. Interrupted downloads remove their temporary files and can be retried.
+TTS failures are reported in development speech metrics while tutor text remains available.
+
+On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
+profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run
+`pnpm dev` and open the printed URL in Chrome or Edge; Borderless app mode is currently macOS-only.
+The Vite proxy preserves `API_TARGET` for tests and forwards WebSocket connections for STT.

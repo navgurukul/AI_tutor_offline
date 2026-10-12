@@ -1,7 +1,13 @@
 """Turns a profile into running services: the only code that knows every component (07 §1)."""
 
+from __future__ import annotations
+
 import asyncio
+import logging
+import os
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ai_tutor.common.profile import Profile, ProfileError
@@ -13,6 +19,8 @@ from ai_tutor.llm import ChatModel
 from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
+from ai_tutor.speech import SpeechService, create_speech_to_text
+from ai_tutor.speech.casing import make_transcript_case_restorer
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
@@ -21,6 +29,8 @@ from ai_tutor.tutor import (
     TurnPolicy,
     TurnService,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -80,6 +90,37 @@ async def build(
                 await rag.aclose()
         raise
     return Services(profile.name, chat_model, sessions, turns, rag)
+
+
+def build_speech_service() -> SpeechService | None:
+    """Build the optional local speech provider from the selected application profile."""
+    default_profile = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
+    profile_path = Path(os.environ.get("AITUTOR_PROFILE", str(default_profile))).resolve()
+    with profile_path.open("rb") as profile_file:
+        profile_data = tomllib.load(profile_file)
+    values = profile_data.get("speech_to_text", {})
+    if not values:
+        return None
+    default_models_dir = Path(__file__).resolve().parents[3] / "models"
+    models_dir = Path(os.environ.get("AITUTOR_MODELS_DIR", str(default_models_dir))).resolve()
+    provider = create_speech_to_text(values, models_dir)
+    try:
+        case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
+    except FileNotFoundError as exc:
+        logger.warning("stt.case_restoration_unavailable reason=%s", exc)
+        case_restorer = None
+    except Exception as exc:
+        # A casing model failure must not make microphone recognition unavailable.
+        logger.warning(
+            "stt.case_restoration_unavailable error=%s; raw Sherpa transcripts will be used",
+            type(exc).__name__,
+        )
+        case_restorer = None
+    return SpeechService(
+        provider,
+        threads=int(values.get("threads", 2)),
+        case_restorer=case_restorer,
+    )
 
 
 def _create(profile: Profile, section: str, component: str, factory: str) -> Any:

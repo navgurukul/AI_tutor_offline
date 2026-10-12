@@ -59,6 +59,11 @@ class SttSpeechStarted(BaseModel):
     at_ms: int
 
 
+class SttPartial(BaseModel):
+    type: Literal["partial"] = "partial"
+    text: str
+
+
 class SttFinal(BaseModel):
     type: Literal["final"] = "final"
     text: str

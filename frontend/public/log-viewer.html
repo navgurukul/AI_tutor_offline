@@ -1,0 +1,2270 @@
+<!doctype html>
+<!--
+  AI Tutor log viewer: reads a logs folder and shows its turns, events and prompts.
+
+  One file with nothing to install, so it opens from the deployed web folder, from a developer's
+  checkout or next to an unzipped support bundle, and works when the backend is down. Opened from
+  disk, it reads only the folder you choose. Served by `python -m ai_tutor.api.telemetry.viewer`,
+  it opens with the default log folder already loaded. The policy below forbids any connection
+  except to the address the page came from.
+
+  What the files hold: architecture pack 15 (logging and measurement) and 08 §6 (logs).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>AI Tutor Log Viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f766e'/%3E%3Cpath d='M7.5 10.5c2.8-1 5.6-.7 8.5 1.3 2.9-2 5.7-2.3 8.5-1.3v11.2c-2.8-1-5.6-.7-8.5 1.3-2.9-2-5.7-2.3-8.5-1.3z' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M16 11.8v11.2' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --font-sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+
+  /* The tutor UI's tokens (frontend/src/app/global.css), so the viewer looks like the app. */
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --surface-muted: #edf1f4;
+  --border: #d8dee5;
+  --grid: #e8ecf0;
+  --text: #17202b;
+  --text-muted: #566273;
+  --primary: #0f766e;
+  --primary-hover: #0c5f58;
+  --primary-soft: #ddf2ee;
+  --primary-ink: #0b4a45;
+  --on-primary: #ffffff;
+  --danger: #b42318;
+  --danger-soft: #fdedeb;
+  --warn: #8a5300;
+  --warn-soft: #fdf1d8;
+  --good: #1a7f37;
+  --good-soft: #e3f4e8;
+  --focus: #2563eb;
+
+  /* Turn stages, in the order they happen. Validated as a categorical set against these
+     surfaces (adjacent pairs, colour-blind safe); the three light ones are under 3:1, so the
+     legend, the table and the turn details always carry the numbers too. */
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --s4: #eda100;
+  --s5: #e87ba4;
+  --s6: #008300;
+
+  --radius: 12px;
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --label-w: 6.5rem;
+  --value-w: 5.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1318;
+    --surface: #161d24;
+    --surface-muted: #1e2730;
+    --border: #2b3642;
+    --grid: #232d37;
+    --text: #e5ebf1;
+    --text-muted: #9ba8b5;
+    --primary: #2fb5a5;
+    --primary-hover: #52c7b9;
+    --primary-soft: #12332f;
+    --primary-ink: #c6efe9;
+    --on-primary: #05201c;
+    --danger: #f97066;
+    --danger-soft: #3b1714;
+    --warn: #fbbf24;
+    --warn-soft: #3a2a08;
+    --good: #4ade80;
+    --good-soft: #10301c;
+    --focus: #60a5fa;
+    --shadow-sm: none;
+
+    --s1: #3987e5;
+    --s2: #d95926;
+    --s3: #199e70;
+    --s4: #c98500;
+    --s5: #d55181;
+    --s6: #008300;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { font-size: 15px; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select { font: inherit; color: inherit; }
+code, pre, .mono { font-family: var(--font-mono); font-size: 0.9em; }
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.muted { color: var(--text-muted); }
+.small { font-size: 0.87rem; }
+.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.button:hover { background: var(--primary-hover); }
+.button.ghost { background: transparent; color: var(--text); border-color: var(--border); }
+.button.ghost:hover { background: var(--surface-muted); }
+.button:disabled { opacity: 0.5; cursor: default; }
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Top bar */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  padding: 0.6rem 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.brand { display: inline-flex; align-items: center; gap: 0.55rem; font-weight: 700; }
+.brand svg { width: 1.9rem; height: 1.9rem; flex: none; }
+.brand svg rect { fill: var(--primary); }
+.brand svg path { fill: none; stroke: var(--on-primary); stroke-width: 1.8; stroke-linejoin: round; }
+.brand-sub { font-weight: 400; color: var(--text-muted); }
+.source { flex: 1; min-width: 12rem; display: flex; flex-wrap: wrap; gap: 0 0.6rem; align-items: baseline; }
+.source-name { font-weight: 600; word-break: break-all; }
+.top-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-left: auto; }
+.live { display: inline-flex; gap: 0.35rem; align-items: center; cursor: pointer; }
+
+.banner {
+  margin: 12px 16px 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Start screen */
+
+.start { display: grid; place-items: start center; padding: 40px 16px; }
+.start-card {
+  width: min(44rem, 100%);
+  padding: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.start-card h1 { font-size: 1.5rem; margin-bottom: 0.4rem; }
+.start-card h2 { font-size: 1rem; margin: 1.4rem 0 0.4rem; }
+.start-card p { margin: 0.4rem 0; }
+.drop {
+  margin: 1.2rem 0;
+  padding: 1.4rem;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+.drop .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 0.6rem; }
+.where { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0; }
+.where dt { font-weight: 600; }
+.where dd { margin: 0; }
+.privacy { margin-top: 1.2rem !important; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--primary-soft); color: var(--primary-ink); }
+
+.drop-overlay {
+  position: fixed;
+  inset: 12px;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--primary);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  font-size: 1.3rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* Tabs and panels */
+
+.app { max-width: 1320px; margin: 0 auto; padding: 0 16px 48px; }
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin: 14px 0 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.tabs [role="tab"] {
+  padding: 0.55rem 0.9rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tabs [role="tab"][aria-selected="true"] { color: var(--text); border-bottom-color: var(--primary); }
+.tab-count { font-weight: 400; color: var(--text-muted); }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem 1rem;
+  margin-bottom: 14px;
+}
+.filters label { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; max-width: 100%; font-size: 0.85rem; color: var(--text-muted); }
+.filters label.check { flex-direction: row; align-items: center; gap: 0.4rem; color: var(--text); font-size: 0.95rem; padding-bottom: 0.35rem; }
+.filters label.grow { flex: 1; min-width: 12rem; }
+.filters select, .filters input[type="search"], .raw-head input {
+  min-height: 2.2rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+  max-width: 100%;
+}
+
+.card {
+  margin-bottom: 16px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.card > h2 { font-size: 1.05rem; margin-bottom: 0.25rem; }
+.card > .lead { margin: 0 0 0.9rem; color: var(--text-muted); font-size: 0.92rem; }
+.empty { padding: 1.5rem; text-align: center; color: var(--text-muted); }
+.note { margin: 0 0 14px; padding: 0.55rem 0.8rem; border-radius: 10px; background: var(--surface-muted); font-size: 0.92rem; }
+
+/* Stat tiles */
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: 12px; }
+.tile { padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.tile-label { font-weight: 600; }
+.tile-field { color: var(--text-muted); font-size: 0.82rem; }
+.tile-value { margin: 0.35rem 0 0.1rem; font-size: 1.85rem; font-weight: 650; line-height: 1.1; }
+.tile-value small { font-size: 0.85rem; font-weight: 400; color: var(--text-muted); margin-left: 0.3rem; }
+.tile-sub { font-size: 0.87rem; color: var(--text-muted); }
+.tile-target { margin-top: 0.5rem; font-size: 0.85rem; }
+.counts { margin: 14px 0 0; font-size: 0.93rem; }
+
+/* Badges and flags: a status colour always comes with an icon and a word. */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+.badge.good { background: var(--good-soft); color: var(--good); }
+.badge.bad { background: var(--danger-soft); color: var(--danger); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.verdict { display: inline; }
+.verdict.good { color: var(--good); }
+.verdict.bad { color: var(--danger); }
+.flags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+/* Tables */
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+th.num { text-align: right; }
+tbody tr.clickable { cursor: pointer; }
+tbody tr.clickable:hover { background: var(--surface-muted); }
+.more { display: flex; gap: 0.8rem; align-items: center; justify-content: center; margin-top: 12px; color: var(--text-muted); font-size: 0.9rem; }
+
+dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.6rem 1.2rem; margin: 0; }
+dl.facts div { min-width: 0; }
+dl.facts dt { font-size: 0.8rem; color: var(--text-muted); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Where the time went: one bar per turn, segments in stage order */
+
+.chart { margin: 0; }
+.chart-head { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; font-size: 0.85rem; color: var(--text-muted); margin: 0; padding: 0; list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: 0.35rem; }
+.swatch { width: 0.75rem; height: 0.75rem; border-radius: 3px; flex: none; }
+.plot { position: relative; }
+.plot-overlay { position: absolute; top: 0; bottom: 0; left: calc(var(--label-w) + 0.6rem); right: calc(var(--value-w) + 0.6rem); pointer-events: none; }
+.gridline, .refline { position: absolute; top: 0; bottom: 1.6rem; width: 1px; background: var(--grid); }
+.refline { background: var(--text-muted); opacity: 0.55; }
+.bar-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--label-w) 1fr var(--value-w);
+  gap: 0.6rem;
+  align-items: center;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.bar-row:hover { background: color-mix(in srgb, var(--surface-muted) 70%, transparent); }
+.bar-label { font-size: 0.85rem; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar-value { font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track { position: relative; height: 14px; }
+.seg { position: absolute; top: 0; bottom: 0; box-shadow: inset -2px 0 0 var(--surface); }
+.seg.end { box-shadow: none; border-radius: 0 4px 4px 0; }
+.s1 { background: var(--s1); }
+.s2 { background: var(--s2); }
+.s3 { background: var(--s3); }
+.s4 { background: var(--s4); }
+.s5 { background: var(--s5); }
+.s6 { background: var(--s6); }
+.axis { position: relative; height: 1.6rem; margin-left: calc(var(--label-w) + 0.6rem); margin-right: calc(var(--value-w) + 0.6rem); border-top: 1px solid var(--border); }
+.tick { position: absolute; top: 0.2rem; transform: translateX(-50%); font-size: 0.78rem; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.refkey { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 4px; font-size: 0.82rem; color: var(--text-muted); }
+.refkey span::before { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-right: 0.4rem; vertical-align: -0.1em; background: var(--text-muted); }
+
+.tooltip {
+  position: fixed;
+  z-index: 30;
+  max-width: 22rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 4px 16px rgb(15 23 42 / 0.16);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+.tooltip strong { display: block; }
+.tip-row { display: flex; align-items: center; gap: 0.4rem; justify-content: space-between; }
+.tip-row span:first-child { display: inline-flex; align-items: center; gap: 0.35rem; }
+
+/* Log events */
+
+.ev-list { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.ev-day { padding: 0.35rem 0.8rem; background: var(--surface-muted); font-size: 0.82rem; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.ev { border-bottom: 1px solid var(--border); }
+.ev:last-child { border-bottom: 0; }
+.ev > summary {
+  display: grid;
+  grid-template-columns: 7.2rem 5.6rem minmax(6rem, 11rem) 1fr auto;
+  gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.9rem;
+}
+.ev > summary::-webkit-details-marker { display: none; }
+.ev > summary:hover { background: var(--surface-muted); }
+.ev.lvl-ERROR, .ev.lvl-CRITICAL { box-shadow: inset 3px 0 0 var(--danger); }
+.ev.lvl-WARNING { box-shadow: inset 3px 0 0 var(--warn); }
+.ev-time { font-variant-numeric: tabular-nums; color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
+.ev-logger { color: var(--text-muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-msg { min-width: 0; overflow-wrap: anywhere; }
+.ev-tags { display: flex; gap: 0.4rem; align-items: baseline; white-space: nowrap; }
+.tag { font-family: var(--font-mono); font-size: 0.8rem; color: var(--primary-ink); background: var(--primary-soft); padding: 0 0.35rem; border-radius: 4px; }
+.ev pre, .raw, .msg-text {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  background: var(--surface-muted);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ev pre.exc { color: var(--danger); }
+.chip { display: inline-flex; gap: 0.5rem; align-items: center; margin: 0 0 12px; padding: 0.3rem 0.4rem 0.3rem 0.8rem; border-radius: 999px; background: var(--primary-soft); color: var(--primary-ink); font-size: 0.9rem; }
+
+/* Prompts */
+
+.prompt { margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.prompt > summary { display: grid; grid-template-columns: 5.5rem auto 1fr auto; gap: 0.7rem; align-items: baseline; padding: 0.6rem 0.9rem; cursor: pointer; list-style: none; }
+.prompt > summary::-webkit-details-marker { display: none; }
+.prompt-q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-body { padding: 0 0.9rem 0.9rem; }
+.msg { margin-top: 0.7rem; }
+.msg-role { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 0.2rem; }
+.msg-text { border-radius: 8px; font-family: var(--font-sans); font-size: 0.92rem; }
+
+/* Files */
+
+.raw-head { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+.raw { max-height: 32rem; overflow: auto; border-radius: 10px; border: 1px solid var(--border); }
+
+/* Turn details */
+
+dialog.drawer {
+  margin: 0 0 0 auto;
+  width: min(46rem, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+dialog.drawer::backdrop { background: rgb(15 23 42 / 0.35); }
+.drawer-inner { display: flex; flex-direction: column; height: 100%; }
+.drawer-head { display: flex; gap: 1rem; align-items: start; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
+.drawer-head h2 { font-size: 1.2rem; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 16px 20px 28px; }
+.drawer-body h3 { font-size: 0.95rem; margin: 1.3rem 0 0.5rem; }
+.icon-button { width: 2.2rem; height: 2.2rem; flex: none; border: 1px solid var(--border); border-radius: 999px; background: none; cursor: pointer; font-size: 1.2rem; line-height: 1; }
+.ids { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin-top: 0.35rem; font-size: 0.82rem; color: var(--text-muted); }
+.big-track { height: 22px; margin: 6px 0 10px; }
+.hints { margin: 0; padding-left: 1.2rem; }
+.hints li { margin: 0.35rem 0; }
+.hints li.bad::marker { color: var(--danger); }
+.hints li.warn::marker { color: var(--warn); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 14px; }
+dl.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.4rem 1rem; margin: 0; }
+dl.fields div { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.2rem 0; border-bottom: 1px solid var(--grid); min-width: 0; }
+dl.fields dt { font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
+dl.fields dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  :root { --label-w: 4.6rem; --value-w: 4rem; }
+  .tick:nth-child(even) { display: none; }
+  .ev > summary { grid-template-columns: 6.2rem 1fr; }
+  .ev-logger, .ev-tags { grid-column: 2; }
+  .ev-msg { grid-column: 1 / -1; }
+  .prompt > summary { grid-template-columns: 1fr auto; }
+  .prompt-q { grid-column: 1 / -1; white-space: normal; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <span class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="9" />
+      <path d="M7.5 10.5c2.8-1 5.6-.7 8.5 1.3 2.9-2 5.7-2.3 8.5-1.3v11.2c-2.8-1-5.6-.7-8.5 1.3-2.9-2-5.7-2.3-8.5-1.3z" />
+      <path d="M16 11.8v11.2" />
+    </svg>
+    AI Tutor <span class="brand-sub">Log viewer</span>
+  </span>
+  <div class="source" id="source-line" hidden>
+    <span class="source-name" id="source-name"></span>
+    <span class="muted small" id="source-meta" aria-live="polite"></span>
+  </div>
+  <div class="top-actions">
+    <label class="live" id="live-wrap" hidden title="Read the folder again whenever a file changes">
+      <input type="checkbox" id="live"> Follow live
+    </label>
+    <button type="button" class="button ghost" id="reload" hidden>Reload</button>
+    <button type="button" class="button" id="choose-top" hidden>Choose logs folder</button>
+  </div>
+</header>
+
+<div class="banner" id="banner" role="alert" hidden></div>
+
+<main class="start" id="start">
+  <div class="start-card">
+    <h1>See what the tutor did, and how long it took</h1>
+    <p class="muted">Open the folder holding the tutor's logs. You'll see every turn's timings, the event
+      log and, in development, the exact prompts.</p>
+    <div class="drop">
+      <p><strong>Drop the logs folder here</strong>, or</p>
+      <div class="row">
+        <button type="button" class="button" id="choose">Choose logs folder</button>
+        <button type="button" class="button ghost" id="choose-files">Choose files</button>
+        <button type="button" class="button ghost" id="reopen" hidden></button>
+      </div>
+    </div>
+    <h2>Where the logs are</h2>
+    <dl class="where">
+      <dt>Installed app</dt><dd><code>C:\ProgramData\AITutor\logs</code></dd>
+      <dt>Development</dt><dd><code>backend/logs</code> in the repository, or the folder in <code>AITUTOR_LOG_DIR</code></dd>
+      <dt>Support bundle</dt><dd>The <code>logs</code> folder in the unzipped bundle</dd>
+    </dl>
+    <p class="muted small">A parent folder works too: the viewer looks for the logs up to two folders down.
+      If the browser won't open a folder, open it in Explorer, select every file in it and use
+      <em>Choose files</em>, or drop the files here.</p>
+    <h2>Skip this step</h2>
+    <p class="small">Start the viewer with <code>python -m ai_tutor.api.telemetry.viewer</code> (in a
+      checkout: <code>cd backend</code>, then <code>uv run python -m ai_tutor.api.telemetry.viewer</code>).
+      It opens this page with the default logs folder already loaded and follows it live.</p>
+    <p class="privacy small">Nothing leaves this computer. The page reads the files in your browser and is
+      not allowed to connect anywhere else.</p>
+  </div>
+</main>
+
+<main class="app" id="app" hidden>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview">Overview</button>
+    <button type="button" role="tab" id="tab-turns" aria-controls="panel-turns">Turns <span class="tab-count"></span></button>
+    <button type="button" role="tab" id="tab-events" aria-controls="panel-events">Log events <span class="tab-count"></span></button>
+    <button type="button" role="tab" id="tab-prompts" aria-controls="panel-prompts">Prompts <span class="tab-count"></span></button>
+    <button type="button" role="tab" id="tab-files" aria-controls="panel-files">Files <span class="tab-count"></span></button>
+  </nav>
+
+  <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+    <div class="filters">
+      <label>Run <select id="report-run"></select></label>
+      <label class="check"><input type="checkbox" id="report-warm" checked> Warm turns only</label>
+      <label class="check"><input type="checkbox" id="report-grounded" checked> Grounded turns only</label>
+    </div>
+    <div id="overview-body"></div>
+  </section>
+
+  <section role="tabpanel" id="panel-turns" aria-labelledby="tab-turns" hidden>
+    <div class="filters">
+      <label>Run <select id="turns-run"></select></label>
+      <label>Status
+        <select id="turns-status">
+          <option value="">Any</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+          <option value="failed">Failed</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="turns-flagged"> Only turns that stand out</label>
+      <label class="grow">Find <input type="search" id="turns-q" placeholder="Turn, session or request id"></label>
+    </div>
+    <div id="turns-body"></div>
+  </section>
+
+  <section role="tabpanel" id="panel-events" aria-labelledby="tab-events" hidden>
+    <div class="filters">
+      <label>Level
+        <select id="ev-level">
+          <option value="">All levels</option>
+          <option value="info">Info and above</option>
+          <option value="warning">Warnings and errors</option>
+          <option value="error">Errors only</option>
+        </select>
+      </label>
+      <label>Event <select id="ev-event"></select></label>
+      <label id="ev-source-wrap" hidden>File <select id="ev-source"></select></label>
+      <label class="grow">Find <input type="search" id="ev-q" placeholder="Text, id or logger"></label>
+      <label>Order
+        <select id="ev-order">
+          <option value="new">Newest first</option>
+          <option value="old">Oldest first</option>
+        </select>
+      </label>
+    </div>
+    <div id="ev-chip"></div>
+    <div id="events-body"></div>
+  </section>
+
+  <section role="tabpanel" id="panel-prompts" aria-labelledby="tab-prompts" hidden>
+    <p class="note"><code>prompts.jsonl</code> holds the exact messages the model read and the answer it
+      wrote, so it contains what was asked. tutor-api writes it in development only
+      (<code>[logging] capture_prompts</code>); an installed app never does.</p>
+    <div class="filters">
+      <label class="grow">Find <input type="search" id="pr-q" placeholder="Text in the question, prompt or answer"></label>
+    </div>
+    <div id="prompts-body"></div>
+  </section>
+
+  <section role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden>
+    <div id="files-body"></div>
+  </section>
+</main>
+
+<dialog class="drawer" id="turn-dialog" aria-labelledby="turn-title">
+  <div class="drawer-inner">
+    <div class="drawer-head">
+      <div>
+        <h2 id="turn-title"></h2>
+        <div class="ids" id="turn-ids"></div>
+      </div>
+      <button type="button" class="icon-button" id="turn-close" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body" id="turn-body"></div>
+  </div>
+</dialog>
+
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<div class="drop-overlay" id="drop-overlay" hidden>Drop the logs folder</div>
+<input type="file" id="pick-dir" webkitdirectory hidden>
+<input type="file" id="pick-files" multiple hidden>
+
+<script>
+'use strict';
+
+// ---------------------------------------------------------------------------------------------
+// What the numbers are measured against
+// ---------------------------------------------------------------------------------------------
+
+// Latency targets as [p50, p90] in ms (01 §5.1). total_ms is held to the full-reply targets, as
+// [logging] slow_total_ms is.
+const TARGETS = {
+  ttft_ms: [4500, 6500],
+  total_ms: [15000, 20000],
+  first_audio_ms: [6000, 8000],
+  full_reply_ms: [15000, 20000],
+  stt_final_ms: [1500, 2000],
+};
+const SLOW = { ttft_ms: 6500, total_ms: 20000 }; // [logging] slow_ttft_ms and slow_total_ms
+const COLD_LOAD_MS = 500; // a turn that loaded the model is cold (15 §6.3)
+const SLOW_PREFILL_MS_PER_TOKEN = 20; // about 10 is normal on the reference laptop (08 §7)
+const STALL_MS = 1000; // a pause this long mid-answer is worth a look in ollama.log
+const UNEXPLAINED_MS = 500; // first-word time no stage accounts for (15 §6.1, overhead)
+
+const LIST_STEP = { turns: 200, events: 500, prompts: 100 };
+const CHART_ROWS = 40;
+const RAW_LINES = 2000;
+const LIVE_EVERY_MS = 3000;
+
+// The turn's stages in the order they happen (15 §4.1). Every segment is a difference of the
+// turn's own columns, so the bar's length is its total_ms.
+const STAGES = [
+  { key: 'accept', label: 'Accepting', field: 'accept_ms', about: 'Session lookup and model health check' },
+  { key: 'retrieval', label: 'Retrieval', field: 'retrieval_ms', about: 'Embed, search and merge passages' },
+  { key: 'load', label: 'Model load', field: 'load_ms', about: 'Near zero when the model was already in memory' },
+  { key: 'prefill', label: 'Reading the prompt', field: 'prefill_ms', about: 'The engine reading the prompt' },
+  { key: 'other', label: 'Unexplained', about: 'First-word time no stage explains: our code or the hop to the engine' },
+  { key: 'writing', label: 'Writing the answer', about: 'First word to last word' },
+];
+
+const FIELD_GROUPS = [
+  ['Timings', ['accept_ms', 'retrieval_ms', 'load_ms', 'prefill_ms', 'ttft_ms', 'generation_ms', 'total_ms', 'max_gap_ms']],
+  ['Sizes', ['question_chars', 'history_msgs', 'sources', 'passages_read', 'context_chars', 'prompt_chars', 'prompt_tokens', 'completion_tokens', 'tokens_per_second', 'answer_chars']],
+  ['Outcome', ['status', 'finish_reason', 'error_code', 'last_stage']],
+  ['Machine', ['power', 'free_ram_mb', 'idle_s']],
+  ['Run', ['profile', 'profile_hash', 'chat_model', 'template_set', 'app_version', 'run_label']],
+];
+const UI_FIELDS = ['ttft_ms', 'first_sentence_ms', 'first_audio_ms', 'full_reply_ms', 'fully_spoken_ms', 'stt_final_ms', 'answer_chars', 'input_mode', 'status'];
+// Shown in the details' header, or worked out by the viewer rather than read from a file.
+const HIDDEN_FIELDS = new Set(['ts_utc', 'turn_id', 'session_id', 'request_id', 'slow', 'ts', 'ui', 'parts', 'cold', 'flags', 'search']);
+
+const NUMERIC = new Set(['sources', 'passages_read', 'tokens_per_second']);
+const NUMERIC_SUFFIX = /_(ms|s|mb|chars|tokens|msgs)$/;
+
+const LEVELS = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40, CRITICAL: 50 };
+const LEVEL_MIN = { '': 0, info: 20, warning: 30, error: 40 };
+const EVENT_META = new Set(['ts', 'time', 'level', 'logger', 'msg', 'message', 'event', 'exc']);
+
+// Folders never worth opening while looking for the logs: they are big, or hold student data.
+const SKIP_DIRS = new Set(['state', 'app', 'content', 'runtime', 'inbox', 'uploads', 'models', 'node_modules', '.git', '.venv', 'dist']);
+
+// The files in the log directory (08 §6). `known` files mark a folder as a logs folder.
+function classify(name) {
+  const n = name.toLowerCase();
+  if (/^backend\.log(\.\d+)?$/.test(n)) return { kind: 'events', src: 'backend', known: true, desc: "tutor-api's event log: one JSON object per line" };
+  if (/^launcher\.log(\.\d+)?$/.test(n)) return { kind: 'events', src: 'launcher', known: true, desc: 'AITutor.exe: start, stop, updates, restarts' };
+  if (/^turns-backend(-.+)?\.csv$/.test(n)) return { kind: 'turns', known: true, desc: 'One row per turn: where the time went' };
+  if (/^turns-frontend(-.+)?\.csv$/.test(n)) return { kind: 'uiTurns', known: true, desc: "One row per turn: what the student felt (the UI's clock)" };
+  if (n === 'prompts.jsonl') return { kind: 'prompts', known: true, desc: 'Exact prompts and answers (development only)' };
+  if (/^ollama\.log(\.\d+)?$/.test(n)) return { kind: 'text', known: true, desc: "Ollama's log: model loads, memory, request timings" };
+  if (/^backend\.stdio\.log(\.\d+)?$/.test(n)) return { kind: 'text', known: true, desc: "The backend's console output, captured by the launcher" };
+  if (/\.(log|txt)(\.\d+)?$/.test(n)) return { kind: 'text', known: false, desc: 'A text log' };
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------------------------
+
+const state = {
+  data: null,
+  source: null, // { kind: 'served' }, { kind: 'handle', handle } or { kind: 'files', files }
+  signature: '',
+  busy: false,
+  tab: 'overview',
+  report: { run: '', warmOnly: true, groundedOnly: true },
+  turns: { run: '', status: '', flaggedOnly: false, q: '', limit: LIST_STEP.turns },
+  events: { level: '', event: '', source: '', q: '', id: null, order: 'new', limit: LIST_STEP.events },
+  prompts: { q: '', limit: LIST_STEP.prompts },
+  raw: { name: null, q: '', text: null },
+  liveTimer: null,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Small helpers. Everything from a file reaches the page as text, never as markup.
+// ---------------------------------------------------------------------------------------------
+
+const $ = (selector) => document.querySelector(selector);
+
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props ?? {})) {
+    if (value == null || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  return fill(el, ...children);
+}
+
+// Replaces an element's children. Arrays are flattened and null or false is skipped, so a part
+// that does not apply can be written inline as `condition ? part : null`.
+function fill(el, ...children) {
+  el.replaceChildren();
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    el.append(child instanceof Node ? child : String(child));
+  }
+  return el;
+}
+
+const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const DATE = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const DAY_KEY = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
+function fmtTime(ts, withMs) {
+  if (ts == null) return '–';
+  const time = TIME.format(ts);
+  return withMs ? `${time}.${String(Math.floor(ts) % 1000).padStart(3, '0')}` : time;
+}
+const fmtDate = (ts) => (ts == null ? '–' : DATE.format(ts));
+const fmtDateTime = (ts) => (ts == null ? '–' : `${DATE.format(ts)}, ${TIME.format(ts)}`);
+const dayKey = (ts) => (ts == null ? '' : DAY_KEY.format(ts));
+
+function fmtInt(v) {
+  return v == null || Number.isNaN(v) ? '–' : Math.round(v).toLocaleString('en-US');
+}
+
+function fmtMs(v) {
+  if (v == null || Number.isNaN(v)) return '–';
+  const a = Math.abs(v);
+  if (a < 1000) return `${Math.round(v)} ms`;
+  if (a < 60000) return `${(v / 1000).toFixed(a < 10000 ? 2 : 1)} s`;
+  const sign = v < 0 ? '−' : '';
+  return `${sign}${Math.floor(a / 60000)} min ${Math.round((a % 60000) / 1000)} s`;
+}
+
+// Round values such as targets and axis ticks: 4.5 s, 20 s, 500 ms.
+const fmtSecs = (ms) => (ms < 1000 ? `${ms} ms` : `${+(ms / 1000).toFixed(2)} s`);
+
+function fmtBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)} %` : '–');
+const plural = (n, one, many) => `${fmtInt(n)} ${n === 1 ? one : many ?? `${one}s`}`;
+const shortId = (id) => (id ? String(id).slice(0, 8) : '');
+
+function fmtField(name, v) {
+  if (v == null || v === '') return '–';
+  if (typeof v === 'boolean') return v ? 'yes' : 'no';
+  if (Array.isArray(v)) return v.join(', ');
+  if (typeof v !== 'number') return String(v);
+  if (name.endsWith('_ms')) return fmtMs(v);
+  if (name === 'tokens_per_second') return `${v} tok/s`;
+  if (name.endsWith('_s')) return `${v} s`;
+  if (name.endsWith('_mb')) return `${fmtInt(v)} MB`;
+  return Number.isInteger(v) ? fmtInt(v) : String(v);
+}
+
+function tzLabel() {
+  const minutes = -new Date().getTimezoneOffset();
+  const a = Math.abs(minutes);
+  const rest = a % 60 ? `:${String(a % 60).padStart(2, '0')}` : '';
+  return `UTC${minutes >= 0 ? '+' : '−'}${Math.floor(a / 60)}${rest}`;
+}
+
+function parseTs(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v > 1e12 ? v : v * 1000;
+  const t = Date.parse(String(v).replace(/(\.\d{3})\d+/, '$1'));
+  return Number.isNaN(t) ? null : t;
+}
+
+function toValue(column, raw) {
+  if (raw == null || raw === '') return null;
+  if (NUMERIC.has(column) || NUMERIC_SUFFIX.test(column)) {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : raw;
+  }
+  return raw;
+}
+
+// Percentiles by nearest rank; p90 needs ten values (15 §6.3).
+function stats(values) {
+  const v = values.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
+  const n = v.length;
+  if (!n) return { n: 0, p50: null, p90: null, mean: null };
+  const rank = (p) => v[Math.max(0, Math.ceil((p / 100) * n) - 1)];
+  return { n, p50: rank(50), p90: n >= 10 ? rank(90) : null, mean: v.reduce((a, b) => a + b, 0) / n };
+}
+
+function statusBadge(status) {
+  if (status === 'completed') return h('span', { class: 'badge good' }, '✓ Completed');
+  if (status === 'failed') return h('span', { class: 'badge bad' }, '✕ Failed');
+  if (status === 'cancelled') return h('span', { class: 'badge' }, '■ Cancelled');
+  return h('span', { class: 'badge' }, status ?? 'unknown');
+}
+
+function levelBadge(level) {
+  if (!level) return h('span', { class: 'badge' }, '—');
+  const tone = LEVELS[level] >= 40 ? 'bad' : level === 'WARNING' ? 'warn' : '';
+  const icon = LEVELS[level] >= 40 ? '✕ ' : level === 'WARNING' ? '! ' : '';
+  return h('span', { class: `badge ${tone}` }, icon + level);
+}
+
+function fillSelect(select, options, value) {
+  const chosen = options.some((o) => o.value === value) ? value : options[0]?.value ?? '';
+  fill(select, ...options.map((o) => h('option', { value: o.value }, o.label)));
+  select.value = chosen;
+  return chosen;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Finding and reading the files
+// ---------------------------------------------------------------------------------------------
+
+// A chosen folder may be the logs folder itself or one above it (ProgramData\AITutor, the
+// repository, an unzipped bundle). The shallowest folder holding a known log file wins.
+async function findLogDir(root) {
+  let level = [{ dir: root, path: root.name }];
+  for (let depth = 0; depth <= 2 && level.length; depth++) {
+    const next = [];
+    for (const { dir, path } of level) {
+      let known = false;
+      for await (const entry of dir.values()) {
+        if (entry.kind === 'file') known ||= Boolean(classify(entry.name)?.known);
+        else if (!SKIP_DIRS.has(entry.name.toLowerCase())) next.push({ dir: entry, path: `${path}/${entry.name}` });
+      }
+      if (known) return { dir, path };
+    }
+    const isLogs = (item) => (item.dir.name.toLowerCase() === 'logs' ? 0 : 1);
+    level = next.sort((a, b) => isLogs(a) - isLogs(b)).slice(0, 200);
+  }
+  return { dir: root, path: root.name };
+}
+
+async function listHandle(root) {
+  const { dir, path } = await findLogDir(root);
+  const entries = [];
+  for await (const entry of dir.values()) {
+    if (entry.kind !== 'file') continue;
+    const file = await entry.getFile();
+    entries.push({ name: entry.name, file, handle: entry });
+  }
+  return { path, entries };
+}
+
+// Files from a folder input carry their path inside the chosen folder; the same rule as
+// findLogDir picks the logs folder among them.
+function listFiles(files) {
+  const groups = new Map();
+  for (const file of files) {
+    const rel = file.webkitRelativePath || file.name;
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(file);
+  }
+  let best = null;
+  for (const [dir, list] of groups) {
+    const known = list.filter((f) => classify(f.name)?.known).length;
+    if (!known) continue;
+    const depth = dir ? dir.split('/').length : 0;
+    if (!best || depth < best.depth || (depth === best.depth && known > best.known)) best = { dir, list, depth, known };
+  }
+  const chosen = best ?? { dir: groups.has('') ? '' : [...groups.keys()][0] ?? '', list: groups.get('') ?? [...groups.values()][0] ?? [] };
+  return { path: chosen.dir || 'Chosen files', entries: chosen.list.map((file) => ({ name: file.name, file })) };
+}
+
+// Served by the log server (ai_tutor.api.telemetry.viewer): it lists the default log directory
+// at logs/index.json and serves each file at logs/<name>. A file is fetched only when read.
+async function listServed() {
+  const response = await fetch('logs/index.json', { cache: 'no-store', headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error(`the log server answered ${response.status}`);
+  const index = await response.json();
+  if (!Array.isArray(index?.files)) throw new Error('logs/index.json is not a list of log files');
+  const entries = index.files.map((f) => ({
+    name: String(f.name),
+    file: { size: f.size, lastModified: f.modified, text: () => fetchLog(String(f.name)) },
+  }));
+  return { path: String(index.path ?? 'logs'), entries, missing: index.exists === false };
+}
+
+async function fetchLog(name) {
+  const response = await fetch(`logs/${encodeURIComponent(name)}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`${name}: the log server answered ${response.status}`);
+  return response.text();
+}
+
+// A page from another server (the Vite dev server, tutor-api) has no log index: it answers 404,
+// or its HTML fallback, which is not JSON.
+async function servedHere() {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
+  try {
+    await listServed();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function list(source) {
+  if (source.kind === 'served') return listServed();
+  return source.kind === 'handle' ? listHandle(source.handle) : listFiles(source.files);
+}
+
+// Files chosen one by one are a snapshot the browser cannot read again once they change; a
+// folder handle and the log server can be read again, and followed.
+const canFollow = (source) => source?.kind === 'handle' || source?.kind === 'served';
+
+const signatureOf = (listing) => listing.entries.map((e) => `${e.name}:${e.file.size}:${e.file.lastModified}`).sort().join('|');
+
+async function parse(listing) {
+  const data = { path: listing.path, missing: Boolean(listing.missing), files: [], events: [], csvRows: [], uiRows: [], prompts: [], readAt: Date.now() };
+  let seq = 0;
+  const entries = [...listing.entries].sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const kind = classify(entry.name);
+    const info = {
+      name: entry.name,
+      size: entry.file.size,
+      modified: entry.file.lastModified,
+      file: entry.file,
+      handle: entry.handle ?? null,
+      kind: kind?.kind ?? null,
+      desc: kind?.desc ?? 'Not read: the viewer does not know this file',
+      read: null,
+      bad: 0,
+    };
+    data.files.push(info);
+    if (!kind || kind.kind === 'text') continue;
+    const text = await entry.file.text();
+    if (kind.kind === 'events') seq = parseEvents(text, info, kind.src, data.events, seq);
+    else if (kind.kind === 'turns') parseCsv(text, info, data.csvRows);
+    else if (kind.kind === 'uiTurns') parseCsv(text, info, data.uiRows);
+    else if (kind.kind === 'prompts') parsePrompts(text, info, data.prompts);
+  }
+  data.events.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0) || a.seq - b.seq);
+  data.turns = buildTurns(data.csvRows, data.events, data.uiRows);
+  data.turnsById = new Map(data.turns.map((t) => [t.turn_id, t]));
+  data.prompts.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+  data.promptsById = new Map(data.prompts.map((p) => [p.turn_id, p]));
+  data.runs = buildRuns(data.turns);
+  data.facts = buildFacts(data.events);
+  return data;
+}
+
+// backend.log and launcher.log: one JSON object per line (15 §3.1). A line that is not JSON is
+// kept as plain text next to the line before it.
+function parseEvents(text, info, src, out, seq) {
+  let lines = 0;
+  let lastTs = null;
+  text.split('\n').forEach((line, index) => {
+    if (!line.trim()) return;
+    lines += 1;
+    let raw = null;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      info.bad += 1;
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      let level = String(raw.level ?? '').toUpperCase();
+      if (level === 'WARN') level = 'WARNING';
+      const ts = parseTs(raw.ts ?? raw.time);
+      lastTs = ts ?? lastTs;
+      out.push({
+        ts: ts ?? lastTs,
+        level,
+        logger: String(raw.logger ?? raw.source ?? ''),
+        msg: String(raw.msg ?? raw.message ?? ''),
+        event: raw.event ? String(raw.event) : '',
+        turn_id: raw.turn_id ?? null,
+        request_id: raw.request_id ?? null,
+        session_id: raw.session_id ?? null,
+        raw,
+        src,
+        file: info.name,
+        line: index + 1,
+        seq: seq++,
+      });
+    } else {
+      out.push({ ts: lastTs, level: '', logger: '', msg: line, event: '', raw: null, src, file: info.name, line: index + 1, seq: seq++ });
+    }
+  });
+  info.read = plural(lines, 'line') + (info.bad ? `, ${plural(info.bad, 'line')} not JSON` : '');
+  return seq;
+}
+
+// CSV as the turn log writes it: UTF-8 with a byte-order mark, a header row, quoted fields.
+function splitCsv(text) {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else if (c !== '\r') field += c;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+// Columns are read by name, so a file set aside under an older header still lines up (15 §4.4).
+function parseCsv(text, info, out) {
+  const [header, ...rows] = splitCsv(text);
+  let count = 0;
+  for (const cells of rows) {
+    if (cells.length === 1 && cells[0] === '') continue;
+    const row = { _file: info.name };
+    (header ?? []).forEach((column, i) => { row[column] = toValue(column, cells[i]); });
+    out.push(row);
+    count += 1;
+  }
+  info.read = plural(count, 'row');
+}
+
+function parsePrompts(text, info, out) {
+  let count = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const p = JSON.parse(line);
+      const messages = Array.isArray(p.messages) ? p.messages : [];
+      const question = [...messages].reverse().find((m) => m?.role === 'user')?.content ?? '';
+      out.push({ ...p, ts: parseTs(p.ts), messages, question: String(question), answer: String(p.answer ?? '') });
+      count += 1;
+    } catch {
+      info.bad += 1;
+    }
+  }
+  info.read = plural(count, 'prompt') + (info.bad ? `, ${plural(info.bad, 'line')} not JSON` : '');
+}
+
+// One record per turn (15 §1): the CSV row, else the turn.completed line, which carries the same
+// columns. The UI's row joins on turn_id (15 §5).
+function buildTurns(csvRows, events, uiRows) {
+  const byId = new Map();
+  for (const ev of events) {
+    if (ev.event !== 'turn.completed' || !ev.raw?.turn_id) continue;
+    const t = { ts: ev.ts, request_id: ev.request_id, slow: ev.raw.slow ?? null };
+    for (const [key, value] of Object.entries(ev.raw)) {
+      if (!EVENT_META.has(key) && key !== 'slow') t[key] = typeof value === 'string' ? toValue(key, value) : value;
+    }
+    byId.set(t.turn_id, t);
+  }
+  for (const row of csvRows) {
+    if (!row.turn_id) continue;
+    const before = byId.get(row.turn_id) ?? {};
+    const t = { ...before, ...row, ts: parseTs(row.ts_utc) ?? before.ts ?? null };
+    byId.set(row.turn_id, t);
+  }
+  const uiById = new Map(uiRows.filter((r) => r.turn_id).map((r) => [r.turn_id, r]));
+  const turns = [...byId.values()];
+  for (const t of turns) {
+    t.ui = uiById.get(t.turn_id) ?? null;
+    t.parts = stagesOf(t);
+    t.cold = (t.load_ms ?? 0) > COLD_LOAD_MS;
+    t.prefillPerToken = t.prefill_ms != null && t.prompt_tokens ? t.prefill_ms / t.prompt_tokens : null;
+    t.slowTtft = Array.isArray(t.slow) ? t.slow.includes('ttft') : (t.ttft_ms ?? 0) > SLOW.ttft_ms;
+    t.slowTotal = Array.isArray(t.slow) ? t.slow.includes('total') : (t.total_ms ?? 0) > SLOW.total_ms;
+    t.runKey = [t.run_label ?? '', t.app_version ?? '', t.chat_model ?? '', t.profile_hash ?? '', t.template_set ?? ''].join('|');
+    t.flags = flagsOf(t);
+    t.search = [t.turn_id, t.session_id, t.request_id].filter(Boolean).join(' ').toLowerCase();
+  }
+  return turns.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+}
+
+function stagesOf(t) {
+  const before = ['accept_ms', 'retrieval_ms', 'load_ms', 'prefill_ms'].reduce((sum, k) => sum + (t[k] ?? 0), 0);
+  return {
+    accept: t.accept_ms ?? null,
+    retrieval: t.retrieval_ms ?? null,
+    load: t.load_ms ?? null,
+    prefill: t.prefill_ms ?? null,
+    other: t.ttft_ms != null ? t.ttft_ms - before : null,
+    writing: t.ttft_ms != null && t.total_ms != null ? t.total_ms - t.ttft_ms : null,
+  };
+}
+
+function flagsOf(t) {
+  const flags = [];
+  if (t.slowTtft || t.slowTotal) flags.push({ label: 'Slow', tone: 'warn' });
+  if (t.cold) flags.push({ label: 'Cold', tone: 'warn' });
+  if (t.passages_read === 0) flags.push({ label: 'Ungrounded', tone: '' });
+  if (t.finish_reason === 'length') flags.push({ label: 'Cut off', tone: 'warn' });
+  if ((t.max_gap_ms ?? 0) >= STALL_MS) flags.push({ label: 'Paused', tone: 'warn' });
+  if (t.power === 'battery') flags.push({ label: 'Battery', tone: '' });
+  return flags;
+}
+
+// A run is what produced a row: label, code, model, settings and prompts (15 §6.2).
+function buildRuns(turns) {
+  const runs = new Map();
+  for (const t of turns) {
+    let run = runs.get(t.runKey);
+    if (!run) {
+      run = {
+        key: t.runKey,
+        run_label: t.run_label ?? '',
+        app_version: t.app_version ?? '',
+        chat_model: t.chat_model ?? '',
+        profile: t.profile ?? '',
+        profile_hash: t.profile_hash ?? '',
+        template_set: t.template_set ?? '',
+        turns: [],
+      };
+      runs.set(t.runKey, run);
+    }
+    run.turns.push(t);
+  }
+  return [...runs.values()].sort((a, b) => (b.turns.at(-1).ts ?? 0) - (a.turns.at(-1).ts ?? 0));
+}
+
+const runName = (run) => [run.run_label || 'No run label', run.app_version, run.chat_model].filter(Boolean).join(' · ');
+
+function buildFacts(events) {
+  const starts = events.filter((e) => e.event === 'app.started');
+  const start = starts.at(-1) ?? null;
+  const after = (e) => !start || (e.ts ?? 0) >= (start.ts ?? 0);
+  const model = events.filter((e) => (e.event === 'model.warmed' || e.event === 'model.warm_failed') && after(e)).at(-1) ?? null;
+  const ready = events.filter((e) => e.event === 'app.ready' && after(e)).at(-1) ?? null;
+  const problems = events.filter((e) => LEVELS[e.level] >= LEVELS.WARNING);
+  return { start, starts: starts.length, model, ready, problems };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loading, reloading and following
+// ---------------------------------------------------------------------------------------------
+
+async function load(source, { quiet = false, reportErrors = true } = {}) {
+  if (state.busy) return;
+  state.busy = true;
+  if (!quiet) $('#source-meta').textContent = 'Reading…';
+  try {
+    const listing = await list(source);
+    const data = await parse(listing);
+    const sameFolder = state.source === source;
+    state.source = source;
+    state.data = data;
+    state.signature = signatureOf(listing);
+    const rawOpen = sameFolder && state.raw.text != null ? state.raw.name : null;
+    state.raw = { name: null, q: sameFolder ? state.raw.q : '', text: null };
+    hideError();
+    showApp();
+    renderAll();
+    if (rawOpen && data.files.some((f) => f.name === rawOpen)) await openRaw(rawOpen, { scroll: false });
+    if (source.kind === 'handle') rememberHandle(source.handle);
+  } catch (error) {
+    if (reportErrors) showError(`Could not read the logs: ${error?.message ?? error}`);
+  } finally {
+    state.busy = false;
+    renderSourceLine();
+  }
+}
+
+async function followLive() {
+  if (state.busy || !canFollow(state.source)) return;
+  try {
+    const listing = await list(state.source);
+    if (signatureOf(listing) !== state.signature) await load(state.source, { quiet: true });
+  } catch (error) {
+    showError(`Stopped following: ${error?.message ?? error}`);
+    setLive(false);
+  }
+}
+
+function setLive(on) {
+  $('#live').checked = on;
+  clearInterval(state.liveTimer);
+  state.liveTimer = on ? setInterval(followLive, LIVE_EVERY_MS) : null;
+  renderSourceLine();
+}
+
+async function chooseFolder() {
+  if (!('showDirectoryPicker' in window)) {
+    $('#pick-dir').click();
+    return;
+  }
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({ id: 'ai-tutor-logs', mode: 'read' });
+  } catch (error) {
+    if (error?.name !== 'AbortError') showError(`Could not open the folder: ${error?.message ?? error}`);
+    return;
+  }
+  await load({ kind: 'handle', handle });
+}
+
+async function onDrop(event) {
+  event.preventDefault();
+  $('#drop-overlay').hidden = true;
+  const items = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file');
+  // Handles have to be asked for before the event returns; they let Reload read the folder again.
+  const pending = items.map((item) => (item.getAsFileSystemHandle ? item.getAsFileSystemHandle() : null));
+  const files = [...(event.dataTransfer?.files ?? [])];
+  const handles = (await Promise.all(pending.map((p) => p?.catch(() => null)))).filter(Boolean);
+  const dir = handles.find((handle) => handle.kind === 'directory');
+  if (dir) await load({ kind: 'handle', handle: dir });
+  else if (files.length) await load({ kind: 'files', files });
+}
+
+// The last folder is kept so the next visit opens it with one click. Browser storage can be
+// missing (private window, blocked site data): then the button simply never appears.
+function openStore() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('ai-tutor-log-viewer', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('handles');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function rememberHandle(handle) {
+  try {
+    const db = await openStore();
+    db.transaction('handles', 'readwrite').objectStore('handles').put(handle, 'last');
+  } catch { /* nothing to remember with */ }
+}
+
+async function lastHandle() {
+  try {
+    const db = await openStore();
+    return await new Promise((resolve) => {
+      const request = db.transaction('handles').objectStore('handles').get('last');
+      request.onsuccess = () => resolve(request.result ?? null);
+      request.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+// The last folder opens by itself while the browser still lets this page read it (Chrome's
+// "Allow on every visit"); otherwise it takes one click.
+async function reopenLastFolder() {
+  const handle = await lastHandle();
+  if (!handle || typeof handle.requestPermission !== 'function') return;
+  try {
+    if ((await handle.queryPermission({ mode: 'read' })) === 'granted') {
+      await load({ kind: 'handle', handle }, { reportErrors: false }); // moved or deleted since
+      if (state.data) return;
+    }
+  } catch { /* ask with the button instead */ }
+  const button = $('#reopen');
+  button.textContent = `Open ${handle.name} again`;
+  button.hidden = false;
+  button.onclick = async () => {
+    try {
+      if ((await handle.requestPermission({ mode: 'read' })) === 'granted') await load({ kind: 'handle', handle });
+    } catch (error) {
+      showError(`Could not open ${handle.name} again: ${error?.message ?? error}. Choose it instead.`);
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Page frame
+// ---------------------------------------------------------------------------------------------
+
+function showApp() {
+  $('#start').hidden = true;
+  $('#app').hidden = false;
+  $('#source-line').hidden = false;
+  $('#choose-top').hidden = false;
+  const follow = canFollow(state.source);
+  $('#reload').hidden = !follow;
+  $('#live-wrap').hidden = !follow;
+  if (!follow && $('#live').checked) setLive(false);
+}
+
+function renderSourceLine() {
+  const d = state.data;
+  if (!d) return;
+  $('#source-name').textContent = d.path;
+  const parts = [plural(d.files.length, 'file'), `read at ${fmtTime(d.readAt)}`];
+  if ($('#live').checked) parts.push('following');
+  $('#source-meta').textContent = parts.join(' · ');
+}
+
+function showError(text) {
+  const banner = $('#banner');
+  banner.textContent = text;
+  banner.hidden = false;
+}
+
+function hideError() {
+  $('#banner').hidden = true;
+}
+
+const TABS = ['overview', 'turns', 'events', 'prompts', 'files'];
+
+function selectTab(name, focus) {
+  if ($(`#tab-${name}`).hidden) name = 'overview';
+  const changed = name !== state.tab;
+  state.tab = name;
+  for (const tab of TABS) {
+    const on = tab === name;
+    $(`#tab-${tab}`).setAttribute('aria-selected', String(on));
+    $(`#tab-${tab}`).tabIndex = on ? 0 : -1;
+    $(`#panel-${tab}`).hidden = !on;
+  }
+  if (focus) $(`#tab-${name}`).focus();
+  if (changed) window.scrollTo({ top: 0 });
+}
+
+function renderAll() {
+  const d = state.data;
+  const runOptions = [{ value: '', label: `All runs (${plural(d.turns.length, 'turn')})` }]
+    .concat(d.runs.map((run) => ({ value: run.key, label: `${runName(run)} (${run.turns.length})` })));
+  state.report.run = fillSelect($('#report-run'), runOptions, state.report.run);
+  state.turns.run = fillSelect($('#turns-run'), runOptions, state.turns.run);
+
+  const counts = new Map();
+  let plain = 0;
+  for (const ev of d.events) {
+    if (ev.event) counts.set(ev.event, (counts.get(ev.event) ?? 0) + 1);
+    else plain += 1;
+  }
+  const eventOptions = [{ value: '', label: 'All lines' }]
+    .concat([...counts.keys()].sort().map((name) => ({ value: name, label: `${name} (${fmtInt(counts.get(name))})` })));
+  if (plain) eventOptions.push({ value: '-', label: `Lines with no event (${fmtInt(plain)})` });
+  state.events.event = fillSelect($('#ev-event'), eventOptions, state.events.event);
+
+  const sources = [...new Set(d.events.map((ev) => ev.src))];
+  $('#ev-source-wrap').hidden = sources.length < 2;
+  state.events.source = fillSelect($('#ev-source'), [{ value: '', label: 'All' }].concat(sources.map((s) => ({ value: s, label: `${s}.log` }))), state.events.source);
+
+  const hasPrompts = d.files.some((f) => f.kind === 'prompts');
+  $('#tab-prompts').hidden = !hasPrompts;
+  setCount('turns', d.turns.length);
+  setCount('events', d.events.length);
+  setCount('prompts', d.prompts.length);
+  setCount('files', d.files.length);
+
+  renderOverview();
+  renderTurns();
+  renderEvents();
+  renderPrompts();
+  renderFiles();
+  selectTab(state.tab);
+}
+
+function setCount(tab, n) {
+  $(`#tab-${tab} .tab-count`).textContent = fmtInt(n);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overview: the evaluation numbers (15 §6), what went wrong, and the run
+// ---------------------------------------------------------------------------------------------
+
+// The report rules in 15 §6.3: completed turns only, grounded and warm ones unless asked
+// otherwise; cancelled and failed turns are rates.
+function report(turns, options) {
+  const all = options.run ? turns.filter((t) => t.runKey === options.run) : turns;
+  const completed = all.filter((t) => t.status === 'completed');
+  const ungrounded = completed.filter((t) => t.passages_read === 0);
+  const cold = completed.filter((t) => t.cold);
+  let graded = completed;
+  if (options.groundedOnly) graded = graded.filter((t) => t.passages_read !== 0);
+  if (options.warmOnly) graded = graded.filter((t) => !t.cold);
+  return {
+    all,
+    completed,
+    cancelled: all.filter((t) => t.status === 'cancelled'),
+    failed: all.filter((t) => t.status === 'failed'),
+    ungrounded,
+    cold,
+    graded,
+  };
+}
+
+function renderOverview() {
+  const d = state.data;
+  const body = $('#overview-body');
+  if (d.missing) {
+    fill(body, h('div', { class: 'card empty' },
+      h('p', null, `${d.path} does not exist yet.`),
+      h('p', null, 'tutor-api creates it when it first writes a log. Start the backend, ask a question, and the turn shows up here.')));
+    return;
+  }
+  if (!d.turns.length && !d.events.length) {
+    fill(body, h('div', { class: 'card empty' },
+      h('p', null, `No turns and no log events in ${d.path}.`),
+      h('p', null, 'tutor-api writes backend.log and turns-backend.csv when the profile sets ',
+        h('code', null, '[logging] file = true'), ' and ', h('code', null, 'turn_csv = true'), '. ',
+        h('button', { type: 'button', class: 'link', onclick: () => selectTab('files', true) }, 'See the files that were found'), '.')));
+    return;
+  }
+  const r = report(d.turns, state.report);
+  fill(body,
+    numbersCard(r),
+    problemsCard(d),
+    runsCard(d),
+    factsCard(d),
+  );
+}
+
+function numbersCard(r) {
+  const card = h('section', { class: 'card' },
+    h('h2', null, 'How fast the tutor answered'),
+    h('p', { class: 'lead' }, 'Median (p50) of the turns the report counts, with p90 and the mean. p90 needs at least 10 turns. Backend clock unless a tile says otherwise.'));
+  if (!r.all.length) {
+    card.append(h('p', { class: 'empty' }, 'No turn records yet. Ask the tutor a question, then reload.'));
+    return card;
+  }
+  const g = r.graded;
+  const ui = g.map((t) => t.ui).filter((u) => u && (u.status ?? 'completed') === 'completed');
+  const tiles = [
+    tile('First word', 'ttft_ms', stats(g.map((t) => t.ttft_ms)), fmtMs, TARGETS.ttft_ms),
+    tile('Whole answer', 'total_ms', stats(g.map((t) => t.total_ms)), fmtMs, TARGETS.total_ms, 'Held to the full-reply target'),
+    tile('Reading the prompt', 'prefill_ms ÷ prompt_tokens', stats(g.map((t) => t.prefillPerToken)), (v) => (v == null ? '–' : `${v.toFixed(1)} ms`), null, 'Per prompt token. About 10 ms is normal on the reference laptop'),
+    tile('Writing speed', 'tokens_per_second', stats(g.map((t) => t.tokens_per_second)), (v) => (v == null ? '–' : `${v.toFixed(1)} tok/s`)),
+  ];
+  const uiTiles = [
+    ['First word on screen', 'ttft_ms', null, "UI clock: from sending the question"],
+    ['First sound', 'first_audio_ms', TARGETS.first_audio_ms, 'UI clock'],
+    ['Full reply on screen', 'full_reply_ms', TARGETS.full_reply_ms, 'UI clock'],
+    ['Speech recognised', 'stt_final_ms', TARGETS.stt_final_ms, 'Voice turns: last word spoken to final transcript'],
+  ];
+  for (const [label, field, target, note] of uiTiles) {
+    const s = stats(ui.map((u) => u[field]));
+    if (s.n) tiles.push(tile(label, `${field} (UI)`, s, fmtMs, target, note));
+  }
+  card.append(h('div', { class: 'tiles' }, tiles));
+
+  const n = r.all.length;
+  const left = [];
+  if (state.report.groundedOnly && r.ungrounded.length) left.push(`${fmtInt(r.ungrounded.length)} ungrounded`);
+  if (state.report.warmOnly && r.cold.length) left.push(`${fmtInt(r.cold.length)} cold`);
+  card.append(h('p', { class: 'counts' },
+    h('strong', null, plural(n, 'turn')), ': ',
+    `${fmtInt(r.completed.length)} completed, `,
+    `${fmtInt(r.cancelled.length)} cancelled (${pct(r.cancelled.length, n)}), `,
+    `${fmtInt(r.failed.length)} failed (${pct(r.failed.length, n)}). `,
+    `The numbers count ${fmtInt(g.length)} of the ${fmtInt(r.completed.length)} completed turns`,
+    left.length ? `; left out: ${left.join(' and ')}.` : '.',
+    left.length ? h('span', { class: 'muted' }, ' Ungrounded turns read a much shorter prompt and cold ones loaded the model, so either would skew the median. Untick the boxes above to count them.') : null));
+  return card;
+}
+
+function tile(label, field, s, format, target, note) {
+  let verdict = null;
+  if (target && s.n) {
+    const [t50, t90] = target;
+    const goal = `p50 ≤ ${fmtSecs(t50)}, p90 ≤ ${fmtSecs(t90)}`;
+    if (s.p50 > t50 || (s.p90 != null && s.p90 > t90)) verdict = h('span', { class: 'verdict bad' }, '✕ Over target', h('span', { class: 'muted' }, ` · ${goal}`));
+    else if (s.p90 == null) verdict = h('span', { class: 'verdict' }, '✓ p50 within target', h('span', { class: 'muted' }, ` · ${goal}`));
+    else verdict = h('span', { class: 'verdict good' }, '✓ Within target', h('span', { class: 'muted' }, ` · ${goal}`));
+  }
+  return h('div', { class: 'tile' },
+    h('div', { class: 'tile-label' }, label),
+    h('div', { class: 'tile-field mono' }, field),
+    h('div', { class: 'tile-value' }, s.n ? format(s.p50) : '–', s.n ? h('small', null, 'p50') : null),
+    h('div', { class: 'tile-sub' }, s.n ? `p90 ${s.p90 == null ? '–' : format(s.p90)} · mean ${format(s.mean)} · n ${fmtInt(s.n)}` : 'No turns to count'),
+    note ? h('div', { class: 'tile-sub' }, note) : null,
+    verdict ? h('div', { class: 'tile-target' }, verdict) : null);
+}
+
+function problemsCard(d) {
+  const problems = d.facts.problems;
+  const errors = problems.filter((e) => LEVELS[e.level] >= LEVELS.ERROR).length;
+  const card = h('section', { class: 'card' }, h('h2', null, 'What went wrong'));
+  if (!d.events.length) {
+    card.append(h('p', { class: 'lead' }, 'No backend.log in this folder, so there are no warnings or errors to show.'));
+    return card;
+  }
+  if (!problems.length) {
+    card.append(h('p', { class: 'lead' }, h('span', { class: 'verdict good' }, '✓ No warnings or errors'), ` in ${plural(d.events.length, 'log line')}.`));
+    return card;
+  }
+  card.append(h('p', { class: 'lead' },
+    `${plural(errors, 'error')} and ${plural(problems.length - errors, 'warning')} in ${plural(d.events.length, 'log line')}. The latest:`));
+  const rows = problems.slice(-5).reverse().map((ev) => h('tr', null,
+    h('td', { class: 'muted nowrap' }, fmtDateTime(ev.ts)),
+    h('td', null, levelBadge(ev.level)),
+    h('td', null, ev.event ? h('span', { class: 'tag' }, ev.event) : h('span', { class: 'muted' }, ev.logger.replace(/^ai_tutor\./, ''))),
+    h('td', null, ev.msg)));
+  card.append(h('div', { class: 'table-wrap' }, h('table', null, h('tbody', null, rows))),
+    h('div', { class: 'actions' }, h('button', {
+      type: 'button',
+      class: 'button ghost',
+      onclick: () => showEvents({ level: 'warning' }),
+    }, 'Show every warning and error')));
+  return card;
+}
+
+function runsCard(d) {
+  const card = h('section', { class: 'card' },
+    h('h2', null, 'Runs compared'),
+    h('p', { class: 'lead' }, 'A run is one label, version, model, settings hash and template set (15 §6.2). Compare two only on the same machine, questions and pacing. p50 / p90 of the turns the boxes above select.'));
+  if (!d.runs.length) {
+    card.append(h('p', { class: 'muted' }, 'No turns yet.'));
+    return card;
+  }
+  const head = ['Run label', 'Version', 'Model', 'Profile', 'Turns', 'Counted', 'Failed', 'First word', 'Whole answer', 'Prompt per token', 'Writing', 'Idle between', 'On battery'];
+  const rows = d.runs.map((run) => {
+    const r = report(run.turns, { ...state.report, run: '' });
+    const ttft = stats(r.graded.map((t) => t.ttft_ms));
+    const total = stats(r.graded.map((t) => t.total_ms));
+    const both = (s) => `${fmtMs(s.p50)} / ${fmtMs(s.p90)}`;
+    const perToken = stats(r.graded.map((t) => t.prefillPerToken)).p50;
+    const speed = stats(r.graded.map((t) => t.tokens_per_second)).p50;
+    const idle = stats(run.turns.map((t) => t.idle_s)).p50;
+    return h('tr', {
+      class: 'clickable',
+      title: 'Show this run in the overview',
+      onclick: () => { state.report.run = run.key; $('#report-run').value = run.key; renderOverview(); window.scrollTo({ top: 0 }); },
+    },
+      h('td', null, run.run_label || h('span', { class: 'muted' }, 'none')),
+      h('td', { class: 'mono' }, run.app_version || '–'),
+      h('td', { class: 'mono' }, run.chat_model || '–'),
+      h('td', null, run.profile || '–', run.profile_hash ? h('div', { class: 'muted mono small' }, run.profile_hash) : null, run.template_set ? h('div', { class: 'muted small' }, run.template_set) : null),
+      h('td', { class: 'num' }, fmtInt(run.turns.length)),
+      h('td', { class: 'num' }, fmtInt(r.graded.length)),
+      h('td', { class: 'num' }, r.failed.length ? fmtInt(r.failed.length) : '–'),
+      h('td', { class: 'num' }, both(ttft)),
+      h('td', { class: 'num' }, both(total)),
+      h('td', { class: 'num' }, perToken == null ? '–' : `${perToken.toFixed(1)} ms`),
+      h('td', { class: 'num' }, speed == null ? '–' : `${speed.toFixed(1)} tok/s`),
+      h('td', { class: 'num' }, idle == null ? '–' : `${idle} s`),
+      h('td', { class: 'num' }, fmtInt(run.turns.filter((t) => t.power === 'battery').length)));
+  });
+  card.append(h('div', { class: 'table-wrap' }, h('table', null,
+    h('thead', null, h('tr', null, head.map((label, i) => h('th', { class: i >= 4 ? 'num' : null }, label)))),
+    h('tbody', null, rows))));
+  return card;
+}
+
+function factsCard(d) {
+  const { start, starts, model, ready } = d.facts;
+  const card = h('section', { class: 'card' }, h('h2', null, 'The machine and the app'));
+  if (!start) {
+    card.append(h('p', { class: 'lead' }, 'No app.started line in these logs, so the machine facts are unknown.'),
+      h('p', { class: 'muted small' }, `Times are in this computer's time zone (${tzLabel()}).`));
+    return card;
+  }
+  const s = start.raw;
+  const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value ?? '–'));
+  const modelText = model?.event === 'model.warmed'
+    ? `${model.raw.chat_model} loaded in ${fmtMs(model.raw.warm_ms)}`
+    : model ? `${model.raw.chat_model} did not load (${model.raw.code ?? 'no code'})` : 'No warm-up line';
+  card.append(
+    h('p', { class: 'lead' }, `From the latest app.started line${starts > 1 ? ` (the app started ${starts} times in these logs)` : ''}. Times are in this computer's time zone (${tzLabel()}).`),
+    h('dl', { class: 'facts' },
+      fact('Started', fmtDateTime(start.ts)),
+      fact('Version', s.app_version),
+      fact('Build', s.packaged ? 'Installed app (PACKAGED)' : 'Development'),
+      fact('Profile', [s.profile, s.profile_hash].filter(Boolean).join(' · ')),
+      fact('Run label', s.run_label || 'none'),
+      fact('Model', modelText),
+      ready ? fact('Ready after', fmtMs(ready.raw.startup_ms)) : null,
+      fact('Operating system', s.os),
+      fact('CPU', [s.cpu, s.logical_cpus ? `${s.logical_cpus} logical CPUs` : null].filter(Boolean).join(' · ')),
+      fact('Memory', `${fmtField('ram_total_mb', s.ram_total_mb)} total, ${fmtField('ram_free_mb', s.ram_free_mb)} free at start`),
+      fact('Python', s.python),
+      fact('Log folder', s.log_dir)));
+  return card;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Turns: where the time went, turn by turn
+// ---------------------------------------------------------------------------------------------
+
+function filteredTurns() {
+  const f = state.turns;
+  const q = f.q.trim().toLowerCase();
+  return state.data.turns.filter((t) =>
+    (!f.run || t.runKey === f.run) &&
+    (!f.status || t.status === f.status) &&
+    (!f.flaggedOnly || t.flags.length || t.status !== 'completed') &&
+    (!q || t.search.includes(q)));
+}
+
+function renderTurns() {
+  const body = $('#turns-body');
+  const d = state.data;
+  if (!d.turns.length) {
+    fill(body, h('div', { class: 'card empty' },
+      h('p', null, 'No turns in these logs.'),
+      h('p', null, 'Each turn is a row in turns-backend.csv and a turn.completed line in backend.log, written when the profile sets ',
+        h('code', null, '[logging] turn_csv = true'), ' and ', h('code', null, 'file = true'), '.')));
+    return;
+  }
+  const turns = filteredTurns();
+  if (!turns.length) {
+    fill(body, h('div', { class: 'card empty' }, 'No turn matches these filters.'));
+    return;
+  }
+  fill(body,
+    h('section', { class: 'card' }, timeChart(turns)),
+    h('section', { class: 'card' }, turnsTable(turns)));
+}
+
+function niceScale(max) {
+  const steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 30000, 60000, 120000, 300000];
+  const step = steps.find((s) => max / s <= 6) ?? Math.ceil(max / 6 / 60000) * 60000;
+  return { step, top: Math.max(step, Math.ceil(max / step) * step) };
+}
+
+function segmentsOf(t) {
+  const out = [];
+  let at = 0;
+  STAGES.forEach((stage, index) => {
+    const ms = Math.max(0, t.parts[stage.key] ?? 0);
+    if (ms > 0) {
+      out.push({ stage, index, ms, at });
+      at += ms;
+    }
+  });
+  return { segments: out, length: at };
+}
+
+function legend() {
+  return h('ul', { class: 'legend', 'aria-label': 'Stages' },
+    STAGES.map((s, i) => h('li', { title: s.about }, h('span', { class: `swatch s${i + 1}` }), s.label)));
+}
+
+// The turn details draw the bar without hover tips: a modal dialog sits above the tooltip, and
+// the table beside that bar carries the same numbers.
+function drawTrack(t, top, { className = '', tips = true } = {}) {
+  const { segments } = segmentsOf(t);
+  const track = h('div', { class: `track ${className}` });
+  segments.forEach((seg, j) => {
+    const el = h('span', {
+      class: `seg s${seg.index + 1}${j === segments.length - 1 ? ' end' : ''}`,
+      style: `left:${(seg.at / top) * 100}%;width:${(seg.ms / top) * 100}%`,
+    });
+    if (tips) {
+      el.addEventListener('mouseenter', (event) => showTip(event, segmentTip(t, seg)));
+      el.addEventListener('mousemove', moveTip);
+      el.addEventListener('mouseleave', hideTip);
+    }
+    track.append(el);
+  });
+  return track;
+}
+
+function timeChart(turns) {
+  const rows = turns.slice(-CHART_ROWS).reverse();
+  const longest = Math.max(1, ...rows.map((t) => segmentsOf(t).length));
+  const { step, top } = niceScale(longest);
+  const at = (ms) => `${(ms / top) * 100}%`;
+
+  const overlay = h('div', { class: 'plot-overlay', 'aria-hidden': 'true' });
+  const axis = h('div', { class: 'axis', 'aria-hidden': 'true' });
+  for (let ms = 0; ms <= top; ms += step) {
+    overlay.append(h('span', { class: 'gridline', style: `left:${at(ms)}` }));
+    axis.append(h('span', { class: 'tick', style: `left:${at(ms)}` }, ms === 0 ? '0' : fmtSecs(ms)));
+  }
+  const refs = [[SLOW.ttft_ms, 'first word, p90 target'], [SLOW.total_ms, 'whole answer, p90 target']].filter(([ms]) => ms <= top);
+  for (const [ms] of refs) overlay.append(h('span', { class: 'refline', style: `left:${at(ms)}` }));
+
+  const plot = h('div', { class: 'plot' }, overlay);
+  for (const t of rows) {
+    const total = t.total_ms ?? t.ttft_ms;
+    const value = t.status === 'completed' ? fmtMs(total) : t.status ?? '';
+    const row = h('button', {
+      type: 'button',
+      class: 'bar-row',
+      'aria-label': `Turn at ${fmtTime(t.ts)}, ${t.status}, first word ${fmtMs(t.ttft_ms)}, whole answer ${fmtMs(t.total_ms)}. Show details`,
+      onclick: () => openTurn(t),
+    },
+      h('span', { class: 'bar-label' }, fmtTime(t.ts)),
+      drawTrack(t, top),
+      h('span', { class: `bar-value${t.status === 'completed' ? '' : ' muted'}` }, t.status === 'failed' ? `✕ ${value}` : value));
+    row.addEventListener('focus', () => { if (row.matches(':focus-visible')) showTipAt(row, turnTip(t)); });
+    row.addEventListener('blur', hideTip);
+    plot.append(row);
+  }
+  plot.append(axis);
+
+  return h('figure', { class: 'chart' },
+    h('div', { class: 'chart-head' },
+      h('figcaption', null, h('strong', null, 'Where the time went'),
+        h('span', { class: 'muted' }, ` · ${rows.length < turns.length ? `latest ${rows.length} of ${fmtInt(turns.length)} turns` : plural(turns.length, 'turn')}, newest at the top`)),
+      legend()),
+    plot,
+    refs.length ? h('div', { class: 'refkey' }, refs.map(([ms, label]) => h('span', null, `${fmtSecs(ms)}: ${label}`))) : null);
+}
+
+function segmentTip(t, seg) {
+  return [
+    h('div', { class: 'tip-row' }, h('span', null, h('span', { class: `swatch s${seg.index + 1}` }), h('strong', null, seg.stage.label)), fmtMs(seg.ms)),
+    h('div', { class: 'muted' }, seg.stage.about),
+    h('div', { class: 'muted' }, `Turn at ${fmtTime(t.ts)} · first word ${fmtMs(t.ttft_ms)} · whole answer ${fmtMs(t.total_ms)}`),
+  ];
+}
+
+function turnTip(t) {
+  const { segments } = segmentsOf(t);
+  return [
+    h('strong', null, `Turn at ${fmtTime(t.ts)}`),
+    segments.map((seg) => h('div', { class: 'tip-row' },
+      h('span', null, h('span', { class: `swatch s${seg.index + 1}` }), seg.stage.label), fmtMs(seg.ms))),
+  ];
+}
+
+function turnsTable(turns) {
+  const f = state.turns;
+  const shown = turns.slice().reverse().slice(0, f.limit);
+  const cols = [
+    ['Ended', null], ['Status', null], ['First word', 'ttft_ms'], ['Whole answer', 'total_ms'], ['Prompt', 'prefill_ms'],
+    ['Load', 'load_ms'], ['Retrieval', 'retrieval_ms'], ['Writing', 'tokens_per_second'], ['Prompt tokens', 'prompt_tokens'],
+    ['Passages', 'passages_read'], ['Answer', 'answer_chars'], ['Stands out', null],
+  ];
+  let lastDay = null;
+  const rows = [];
+  for (const t of shown) {
+    const day = dayKey(t.ts);
+    if (day !== lastDay) {
+      rows.push(h('tr', null, h('th', { colspan: cols.length, scope: 'rowgroup' }, fmtDate(t.ts))));
+      lastDay = day;
+    }
+    rows.push(h('tr', {
+      class: 'clickable',
+      onclick: (event) => { if (!event.target.closest('button')) openTurn(t); },
+    },
+      h('td', { class: 'num' }, h('button', { type: 'button', class: 'link', onclick: () => openTurn(t), 'aria-label': `Turn at ${fmtTime(t.ts)}: details` }, fmtTime(t.ts))),
+      h('td', null, statusBadge(t.status)),
+      h('td', { class: 'num' }, fmtMs(t.ttft_ms)),
+      h('td', { class: 'num' }, fmtMs(t.total_ms)),
+      h('td', { class: 'num' }, fmtMs(t.prefill_ms)),
+      h('td', { class: 'num' }, fmtMs(t.load_ms)),
+      h('td', { class: 'num' }, fmtMs(t.retrieval_ms)),
+      h('td', { class: 'num' }, fmtField('tokens_per_second', t.tokens_per_second)),
+      h('td', { class: 'num' }, fmtInt(t.prompt_tokens)),
+      h('td', { class: 'num' }, fmtInt(t.passages_read)),
+      h('td', { class: 'num' }, t.answer_chars == null ? '–' : `${fmtInt(t.answer_chars)} chars`),
+      h('td', null, h('span', { class: 'flags' }, t.flags.map((flag) => h('span', { class: `badge ${flag.tone}` }, flag.label))))));
+  }
+  return [
+    h('div', { class: 'table-wrap' }, h('table', null,
+      h('thead', null, h('tr', null, cols.map(([label, field], i) => h('th', { class: i >= 2 && i <= 10 ? 'num' : null, title: field }, label)))),
+      h('tbody', null, rows))),
+    more(shown.length, turns.length, () => { f.limit += LIST_STEP.turns; renderTurns(); }, 'turns'),
+  ];
+}
+
+function more(shown, total, onMore, noun) {
+  if (shown >= total) return null;
+  return h('div', { class: 'more' }, `Showing ${fmtInt(shown)} of ${fmtInt(total)} ${noun}`,
+    h('button', { type: 'button', class: 'button ghost', onclick: onMore }, 'Show more'));
+}
+
+// ---------------------------------------------------------------------------------------------
+// One turn in detail, with what the investigation playbook (15 §7) would point at
+// ---------------------------------------------------------------------------------------------
+
+const STOPPED_WHILE = {
+  accepted: 'retrieving passages',
+  retrieved: 'waiting for the first word',
+  streaming: 'writing the answer',
+  done: 'finishing',
+};
+
+function hintsFor(t) {
+  const hints = [];
+  const p = t.parts;
+  if (t.status === 'failed') {
+    hints.push(['bad', `It failed while ${STOPPED_WHILE[t.last_stage] ?? t.last_stage ?? 'starting'}, with ${t.error_code ?? 'no error code'}. Its log lines hold the error, and ollama.log around ${fmtTime(t.ts)} the engine's side.`]);
+  }
+  if (t.status === 'cancelled') {
+    hints.push(['', `It was cancelled while ${STOPPED_WHILE[t.last_stage] ?? t.last_stage ?? 'starting'}: the student pressed Stop or asked again.`]);
+  }
+  if (t.slowTtft) hints.push(['warn', `The first word took ${fmtMs(t.ttft_ms)}, over the ${fmtSecs(SLOW.ttft_ms)} p90 target.`]);
+  if (t.slowTotal) hints.push(['warn', `The whole answer took ${fmtMs(t.total_ms)}, over the ${fmtSecs(SLOW.total_ms)} p90 target.`]);
+  if (t.cold) {
+    hints.push(['warn', `The model was loaded for this turn (${fmtMs(t.load_ms)}). Either the question beat the warm-up, or the model was unloaded and loaded again: keep_alive ran out, or a request used other options (Ollama keys a loaded model by its options, num_ctx included).`]);
+  }
+  if (t.prefillPerToken != null && t.prefillPerToken > SLOW_PREFILL_MS_PER_TOKEN) {
+    hints.push(['warn', `Reading the prompt took ${t.prefillPerToken.toFixed(1)} ms a token. About 10 is normal on the reference laptop; much more means the CPU is throttled or busy (power mode, background scans).`]);
+  }
+  if (p.other != null && p.other > UNEXPLAINED_MS) {
+    hints.push(['warn', `${fmtMs(p.other)} of the wait for the first word is not explained by any stage. That points at our code or the hop to the engine.`]);
+  }
+  if ((t.max_gap_ms ?? 0) >= STALL_MS) {
+    hints.push(['warn', `The answer paused for ${fmtMs(t.max_gap_ms)} part-way: the engine stalled. Look at ollama.log at that time.`]);
+  }
+  if (t.finish_reason === 'length') hints.push(['warn', 'The answer was cut off: it reached generation.max_tokens.']);
+  if (t.power === 'battery') hints.push(['', 'The laptop was on battery, which slows the model.']);
+  if (t.passages_read === 0) {
+    hints.push(['', 'No textbook passages reached the model, so the answer is ungrounded. Such turns read a much shorter prompt, so the report leaves them out of its numbers.']);
+  }
+  if (t.ui && t.ui.ttft_ms != null && t.ttft_ms != null) {
+    hints.push(['', `The screen showed the first word ${fmtMs(t.ui.ttft_ms - t.ttft_ms)} later than the backend measured it: transport and rendering (delivery, 15 §6.1).`]);
+  }
+  return hints;
+}
+
+function biggestBeforeFirstWord(t) {
+  const before = STAGES.slice(0, 5).map((stage) => [stage, t.parts[stage.key] ?? 0]).filter(([, ms]) => ms > 0);
+  return before.sort((a, b) => b[1] - a[1])[0] ?? null;
+}
+
+function openTurn(t) {
+  hideTip();
+  const d = state.data;
+  $('#turn-title').textContent = `Turn ended ${fmtDateTime(t.ts)}`;
+  fill($('#turn-ids'),
+    statusBadge(t.status),
+    h('span', { class: 'mono' }, `turn ${t.turn_id}`),
+    t.session_id ? h('span', { class: 'mono' }, `session ${t.session_id}`) : null,
+    t.request_id ? h('span', { class: 'mono' }, `request ${t.request_id}`) : null);
+
+  const { segments, length } = segmentsOf(t);
+  const biggest = biggestBeforeFirstWord(t);
+  const summary = [];
+  if (t.ttft_ms != null && biggest) {
+    summary.push(`Before the first word (${fmtMs(t.ttft_ms)}), most of the time went to ${biggest[0].label.toLowerCase()}: ${fmtMs(biggest[1])}, ${pct(biggest[1], t.ttft_ms)}.`);
+  }
+  if (t.parts.writing != null) {
+    summary.push(` Writing the answer then took ${fmtMs(t.parts.writing)}${t.tokens_per_second != null ? ` at ${t.tokens_per_second} tokens a second` : ''}.`);
+  }
+
+  const breakdown = h('table', null,
+    h('thead', null, h('tr', null, h('th', null, 'Stage'), h('th', null, 'What it covers'), h('th', { class: 'num' }, 'Time'), h('th', { class: 'num' }, 'Of the whole turn'))),
+    h('tbody', null, segments.map((seg) => h('tr', null,
+    h('td', null, h('span', { class: 'tip-row' }, h('span', null, h('span', { class: `swatch s${seg.index + 1}` }), seg.stage.label))),
+    h('td', { class: 'muted small' }, seg.stage.about),
+    h('td', { class: 'num' }, fmtMs(seg.ms)),
+    h('td', { class: 'num muted' }, pct(seg.ms, length))))));
+
+  const hints = hintsFor(t);
+  // Columns this viewer does not know yet (added at the end of the CSV, 15 §4.2) still show.
+  const shownFields = new Set(FIELD_GROUPS.flatMap(([, fields]) => fields));
+  const extra = Object.keys(t).filter((k) => /^[a-z][a-z0-9_]*$/.test(k) && !shownFields.has(k) && !HIDDEN_FIELDS.has(k) && typeof t[k] !== 'object');
+  const groups = FIELD_GROUPS.concat(extra.length ? [['Other columns', extra]] : []);
+  const fieldList = (row, fields) => h('dl', { class: 'fields' }, fields.map((name) =>
+    h('div', null, h('dt', null, name), h('dd', null, fmtField(name, row[name])))));
+
+  const hasLogLines = d.events.some((ev) => ev.turn_id === t.turn_id);
+  const prompt = d.promptsById.get(t.turn_id);
+  fill($('#turn-body'),
+    h('h3', { style: 'margin-top:0' }, 'Where the time went'),
+    segments.length ? drawTrack(t, Math.max(length, 1), { className: 'big-track', tips: false }) : h('p', { class: 'muted' }, 'No timings: the turn stopped before any stage finished.'),
+    summary.length ? h('p', null, summary.join('')) : null,
+    segments.length ? h('div', { class: 'table-wrap' }, breakdown) : null,
+    h('h3', null, 'What stands out'),
+    hints.length
+      ? h('ul', { class: 'hints' }, hints.map(([tone, text]) => h('li', { class: tone }, text)))
+      : h('p', { class: 'muted' }, 'Nothing the investigation playbook would flag.'),
+    h('div', { class: 'actions' },
+      hasLogLines ? h('button', { type: 'button', class: 'button ghost', onclick: () => showEvents({ id: { name: 'turn_id', value: t.turn_id }, order: 'old' }) }, 'Show its log lines') : null,
+      prompt ? h('button', { type: 'button', class: 'button ghost', onclick: () => showPrompt(t.turn_id) }, 'Show the prompt and answer') : null),
+    groups.map(([title, fields]) => [h('h3', null, title), fieldList(t, fields)]),
+    t.ui ? [h('h3', null, "The UI's timings (turns-frontend.csv)"), fieldList(t.ui, UI_FIELDS)] : null,
+    t._file ? h('p', { class: 'muted small' }, `From ${t._file}.`) : null);
+
+  const dialog = $('#turn-dialog');
+  if (!dialog.open) dialog.showModal();
+  $('#turn-body').scrollTop = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Log events
+// ---------------------------------------------------------------------------------------------
+
+function showEvents(options) {
+  $('#turn-dialog').close();
+  const f = state.events;
+  Object.assign(f, { level: '', event: '', source: '', q: '', id: null, order: 'new' }, options, { limit: LIST_STEP.events });
+  $('#ev-level').value = f.level;
+  $('#ev-event').value = f.event;
+  $('#ev-source').value = f.source;
+  $('#ev-q').value = f.q;
+  $('#ev-order').value = f.order;
+  renderEvents();
+  selectTab('events', true);
+}
+
+function searchText(ev) {
+  ev.search ??= (ev.raw ? JSON.stringify(ev.raw) : ev.msg).toLowerCase();
+  return ev.search;
+}
+
+function filteredEvents() {
+  const f = state.events;
+  const min = LEVEL_MIN[f.level] ?? 0;
+  const q = f.q.trim().toLowerCase();
+  return state.data.events.filter((ev) =>
+    (LEVELS[ev.level] ?? LEVELS.INFO) >= min &&
+    (!f.event || (f.event === '-' ? !ev.event : ev.event === f.event)) &&
+    (!f.source || ev.src === f.source) &&
+    (!f.id || ev[f.id.name] === f.id.value) &&
+    (!q || searchText(ev).includes(q)));
+}
+
+function renderEvents() {
+  const f = state.events;
+  const d = state.data;
+  fill($('#ev-chip'), f.id
+    ? h('span', { class: 'chip' }, `Only ${f.id.name.replace('_id', '')} ${shortId(f.id.value)}…`,
+      h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Show every line', onclick: () => { f.id = null; f.limit = LIST_STEP.events; renderEvents(); } }, '×'))
+    : '');
+  const body = $('#events-body');
+  if (!d.events.length) {
+    fill(body, h('div', { class: 'card empty' },
+      h('p', null, 'No backend.log in this folder.'),
+      h('p', null, 'tutor-api writes it when the profile sets ', h('code', null, '[logging] file = true'), ' (on in dev.toml and in the installed app).')));
+    return;
+  }
+  const matched = filteredEvents();
+  if (f.order === 'new') matched.reverse();
+  const shown = matched.slice(0, f.limit);
+  if (!shown.length) {
+    fill(body, h('div', { class: 'card empty' }, 'No log line matches these filters.'));
+    return;
+  }
+  const list = h('div', { class: 'ev-list' });
+  let lastDay = null;
+  for (const ev of shown) {
+    const day = dayKey(ev.ts);
+    if (day !== lastDay) {
+      list.append(h('div', { class: 'ev-day' }, fmtDate(ev.ts)));
+      lastDay = day;
+    }
+    list.append(eventRow(ev));
+  }
+  fill(body,
+    h('p', { class: 'muted small' }, `${fmtInt(matched.length)} of ${plural(d.events.length, 'line')} match. Select a line to see all its fields.`),
+    list,
+    more(shown.length, matched.length, () => { f.limit += LIST_STEP.events; renderEvents(); }, 'lines'));
+}
+
+function eventRow(ev) {
+  const idName = ev.turn_id ? 'turn_id' : ev.request_id ? 'request_id' : null;
+  const idButton = idName && !(state.events.id?.name === idName && state.events.id?.value === ev[idName])
+    ? h('button', {
+      type: 'button',
+      class: 'link small',
+      title: `Show only this ${idName.replace('_id', '')}'s lines`,
+      onclick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        state.events.id = { name: idName, value: ev[idName] };
+        state.events.order = 'old';
+        $('#ev-order').value = 'old';
+        state.events.limit = LIST_STEP.events;
+        renderEvents();
+      },
+    }, `${idName.replace('_id', '')} ${shortId(ev[idName])}`)
+    : null;
+  const row = h('details', { class: `ev lvl-${ev.level || 'NONE'}` },
+    h('summary', null,
+      h('span', { class: 'ev-time' }, fmtTime(ev.ts, true)),
+      h('span', null, levelBadge(ev.level)),
+      h('span', { class: 'ev-logger', title: ev.logger }, ev.logger.replace(/^ai_tutor\./, '') || ev.file),
+      h('span', { class: 'ev-msg' }, ev.msg),
+      h('span', { class: 'ev-tags' }, ev.event ? h('span', { class: 'tag' }, ev.event) : null, idButton)));
+  row.addEventListener('toggle', () => {
+    if (!row.open || row.dataset.filled) return;
+    row.dataset.filled = '1';
+    if (ev.raw) {
+      const { exc, ...rest } = ev.raw;
+      row.append(h('pre', null, JSON.stringify(rest, null, 2)));
+      if (exc) row.append(h('pre', { class: 'exc' }, String(exc)));
+    }
+    row.append(h('pre', { class: 'muted' }, `${ev.file}, line ${ev.line}`));
+  });
+  return row;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Prompts (development only)
+// ---------------------------------------------------------------------------------------------
+
+function showPrompt(turnId) {
+  $('#turn-dialog').close();
+  state.prompts.q = turnId;
+  $('#pr-q').value = turnId;
+  renderPrompts();
+  selectTab('prompts', true);
+  const first = $('#prompts-body details');
+  if (first) first.open = true;
+}
+
+function renderPrompts() {
+  const body = $('#prompts-body');
+  const d = state.data;
+  if (!d.prompts.length) {
+    fill(body, h('div', { class: 'card empty' }, 'prompts.jsonl has no prompts yet.'));
+    return;
+  }
+  const f = state.prompts;
+  const q = f.q.trim().toLowerCase();
+  const matched = d.prompts.filter((p) => {
+    if (!q) return true;
+    p.search ??= [p.turn_id, p.session_id, p.answer, ...p.messages.map((m) => m?.content ?? '')].join('\n').toLowerCase();
+    return p.search.includes(q);
+  }).reverse();
+  const shown = matched.slice(0, f.limit);
+  if (!shown.length) {
+    fill(body, h('div', { class: 'card empty' }, 'No prompt matches.'));
+    return;
+  }
+  fill(body, ...shown.map(promptRow), more(shown.length, matched.length, () => { f.limit += LIST_STEP.prompts; renderPrompts(); }, 'prompts'));
+}
+
+function promptRow(p) {
+  const row = h('details', { class: 'prompt' },
+    h('summary', null,
+      h('span', { class: 'num muted' }, fmtTime(p.ts)),
+      statusBadge(p.status),
+      h('span', { class: 'prompt-q' }, p.question || h('span', { class: 'muted' }, 'No question')),
+      h('span', { class: 'muted small' }, `${fmtInt(p.answer.length)} chars`)));
+  row.addEventListener('toggle', () => {
+    if (!row.open || row.dataset.filled) return;
+    row.dataset.filled = '1';
+    const turn = state.data.turnsById.get(p.turn_id);
+    row.append(h('div', { class: 'prompt-body' },
+      h('div', { class: 'ids' },
+        h('span', { class: 'mono' }, `turn ${p.turn_id ?? '–'}`),
+        h('span', null, p.chat_model ?? ''),
+        h('span', null, `template ${p.template_set ?? '–'}`),
+        h('span', null, `temperature ${p.temperature ?? '–'}`),
+        h('span', null, `max_tokens ${p.max_tokens ?? '–'}`)),
+      p.messages.map((m) => h('div', { class: 'msg' },
+        h('div', { class: 'msg-role' }, m?.role ?? 'message'),
+        h('div', { class: 'msg-text' }, String(m?.content ?? '')))),
+      h('div', { class: 'msg' }, h('div', { class: 'msg-role' }, 'Answer'), h('div', { class: 'msg-text' }, p.answer || '(empty)')),
+      turn ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'button ghost', onclick: () => openTurn(turn) }, "Show the turn's timings")) : null));
+  });
+  return row;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files, and any of them as plain text
+// ---------------------------------------------------------------------------------------------
+
+function renderFiles() {
+  const d = state.data;
+  const rows = d.files.map((f) => h('tr', null,
+    h('td', { class: 'mono' }, f.name),
+    h('td', null, f.desc),
+    h('td', { class: 'num' }, fmtBytes(f.size)),
+    h('td', { class: 'num' }, fmtDateTime(f.modified)),
+    h('td', null, f.kind ? f.read ?? 'Plain text' : h('span', { class: 'muted' }, 'Not read')),
+    h('td', null, f.kind ? h('button', { type: 'button', class: 'button ghost', onclick: () => openRaw(f.name) }, 'View') : null)));
+  fill($('#files-body'),
+    h('section', { class: 'card' },
+      h('h2', null, d.path),
+      h('p', { class: 'lead' }, `Times are in this computer's time zone (${tzLabel()}). Only the files the viewer knows are read; it never opens the others.`),
+      d.files.length
+        ? h('div', { class: 'table-wrap' }, h('table', null,
+          h('thead', null, h('tr', null, ['File', 'What it is', 'Size', 'Modified', 'Read', ''].map((label, i) => h('th', { class: i === 2 || i === 3 ? 'num' : null }, label)))),
+          h('tbody', null, rows)))
+        : h('p', { class: 'empty' }, 'This folder has no files.'),
+      h('div', { id: 'raw-view' })));
+  renderRaw();
+}
+
+async function openRaw(name, { scroll = true } = {}) {
+  const f = state.data.files.find((file) => file.name === name);
+  if (!f) return;
+  const q = state.raw.name === name ? state.raw.q : '';
+  try {
+    // Through a folder handle the file is read afresh, so it shows what is on disk now.
+    const file = f.handle ? await f.handle.getFile() : f.file;
+    state.raw = { name, q, text: await file.text() };
+  } catch (error) {
+    state.raw = { name, q, text: null };
+    showError(`Could not read ${name}: ${error?.message ?? error}`);
+  }
+  renderRaw();
+  if (scroll) $('#raw-view')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// The last lines are the ones a developer wants; a 10 MB log in full would only slow the page.
+function renderRaw() {
+  const view = $('#raw-view');
+  if (!view) return;
+  const raw = state.raw;
+  if (raw.text == null) {
+    fill(view);
+    return;
+  }
+  const lines = raw.text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const width = String(lines.length).length;
+  const count = h('span', { class: 'muted', style: 'font-weight:400' });
+  const pre = h('pre', { class: 'raw', tabindex: '0', 'aria-label': `Contents of ${raw.name}` });
+  const input = h('input', { type: 'search', placeholder: 'Show lines containing…', 'aria-label': `Find in ${raw.name}`, value: raw.q });
+  const draw = () => {
+    const q = raw.q.trim().toLowerCase();
+    const matched = [];
+    lines.forEach((line, i) => { if (!q || line.toLowerCase().includes(q)) matched.push(i); });
+    const shown = matched.slice(-RAW_LINES);
+    count.textContent = ` · ${matched.length > RAW_LINES ? `the last ${fmtInt(RAW_LINES)} of ${fmtInt(matched.length)} lines` : plural(matched.length, 'line')}`;
+    pre.textContent = shown.map((i) => `${String(i + 1).padStart(width)}  ${lines[i]}`).join('\n');
+    pre.scrollTop = pre.scrollHeight;
+  };
+  input.addEventListener('input', () => { raw.q = input.value; draw(); });
+  fill(view, h('div', { class: 'raw-head' }, h('strong', null, raw.name, count), input), pre);
+  draw();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tooltip
+// ---------------------------------------------------------------------------------------------
+
+function showTip(event, content) {
+  const tip = $('#tooltip');
+  fill(tip, ...content);
+  tip.hidden = false;
+  moveTip(event);
+}
+
+function showTipAt(el, content) {
+  const tip = $('#tooltip');
+  fill(tip, ...content);
+  tip.hidden = false;
+  const box = el.getBoundingClientRect();
+  place(tip, box.left + box.width / 2, box.top);
+}
+
+function moveTip(event) {
+  place($('#tooltip'), event.clientX, event.clientY - 8);
+}
+
+function place(tip, x, y) {
+  const w = tip.offsetWidth;
+  const hgt = tip.offsetHeight;
+  const left = Math.min(Math.max(8, x - w / 2), window.innerWidth - w - 8);
+  const top = y - hgt - 10 < 8 ? y + 28 : y - hgt - 10;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideTip() {
+  $('#tooltip').hidden = true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------------------------
+
+function onInput(selector, apply, event = 'input') {
+  $(selector).addEventListener(event, (e) => apply(e.target));
+}
+
+function wire() {
+  $('#choose').addEventListener('click', chooseFolder);
+  $('#choose-top').addEventListener('click', chooseFolder);
+  $('#choose-files').addEventListener('click', () => $('#pick-files').click());
+  $('#pick-dir').addEventListener('change', (e) => {
+    if (e.target.files.length) load({ kind: 'files', files: [...e.target.files] });
+    e.target.value = '';
+  });
+  $('#pick-files').addEventListener('change', (e) => {
+    if (e.target.files.length) load({ kind: 'files', files: [...e.target.files] });
+    e.target.value = '';
+  });
+  $('#reload').addEventListener('click', () => state.source && load(state.source));
+  $('#live').addEventListener('change', (e) => setLive(e.target.checked));
+
+  let depth = 0;
+  window.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    depth += 1;
+    $('#drop-overlay').hidden = false;
+  });
+  window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) $('#drop-overlay').hidden = true; });
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => { depth = 0; onDrop(e); });
+
+  const tabs = TABS.map((name) => $(`#tab-${name}`));
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(TABS[i]));
+    tab.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const visible = TABS.filter((name) => !$(`#tab-${name}`).hidden);
+      const at = visible.indexOf(state.tab);
+      const next = visible[(at + (e.key === 'ArrowRight' ? 1 : visible.length - 1)) % visible.length];
+      selectTab(next, true);
+    });
+  });
+
+  onInput('#report-run', (el) => { state.report.run = el.value; renderOverview(); }, 'change');
+  onInput('#report-warm', (el) => { state.report.warmOnly = el.checked; renderOverview(); }, 'change');
+  onInput('#report-grounded', (el) => { state.report.groundedOnly = el.checked; renderOverview(); }, 'change');
+
+  const turnsChanged = () => { state.turns.limit = LIST_STEP.turns; renderTurns(); };
+  onInput('#turns-run', (el) => { state.turns.run = el.value; turnsChanged(); }, 'change');
+  onInput('#turns-status', (el) => { state.turns.status = el.value; turnsChanged(); }, 'change');
+  onInput('#turns-flagged', (el) => { state.turns.flaggedOnly = el.checked; turnsChanged(); }, 'change');
+  onInput('#turns-q', (el) => { state.turns.q = el.value; turnsChanged(); });
+
+  const eventsChanged = () => { state.events.limit = LIST_STEP.events; renderEvents(); };
+  onInput('#ev-level', (el) => { state.events.level = el.value; eventsChanged(); }, 'change');
+  onInput('#ev-event', (el) => { state.events.event = el.value; eventsChanged(); }, 'change');
+  onInput('#ev-source', (el) => { state.events.source = el.value; eventsChanged(); }, 'change');
+  onInput('#ev-order', (el) => { state.events.order = el.value; eventsChanged(); }, 'change');
+  onInput('#ev-q', (el) => { state.events.q = el.value; eventsChanged(); });
+
+  onInput('#pr-q', (el) => { state.prompts.q = el.value; state.prompts.limit = LIST_STEP.prompts; renderPrompts(); });
+
+  const dialog = $('#turn-dialog');
+  $('#turn-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+}
+
+// Served by the log server: open its folder at once and follow it. From disk: the last folder,
+// if the browser still allows it, or the start screen.
+async function start() {
+  if (await servedHere()) {
+    await load({ kind: 'served' });
+    setLive(true);
+    return;
+  }
+  await reopenLastFolder();
+}
+
+wire();
+selectTab('overview');
+start();
+</script>
+</body>
+</html>

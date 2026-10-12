@@ -1950,7 +1950,7 @@ ai-tutor/
 │   │   │   │   ├── v1/                     system.py, sessions.py, turns.py, speech.py, library.py, telemetry.py, dev.py
 │   │   │   │   └── internal.py             launcher control routes (12 §7)
 │   │   │   ├── schemas/                    HTTP request and response models (Pydantic): the API contract in code
-│   │   │   ├── telemetry/                  turn CSVs, prompt log (development only)
+│   │   │   ├── telemetry/                  turn CSVs, prompt log (development only), log viewer server (08 §6)
 │   │   │   ├── web.py                      serves the built UI
 │   │   │   └── tests/                      route, SSE and contract tests against openapi.yaml, with the test profile
 │   │   ├── composition/                    the only code that knows every component
@@ -2036,6 +2036,7 @@ ai-tutor/
 │   │   │   └── system/                     StatusBar, useSystemEvents
 │   │   ├── components/                     Button, Banner, Spinner, Dialog
 │   │   └── lib/                            telemetry.ts, time.ts, logger.ts
+│   ├── public/                             log-viewer.html: the log viewer (08 §6), copied into the build as is
 │   └── e2e/                                Playwright flows against the backend with backend/profiles/test.toml
 ├── launcher/                               AITutor.exe (Go, 12)
 │   ├── go.mod
@@ -2448,6 +2449,27 @@ Rules:
 facts (CPU, RAM total and free, Windows build, browser versions) into one file on the desktop for
 support. It never includes `state.db`, `user-library.db` or uploads, because those hold the
 student's questions and books.
+
+**Log viewer.** `app\current\web\log-viewer.html` (source: `frontend/public/log-viewer.html`)
+shows a logs folder in the browser: the latency numbers against the targets in 01 §5.1, each
+turn's stages, warnings and errors, and the runs compared. In development it also shows
+`prompts.jsonl`. It is one HTML file with no dependencies. Its content security policy allows
+no connection except to the address the page came from, and it works with the backend stopped.
+It reads `backend.log`, `launcher.log`, both turn CSVs and `prompts.jsonl`, including rotated and
+set-aside copies. `ollama.log` and `backend.stdio.log` are shown as plain text.
+
+There are two ways to open it:
+
+- **With the logs already loaded.** `python -m ai_tutor.api.telemetry.viewer` serves the page
+  and the log directory, read-only, on 127.0.0.1, then opens the browser. The directory is
+  `AITUTOR_LOG_DIR`, else `backend/logs` in a checkout, else `C:\ProgramData\AITutor\logs`. The
+  page then follows the files live. The command uses only the standard library, so on a laptop it
+  runs on the bundled Python, as a Start-menu shortcut (to add with the installer) or a later
+  `AITutor.exe --logs`. It refuses requests whose Host is not its own, so a website cannot reach
+  the logs through DNS rebinding.
+- **From disk.** A page opened from disk may read a folder only after someone picks it, so the
+  viewer asks for one. This is the way to read a support bundle unzipped on another machine.
+  Chrome can remember the folder, so later visits may open it without asking.
 
 ### 7. Troubleshooting
 

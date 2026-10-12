@@ -128,6 +128,33 @@ The API types in `frontend/src/api/types.gen.ts` are generated from
 [`docs/architecture/openapi.yaml`](docs/architecture/openapi.yaml) by `pnpm gen:api`, which `dev`,
 `build` and `typecheck` run first.
 
+### Log viewer
+
+[`frontend/public/log-viewer.html`](frontend/public/log-viewer.html) shows what the backend
+logged:
+- the latency numbers against their targets
+- where each turn's time went
+- warnings and errors
+- runs compared side by side
+- in development, the exact prompts
+
+It is one file with no dependencies and no network access, and the build copies it next to the
+UI. It works from wherever the app is deployed, from a checkout, or next to an unzipped support
+bundle, and the backend doesn't need to be running.
+
+To open it with the logs already loaded and followed live, start it from `backend/`:
+
+```bash
+uv run python -m ai_tutor.api.telemetry.viewer    # backend/logs, or AITUTOR_LOG_DIR; --log-dir DIR for another
+```
+
+The command serves the page and the log folder, read-only, on 127.0.0.1 and opens the browser.
+It needs only the standard library, so it also runs on an installed laptop's bundled Python,
+where it opens `C:\ProgramData\AITutor\logs`.
+
+You can also double-click the file and choose a logs folder (a parent folder works too). Chrome
+remembers the folder: if you allow it on every visit, the folder opens without asking next time.
+
 ## Documentation
 
 Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.md), in particular

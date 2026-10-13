@@ -77,8 +77,7 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(TutorError)
     async def tutor_error(request: Request, exc: TutorError) -> JSONResponse:
-        # 501 is an endpoint not built yet, which is expected, not a failure to log.
-        if _STATUS.get(exc.code, exc.status) >= 500 and exc.code != "NOT_IMPLEMENTED":
+        if _STATUS.get(exc.code, exc.status) >= 500:
             logging.getLogger(__name__).error(
                 "%s: %s",
                 exc.code,

@@ -117,9 +117,7 @@ paths:
     post:
       tags: [profiles]
       operationId: createProfile
-      summary: >-
-        Create a profile. The request and response are final; until the backend work is done it
-        answers 501 NOT_IMPLEMENTED after checking the request.
+      summary: Create a profile. It is saved, and lists after the others.
       requestBody:
         required: true
         content:
@@ -133,13 +131,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/StudentProfile' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
-        '501':
-          description: Not implemented in the backend yet (code NOT_IMPLEMENTED).
+        '409':
+          description: Another profile has this name, ignoring case (code PROFILE_NAME_TAKEN).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /api/v1/profiles/{profile_id}:
     parameters:

@@ -3,8 +3,9 @@
 Migrations are the numbered SQL files next to this module. On opening, every file numbered above
 `meta.schema_version` runs, each in one transaction with the new version (06 §5).
 
-For now the tutor only reads it (SessionService's SessionStore): nothing it answers is written
-here yet. `add_session` and `add_turn` exist for the development seeder (tools/seed_history.py).
+Profiles are added through the API (ProfileService). Chats are only read for now
+(SessionService's SessionStore): nothing the tutor answers is written here yet. `add_session`
+and `add_turn` exist for the development seeder (tools/seed_history.py).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import RLock
 
-from ai_tutor.common.errors import StorageUnavailable
+from ai_tutor.common.errors import ProfileNameTaken, StorageUnavailable
 from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.profiles import StudentProfile
 from ai_tutor.tutor.sessions import PastTurn, Session
@@ -97,6 +98,31 @@ class SqliteStateStore:
         with self._access() as conn:
             row = conn.execute(_PROFILES + " WHERE id = ?", (profile_id,)).fetchone()
         return None if row is None else _profile(row)
+
+    def add_profile(self, profile: StudentProfile) -> None:
+        """Raises ProfileNameTaken when another profile has the name, ignoring case (the
+        column is `unique collate nocase`)."""
+        with self._write() as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO profiles (id, name, avatar, grade, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        profile.profile_id,
+                        profile.name,
+                        profile.avatar or "",  # the column is NOT NULL: "" is no avatar
+                        profile.grade,
+                        profile.created_at.isoformat(),
+                        profile.updated_at.isoformat(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                if "profiles.name" not in str(exc):
+                    raise
+                raise ProfileNameTaken(
+                    f"Another profile is already called {profile.name}.",
+                    "Choose a different name.",
+                ) from exc
 
     # Sessions
 
@@ -219,7 +245,7 @@ def _profile(row: sqlite3.Row) -> StudentProfile:
     return StudentProfile(
         profile_id=row["id"],
         name=row["name"],
-        avatar=row["avatar"],
+        avatar=row["avatar"] or None,
         grade=row["grade"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),

@@ -6,7 +6,7 @@ export function listProfiles(limit = 100, offset = 0): Promise<StudentProfileLis
   return getJson<StudentProfileList>(`/api/v1/profiles?limit=${limit}&offset=${offset}`);
 }
 
-/** Creates a profile. Until the backend builds it, this fails with NOT_IMPLEMENTED (501). */
+/** Creates and saves a profile. Fails with PROFILE_NAME_TAKEN (409) when the name is in use. */
 export function createProfile(body: ProfileCreate): Promise<StudentProfile> {
   return postJson<StudentProfile>('/api/v1/profiles', body);
 }

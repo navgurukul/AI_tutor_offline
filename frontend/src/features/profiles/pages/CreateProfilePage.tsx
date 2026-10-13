@@ -29,7 +29,7 @@ export default function CreateProfilePage() {
   const [name, setName] = useState('');
   const [typed, setTyped] = useState(false);
   const [classNum, setClassNum] = useState<ClassNum>();
-  // What the backend said when making the profile failed, such as NOT_IMPLEMENTED.
+  // What the backend said when making the profile failed, such as PROFILE_NAME_TAKEN.
   const [error, setError] = useState<Problem | null>(null);
   const [saving, setSaving] = useState(false);
 

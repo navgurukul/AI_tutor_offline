@@ -1,16 +1,17 @@
 """Profiles: the students using this laptop (06 §3, the `profiles` table).
 
-Listing reads the state database, which starts with the profile 0001_init.sql adds. Creating a
-profile has its request and response fixed (POST /api/v1/profiles) but isn't built yet.
+The state database starts with the profile 0001_init.sql adds; new ones are added here.
 """
 
 from __future__ import annotations
 
+import os
+import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
-from ai_tutor.common.errors import NotImplementedYet, ProfileNotFound, StorageUnavailable
+from ai_tutor.common.errors import ProfileNotFound, StorageUnavailable
 from ai_tutor.tutor.sessions import PROFILE_NOT_FOUND
 
 
@@ -27,6 +28,7 @@ class StudentProfile:
 class ProfileStore(Protocol):
     def profiles(self, limit: int, offset: int) -> list[StudentProfile]: ...
     def profile(self, profile_id: str) -> StudentProfile | None: ...
+    def add_profile(self, profile: StudentProfile) -> None: ...
 
 
 class ProfileService:
@@ -47,9 +49,22 @@ class ProfileService:
         return profile
 
     def create(self, name: str, grade: int, avatar: str | None) -> StudentProfile:
-        raise NotImplementedYet("Creating a profile isn't implemented in the backend yet.")
+        """Saves a new profile. Raises ProfileNameTaken when another has the name, ignoring
+        case. `name` comes trimmed."""
+        now = datetime.now(UTC)
+        profile = StudentProfile(new_id(), name, avatar or None, grade, now, now)
+        self._require_store().add_profile(profile)
+        return profile
 
     def _require_store(self) -> ProfileStore:
         if self._store is None:
             raise StorageUnavailable("The state database did not open; see the startup log.")
         return self._store
+
+
+def new_id() -> str:
+    """A time-ordered UUIDv7 as 32 lowercase hex characters, so ids sort by creation."""
+    value = (time.time_ns() // 1_000_000) << 80 | int.from_bytes(os.urandom(10))
+    value = (value & ~(0xF << 76)) | (0x7 << 76)  # version 7
+    value = (value & ~(0x3 << 62)) | (0x2 << 62)  # RFC 4122 variant
+    return f"{value:032x}"

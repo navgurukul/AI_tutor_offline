@@ -28,11 +28,11 @@ async def list_profiles(profiles: Profiles, limit: Limit = 50, offset: Offset = 
     "",
     status_code=201,
     operation_id="createProfile",
-    responses={501: {"description": "Not implemented in the backend yet."}},
+    responses={409: {"description": "Another profile has this name (PROFILE_NAME_TAKEN)."}},
 )
 async def create_profile(body: ProfileCreate, profiles: Profiles, response: Response) -> StudentProfile:
-    """Creates a profile. The request and response are final; the backend work is not done yet,
-    so for now it answers 501 NOT_IMPLEMENTED after checking the request."""
+    """Creates a profile and saves it, so it lists with the others. The name is unique on the
+    laptop, ignoring case."""
     created = profiles.create(body.name, body.class_level, body.avatar)
     response.headers["Location"] = f"/api/v1/profiles/{created.profile_id}"
     return _profile(created)

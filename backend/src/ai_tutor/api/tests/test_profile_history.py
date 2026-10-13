@@ -1,4 +1,7 @@
-"""A profile's chat history in API v1: the chats the seeder saved, and those of this run."""
+"""Profiles and their chat history in API v1: profiles are saved; chats are the ones the seeder
+saved and those of this run."""
+
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -136,19 +139,68 @@ def test_lists_the_profiles_in_the_database(client: TestClient) -> None:
     assert client.get("/api/v1/profiles", params={"offset": 1}).json()["profiles"] == []
 
 
-def test_creating_a_profile_checks_the_request_then_says_it_is_not_built_yet(
-    client: TestClient,
-) -> None:
-    response = client.post("/api/v1/profiles", json={"name": "Asha", "class": 9, "avatar": "owl"})
+def test_a_created_profile_is_saved_and_lists_after_the_others(client: TestClient) -> None:
+    response = client.post("/api/v1/profiles", json={"name": " Asha ", "class": 9, "avatar": "owl"})
 
-    assert response.status_code == 501
-    assert response.headers["content-type"].startswith("application/problem+json")
-    assert response.json()["code"] == "NOT_IMPLEMENTED"
+    assert response.status_code == 201
+    asha = response.json()
+    assert {k: asha[k] for k in ("name", "class_level", "avatar")} == {
+        "name": "Asha",
+        "class_level": 9,
+        "avatar": "owl",
+    }
+    assert re.fullmatch(r"[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}", asha["profile_id"])  # UUIDv7
+    assert response.headers["location"] == f"/api/v1/profiles/{asha['profile_id']}"
+    assert asha["created_at"] == asha["updated_at"] and asha["created_at"].endswith("Z")
 
-    for body in ({"name": "Asha", "class": 13}, {"name": "  ", "class": 9}, {"class": 9},
-                 {"name": "Asha", "class": 9, "grade": 9}):
-        refused = client.post("/api/v1/profiles", json=body)
-        assert refused.status_code == 422, body
-        assert refused.json()["code"] == "VALIDATION_FAILED"
-    # The doc's other spelling of the class.
-    assert client.post("/api/v1/profiles", json={"name": "Asha", "class_level": 9}).status_code == 501
+    ravi = client.post("/api/v1/profiles", json={"name": "Ravi", "class_level": 7}).json()
+    assert ravi["avatar"] is None
+
+    names = [p["name"] for p in client.get("/api/v1/profiles").json()["profiles"]]
+    assert names == ["Bright Dolphin", "Asha", "Ravi"]
+    assert client.get(f"/api/v1/profiles/{asha['profile_id']}").json() == asha
+    store = client.app.state.services.store  # type: ignore[attr-defined]
+    assert store.profile(asha["profile_id"]).name == "Asha"  # in the database, not just memory
+
+
+def test_a_new_profile_starts_with_no_chats_and_can_ask(client: TestClient) -> None:
+    profile_id = client.post("/api/v1/profiles", json={"name": "Asha", "class": 9}).json()[
+        "profile_id"
+    ]
+    assert client.get(f"/api/v1/profiles/{profile_id}/sessions").json() == {"sessions": []}
+
+    session = client.post(SESSIONS, json={"profile": PROFILE, "profile_id": profile_id}).json()
+    client.post(f"{SESSIONS}/{session['session_id']}/turns", json={"question": "What is inertia?"})
+    sessions = client.get(f"/api/v1/profiles/{profile_id}/sessions").json()["sessions"]
+    assert [s["preview"] for s in sessions] == ["What is inertia?"]
+
+
+def test_a_name_is_taken_whatever_its_case(client: TestClient) -> None:
+    client.post("/api/v1/profiles", json={"name": "Asha", "class": 9})
+
+    response = client.post("/api/v1/profiles", json={"name": "ASHA", "class": 8})
+    assert response.status_code == 409
+    assert response.json()["code"] == "PROFILE_NAME_TAKEN"
+    taken = client.post("/api/v1/profiles", json={"name": "bright dolphin", "class": 9})
+    assert taken.json()["code"] == "PROFILE_NAME_TAKEN"
+    assert len(client.get("/api/v1/profiles").json()["profiles"]) == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "Asha", "class": 13},
+        {"name": "Asha", "class": 5},
+        {"name": "  ", "class": 9},
+        {"name": "x" * 41, "class": 9},
+        {"class": 9},
+        {"name": "Asha"},
+        {"name": "Asha", "class": 9, "grade": 9},
+    ],
+)
+def test_refuses_a_profile_that_breaks_the_rules(client: TestClient, body: dict[str, object]) -> None:
+    response = client.post("/api/v1/profiles", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_FAILED"
+    assert len(client.get("/api/v1/profiles").json()["profiles"]) == 1

@@ -37,6 +37,12 @@ class ProfileNotFound(_ConversationError):
     title = "Profile not found"
 
 
+class ProfileNameTaken(_ConversationError):
+    code = "PROFILE_NAME_TAKEN"
+    status = 409
+    title = "Name already taken"
+
+
 class TurnNotFound(_ConversationError):
     code = "TURN_NOT_FOUND"
     status = 404
@@ -69,19 +75,6 @@ class EmbeddingModelUnavailable(TutorError):
 class IndexUnavailable(TutorError):
     def __init__(self, detail: str) -> None:
         super().__init__("INDEX_UNAVAILABLE", detail)
-
-
-class NotImplementedYet(TutorError):
-    """An endpoint whose contract is fixed but whose backend work isn't done yet."""
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(
-            "NOT_IMPLEMENTED",
-            detail,
-            hint="This needs to be implemented in the backend.",
-            status=501,
-            title="Not implemented yet",
-        )
 
 
 class StorageUnavailable(TutorError):

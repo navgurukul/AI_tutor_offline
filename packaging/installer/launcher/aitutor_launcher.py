@@ -122,6 +122,7 @@ def backend_env() -> dict[str, str]:
         "AITUTOR_EMBEDDING_MODEL_PATH": str(models / "embeddings" / "e5-small"),
         "AI_TUTOR_TTS_MODEL_DIR": str(models / "tts"),
         "AITUTOR_DB_PATH": str(DATA / "data" / "user-library.db"),
+        "AITUTOR_STATE_DIR": str(DATA / "data"),
         "AITUTOR_LOG_DIR": str(LOGS),
         "WEB_DIR": str(APP / "web"),
         "BIND_HOST": "127.0.0.1",

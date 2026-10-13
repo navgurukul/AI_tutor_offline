@@ -40,7 +40,8 @@ _BACKEND = Path(__file__).resolve().parents[3]
 
 @dataclass(frozen=True)
 class StorageSettings:
-    # The state database (06 §3), relative to backend/. Without one, an empty one in memory.
+    # The state database (06 §3), relative to backend/ or under {state}. Without one, an empty
+    # one in memory.
     path: str = ":memory:"
 
 
@@ -126,7 +127,9 @@ async def build(
 def _open_store(path: str) -> SqliteStateStore | None:
     """The state database. If it can't open, the tutor still answers; only the history is gone."""
     if path != ":memory:":
-        resolved = Path(path).expanduser()
+        # {state} is the folder the launcher names (02 §8); backend/data in development.
+        state_dir = os.environ.get("AITUTOR_STATE_DIR", str(_BACKEND / "data"))
+        resolved = Path(path.replace("{state}", state_dir)).expanduser()
         path = str(resolved if resolved.is_absolute() else _BACKEND / resolved)
     try:
         return SqliteStateStore(path)

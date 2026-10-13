@@ -21,9 +21,11 @@ from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
 from ai_tutor.speech import SpeechService, create_speech_to_text
 from ai_tutor.speech.casing import make_transcript_case_restorer
+from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
+    ProfileService,
     PromptSettings,
     SessionService,
     TurnPolicy,
@@ -32,11 +34,21 @@ from ai_tutor.tutor import (
 
 logger = logging.getLogger(__name__)
 
+_BACKEND = Path(__file__).resolve().parents[3]
+
+
+def tutor_db_path() -> Path:
+    """AITUTOR_TUTOR_DB_PATH, default data/tutor.db; a relative path is under backend/."""
+    value = Path(os.environ.get("AITUTOR_TUTOR_DB_PATH", "data/tutor.db")).expanduser()
+    return (value if value.is_absolute() else _BACKEND / value).resolve()
+
 
 @dataclass(frozen=True)
 class Services:
     profile: str
     chat_model: ChatModel
+    store: SqliteTutorStore
+    profiles: ProfileService
     sessions: SessionService
     turns: TurnService
     rag: RagComponents | None = None
@@ -48,14 +60,24 @@ class Services:
             try:
                 await self.chat_model.aclose()
             finally:
-                if self.rag is not None:
-                    await self.rag.aclose()
+                try:
+                    if self.rag is not None:
+                        await self.rag.aclose()
+                finally:
+                    self.store.close()
 
 
 async def build(
-    profile: Profile, turn_log: TurnLog | None = None, *, rag_settings: RagSettings | None = None,
+    profile: Profile,
+    turn_log: TurnLog | None = None,
+    *,
+    rag_settings: RagSettings | None = None,
+    tutor_db: Path | str | None = None,
 ) -> Services:
-    """`turn_log` receives every turn's record; the API passes the one that writes the files."""
+    """`turn_log` receives every turn's record; the API passes the one that writes the files.
+
+    `tutor_db` overrides tutor_db_path(), for tests (":memory:").
+    """
     knowledge_settings = profile.section("knowledge_base")
     local_settings = (
         read_settings(LocalSettings, knowledge_settings, "knowledge_base")
@@ -70,14 +92,21 @@ async def build(
         context=policy_section(ContextSettings, "context"),
         prompts=policy_section(PromptSettings, "prompts"),
     )
-    sessions = SessionService()
-    # Last, as it may open connections: closed again if the template set fails to load.
-    chat_model: ChatModel = _create(profile, "chat_model", "llm", "create_chat_model")
+    store = SqliteTutorStore(tutor_db if tutor_db is not None else tutor_db_path())
+    try:
+        # Last, as it may open connections: closed again if the template set fails to load.
+        chat_model: ChatModel = _create(profile, "chat_model", "llm", "create_chat_model")
+    except BaseException:
+        store.close()
+        raise
+    profiles = ProfileService(store)
+    sessions = SessionService(store)
     rag: RagComponents | None = None
     try:
         knowledge_base: KnowledgeBase
         if local_settings is not None:
             rag = await asyncio.to_thread(build_rag, rag_settings or RagSettings.from_env())
+            rag.retrieval = local_settings
             knowledge_base = LocalKnowledgeBase(rag.knowledge_base, local_settings)
         else:
             knowledge_base = _create(profile, "knowledge_base", "rag", "create_knowledge_base")
@@ -86,10 +115,13 @@ async def build(
         try:
             await chat_model.aclose()
         finally:
-            if rag is not None:
-                await rag.aclose()
+            try:
+                if rag is not None:
+                    await rag.aclose()
+            finally:
+                store.close()
         raise
-    return Services(profile.name, chat_model, sessions, turns, rag)
+    return Services(profile.name, chat_model, store, profiles, sessions, turns, rag)
 
 
 def build_speech_service() -> SpeechService | None:

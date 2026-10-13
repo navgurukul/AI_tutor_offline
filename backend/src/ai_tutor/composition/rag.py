@@ -1,11 +1,12 @@
 """Composition root for local RAG providers and asynchronous ingestion."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ai_tutor.ingestion.service import IngestionService
 from ai_tutor.rag import LibraryKnowledgeBase
 from ai_tutor.rag.config import RagSettings
+from ai_tutor.rag.providers.local import LocalSettings
 from ai_tutor.storage import JobRepository
 
 
@@ -14,6 +15,8 @@ class RagComponents:
     knowledge_base: LibraryKnowledgeBase
     jobs: JobRepository
     ingestion: IngestionService
+    # The profile's k/max_distance, so /rag/retrieve defaults match what the tutor uses.
+    retrieval: LocalSettings = field(default_factory=LocalSettings)
 
     async def aclose(self) -> None:
         try:

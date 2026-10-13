@@ -2,15 +2,26 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ai_tutor.api.schemas.common import BookId, Grade
+from ai_tutor.api.schemas.common import BookId, Grade, Subject
 
 
 class RetrieveRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+    query: str = Field(
+        min_length=1, max_length=4000, pattern=r"\S", examples=["What is inertia?"]
+    )
     grade: Grade
-    subject: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$")
-    k: int = Field(default=4, ge=1, le=20)
-    max_distance: float = Field(default=0.9, ge=0, le=2)
+    subject: Subject = None
+    k: int | None = Field(
+        default=None, ge=1, le=20,
+        description="Passages to return; omitted means the server's tutor setting.",
+    )
+    max_distance: float | None = Field(
+        default=None, ge=0, le=2,
+        description=(
+            "Cosine-distance cutoff (lower is more similar); omitted means the server's tutor "
+            "setting, so results match what a v2 turn would receive. Pass 2 to disable it."
+        ),
+    )
 
 
 class RetrievedChunk(BaseModel):
@@ -20,7 +31,7 @@ class RetrievedChunk(BaseModel):
     book_id: BookId
     title: str
     grade: Grade
-    subject: str
+    subject: str | None = None
     chapter: str
     heading: str
     page_start: int

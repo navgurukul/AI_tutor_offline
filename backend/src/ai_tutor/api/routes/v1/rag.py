@@ -25,8 +25,12 @@ router = APIRouter(
 @router.post("/retrieve", operation_id="retrievePassages")
 async def retrieve_passages(body: RetrieveRequest, rag: RagDependency) -> RetrieveResponse:
     started = time.perf_counter()
+    k = body.k if body.k is not None else rag.retrieval.k
+    max_distance = (
+        body.max_distance if body.max_distance is not None else rag.retrieval.max_distance
+    )
     chunks = await asyncio.to_thread(
-        rag.knowledge_base.retrieve, body.query, body.grade, body.subject, body.k, body.max_distance,
+        rag.knowledge_base.retrieve, body.query, body.grade, body.subject, k, max_distance,
     )
     log_event(
         logger,

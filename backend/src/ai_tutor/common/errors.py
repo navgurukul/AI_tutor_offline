@@ -25,6 +25,24 @@ class _ConversationError(TutorError):
         )
 
 
+class ProfileNotFound(_ConversationError):
+    code = "PROFILE_NOT_FOUND"
+    status = 404
+    title = "Profile not found"
+
+
+class ProfileNameTaken(_ConversationError):
+    code = "PROFILE_NAME_TAKEN"
+    status = 409
+    title = "A profile with this name already exists"
+
+
+class StorageUnavailable(_ConversationError):
+    code = "STORAGE_UNAVAILABLE"
+    status = 503
+    title = "The tutor's storage is not available"
+
+
 class SessionNotFound(_ConversationError):
     code = "SESSION_NOT_FOUND"
     status = 404

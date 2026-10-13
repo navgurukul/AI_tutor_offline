@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ai_tutor.api.main import create_app
 from ai_tutor.api.middleware.request_id import RequestId
 from ai_tutor.api.telemetry.turns import COLUMNS, TURNS_FILE
-from ai_tutor.api.tests.test_turns import ask, start_session
+from ai_tutor.api.tests.test_turns import ask, new_profile, start_session
 from ai_tutor.common import logs
 from ai_tutor.common.profile import Profile, ProfileError
 from ai_tutor.rag import RetrievalQuery, RetrievalResult
@@ -69,10 +70,16 @@ def csv_rows(log_dir: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(file))
 
 
+def chat(client: TestClient) -> tuple[str, str]:
+    """A fresh profile and a session in it. Each app run in a test shares one database."""
+    profile_id = new_profile(client, f"Student {uuid4().hex[:8]}")
+    return profile_id, start_session(client, profile_id)
+
+
 def test_every_line_of_a_turn_carries_its_request_and_turn_ids(run: Run, tmp_path: Path) -> None:
     client = run(levels="ai_tutor.tutor=DEBUG")
-    session_id = start_session(client)
-    response = ask(client, session_id, "What is inertia?")
+    profile_id, session_id = chat(client)
+    response = ask(client, profile_id, session_id, "What is inertia?")
     stop(client)
 
     request_id = response.headers["x-request-id"]
@@ -90,15 +97,15 @@ def test_every_line_of_a_turn_carries_its_request_and_turn_ids(run: Run, tmp_pat
         "fake:scripted",
         "test",
     )
-    assert request["route"] == "/api/v1/sessions/{session_id}/turns"
+    assert request["route"] == "/api/v2/profiles/{profile_id}/sessions/{session_id}/turns"
     assert (request["status"], request["client_gone"]) == (200, False)
 
 
 def test_each_turn_is_one_csv_row_under_the_contract_header(run: Run, tmp_path: Path) -> None:
     client = run()
-    session_id = start_session(client)
-    ask(client, session_id, "What is inertia?")
-    ask(client, session_id, "What is mass?", accept="application/json")
+    profile_id, session_id = chat(client)
+    ask(client, profile_id, session_id, "What is inertia?")
+    ask(client, profile_id, session_id, "What is mass?", accept="application/json")
     stop(client)
 
     with (tmp_path / TURNS_FILE).open(encoding="utf-8-sig", newline="") as file:
@@ -115,7 +122,7 @@ def test_each_turn_is_one_csv_row_under_the_contract_header(run: Run, tmp_path: 
 def test_a_failed_turn_is_a_row_too(run: Run, tmp_path: Path) -> None:
     client = run(reply="One two three")
     client.app.state.services.chat_model.fail_after_words = 1  # type: ignore[attr-defined]
-    ask(client, start_session(client), "What is inertia?")
+    ask(client, *chat(client), "What is inertia?")
     stop(client)
 
     [row] = csv_rows(tmp_path)
@@ -129,7 +136,7 @@ def test_a_failed_turn_is_a_row_too(run: Run, tmp_path: Path) -> None:
 def test_a_csv_with_another_header_is_set_aside_not_appended_to(run: Run, tmp_path: Path) -> None:
     (tmp_path / TURNS_FILE).write_text("ts_utc,turn_id,ttft_ms\n2026-09-01,abc,4000\n")
     client = run()
-    ask(client, start_session(client), "What is inertia?")
+    ask(client, *chat(client), "What is inertia?")
     stop(client)
 
     [old] = tmp_path.glob("turns-backend-old-*.csv")
@@ -141,7 +148,7 @@ def test_a_csv_that_cannot_be_read_is_set_aside_too(run: Run, tmp_path: Path) ->
     """As when someone saved it from Excel as UTF-16."""
     (tmp_path / TURNS_FILE).write_text("ts_utc,turn_id\n2026-09-01,abc\n", encoding="utf-16")
     client = run()
-    ask(client, start_session(client), "What is inertia?")
+    ask(client, *chat(client), "What is inertia?")
     stop(client)
 
     [old] = tmp_path.glob("turns-backend-old-*.csv")
@@ -151,14 +158,14 @@ def test_a_csv_that_cannot_be_read_is_set_aside_too(run: Run, tmp_path: Path) ->
 
 def test_a_csv_from_an_earlier_month_is_set_aside_under_its_month(run: Run, tmp_path: Path) -> None:
     client = run()
-    session_id = start_session(client)
-    ask(client, session_id, "What is inertia?")
+    profile_id, session_id = chat(client)
+    ask(client, profile_id, session_id, "What is inertia?")
     stop(client)
     september = time.mktime((2026, 9, 15, 12, 0, 0, 0, 0, -1))
     os.utime(tmp_path / TURNS_FILE, (september, september))
 
     client = run()
-    ask(client, start_session(client), "What is mass?")
+    ask(client, *chat(client), "What is mass?")
     stop(client)
 
     assert len(csv_rows(tmp_path)) == 1
@@ -172,7 +179,7 @@ def test_a_packaged_build_writes_no_student_text_anywhere(
     """The sentinel test (15 §8): with prompt capture asked for, too."""
     monkeypatch.setenv("PACKAGED", "1")
     client = run(reply="The answer is MARKER-IN-THE-ANSWER, said slowly.", level="DEBUG")
-    ask(client, start_session(client), "Why does MARKER-IN-THE-QUESTION happen?")
+    ask(client, *chat(client), "Why does MARKER-IN-THE-QUESTION happen?")
     stop(client)
 
     written = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.iterdir()}
@@ -185,7 +192,7 @@ def test_a_packaged_build_writes_no_student_text_anywhere(
 
 def test_a_development_build_captures_the_exact_prompt_and_answer(run: Run, tmp_path: Path) -> None:
     client = run()
-    ask(client, start_session(client), "What is inertia?")
+    ask(client, *chat(client), "What is inertia?")
     stop(client)
 
     [line] = (tmp_path / "prompts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -197,8 +204,8 @@ def test_a_development_build_captures_the_exact_prompt_and_answer(run: Run, tmp_
 def test_a_request_id_from_the_client_is_kept_and_any_other_is_replaced(run: Run) -> None:
     client = run(file=False)
 
-    kept = client.get("/api/v1/sessions", headers={"X-Request-ID": "ui-0123456789"})
-    replaced = client.get("/api/v1/sessions", headers={"X-Request-ID": "no spaces allowed"})
+    kept = client.get("/api/v2/profiles", headers={"X-Request-ID": "ui-0123456789"})
+    replaced = client.get("/api/v2/profiles", headers={"X-Request-ID": "no spaces allowed"})
 
     assert kept.headers["x-request-id"] == "ui-0123456789"
     assert replaced.headers["x-request-id"] != "no spaces allowed"
@@ -207,7 +214,7 @@ def test_a_request_id_from_the_client_is_kept_and_any_other_is_replaced(run: Run
 def test_a_problem_names_the_request_it_came_from(run: Run) -> None:
     client = run(file=False)
 
-    response = ask(client, "0" * 32, "What is inertia?")
+    response = ask(client, new_profile(client), "0" * 32, "What is inertia?")
 
     assert response.status_code == 404
     assert response.json()["request_id"] == response.headers["x-request-id"]
@@ -221,7 +228,7 @@ def test_a_bug_is_a_500_that_names_its_request_and_is_logged_with_it(
 
     monkeypatch.setattr(SampleKnowledgeBase, "retrieve", broken)
     client = run()
-    response = ask(client, start_session(client), "What is inertia?", accept="application/json")
+    response = ask(client, *chat(client), "What is inertia?", accept="application/json")
     stop(client)
 
     assert response.status_code == 500

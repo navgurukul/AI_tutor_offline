@@ -15,6 +15,7 @@ There is never an assistant turn. Sending the previous answer back cost about 3.
 prefill per turn, and a small model copies the shape of its own last reply.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +28,7 @@ TEMPLATES = Path(__file__).parent / "templates"
 @dataclass(frozen=True)
 class TemplateSet:
     name: str
-    system: str  # {grade}, {subject}
+    system: str  # {grade}, {subject} (its sentence is dropped when there is no subject)
     context: str  # {excerpts}
 
     @classmethod
@@ -47,14 +48,22 @@ def build_messages(
     templates: TemplateSet,
     *,
     grade: int,
-    subject: str,
+    subject: str | None,
     question: str,
     excerpts: str,
 ) -> list[ChatMessage]:
-    system = templates.system.format(grade=grade, subject=subject_name(subject))
+    """With no subject, the template's sentence that names it is left out."""
+    system = templates.system
+    if subject is None:
+        system = _SUBJECT_SENTENCE.sub("", system, count=1).lstrip()
+    system = system.format(grade=grade, subject=subject_name(subject) if subject else "")
     if excerpts:
         system = f"{system}\n\n{templates.context.format(excerpts=excerpts)}"
     return [ChatMessage("system", system), ChatMessage("user", question)]
+
+
+# The sentence holding {subject}, with the space before it: "... student. Subject: {subject}."
+_SUBJECT_SENTENCE = re.compile(r"\s*[^.]*\{subject\}[^.]*\.")
 
 
 def subject_name(subject: str) -> str:

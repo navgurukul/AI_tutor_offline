@@ -10,19 +10,40 @@ from ai_tutor.rag import RetrievalQuery, RetrievalResult
 from ai_tutor.rag.providers.sample.knowledge_base import SampleKnowledgeBase
 
 ID = "5f0c2a9d1b7e4c3a8f6d2e1b0a9c8d7e"
+PROFILES = "/api/v2/profiles"
 
 
-def start_session(client: TestClient) -> str:
-    response = client.post("/api/v1/sessions", json={"profile": {"grade": 9, "subject": "science"}})
+def new_profile(client: TestClient, name: str = "Asha", class_level: int = 9) -> str:
+    response = client.post(PROFILES, json={"name": name, "class": class_level})
+    assert response.status_code == 201
+    profile_id: str = response.json()["profile_id"]
+    return profile_id
+
+
+def start_session(client: TestClient, profile_id: str, subject: str | None = "science") -> str:
+    response = client.post(f"{PROFILES}/{profile_id}/sessions", json={"subject": subject})
     assert response.status_code == 201
     session_id: str = response.json()["session_id"]
     return session_id
 
 
-def ask(client: TestClient, session_id: str, question: str, accept: str = "") -> httpx2.Response:
+def turns_url(profile_id: str, session_id: str | None = None) -> str:
+    if session_id is None:
+        return f"{PROFILES}/{profile_id}/turns"
+    return f"{PROFILES}/{profile_id}/sessions/{session_id}/turns"
+
+
+def ask(
+    client: TestClient,
+    profile_id: str,
+    session_id: str | None,
+    question: str,
+    accept: str = "",
+    **body: Any,
+) -> httpx2.Response:
     headers = {"Accept": accept} if accept else {}
     return client.post(
-        f"/api/v1/sessions/{session_id}/turns", json={"question": question}, headers=headers
+        turns_url(profile_id, session_id), json={"question": question, **body}, headers=headers
     )
 
 
@@ -35,7 +56,10 @@ def parse_events(body: str) -> list[tuple[int, str, dict[str, Any]]]:
 
 
 def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str) -> None:
-    response = ask(client, start_session(client), "What is inertia?")
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    response = ask(client, profile_id, session_id, "What is inertia?")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -48,6 +72,16 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
 
     started, retrieval, completed = events[0][2], events[1][2], events[-1][2]
     assert started["model"] == "fake:scripted"
+    assert (started["profile_id"], started["session_id"], started["seq"]) == (
+        profile_id,
+        session_id,
+        1,
+    )
+    assert (started["subject"], started["class_level"], started["new_session"]) == (
+        "science",
+        9,
+        False,
+    )
     assert all(source["book_id"] == "cbse-2026-g9-science" for source in retrieval["sources"])
     streamed = "".join(data["text"] for _, name, data in events if name == "answer.delta")
     assert streamed == completed["answer"] == reply
@@ -55,46 +89,111 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
     assert set(completed["timings"]) == {"retrieval_ms", "prefill_ms", "ttft_ms", "total_ms"}
 
 
-def test_accept_json_returns_the_finished_turn(client: TestClient, reply: str) -> None:
-    session_id = start_session(client)
+def test_a_question_without_a_session_starts_one(client: TestClient) -> None:
+    profile_id = new_profile(client)
 
-    response = ask(client, session_id, "What is inertia?", accept="application/json")
+    events = parse_events(ask(client, profile_id, None, "What is inertia?").text)
+
+    started = events[0][2]
+    assert (started["new_session"], started["seq"], started["subject"]) == (True, 1, None)
+    session = client.get(f"{PROFILES}/{profile_id}/sessions/{started['session_id']}").json()
+    assert (session["turn_count"], session["title"], session["subject"]) == (
+        1,
+        "What is inertia?",
+        None,
+    )
+    follow_up = ask(client, profile_id, started["session_id"], "And mass?", "application/json")
+    assert follow_up.json()["seq"] == 2
+
+
+def test_a_new_chat_can_be_started_in_a_subject(client: TestClient) -> None:
+    profile_id = new_profile(client)
+
+    turn = ask(client, profile_id, None, "What is inertia?", "application/json", subject="science")
+
+    assert turn.json()["subject"] == "science"
+    session_id = turn.json()["session_id"]
+    assert client.get(f"{PROFILES}/{profile_id}/sessions/{session_id}").json()["subject"] == (
+        "science"
+    )
+
+
+def test_a_refused_first_question_leaves_no_empty_session(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(available=False)
+    profile_id = new_profile(client)
+
+    response = ask(client, profile_id, None, "What is inertia?")
+
+    assert response.status_code == 503
+    assert client.get(f"{PROFILES}/{profile_id}/sessions").json()["sessions"] == []
+
+
+def test_accept_json_returns_the_finished_turn(client: TestClient, reply: str) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    response = ask(client, profile_id, session_id, "What is inertia?", accept="application/json")
 
     assert response.status_code == 200
     turn = response.json()
-    assert (turn["session_id"], turn["seq"], turn["status"]) == (session_id, 1, "completed")
+    assert (turn["profile_id"], turn["session_id"], turn["seq"], turn["status"]) == (
+        profile_id,
+        session_id,
+        1,
+        "completed",
+    )
     assert (turn["question"], turn["answer"], turn["model"]) == (
         "What is inertia?",
         reply,
         "fake:scripted",
     )
+    assert (turn["subject"], turn["class_level"], turn["finish_reason"]) == ("science", 9, "stop")
+    assert turn["error_code"] is None
+    assert turn["completed_at"] is not None
+    stored = client.get(f"{turns_url(profile_id, session_id)}/{turn['turn_id']}").json()
+    assert stored == turn
 
 
 def test_no_turn_is_marked_as_a_follow_up(client: TestClient) -> None:
     """The field stays in the contract while follow-up handling is redesigned."""
-    session_id = start_session(client)
-    ask(client, session_id, "What is inertia?")
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    ask(client, profile_id, session_id, "What is inertia?")
 
-    events = parse_events(ask(client, session_id, "How is it related to mass?").text)
+    events = parse_events(ask(client, profile_id, session_id, "How is it related to mass?").text)
 
     assert events[1][1] == "retrieval.completed"
     assert events[1][2]["follow_up"] is False
 
 
-def test_an_unknown_session_is_a_404_problem_before_anything_streams(client: TestClient) -> None:
-    response = ask(client, ID, "What is inertia?")
+def test_an_unknown_profile_or_session_is_a_404_problem_before_anything_streams(
+    client: TestClient,
+) -> None:
+    profile_id = new_profile(client)
+    other = new_profile(client, "Ravi")
+    others_session = start_session(client, other)
 
-    assert response.status_code == 404
-    assert response.headers["content-type"] == "application/problem+json"
-    assert response.json()["code"] == "SESSION_NOT_FOUND"
+    for pid, sid, code in (
+        (ID, None, "PROFILE_NOT_FOUND"),
+        (ID, others_session, "PROFILE_NOT_FOUND"),
+        (profile_id, ID, "SESSION_NOT_FOUND"),
+        (profile_id, others_session, "SESSION_NOT_FOUND"),
+    ):
+        response = ask(client, pid, sid, "What is inertia?")
+        assert response.status_code == 404
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["code"] == code
 
 
 def test_a_model_that_is_down_is_a_503_problem_before_anything_streams(
     client_with: Callable[..., TestClient],
 ) -> None:
     client = client_with(available=False)
+    profile_id = new_profile(client)
 
-    response = ask(client, start_session(client), "What is inertia?")
+    response = ask(client, profile_id, start_session(client, profile_id), "What is inertia?")
 
     assert response.status_code == 503
     problem = response.json()
@@ -107,7 +206,7 @@ def test_a_failure_mid_answer_ends_the_stream_with_an_error_event(
 ) -> None:
     client = client_with(fail_after_words=2)
 
-    events = parse_events(ask(client, start_session(client), "What is inertia?").text)
+    events = parse_events(ask(client, new_profile(client), None, "What is inertia?").text)
 
     assert [name for _, name, _ in events][-3:] == ["answer.delta", "answer.delta", "error"]
     assert events[-1][2]["code"] == "LLM_TIMEOUT"
@@ -122,7 +221,7 @@ def test_a_bug_mid_turn_is_a_500_problem_not_plain_text(
     monkeypatch.setattr(SampleKnowledgeBase, "retrieve", broken)
     client = client_with(raise_server_exceptions=False)
 
-    response = ask(client, start_session(client), "What is inertia?", accept="application/json")
+    response = ask(client, new_profile(client), None, "What is inertia?", "application/json")
 
     assert response.status_code == 500
     assert response.headers["content-type"] == "application/problem+json"
@@ -132,17 +231,16 @@ def test_a_bug_mid_turn_is_a_500_problem_not_plain_text(
 def test_the_turn_list_holds_this_sessions_turns_oldest_first(
     client: TestClient, reply: str
 ) -> None:
-    session_id, other = start_session(client), start_session(client)
-    streamed = parse_events(ask(client, session_id, "What is inertia?").text)
-    client.post(
-        f"/api/v1/sessions/{session_id}/turns",
-        json={"question": "What is mass?", "input_mode": "voice"},
-        headers={"Accept": "application/json"},
-    )
-    ask(client, other, "What is an atom?")
+    profile_id = new_profile(client)
+    session_id, other = start_session(client, profile_id), start_session(client, profile_id)
+    streamed = parse_events(ask(client, profile_id, session_id, "What is inertia?").text)
+    ask(client, profile_id, session_id, "What is mass?", "application/json", input_mode="voice")
+    ask(client, profile_id, other, "What is an atom?")
 
-    turns = client.get(f"/api/v1/sessions/{session_id}/turns").json()["turns"]
+    listed = client.get(turns_url(profile_id, session_id)).json()
+    turns = listed["turns"]
 
+    assert listed["has_more"] is False
     assert [(t["seq"], t["question"], t["input_mode"]) for t in turns] == [
         (1, "What is inertia?", "text"),
         (2, "What is mass?", "voice"),
@@ -159,53 +257,72 @@ def test_the_turn_list_holds_this_sessions_turns_oldest_first(
     assert first["timings"] == streamed[-1][2]["timings"]
     assert first["usage"] == streamed[-1][2]["usage"]
     assert first["completed_at"] is not None
-    limited = client.get(f"/api/v1/sessions/{session_id}/turns", params={"limit": 1})
-    assert limited.json()["turns"] == turns[:1]
-    other_turns = client.get(f"/api/v1/sessions/{other}/turns").json()["turns"]
+    limited = client.get(turns_url(profile_id, session_id), params={"limit": 1}).json()
+    assert (limited["turns"], limited["has_more"]) == (turns[:1], True)
+    second_page = client.get(turns_url(profile_id, session_id), params={"offset": 1}).json()
+    assert second_page["turns"] == turns[1:]
+    other_turns = client.get(turns_url(profile_id, other)).json()["turns"]
     assert [t["question"] for t in other_turns] == ["What is an atom?"]
 
 
-def test_one_turn_can_be_read_back(client: TestClient) -> None:
-    session_id = start_session(client)
-    turn = ask(client, session_id, "What is inertia?", accept="application/json").json()
+def test_the_profile_history_holds_every_chats_turns_newest_first(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    for question in ("What is inertia?", "What is an atom?"):
+        ask(client, profile_id, None, question, "application/json")
+    ask(client, new_profile(client, "Ravi"), None, "What is a cell?", "application/json")
 
-    response = client.get(f"/api/v1/sessions/{session_id}/turns/{turn['turn_id']}")
+    history = client.get(turns_url(profile_id)).json()
 
-    assert response.status_code == 200
-    stored = response.json()
-    assert {key: stored[key] for key in ("turn_id", "seq", "question", "answer", "status")} == {
-        key: turn[key] for key in ("turn_id", "seq", "question", "answer", "status")
-    }
+    assert [t["question"] for t in history["turns"]] == ["What is an atom?", "What is inertia?"]
+    assert len({t["session_id"] for t in history["turns"]}) == 2
+    assert client.get(turns_url(ID)).json()["code"] == "PROFILE_NOT_FOUND"
+
+
+def test_a_question_can_name_its_own_subject_in_a_session(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id, subject=None)
+
+    turn = ask(client, profile_id, session_id, "What is inertia?", "application/json",
+               subject="science").json()
+
+    assert turn["subject"] == "science"
+    session = client.get(f"{PROFILES}/{profile_id}/sessions/{session_id}").json()
+    assert session["subject"] is None
 
 
 def test_an_unknown_turn_is_a_404_problem(client: TestClient) -> None:
-    session_id, other = start_session(client), start_session(client)
-    turn_id = ask(client, other, "What is inertia?", accept="application/json").json()["turn_id"]
+    profile_id = new_profile(client)
+    session_id, other = start_session(client, profile_id), start_session(client, profile_id)
+    turn_id = ask(client, profile_id, other, "What is inertia?", "application/json").json()[
+        "turn_id"
+    ]
 
-    for path in (f"{session_id}/turns/{ID}", f"{session_id}/turns/{turn_id}"):
-        response = client.get(f"/api/v1/sessions/{path}")
+    for missing in (ID, turn_id):
+        response = client.get(f"{turns_url(profile_id, session_id)}/{missing}")
         assert response.status_code == 404
         assert response.json()["code"] == "TURN_NOT_FOUND"
-    assert client.get(f"/api/v1/sessions/{ID}/turns").json()["code"] == "SESSION_NOT_FOUND"
+    assert client.get(turns_url(profile_id, ID)).json()["code"] == "SESSION_NOT_FOUND"
 
 
 def test_a_failed_turn_is_listed_as_failed_with_its_partial_answer(
     client_with: Callable[..., TestClient],
 ) -> None:
     client = client_with(fail_after_words=2)
-    session_id = start_session(client)
-    ask(client, session_id, "What is inertia?")
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    ask(client, profile_id, session_id, "What is inertia?")
 
-    (turn,) = client.get(f"/api/v1/sessions/{session_id}/turns").json()["turns"]
+    (turn,) = client.get(turns_url(profile_id, session_id)).json()["turns"]
 
     assert turn["status"] == "failed"
+    assert turn["error_code"] == "LLM_TIMEOUT"
     assert turn["answer"]
     assert turn["timings"] is None
 
 
 @pytest.mark.parametrize("question", ["", "   \n"])
 def test_an_empty_question_is_a_validation_problem(client: TestClient, question: str) -> None:
-    response = ask(client, start_session(client), question)
+    response = ask(client, new_profile(client), None, question)
 
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_FAILED"

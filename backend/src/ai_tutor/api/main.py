@@ -13,9 +13,11 @@ from fastapi import FastAPI
 
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
-from ai_tutor.api.routes import v1
+from ai_tutor.api.routes import health, v1
 from ai_tutor.api.settings import ApiSettings
 from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
+from ai_tutor.api.telemetry.run import app_version, is_packaged
+from ai_tutor.api.web import mount_ui
 from ai_tutor.common import machine
 from ai_tutor.common.errors import TutorError
 from ai_tutor.common.logs import log_event
@@ -117,12 +119,24 @@ def create_app(
                     turn_log.close()
                     logs.close()
 
-    app = FastAPI(title="AI Tutor API", version="1.0.0-draft", lifespan=lifespan)
+    packaged = is_packaged()
+    app = FastAPI(
+        title="AI Tutor API",
+        version="1.0.0-draft",
+        lifespan=lifespan,
+        # A packaged build serves no API browser (03 §1).
+        docs_url=None if packaged else "/docs",
+        redoc_url=None if packaged else "/redoc",
+        openapi_url=None if packaged else "/openapi.json",
+    )
+    app.state.app_version = app_version(packaged)
     app.state.rag_settings = rag_settings
     # Preserve dependency injection for clients that exercise routes without entering lifespan.
     app.state.tts_service = tts_service
     errors.install(app)
+    app.include_router(health.router)
     app.include_router(v1.router)
+    mount_ui(app)
     app.add_middleware(RequestId)
     return app
 

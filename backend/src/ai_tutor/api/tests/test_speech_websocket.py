@@ -98,9 +98,9 @@ def make_client(
 @pytest.fixture(autouse=True)
 def isolate_latency_log(tmp_path, monkeypatch):
     path = tmp_path / "logs" / "stt_latency.jsonl"
-    real_path = latency_log.LOG_PATH
+    real_path = latency_log.DEFAULT_LOG_DIR / "stt_latency.jsonl"
     before = hashlib.sha256(real_path.read_bytes()).digest() if real_path.exists() else None
-    monkeypatch.setattr(latency_log, "LOG_PATH", path)
+    monkeypatch.setenv("AITUTOR_LOG_DIR", str(path.parent))
     yield path
     after = hashlib.sha256(real_path.read_bytes()).digest() if real_path.exists() else None
     assert after == before, "API tests must not modify the repository's real latency log"
@@ -114,7 +114,7 @@ def test_websocket_start_pcm_partial_stop_final_and_cleanup(caplog) -> None:
     service = FixtureService()
     service.final_text = "private test transcript 7f3a"
     service.partial_text = "private partial 2b91"
-    log_path = latency_log.LOG_PATH
+    log_path = latency_log.default_log_path()
     with make_client(service).websocket_connect(
         "/api/v1/speech/stt/stream", headers={"origin": "http://127.0.0.1:5173"}
     ) as socket:

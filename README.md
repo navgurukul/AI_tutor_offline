@@ -216,6 +216,21 @@ where it opens `C:\ProgramData\AITutor\logs`.
 You can also double-click the file and choose a logs folder (a parent folder works too). Chrome
 remembers the folder: if you allow it on every visit, the folder opens without asking next time.
 
+### Windows test installer
+
+`AITutor-Setup-<version>-<commit>.exe` installs everything on an offline Windows laptop: Python,
+Ollama, the models and the UI. To build one, push a tag such as `installer-0.1.0-test1`; the
+**Windows installer** workflow uploads the `.exe` and its `.bin`. Building by hand, testing on
+the laptop and the build's known limits are in
+[`packaging/installer/README.md`](packaging/installer/README.md).
+
+To run the installed app's start command against a checkout, with the UI from `pnpm build`:
+
+```bash
+cd backend
+PACKAGED=1 WEB_DIR=../frontend/dist uv run python -m ai_tutor.api.serve   # UI and API on http://127.0.0.1:8756
+```
+
 ## Documentation
 
 Start with the [architecture pack](docs/architecture/AI%20Tutor%20Architecture.md), in particular

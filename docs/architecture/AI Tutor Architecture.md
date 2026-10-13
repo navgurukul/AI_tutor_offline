@@ -2107,7 +2107,7 @@ ai-tutor/
 │   └── reports/                            ingestion and evaluation reports per corpus version
 ├── packaging/
 │   ├── pins/                               exact versions and hashes of Python, engines and models, per profile
-│   ├── installer/                          WiX MSI and Burn bundle
+│   ├── installer/                          Inno Setup installer, interim launcher, icons (test builds)
 │   └── dev/                                developer scripts, including the POC's launch.ps1 for comparison runs
 ├── docs/
 │   ├── architecture/                       this pack, its ADRs and openapi.yaml
@@ -4840,6 +4840,13 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **07 · Windows test installer.** `packaging/installer/` now holds an Inno Setup installer
+  (one screen, then install) instead of the WiX MSI, for test builds on the reference laptop. An
+  interim Python launcher stands in for `AITutor.exe` (12) until it exists. The payload comes
+  from `backend/tools/payload/build_payload.py` and `packaging/pins/runtime.json`. Unlike 08 §2,
+  the app code sits in Program Files, because nothing updates it in place yet. tutor-api gains
+  `GET /health`, serves the built UI from `WEB_DIR`, and hides `/docs` when `PACKAGED` (02 §8,
+  03 §1).
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
   numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
   (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV

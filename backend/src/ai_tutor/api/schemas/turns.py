@@ -1,24 +1,52 @@
-# backend\src\ai_tutor\api\schemas\turns.py
-"""HTTP models for /api/v1/sessions/{session_id}/turns and its answer stream (03 §3)."""
+"""HTTP models for /api/v2 turns and their answer stream (03 §3).
+
+A turn is one question and its answer. Its `turn_id` is the reference for everything the backend
+logged while answering it.
+"""
 
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from ai_tutor.api.schemas.common import BookId, Grade, HexId, InputMode, LibraryName
+from ai_tutor.api.schemas.common import (
+    BookId,
+    ClassLevel,
+    Grade,
+    HexId,
+    InputMode,
+    LibraryName,
+    Subject,
+)
 
 
 class TurnCreate(BaseModel):
-    question: str = Field(min_length=1, max_length=1000, pattern=r"\S")  # not only spaces
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"question": "What is inertia?", "input_mode": "text"},
+                {"question": "What is inertia?", "input_mode": "text", "subject": "science"},
+            ]
+        },
+    )
+
+    question: str = Field(
+        min_length=1, max_length=1000, pattern=r"\S", examples=["What is inertia?"]
+    )  # not only spaces
     input_mode: InputMode = "text"
+    subject: Subject = Field(
+        default=None,
+        description="A new chat's subject; on an existing chat, this one question's. "
+        "null, \"\" or leaving it out: the chat's own subject, or any subject.",
+    )
 
 
 class Source(BaseModel):
     book_id: BookId
     title: str
     grade: Grade
-    subject: str
+    subject: str | None = None
     chapter: str | None = None
     heading: str
     page_start: int
@@ -42,11 +70,16 @@ class TurnTimings(BaseModel):
 class Turn(BaseModel):
     turn_id: HexId
     session_id: HexId
-    seq: int = Field(ge=1)
+    profile_id: HexId
+    seq: int = Field(ge=1, description="1, 2, 3... within the session.")
     question: str
     input_mode: InputMode
+    subject: str | None = Field(description="What the question was searched in; None: any.")
+    class_level: ClassLevel
     status: Literal["streaming", "completed", "cancelled", "failed"]
-    answer: str | None = None
+    answer: str | None = Field(default=None, description="As far as it got, if it did not finish.")
+    finish_reason: Literal["stop", "length"] | None = None
+    error_code: str | None = Field(default=None, description="Why a failed turn failed.")
     sources: list[Source]
     model: str
     usage: Usage | None = None
@@ -57,6 +90,7 @@ class Turn(BaseModel):
 
 class TurnList(BaseModel):
     turns: list[Turn]
+    has_more: bool
 
 
 # The `data` of each answer stream event, by event name.
@@ -65,6 +99,11 @@ class TurnList(BaseModel):
 class TurnStartedEvent(BaseModel):  # turn.started
     turn_id: HexId
     session_id: HexId
+    profile_id: HexId
+    seq: int
+    subject: str | None
+    class_level: ClassLevel
+    new_session: bool = Field(description="The question started this chat.")
     model: str
     created_at: datetime
 

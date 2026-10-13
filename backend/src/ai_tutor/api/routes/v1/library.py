@@ -23,7 +23,9 @@ router = APIRouter(
     },
 )
 BookIdPath = Annotated[str, PathParameter(pattern=BOOK_ID_PATTERN)]
-SubjectForm = Annotated[str, Form(min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$")]
+SubjectForm = Annotated[
+    str, Form(min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$", examples=["science"])
+]
 
 
 def _book(row: dict[str, Any]) -> Book:

@@ -15,6 +15,7 @@ it, or at `close`.
 """
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import math
@@ -22,12 +23,12 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
-from uuid import uuid4
 
 from ai_tutor.common import logs, machine
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TurnInProgress, TutorError
+from ai_tutor.common.ids import new_id
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.telemetry import (
     NoTurnLog,
@@ -41,7 +42,8 @@ from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDel
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
 from ai_tutor.tutor.prompts import TemplateSet, build_messages
-from ai_tutor.tutor.sessions import InputMode, PastTurn, Session, SessionService
+from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
+from ai_tutor.tutor.sessions import SessionService
 
 logger = logging.getLogger(__name__)
 
@@ -86,13 +88,18 @@ class AcceptedTurn:
     created_at: datetime
     received: float  # time.perf_counter() when start() was called: the turn's clock starts here
     accept_ms: int
-    past: PastTurn  # the session's history entry, filled in as the turn runs
+    past: PastTurn  # the stored turn, filled in as the turn runs and saved as it ends
+    new_session: bool  # the session was created for this turn
 
 
 @dataclass(frozen=True)
 class TurnStarted:
     turn_id: str
     session_id: str
+    profile_id: str
+    seq: int
+    subject: str | None
+    class_level: int
     model: str
     created_at: datetime
 
@@ -154,26 +161,63 @@ class TurnService:
         self._last_ended: float | None = None  # time.perf_counter() when the last turn ended
 
     async def start(
-        self, session_id: str, question: str, input_mode: InputMode = "text"
+        self,
+        profile_id: str,
+        session_id: str | None,
+        question: str,
+        input_mode: InputMode = "text",
+        subject: str | None = None,
     ) -> AcceptedTurn:
-        """Accepts a question if the session exists, no turn is running and the model is up.
+        """Accepts a question if the profile (and the session, when given) exists, no turn is
+        running and the model is up.
 
-        Raises SessionNotFound, TurnInProgress or ModelUnavailable otherwise, before anything
-        has streamed.
+        Without a `session_id` it starts a new session, in `subject` if given, once the question
+        is accepted, so a refused first question leaves no empty session behind. `subject` on a
+        question to an existing session searches that one question in it; None keeps the
+        session's subject, which may itself be None: any subject.
+
+        Raises ProfileNotFound, SessionNotFound, TurnInProgress or ModelUnavailable otherwise,
+        before anything has streamed.
         """
         received = time.perf_counter()
+        logs.profile_id.set(profile_id)
         logs.session_id.set(session_id)
         try:
-            session, turn_id, health_ms = await self._claim(session_id)
+            if session_id is None:
+                self._sessions.check_profile(profile_id)
+                existing = None
+            else:
+                existing = self._sessions.get(profile_id, session_id)
+            turn_id, health_ms = await self._claim()
         except TutorError as error:
             log_event(logger, "turn.refused", f"turn refused: {error.code}", code=error.code)
             raise
 
         question = question.strip()
-        seq = self._sessions.record_question(session, question)
-        created_at = _now()
-        past = PastTurn(turn_id, seq, question, input_mode, self._chat.id, created_at)
-        session.turns.append(past)
+        session: Session | None = existing
+        try:
+            if session is None:
+                session = self._sessions.create(profile_id, subject)
+            logs.session_id.set(session.session_id)
+            past = PastTurn(
+                turn_id=turn_id,
+                session_id=session.session_id,
+                profile_id=profile_id,
+                seq=0,
+                question=question,
+                input_mode=input_mode,
+                subject=subject or session.subject,
+                class_level=session.class_level,
+                model=self._chat.id,
+                created_at=now(),
+            )
+            seq = self._sessions.add_turn(past)
+        except BaseException:
+            self._claimed = None
+            if existing is None and session is not None:
+                with contextlib.suppress(Exception):  # the store is likely what failed
+                    self._sessions.delete(profile_id, session.session_id)
+            raise
         accept_ms = _ms_since(received, time.perf_counter())
         log_event(
             logger,
@@ -184,8 +228,12 @@ class TurnService:
             seq=seq,
             question_chars=len(question),
             input_mode=input_mode,
+            new_session=existing is None,
         )
-        turn = AcceptedTurn(turn_id, session, question, seq, created_at, received, accept_ms, past)
+        turn = AcceptedTurn(
+            turn_id, session, question, seq, past.created_at, received, accept_ms, past,
+            new_session=existing is None,
+        )
         self._waiting = (turn, contextvars.copy_context())
         return turn
 
@@ -193,12 +241,11 @@ class TurnService:
         """Records a turn still waiting for its answer to start. Call it at shutdown."""
         self._abandon()
 
-    async def _claim(self, session_id: str) -> tuple[Session, str, int]:
-        session = self._sessions.get(session_id)
+    async def _claim(self) -> tuple[str, int]:
         if self._busy():
             raise TurnInProgress(*BUSY)
         self._abandon()  # a turn accepted earlier whose answer never started: this one replaces it
-        turn_id = uuid4().hex
+        turn_id = new_id()
         self._claimed, self._claimed_at = turn_id, math.inf  # before the first await
         checking = time.perf_counter()
         try:
@@ -212,7 +259,7 @@ class TurnService:
             raise
         self._claimed_at = time.monotonic()
         logs.turn_id.set(turn_id)
-        return session, turn_id, _ms_since(checking, time.perf_counter())
+        return turn_id, _ms_since(checking, time.perf_counter())
 
     async def run(self, turn: AcceptedTurn) -> AsyncGenerator[TurnEvent, None]:
         """Retrieves, builds the prompt and streams the answer, as events."""
@@ -221,7 +268,8 @@ class TurnService:
             raise TurnInProgress(*BUSY)
         async with self._gate:
             self._claimed, self._waiting = None, None
-            session = turn.session
+            session, past = turn.session, turn.past
+            logs.profile_id.set(session.profile_id)
             logs.session_id.set(session.session_id)
             logs.turn_id.set(turn.turn_id)
             meter = self._meter(turn)
@@ -229,11 +277,20 @@ class TurnService:
             parts: list[str] = []
             sent: list[Passage] = []
             try:
-                yield TurnStarted(turn.turn_id, session.session_id, self._chat.id, turn.created_at)
+                yield TurnStarted(
+                    turn.turn_id,
+                    session.session_id,
+                    session.profile_id,
+                    turn.seq,
+                    past.subject,
+                    past.class_level,
+                    self._chat.id,
+                    turn.created_at,
+                )
 
                 asked = time.perf_counter()
                 found = await self._knowledge.retrieve(
-                    RetrievalQuery(turn.question, session.grade, session.subject)
+                    RetrievalQuery(turn.question, past.class_level, past.subject)
                 )
                 answered = time.perf_counter()
                 sent = prompt_passages(
@@ -241,9 +298,11 @@ class TurnService:
                     turn.question,
                     passage_max_chars=self._policy.context.passage_max_chars,
                     budget_chars=self._policy.context.budget_chars,
-                    reuse=session.excerpts,
+                    reuse=self._sessions.excerpts(session.session_id),
                 )
-                session.excerpts = {passage.chunk_id: passage.text for passage in sent}
+                self._sessions.set_excerpts(
+                    session.session_id, {passage.chunk_id: passage.text for passage in sent}
+                )
                 excerpts = format_excerpts(sent)
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
                 yield SourcesFound(tuple(sent), len(excerpts), found.retrieval_ms)
@@ -251,8 +310,8 @@ class TurnService:
                 building = time.perf_counter()
                 messages = build_messages(
                     self._templates,
-                    grade=session.grade,
-                    subject=session.subject,
+                    grade=past.class_level,
+                    subject=past.subject,
                     question=turn.question,
                     excerpts=excerpts,
                 )
@@ -292,6 +351,7 @@ class TurnService:
                 self._last_ended = time.perf_counter()
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 meter.fill(turn.past, "".join(parts), tuple(sent))
+                self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and request is not None:
                     self._turn_log.capture(meter.capture(request, "".join(parts)))
 
@@ -306,7 +366,8 @@ class TurnService:
             return
         turn, context = self._waiting
         self._waiting = self._claimed = None
-        turn.past.status, turn.past.completed_at = "cancelled", _now()
+        turn.past.status, turn.past.completed_at = "cancelled", now()
+        self._sessions.finish_turn(turn.past)
         context.run(log_event, logger, "turn.stage", stage="abandoned", level=logging.INFO)
         context.run(self._turn_log.record, self._meter(turn).record(answer_chars=0))
 
@@ -417,13 +478,15 @@ class _TurnMeter:
         )
 
     def fill(self, past: PastTurn, answer: str, sources: tuple[Passage, ...]) -> None:
-        """Writes how the turn ended into the session's history entry."""
+        """Writes how the turn ended into its stored record."""
         past.status = self.status
         past.answer = answer or None
         past.sources = sources
-        past.completed_at = _now()
+        past.completed_at = now()
+        past.error_code = self._error_code
         if self._completed is not None:
             usage = self._completed.usage
+            past.finish_reason = self._completed.finish_reason
             past.prompt_tokens, past.completion_tokens = (
                 usage.prompt_tokens,
                 usage.completion_tokens,
@@ -506,7 +569,3 @@ class _TurnMeter:
 
 def _ms_since(start: float, end: float) -> int:
     return round((end - start) * 1000)
-
-
-def _now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)

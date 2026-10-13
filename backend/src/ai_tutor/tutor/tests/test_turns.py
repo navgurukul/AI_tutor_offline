@@ -7,16 +7,24 @@ from collections.abc import AsyncGenerator
 import pytest
 
 from ai_tutor.common import logs
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, SessionNotFound, TurnInProgress
+from ai_tutor.common.errors import (
+    ModelTimeout,
+    ModelUnavailable,
+    ProfileNotFound,
+    SessionNotFound,
+    TurnInProgress,
+)
 from ai_tutor.common.telemetry import PromptCapture, TurnRecord
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm import ChatEvent, ChatRequest, Completed
 from ai_tutor.llm.testing import FakeChatModel
 from ai_tutor.rag import Passage
 from ai_tutor.rag.testing import FakeKnowledgeBase
+from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor import (
     AnswerDelta,
     AnswerFinished,
+    ProfileService,
     SessionService,
     SourcesFound,
     TurnEvent,
@@ -24,6 +32,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
+from ai_tutor.tutor.turns import AcceptedTurn
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
 INERTIA = Passage(
@@ -69,7 +78,7 @@ class RecordingTurnLog:
 
 
 class Tutor:
-    """A TurnService on the fakes, with one session open."""
+    """A TurnService on the fakes and an in-memory store, with one profile and session open."""
 
     def __init__(
         self,
@@ -80,15 +89,31 @@ class Tutor:
     ) -> None:
         self.chat = chat or FakeChatModel(REPLY)
         self.knowledge = FakeKnowledgeBase(passages)
-        self.sessions = SessionService()
+        self.store = SqliteTutorStore(":memory:")
+        self.sessions = SessionService(self.store)
         self.log = RecordingTurnLog(captures_prompts)
         self.service = TurnService(
             self.chat, self.knowledge, self.sessions, policy or TurnPolicy(), self.log
         )
-        self.session = self.sessions.create(9, "science")
+        self.profile = ProfileService(self.store).create("Asha", 9)
+        self.session = self.sessions.create(self.profile.profile_id, "science")
+
+    async def start(
+        self, question: str, session_id: str | None = "", subject: str | None = None
+    ) -> AcceptedTurn:
+        """In the open session unless another (or None, for a new one) is named."""
+        return await self.service.start(
+            self.profile.profile_id,
+            self.session.session_id if session_id == "" else session_id,
+            question,
+            subject=subject,
+        )
+
+    def turn_count(self) -> int:
+        return self.sessions.get(self.profile.profile_id, self.session.session_id).turn_count
 
     async def ask(self, question: str) -> list[TurnEvent]:
-        turn = await self.service.start(self.session.session_id, question)
+        turn = await self.start(question)
         return [event async for event in self.service.run(turn)]
 
     def sent(self, index: int = -1) -> tuple[str, str]:
@@ -164,12 +189,12 @@ async def test_a_question_with_no_passages_reaches_the_model_without_excerpts() 
 
 async def test_only_one_turn_runs_at_a_time() -> None:
     tutor = Tutor()
-    turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    turn = await tutor.start("What is inertia?")
     events = tutor.service.run(turn)
     await anext(events)  # running now
 
     with pytest.raises(TurnInProgress):
-        await tutor.service.start(tutor.session.session_id, "What is mass?")
+        await tutor.start("What is mass?")
 
     await events.aclose()
     assert len(await tutor.ask("What is mass?")) > 2
@@ -186,14 +211,14 @@ async def test_two_questions_sent_at_once_are_not_both_accepted() -> None:
     tutor = Tutor(chat=SlowToCheck(REPLY))
 
     accepted, refused = await asyncio.gather(
-        tutor.service.start(tutor.session.session_id, "What is inertia?"),
-        tutor.service.start(tutor.session.session_id, "What does the ozone layer do?"),
+        tutor.start("What is inertia?"),
+        tutor.start("What does the ozone layer do?"),
         return_exceptions=True,
     )
 
     assert isinstance(refused, TurnInProgress)
     assert not isinstance(accepted, BaseException)
-    assert tutor.session.turn_count == 1
+    assert tutor.turn_count() == 1
     assert isinstance([event async for event in tutor.service.run(accepted)][-1], AnswerFinished)
 
 
@@ -202,9 +227,9 @@ async def test_a_turn_that_never_starts_streaming_frees_the_tutor_in_time(
 ) -> None:
     monkeypatch.setattr("ai_tutor.tutor.turns._START_WITHIN_S", 0.0)
     tutor = Tutor()
-    abandoned = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    abandoned = await tutor.start("What is inertia?")
 
-    turn = await tutor.service.start(tutor.session.session_id, "What is mass?")
+    turn = await tutor.start("What is mass?")
 
     with pytest.raises(TurnInProgress):
         await anext(tutor.service.run(abandoned))
@@ -218,7 +243,7 @@ async def test_a_turn_that_never_starts_streaming_is_recorded_when_the_next_repl
     tutor = Tutor()
     # In a task of its own, as its request's would be, so its ids stay out of the next turn's.
     abandoned = await asyncio.create_task(
-        tutor.service.start(tutor.session.session_id, "What is inertia?")
+        tutor.start("What is inertia?")
     )
 
     await tutor.ask("What is mass?")
@@ -237,7 +262,7 @@ async def test_a_turn_that_never_starts_streaming_is_recorded_when_the_next_repl
 async def test_a_turn_still_waiting_to_stream_at_shutdown_is_recorded_once() -> None:
     tutor = Tutor()
     await tutor.ask("What is inertia?")
-    waiting = await tutor.service.start(tutor.session.session_id, "What is mass?")
+    waiting = await tutor.start("What is mass?")
 
     tutor.service.close()
     tutor.service.close()
@@ -253,7 +278,7 @@ async def test_a_turn_still_waiting_to_stream_at_shutdown_is_recorded_once() -> 
 
 async def test_stopping_an_answer_closes_the_model_stream_and_frees_the_tutor() -> None:
     tutor = Tutor(chat=FakeChatModel(REPLY, delay_s=0.01))
-    turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    turn = await tutor.start("What is inertia?")
     events = tutor.service.run(turn)
     async for event in events:
         if isinstance(event, AnswerDelta):
@@ -269,16 +294,16 @@ async def test_a_model_that_is_down_is_refused_before_anything_streams() -> None
     tutor = Tutor(chat=FakeChatModel(REPLY, available=False))
 
     with pytest.raises(ModelUnavailable):
-        await tutor.service.start(tutor.session.session_id, "What is inertia?")
-    assert tutor.session.turn_count == 0
+        await tutor.start("What is inertia?")
+    assert tutor.turn_count() == 0
 
     tutor.chat.available = True
-    await tutor.service.start(tutor.session.session_id, "What is inertia?")  # not left busy
+    await tutor.start("What is inertia?")  # not left busy
 
 
 async def test_a_failure_mid_answer_raises_after_the_words_so_far() -> None:
     tutor = Tutor(chat=FakeChatModel(REPLY, fail_after_words=2))
-    turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    turn = await tutor.start("What is inertia?")
     words = []
 
     with pytest.raises(ModelTimeout):
@@ -287,7 +312,7 @@ async def test_a_failure_mid_answer_raises_after_the_words_so_far() -> None:
                 words.append(event.text)
 
     assert words == ["Inertia", " is"]
-    await tutor.service.start(tutor.session.session_id, "Why?")  # the gate is free again
+    await tutor.start("Why?")  # the gate is free again
 
 
 class EndsEarly(FakeChatModel):
@@ -306,7 +331,79 @@ async def test_an_answer_the_engine_cut_short_is_a_timeout() -> None:
 
 async def test_an_unknown_session_is_refused() -> None:
     with pytest.raises(SessionNotFound):
-        await Tutor().service.start("0" * 32, "What is inertia?")
+        await Tutor().start("What is inertia?", session_id="0" * 32)
+
+
+async def test_an_unknown_profile_is_refused() -> None:
+    tutor = Tutor()
+
+    with pytest.raises(ProfileNotFound):
+        await tutor.service.start("0" * 32, None, "What is inertia?")
+    with pytest.raises(ProfileNotFound):
+        await tutor.service.start("0" * 32, tutor.session.session_id, "What is inertia?")
+    other = ProfileService(tutor.store).create("Ravi", 7)
+    with pytest.raises(SessionNotFound):  # a session is only found under its own profile
+        await tutor.service.start(other.profile_id, tutor.session.session_id, "What is inertia?")
+
+
+async def test_a_question_without_a_session_starts_one_in_the_profiles_class() -> None:
+    tutor = Tutor()
+
+    turn = await tutor.start("What is inertia?", session_id=None)
+    events = [event async for event in tutor.service.run(turn)]
+
+    assert turn.new_session
+    assert turn.session.session_id != tutor.session.session_id
+    assert (turn.session.class_level, turn.session.subject) == (9, None)
+    assert isinstance(events[-1], AnswerFinished)
+    stored = tutor.sessions.get(tutor.profile.profile_id, turn.session.session_id)
+    assert (stored.turn_count, stored.title) == (1, "What is inertia?")
+
+
+async def test_a_refused_first_question_leaves_no_empty_session() -> None:
+    tutor = Tutor(chat=FakeChatModel(REPLY, available=False))
+
+    with pytest.raises(ModelUnavailable):
+        await tutor.start("What is inertia?", session_id=None)
+
+    sessions = tutor.sessions.list(tutor.profile.profile_id, limit=10).items
+    assert [session.session_id for session in sessions] == [tutor.session.session_id]
+
+
+async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narrowed() -> None:
+    tutor = Tutor()
+    tutor.session = tutor.sessions.create(tutor.profile.profile_id)
+
+    await tutor.ask("What is inertia?")
+
+    system, _ = tutor.sent()
+    assert system.startswith("Patient tutor for a Class 9 student.")
+    assert "Subject:" not in system
+    assert tutor.knowledge.queries[-1].subject is None
+
+
+async def test_a_question_can_name_its_own_subject() -> None:
+    tutor = Tutor()
+    tutor.session = tutor.sessions.create(tutor.profile.profile_id)
+
+    turn = await tutor.start("What is inertia?", subject="science")
+    [event async for event in tutor.service.run(turn)]
+
+    assert tutor.knowledge.queries[-1].subject == "science"
+    assert turn.past.subject == "science"
+    assert tutor.sessions.get(tutor.profile.profile_id, tutor.session.session_id).subject is None
+
+
+async def test_a_finished_turn_is_stored_with_its_answer_and_sources() -> None:
+    tutor = Tutor()
+
+    turn = await tutor.start("What is inertia?")
+    [event async for event in tutor.service.run(turn)]
+
+    stored = tutor.sessions.turn(tutor.profile.profile_id, tutor.session.session_id, turn.turn_id)
+    assert (stored.seq, stored.status, stored.answer) == (1, "completed", REPLY)
+    assert (stored.profile_id, stored.class_level) == (tutor.profile.profile_id, 9)
+    assert [source.chunk_id for source in stored.sources] == [INERTIA.chunk_id]
 
 
 class SlowHealth(FakeChatModel):
@@ -360,7 +457,7 @@ async def test_a_later_turn_records_how_long_the_tutor_was_idle() -> None:
 
 async def test_a_stopped_answer_is_recorded_as_cancelled_where_it_stopped() -> None:
     tutor = Tutor(chat=FakeChatModel(REPLY, delay_s=0.01))
-    turn = await tutor.service.start(tutor.session.session_id, "What is inertia?")
+    turn = await tutor.start("What is inertia?")
     events = tutor.service.run(turn)
     async for event in events:
         if isinstance(event, AnswerDelta):
@@ -415,7 +512,7 @@ async def test_a_question_refused_before_it_started_leaves_no_record(
     tutor = Tutor(chat=FakeChatModel(REPLY, available=False))
 
     with pytest.raises(ModelUnavailable):
-        await tutor.service.start(tutor.session.session_id, "What is inertia?")
+        await tutor.start("What is inertia?")
 
     assert tutor.log.records == []
     [refused] = [r for r in caplog.records if getattr(r, "event", None) == "turn.refused"]

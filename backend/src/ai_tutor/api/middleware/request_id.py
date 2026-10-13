@@ -69,7 +69,7 @@ def _sent_by_client(scope: Scope) -> str | None:
 
 def _route(scope: Scope) -> str:
     """The path with each path parameter put back as `{name}`, so lines for one endpoint group
-    together: /api/v1/sessions/{session_id}/turns."""
+    together: /api/v2/profiles/{profile_id}/sessions/{session_id}/turns."""
     names = {str(value): name for name, value in scope.get("path_params", {}).items()}
     segments = scope["path"].split("/")
     return "/".join(f"{{{names[part]}}}" if part in names else part for part in segments)

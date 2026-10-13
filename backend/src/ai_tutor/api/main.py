@@ -13,7 +13,7 @@ from fastapi import FastAPI
 
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
-from ai_tutor.api.routes import v1
+from ai_tutor.api.routes import v1, v2
 from ai_tutor.api.settings import ApiSettings
 from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
 from ai_tutor.common import machine
@@ -123,6 +123,7 @@ def create_app(
     app.state.tts_service = tts_service
     errors.install(app)
     app.include_router(v1.router)
+    app.include_router(v2.router)
     app.add_middleware(RequestId)
     return app
 

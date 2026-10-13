@@ -11,9 +11,12 @@ standard library. What it keeps from 12:
 
 `--check` proves an installed copy works without starting it; the installer runs it.
 
-Paths come from where this file is installed (<app>\\launcher\\), so nothing is hard-coded.
-For a smoke test outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA and
-AITUTOR_DATA_DIR replace the bundled Python, the bundled Ollama and C:\\ProgramData\\AITutor.
+Paths come from where this file is installed (<app>\\launcher\\), and from
+<app>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
+Ollama and model folder to use. A lite install points those at the Ollama and models an earlier
+AI Tutor (the POC) installed, instead of its own copies. For a smoke test outside Windows,
+AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS and
+AITUTOR_DATA_DIR replace the bundled Python, Ollama, model folder and data folder.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
 import webbrowser
@@ -38,8 +42,20 @@ from typing import BinaryIO
 
 WINDOWS = sys.platform == "win32"
 APP = Path(__file__).resolve().parents[1]
+
+
+def read_settings() -> dict[str, str]:
+    try:
+        return json.loads((APP / "config" / "launcher.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+SETTINGS = read_settings()
+NAME = SETTINGS.get("name", "AITutor")
 DATA = Path(
     os.environ.get("AITUTOR_DATA_DIR")
+    or SETTINGS.get("data_dir")
     or Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "AITutor"
 )
 LOGS = DATA / "logs"
@@ -49,7 +65,7 @@ OLLAMA_PORT = 11435  # not 11434, so a separately installed Ollama never collide
 APP_URL = f"http://127.0.0.1:{API_PORT}/"
 OLLAMA_READY_S = 60
 BACKEND_READY_S = 300  # the first start on a slow laptop loads torch, E5 and the speech models
-MUTEX_NAME = "Global\\AITutor.Launcher"
+MUTEX_NAME = f"Global\\{NAME}.Launcher"
 CREATE_NO_WINDOW = 0x08000000
 
 log = logging.getLogger("launcher")
@@ -71,17 +87,24 @@ def python_exe() -> Path:
 
 
 def ollama_exe() -> Path:
-    override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA")
+    override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA") or SETTINGS.get("ollama_exe")
     if override:
         return Path(override)
     return APP / "ollama" / ("ollama.exe" if WINDOWS else "ollama")
+
+
+def ollama_models() -> Path:
+    """Always used with the Ollama that wrote it: a newer Ollama would try to upgrade the
+    folder, and it is read-only in Program Files."""
+    override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA_MODELS") or SETTINGS.get("ollama_models")
+    return Path(override) if override else APP / "models" / "ollama"
 
 
 def ollama_env() -> dict[str, str]:
     return {
         **os.environ,
         "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
-        "OLLAMA_MODELS": str(APP / "models" / "ollama"),
+        "OLLAMA_MODELS": str(ollama_models()),
         "OLLAMA_NOPRUNE": "1",  # the models folder is read-only to students
         "OLLAMA_MAX_LOADED_MODELS": "1",
         "OLLAMA_NUM_PARALLEL": "1",
@@ -288,7 +311,7 @@ def browser_profile() -> Path:
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path.home() / "Library" / "Application Support"
-    return base / "AITutor" / "Browser"
+    return base / NAME / "Browser"
 
 
 def open_window(browser: Path | None) -> subprocess.Popen[bytes] | None:
@@ -386,7 +409,8 @@ class Stack:
         for port in (OLLAMA_PORT, API_PORT):
             if port_in_use(port):
                 raise LaunchError(
-                    f"Another program is using port {port}. Restart the laptop and try again."
+                    f"Another program is using port {port}. If another AI Tutor is open, close "
+                    "it; otherwise restart the laptop. Then try again."
                 )
         status("Starting the tutor model…")
         self.start_ollama()
@@ -546,17 +570,34 @@ def check() -> int:
     if done.returncode != 0:
         problems.append("the bundled Python cannot load its libraries: "
                         + (done.stderr.strip().splitlines() or ["no output"])[-1])
-    version = subprocess.run(
-        [str(ollama_exe()), "--version"], env=ollama_env(), capture_output=True, text=True,
-        timeout=60, check=False, creationflags=CREATE_NO_WINDOW if WINDOWS else 0,
-    )
-    log.info("check ollama: %s", (version.stdout + version.stderr).strip())
-    if version.returncode != 0:
-        problems.append("the bundled Ollama does not run")
+    problems += check_ollama()
     for problem in problems:
         log.error("check failed: %s", problem)
     print("\n".join(problems) or "ok")
     return 1 if problems else 0
+
+
+def check_ollama() -> list[str]:
+    """The Ollama this install uses runs, and its model folder holds the profile's chat model."""
+    executable = ollama_exe()
+    if not executable.is_file():
+        return [f"Ollama is missing: {executable}"]
+    version = subprocess.run(
+        [str(executable), "--version"], env=ollama_env(), capture_output=True, text=True,
+        timeout=60, check=False, creationflags=CREATE_NO_WINDOW if WINDOWS else 0,
+    )
+    log.info("check ollama %s: %s", executable, (version.stdout + version.stderr).strip())
+    if version.returncode != 0:
+        return [f"Ollama does not run: {executable}"]
+    profile = tomllib.loads((APP / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8"))
+    name, _, tag = profile["chat_model"]["model"].partition(":")
+    models = ollama_models()
+    manifests = (models / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
+                 models / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
+    if not any(path.exists() for path in manifests):
+        return [f"the chat model {name}:{tag} is not in {models}"]
+    log.info("check ollama: %s:%s found in %s", name, tag, models)
+    return []
 
 
 def main() -> int:

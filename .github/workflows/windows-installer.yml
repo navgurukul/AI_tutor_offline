@@ -75,13 +75,23 @@ jobs:
           if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe was not installed in $dir" }
           "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # A tag with "lite" in it, such as installer-0.1.0-test3-lite, builds the lite variant,
+      # which uses the Ollama and chat model the earlier AI Tutor (the POC) installed.
       - name: Compile the installer
         shell: pwsh
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
-          & $env:ISCC "/DPayload=$PWD\build\payload" "/DAppVersion=$($build.app_version)" `
-            "/DBuildId=$($build.commit)" "/DPayloadMB=$($build.payload_mb)" `
-            "/DOutputDir=$PWD\build\installer" packaging\installer\AITutor.iss
+          $model, $tag = $build.chat_model.Split(":")
+          $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
+            "/DBuildId=$($build.commit)", "/DPayloadMB=$($build.payload_mb)",
+            "/DChatModelName=$model", "/DChatModelTag=$tag", "/DOutputDir=$PWD\build\installer")
+          if ("${{ github.ref_name }}" -like "*lite*") {
+            # The installed size leaves out Ollama and the chat model.
+            $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
+            $defines[3] = "/DPayloadMB=$($build.payload_mb - $ollamaMB)"
+            $defines += "/DLite"
+          }
+          & $env:ISCC @defines packaging\installer\AITutor.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem build/installer | ForEach-Object { "{0,-50} {1,8:N0} MB" -f $_.Name, ($_.Length / 1MB) }
 

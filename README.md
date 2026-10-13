@@ -220,9 +220,10 @@ remembers the folder: if you allow it on every visit, the folder opens without a
 
 `AITutor-Setup-<version>-<commit>.exe` installs everything on an offline Windows laptop: Python,
 Ollama, the models and the UI. To build one, push a tag such as `installer-0.1.0-test1`; the
-**Windows installer** workflow uploads the `.exe` and its `.bin`. Building by hand, testing on
-the laptop and the build's known limits are in
-[`packaging/installer/README.md`](packaging/installer/README.md).
+**Windows installer** workflow uploads the `.exe` and its `.bin`. A tag containing `lite` builds a
+smaller variant that reuses the Ollama and chat model the POC installed. Test builds install
+beside the POC without changing it. Building by hand, testing on the laptop and the build's
+known limits are in [`packaging/installer/README.md`](packaging/installer/README.md).
 
 To run the installed app's start command against a checkout, with the UI from `pnpm build`:
 

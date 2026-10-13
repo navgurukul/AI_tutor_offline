@@ -4844,7 +4844,9 @@ Add a line here in every pull request that changes the pack: the document, what 
   (one screen, then install) instead of the WiX MSI, for test builds on the reference laptop. An
   interim Python launcher stands in for `AITutor.exe` (12) until it exists. The payload comes
   from `backend/tools/payload/build_payload.py` and `packaging/pins/runtime.json`. Unlike 08 §2,
-  the app code sits in Program Files, because nothing updates it in place yet. tutor-api gains
+  the app code sits in Program Files, because nothing updates it in place yet, and test builds
+  install to `AITutor-Test` folders beside the POC; a lite variant reuses the POC's Ollama and
+  chat model. tutor-api gains
   `GET /health`, serves the built UI from `WEB_DIR`, and hides `/docs` when `PACKAGED` (02 §8,
   03 §1).
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation

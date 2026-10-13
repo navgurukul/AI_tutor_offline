@@ -49,13 +49,12 @@ WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-versi
 # Build-time only, never imported by the app: C headers, link libraries, the IDE.
 PRUNE_DIRS = ("python/include", "python/libs", "python/Lib/idlelib", "python/Scripts",
               "python/Lib/site-packages/torch/include", "python/Lib/site-packages/torch/share")
-# Files the installed app's --check looks for: one per thing that must be there.
+# Files the installed app's --check looks for: one per thing that must be there. Ollama and the
+# chat model are checked where launcher.json points, since a lite install uses the POC's copies.
 EXPECTED_FILES = (
     "python/python.exe",
     "python/pythonw.exe",
     "python/Lib/site-packages/sqlite_vec/vec0.dll",
-    "ollama/ollama.exe",
-    "ollama/lib/ollama/llama-server.exe",
     "models/embeddings/e5-small/model.safetensors",
     "models/stt/indian-english-zipformer-int8/model-manifest.json",
     "models/stt/case-restorer/model.safetensors",

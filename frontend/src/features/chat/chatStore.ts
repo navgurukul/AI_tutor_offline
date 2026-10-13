@@ -1,18 +1,15 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createSession, listProfileSessions, listTurns } from '../../api/endpoints/sessions';
+import { askQuestion } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Profile, Source } from '../../api/types';
+import type { Problem, Profile, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
-import {
-  createSession,
-  listBackendSessions,
-  loadSavedChats,
-  saveChats,
-  splitSpeechChunks,
-  streamTurn,
-  synthesizeSpeech,
-} from './chatApi';
+import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
+import { countAnswerWords } from '../../shared/utils/answerText';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
-import { charIndexToWordIndex, extractSpokenWords } from '../../shared/utils/answerText';
+
+// Messages of the chat being started: it has no id until its first question makes it.
+const NEW_CHAT = '';
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -27,6 +24,38 @@ function formatSource(source: Source): ChatSource {
   return {
     label: `NCERT · Class ${source.grade} ${source.subject} · ${chapterPart}${pagePart}`,
     detail: `${source.title} · ${source.heading} · ${pagePart}`,
+  };
+}
+
+/** A turn from the history as the question and answer the conversation shows. */
+function turnMessages(turn: Turn): ChatMessage[] {
+  const at = Date.parse(turn.created_at);
+  const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
+  if (turn.answer) {
+    const [first] = turn.sources;
+    messages.push({
+      id: turn.turn_id,
+      role: 'tutor',
+      text: turn.answer,
+      source: first ? formatSource(first) : undefined,
+      rawSources: turn.sources,
+      at: turn.completed_at ? Date.parse(turn.completed_at) : at,
+    });
+  }
+  return messages;
+}
+
+function toChatItem(session: Session, messages: ChatMessage[] | undefined): ChatItem {
+  // Named by its first question, on one line.
+  const title = (session.preview ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    id: session.session_id,
+    profileId: session.profile_id ?? '',
+    title: title || 'New chat',
+    titled: title !== '',
+    messages: messages ?? [],
+    createdAt: Date.parse(session.created_at),
+    updatedAt: Date.parse(session.updated_at),
   };
 }
 
@@ -54,7 +83,10 @@ const ChatContext = createContext<ChatStoreContextType | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfileStore();
-  const [allChats, setAllChats] = useState<ChatItem[]>(() => loadSavedChats());
+  // The profile's chats, most recently active first, as the API lists them.
+  const [sessions, setSessions] = useState<Session[]>([]);
+  // Each chat's conversation, loaded from its history when it is first opened.
+  const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({});
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [thinking, setThinking] = useState<ThinkingState | null>(null);
@@ -67,44 +99,69 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [spokenWord, setSpokenWord] = useState<number>(-1);
 
   const runningController = useRef<AbortController | null>(null);
-  const sessionMap = useRef<Map<string, string>>(new Map()); // chatId -> backend sessionId
-  const pendingSessionId = useRef<string | null>(null);
-  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlsRef = useRef<string[]>([]);
-  const speechAbortRef = useRef<AbortController | null>(null);
+  const speechRef = useRef<SpeechPipeline | null>(null);
+  const tickerRef = useRef<number | null>(null);
+  // Answers from a profile that is no longer active are dropped.
+  const profileIdRef = useRef<string | null>(null);
+  profileIdRef.current = activeProfile?.id ?? null;
 
-  // Filter chats by active profile
-  const profileChats = allChats.filter((c) => c.profileId === activeProfile?.id);
-  const activeChat = profileChats.find((c) => c.id === activeChatId) ?? null;
+  // A chat whose first question never got an answer started has nothing to show.
+  const chats = sessions
+    .filter((session) => session.turn_count > 0 || session.session_id === activeChatId)
+    .map((session) => toChatItem(session, messages[session.session_id]));
+  const activeChat = activeChatId
+    ? (chats.find((c) => c.id === activeChatId) ?? null)
+    : messages[NEW_CHAT]?.length && activeProfile
+      ? {
+          id: NEW_CHAT,
+          profileId: activeProfile.id,
+          title: 'New chat',
+          titled: false,
+          messages: messages[NEW_CHAT],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }
+      : null;
 
+  const updateMessages = (key: string, change: (list: ChatMessage[]) => ChatMessage[]) => {
+    setMessages((prev) => ({ ...prev, [key]: change(prev[key] ?? []) }));
+  };
+
+  /** The profile's chats: those saved in the backend's history and those of this run. */
+  const refreshSessions = async (profileId: string) => {
+    try {
+      const { sessions: list } = await listProfileSessions(profileId, 100);
+      if (profileIdRef.current === profileId) setSessions(list);
+    } catch (err) {
+      if (profileIdRef.current !== profileId) return;
+      // A profile made in this browser, with no chats yet: the backend doesn't know it.
+      if (err instanceof ApiError && err.problem.code === 'PROFILE_NOT_FOUND') setSessions([]);
+      else setError(toProblem(err));
+    }
+  };
+
+  /** Loads a chat's questions and answers from its history, oldest first. */
+  const loadHistory = async (profileId: string, sessionId: string) => {
+    try {
+      const { turns } = await listTurns(sessionId, 100);
+      if (profileIdRef.current !== profileId) return;
+      setMessages((prev) => ({ ...prev, [sessionId]: turns.flatMap(turnMessages) }));
+    } catch (err) {
+      if (profileIdRef.current === profileId) setError(toProblem(err));
+    }
+  };
+
+  // A different profile: its own chat list, and a fresh new chat.
   useEffect(() => {
-    saveChats(allChats);
-  }, [allChats]);
-
-  // Clean up and initialize backend session when active profile changes
-  useEffect(() => {
+    runningController.current?.abort();
+    setSessions([]);
+    setMessages({});
     setActiveChatId(null);
     setPhase('idle');
     setThinking(null);
     setError(null);
     stopSpeaking();
-
-    if (activeProfile) {
-      // Pre-warm backend session and inspect recent sessions
-      const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
-      void listBackendSessions().catch(() => ({ sessions: [] }));
-      void createSession({
-        grade: backendGrade,
-        subject: 'science',
-        display_name: activeProfile.name,
-      })
-        .then((session) => {
-          pendingSessionId.current = session.session_id;
-        })
-        .catch((err) => {
-          console.warn('Backend session pre-warming failed:', err);
-        });
-    }
+    if (activeProfile) void refreshSessions(activeProfile.id);
   }, [activeProfile?.id]);
 
   const setVoiceSettings = (update: Partial<VoiceSettings>) => {
@@ -122,195 +179,97 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setActiveChatId(id);
     setPhase('idle');
     setThinking(null);
+    setError(null);
+    if (id && activeProfile && messages[id] === undefined) void loadHistory(activeProfile.id, id);
   };
 
+  // Nothing is made yet: the first question makes the chat.
   const newChat = () => {
     openChat(null);
-    if (activeProfile) {
-      const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
-      void createSession({
-        grade: backendGrade,
-        subject: 'science',
-        display_name: activeProfile.name,
-      })
-        .then((session) => {
-          pendingSessionId.current = session.session_id;
-        })
-        .catch((err) => {
-          console.warn('Backend session creation for new chat failed:', err);
-        });
-    }
+    setMessages((prev) => ({ ...prev, [NEW_CHAT]: [] }));
   };
 
   const dismissError = () => setError(null);
 
-  const tickerRef = useRef<number | null>(null);
-
-  const stopSpeaking = () => {
-    if (speechAbortRef.current) {
-      speechAbortRef.current.abort();
-      speechAbortRef.current = null;
-    }
+  const stopTicker = () => {
     if (tickerRef.current !== null) {
       clearInterval(tickerRef.current);
       tickerRef.current = null;
     }
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-      currentAudioRef.current.src = '';
-      currentAudioRef.current = null;
-    }
-    for (const url of audioUrlsRef.current) {
-      URL.revokeObjectURL(url);
-    }
-    audioUrlsRef.current = [];
+  };
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+  const stopSpeaking = () => {
+    speechRef.current?.cancel();
+    speechRef.current = null;
+    stopTicker();
     setSpeakingId(null);
     setSpokenWord(-1);
   };
 
-  const speak = async (message: ChatMessage) => {
+  /** Offline Piper speech for one answer, as on dev (useTurn): text is split into sentences,
+   * each synthesized by the backend and played in order while the answer is still streaming.
+   * A new answer owns playback, so whatever is still playing stops. */
+  const startSpeech = (messageId: string): SpeechPipeline => {
     stopSpeaking();
-    if (!voiceSettings.voiceOn || typeof window === 'undefined') {
-      return;
-    }
-
-    const { speechText, wordStarts, totalWords } = extractSpokenWords(message.text);
-    if (!speechText.trim() || totalWords === 0) {
-      return;
-    }
-
-    const abortController = new AbortController();
-    speechAbortRef.current = abortController;
-    const speed = voiceSettings.speed === 'slow' ? 0.85 : 1.0;
-
-    setSpeakingId(message.id);
-    setSpokenWord(0);
-
-    const fallbackToSpeechSynthesis = () => {
-      if (!('speechSynthesis' in window)) {
-        stopSpeaking();
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(speechText);
-      utterance.rate = speed;
-      utterance.lang = 'en-IN';
-
-      let hasBoundaryEvents = false;
-      let startTime = 0;
-      const msPerWord = voiceSettings.speed === 'slow' ? 570 : 440;
-
-      utterance.onstart = () => {
-        setSpeakingId(message.id);
-        setSpokenWord(0);
-        startTime = performance.now();
-
-        tickerRef.current = window.setInterval(() => {
-          if (!hasBoundaryEvents && startTime > 0) {
-            const elapsed = performance.now() - startTime;
-            const estimatedWord = Math.min(totalWords - 1, Math.floor(elapsed / msPerWord));
-            setSpokenWord(estimatedWord);
+    let nextWord = 0;
+    const pipeline = new SpeechPipeline({
+      player: new BrowserAudioPlayer(),
+      speed: voiceSettings.speed === 'slow' ? 0.85 : 1.0,
+      onMetric: (metric) => {
+        if (!import.meta.env.DEV) return;
+        console.info(
+          JSON.stringify({
+            event: metric.name,
+            turn_id: metric.turnId,
+            chunk_id: metric.chunkId,
+            timestamp_ms: metric.at,
+            ...(metric.value === undefined ? {} : { queue_depth: metric.value }),
+          }),
+        );
+      },
+      onChunkStart: (chunk: SpokenChunk) => {
+        if (speechRef.current !== pipeline) return;
+        // Clips play in order, so each one starts where the previous one's words ended.
+        const words = countAnswerWords(chunk.text);
+        const startWord = nextWord;
+        nextWord += words;
+        stopTicker();
+        const started = performance.now();
+        setSpeakingId(messageId);
+        const follow = () => {
+          const elapsed = performance.now() - started;
+          // Past the end of this clip with no next one started: the voice has finished.
+          if (elapsed > chunk.durationMs + 300) {
+            stopTicker();
+            setSpeakingId(null);
+            setSpokenWord(-1);
+            return;
           }
-        }, 80);
-      };
-
-      utterance.onboundary = (event) => {
-        if (event.name === 'word') {
-          hasBoundaryEvents = true;
-          const wordIndex = charIndexToWordIndex(event.charIndex, wordStarts);
-          setSpokenWord(wordIndex);
-        }
-      };
-
-      utterance.onend = () => stopSpeaking();
-      utterance.onerror = () => stopSpeaking();
-
-      window.speechSynthesis.speak(utterance);
-    };
-
-    try {
-      // 1. Attempt backend TTS endpoint (/api/v1/speech/tts)
-      const chunks = splitSpeechChunks(speechText, 500);
-      if (chunks.length === 0) {
-        stopSpeaking();
-        return;
-      }
-
-      const audioBlobs: Blob[] = [];
-      for (let i = 0; i < chunks.length; i++) {
-        if (abortController.signal.aborted) return;
-        const chunk = chunks[i];
-        if (!chunk) continue;
-        const blob = await synthesizeSpeech(chunk, speed, message.id, i + 1);
-        audioBlobs.push(blob);
-      }
-
-      if (abortController.signal.aborted) return;
-
-      // Play audio chunks sequentially
-      let currentChunkIndex = 0;
-      let wordsCoveredBeforeChunk = 0;
-
-      const playNextChunk = () => {
-        if (abortController.signal.aborted || currentChunkIndex >= audioBlobs.length) {
-          stopSpeaking();
-          return;
-        }
-
-        const blob = audioBlobs[currentChunkIndex];
-        const chunkText = chunks[currentChunkIndex];
-        if (!blob || !chunkText) {
-          stopSpeaking();
-          return;
-        }
-
-        const chunkWordCount = extractSpokenWords(chunkText).totalWords || 1;
-        const chunkStartWord = wordsCoveredBeforeChunk;
-
-        const url = URL.createObjectURL(blob);
-        audioUrlsRef.current.push(url);
-        const audio = new Audio(url);
-        currentAudioRef.current = audio;
-
-        audio.playbackRate = 1.0;
-
-        audio.ontimeupdate = () => {
-          if (abortController.signal.aborted) return;
-          const duration = audio.duration || 1;
-          const progress = Math.min(1, Math.max(0, audio.currentTime / duration));
-          const chunkWord = Math.min(chunkWordCount - 1, Math.floor(progress * chunkWordCount));
-          const globalWord = Math.min(totalWords - 1, chunkStartWord + chunkWord);
-          setSpokenWord(globalWord);
+          const progress = chunk.durationMs > 0 ? elapsed / chunk.durationMs : 1;
+          setSpokenWord(startWord + Math.max(0, Math.min(words - 1, Math.floor(progress * words))));
         };
+        follow();
+        tickerRef.current = window.setInterval(follow, 80);
+      },
+    });
+    speechRef.current = pipeline;
+    // Called from the student's tap or Enter, so the browser lets the audio play.
+    pipeline.startFromUserGesture();
+    return pipeline;
+  };
 
-        audio.onended = () => {
-          wordsCoveredBeforeChunk += chunkWordCount;
-          currentChunkIndex++;
-          playNextChunk();
-        };
-
-        audio.onerror = () => {
-          wordsCoveredBeforeChunk += chunkWordCount;
-          currentChunkIndex++;
-          playNextChunk();
-        };
-
-        void audio.play().catch((err) => {
-          console.warn('HTMLAudio play failed, falling back to speech synthesis', err);
-          fallbackToSpeechSynthesis();
-        });
-      };
-
-      playNextChunk();
-    } catch (err) {
-      console.warn('Backend TTS failed, using browser speech synthesis fallback:', err);
-      if (!abortController.signal.aborted) {
-        fallbackToSpeechSynthesis();
-      }
+  /** Reads an answer aloud again ("Hear again"). */
+  const speak = (message: ChatMessage) => {
+    if (!voiceSettings.voiceOn || !message.text.trim()) {
+      stopSpeaking();
+      return;
     }
+    const pipeline = startSpeech(message.id);
+    pipeline.beginTurn(message.id);
+    void pipeline
+      .push(message.text)
+      .then(() => pipeline.finishResponse())
+      .catch(() => undefined);
   };
 
   const stop = () => {
@@ -325,6 +284,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const ask = async (question: string, inputMode: 'text' | 'voice' = 'text') => {
     const text = question.trim();
     if (!text || !activeProfile || phase !== 'idle') return;
+    const profileId = activeProfile.id;
 
     stopSpeaking();
     setError(null);
@@ -332,37 +292,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     runningController.current = controller;
 
-    let chatId = activeChatId;
-    let currentChat = activeChat;
-
+    // Where this question's messages go. A new chat gets its id from turn.started.
+    let chatKey = activeChatId ?? NEW_CHAT;
     const studentMsg: ChatMessage = {
       id: generateId(),
       role: 'student',
       text,
       at: Date.now(),
     };
-
-    if (!chatId || !currentChat) {
-      chatId = generateId();
-      currentChat = {
-        id: chatId,
-        profileId: activeProfile.id,
-        title: text.length > 32 ? text.substring(0, 32) + '...' : text,
-        titled: false,
-        messages: [studentMsg],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      setAllChats((prev) => [currentChat!, ...prev]);
-      setActiveChatId(chatId);
-    } else {
-      currentChat = {
-        ...currentChat,
-        messages: [...currentChat.messages, studentMsg],
-        updatedAt: Date.now(),
-      };
-      setAllChats((prev) => prev.map((c) => (c.id === chatId ? currentChat! : c)));
-    }
+    updateMessages(chatKey, (list) => [...list, studentMsg]);
 
     setPhase('thinking');
     setThinking({
@@ -371,35 +309,57 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     });
 
     const tutorMsgId = generateId();
+    // Speech starts with the first sentence, while the rest of the answer is still streaming.
+    const speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let accumulatedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
 
+    const showAnswer = () => {
+      const answer: ChatMessage = {
+        id: tutorMsgId,
+        role: 'tutor',
+        text: accumulatedText,
+        source: retrievedSource,
+        rawSources,
+        at: Date.now(),
+      };
+      updateMessages(chatKey, (list) =>
+        list.some((m) => m.id === tutorMsgId)
+          ? list.map((m) => (m.id === tutorMsgId ? answer : m))
+          : [...list, answer],
+      );
+    };
+
     try {
-      let backendSessionId = sessionMap.current.get(chatId) ?? pendingSessionId.current;
-      pendingSessionId.current = null;
-      if (!backendSessionId) {
-        // Backend Grade serves classes 8 to 12
-        const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
-        const profilePayload: Profile = {
-          grade: backendGrade,
+      let sessionId = activeChatId;
+      if (!sessionId) {
+        // A new chat, made under this student so it lists in their history. v1 answers
+        // classes 8 to 12, within one subject.
+        const profile: Profile = {
+          grade: Math.max(8, Math.min(12, activeProfile.classNum)) as Profile['grade'],
           subject: 'science',
-          display_name: activeProfile.name,
+          display_name: activeProfile.name.slice(0, 40),
         };
-        const createdSession = await createSession(profilePayload);
-        backendSessionId = createdSession.session_id;
-        sessionMap.current.set(chatId, backendSessionId);
-      } else {
-        sessionMap.current.set(chatId, backendSessionId);
+        const created = await createSession(profile, profileId);
+        if (profileIdRef.current !== profileId) return;
+        const newId = created.session_id;
+        sessionId = newId;
+        const draft = chatKey;
+        chatKey = newId;
+        setMessages((prev) => {
+          const { [draft]: moved = [], ...rest } = prev;
+          return { ...rest, [newId]: moved };
+        });
+        setActiveChatId(newId);
+        setSessions((prev) => [{ ...created, preview: text.slice(0, 120) }, ...prev]);
       }
 
-      for await (const event of streamTurn(
-        backendSessionId,
-        { question: text, input_mode: inputMode },
-        controller.signal,
-      )) {
+      const stream = askQuestion(sessionId, { question: text, input_mode: inputMode }, controller.signal);
+      for await (const event of stream) {
+        if (profileIdRef.current !== profileId) break;
         if (event.type === 'turn.started') {
-          // turn started
+          speech?.beginTurn(event.data.turn_id);
         } else if (event.type === 'retrieval.completed') {
           if (event.data.sources && event.data.sources.length > 0 && event.data.sources[0]) {
             rawSources = event.data.sources;
@@ -419,51 +379,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setPhase('answering');
           setThinking(null);
           accumulatedText += event.data.text;
-
-          const currentAnswer: ChatMessage = {
-            id: tutorMsgId,
-            role: 'tutor',
-            text: accumulatedText,
-            source: retrievedSource,
-            rawSources,
-            at: Date.now(),
-          };
-
-          setAllChats((prev) =>
-            prev.map((c) => {
-              if (c.id !== chatId) return c;
-              const hasTutorMsg = c.messages.some((m) => m.id === tutorMsgId);
-              const msgs = hasTutorMsg
-                ? c.messages.map((m) => (m.id === tutorMsgId ? currentAnswer : m))
-                : [...c.messages, currentAnswer];
-              return { ...c, messages: msgs, updatedAt: Date.now() };
-            }),
-          );
+          await speech?.push(event.data.text);
+          showAnswer();
         } else if (event.type === 'answer.completed') {
           accumulatedText = event.data.answer;
-          const finalAnswer: ChatMessage = {
-            id: tutorMsgId,
-            role: 'tutor',
-            text: accumulatedText,
-            source: retrievedSource,
-            rawSources,
-            at: Date.now(),
-          };
-
-          setAllChats((prev) =>
-            prev.map((c) => {
-              if (c.id !== chatId) return c;
-              const hasTutorMsg = c.messages.some((m) => m.id === tutorMsgId);
-              const msgs = hasTutorMsg
-                ? c.messages.map((m) => (m.id === tutorMsgId ? finalAnswer : m))
-                : [...c.messages, finalAnswer];
-              return { ...c, messages: msgs, updatedAt: Date.now() };
-            }),
-          );
-
-          if (voiceSettings.voiceOn) {
-            speak(finalAnswer);
-          }
+          showAnswer();
         } else if (event.type === 'error') {
           setError(event.data);
         }
@@ -472,21 +392,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (controller.signal.aborted) {
         // Aborted
       } else if (err instanceof ApiError && err.problem.code === 'SESSION_NOT_FOUND') {
-        sessionMap.current.delete(chatId);
+        // The chat is gone (a chat of an earlier run, after a restart): drop it from the list.
+        setSessions((prev) => prev.filter((s) => s.session_id !== chatKey));
         setError(err.problem);
       } else {
         const prob = toProblem(err);
         setError(prob);
       }
     } finally {
-      runningController.current = null;
+      // Speech is optional and drains independently after the response UI becomes idle.
+      if (speech) {
+        if (controller.signal.aborted) {
+          speech.cancel();
+          if (speechRef.current === speech) stopSpeaking();
+        } else {
+          void speech.finishResponse().catch(() => undefined);
+        }
+      }
+      if (runningController.current === controller) runningController.current = null;
       setPhase('idle');
       setThinking(null);
+      // The list's order and titles as the backend now has them.
+      if (profileIdRef.current === profileId) void refreshSessions(profileId);
     }
   };
 
   const value: ChatStoreContextType = {
-    chats: profileChats,
+    chats,
     activeChatId,
     activeChat,
     phase,

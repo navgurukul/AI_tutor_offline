@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { createProfile, deleteProfile, fetchProfiles } from './profileApi';
+import { createProfile, fetchProfiles } from './profileApi';
 import type { CreateProfileInput, UserProfile } from './profileTypes';
 
 const ACTIVE_PROFILE_KEY = 'ai_tutor_active_profile_id';
@@ -11,7 +11,6 @@ export interface ProfileStoreContextType {
   setActiveProfile: (profile: UserProfile | null) => void;
   selectProfile: (profileId: string) => void;
   addProfile: (input: CreateProfileInput) => Promise<UserProfile>;
-  removeProfile: (profileId: string) => Promise<void>;
   refreshProfiles: () => Promise<void>;
   hasProfiles: boolean;
 }
@@ -39,6 +38,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           localStorage.removeItem(ACTIVE_PROFILE_KEY);
         }
       }
+    } catch (err) {
+      // The backend isn't reachable: no profiles to show yet.
+      console.warn('Could not load the profiles from the backend:', err);
     } finally {
       setIsLoading(false);
     }
@@ -71,14 +73,6 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     return created;
   };
 
-  const removeProfile = async (profileId: string): Promise<void> => {
-    await deleteProfile(profileId);
-    setProfiles((prev) => prev.filter((p) => p.id !== profileId));
-    if (activeProfile?.id === profileId) {
-      setActiveProfile(null);
-    }
-  };
-
   const value: ProfileStoreContextType = {
     profiles,
     activeProfile,
@@ -86,7 +80,6 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setActiveProfile,
     selectProfile,
     addProfile,
-    removeProfile,
     refreshProfiles,
     hasProfiles: profiles.length > 0,
   };

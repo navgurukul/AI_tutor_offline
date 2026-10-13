@@ -7,6 +7,7 @@ import {
   SpeechPipeline,
   type SpeechMetric,
   type SpeechPlayer,
+  type SpokenChunk,
 } from './speechPipeline';
 
 const sentence1 = 'A wire makes a magnetic field.';
@@ -19,10 +20,13 @@ class FakePlayer implements SpeechPlayer {
 
   unlock(): void {}
 
-  async play(audio: Blob, onSourceStart?: (timestampMs: number) => void): Promise<void> {
+  async play(
+    audio: Blob,
+    onSourceStart?: (timestampMs: number, durationMs: number) => void,
+  ): Promise<void> {
     if (this.failure) throw this.failure;
     this.clips.push(audio);
-    onSourceStart?.(performance.now());
+    onSourceStart?.(performance.now(), 1000);
   }
 }
 
@@ -222,5 +226,26 @@ describe('SpeechPipeline', () => {
     await pipeline.finishResponse();
     await pipeline.close();
     await pipeline.whenDrained();
+  });
+
+  it('reports each clip with its text and length as it starts playing', async () => {
+    const chunks: SpokenChunk[] = [];
+    const pipeline = new SpeechPipeline({
+      player: new FakePlayer(),
+      queueCapacity: 4,
+      onChunkStart: (chunk) => chunks.push(chunk),
+      synthesize: async (text) => new Blob([text]),
+    });
+    pipeline.beginTurn('turn-1');
+
+    await pipeline.push(`${sentence1} ${sentence2}`);
+    await pipeline.finishResponse();
+    await pipeline.close();
+    await pipeline.whenDrained();
+
+    expect(chunks).toEqual([
+      { turnId: 'turn-1', chunkId: 1, text: sentence1, durationMs: 1000 },
+      { turnId: 'turn-1', chunkId: 2, text: sentence2, durationMs: 1000 },
+    ]);
   });
 });

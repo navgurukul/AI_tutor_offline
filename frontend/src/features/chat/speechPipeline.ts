@@ -2,8 +2,17 @@ import { send } from '../../api/http';
 
 export interface SpeechPlayer {
   unlock(): void;
-  play(audio: Blob, onSourceStart?: (timestampMs: number) => void): Promise<void>;
+  /** `onSourceStart` gets when the clip started and how long it plays for. */
+  play(audio: Blob, onSourceStart?: (timestampMs: number, durationMs: number) => void): Promise<void>;
   close?(): void;
+}
+
+/** A clip as it starts playing, with its text, so the screen can follow the voice. */
+export interface SpokenChunk {
+  turnId: string;
+  chunkId: number;
+  text: string;
+  durationMs: number;
 }
 
 export type SpeechMetricName =
@@ -29,8 +38,11 @@ export interface SpeechMetric {
 interface SpeechPipelineOptions {
   player: SpeechPlayer;
   queueCapacity?: number;
+  /** Piper's speaking rate: 1 is normal, lower is slower. */
+  speed?: number;
   synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob>;
   onMetric?: (metric: SpeechMetric) => void;
+  onChunkStart?: (chunk: SpokenChunk) => void;
 }
 
 /** Converts progressive answer text into bounded, ordered TTS synthesis and playback. */
@@ -40,6 +52,7 @@ export class SpeechPipeline {
   private readonly audioQueue: BoundedQueue<{
     turnId: string;
     chunkId: number;
+    text: string;
     audio: Blob;
   }>;
   private readonly synthesize: (text: string, turnId: string, chunkId: number) => Promise<Blob>;
@@ -55,7 +68,9 @@ export class SpeechPipeline {
     const capacity = options.queueCapacity ?? 2;
     this.textQueue = new BoundedQueue(capacity);
     this.audioQueue = new BoundedQueue(capacity);
-    this.synthesize = options.synthesize ?? synthesizeSpeech;
+    const speed = options.speed ?? 1;
+    this.synthesize =
+      options.synthesize ?? ((text, turnId, chunkId) => synthesizeSpeech(text, turnId, chunkId, speed));
     this.onMetric = options.onMetric;
     this.drained = this.run();
   }
@@ -152,6 +167,7 @@ export class SpeechPipeline {
           await this.audioQueue.put({
             turnId: chunk.turnId,
             chunkId: chunk.chunkId,
+            text: chunk.text,
             audio,
           });
           this.metric(
@@ -177,9 +193,19 @@ export class SpeechPipeline {
       if (!chunk) return;
       this.metric('playback_start', chunk.turnId, chunk.chunkId);
       try {
-        await this.options.player.play(chunk.audio, (at) =>
-          this.metric('audio_source_start', chunk.turnId, chunk.chunkId, undefined, at),
-        );
+        await this.options.player.play(chunk.audio, (at, durationMs) => {
+          this.metric('audio_source_start', chunk.turnId, chunk.chunkId, undefined, at);
+          try {
+            this.options.onChunkStart?.({
+              turnId: chunk.turnId,
+              chunkId: chunk.chunkId,
+              text: chunk.text,
+              durationMs,
+            });
+          } catch {
+            // Following the voice on screen must never affect speech.
+          }
+        });
       } catch {
         // Browser audio failures are isolated from the response and later chunks.
         this.metric('playback_error', chunk.turnId, chunk.chunkId);
@@ -330,7 +356,10 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     if (this.context.state === 'suspended') void this.context.resume().catch(() => undefined);
   }
 
-  async play(audio: Blob, onSourceStart?: (timestampMs: number) => void): Promise<void> {
+  async play(
+    audio: Blob,
+    onSourceStart?: (timestampMs: number, durationMs: number) => void,
+  ): Promise<void> {
     this.unlock();
     if (this.disposed || !this.context) throw new Error('Web Audio is unavailable');
     const context = this.context;
@@ -348,7 +377,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
       };
       try {
         source.start();
-        onSourceStart?.(performance.now());
+        onSourceStart?.(performance.now(), (buffer.duration || 0) * 1000);
       } catch (error) {
         if (this.source === source) this.source = null;
         reject(error);
@@ -371,7 +400,12 @@ export class BrowserAudioPlayer implements SpeechPlayer {
 
 }
 
-async function synthesizeSpeech(text: string, turnId: string, chunkId: number): Promise<Blob> {
+async function synthesizeSpeech(
+  text: string,
+  turnId: string,
+  chunkId: number,
+  speed: number,
+): Promise<Blob> {
   const response = await send('/api/v1/speech/tts', {
     method: 'POST',
     headers: {
@@ -380,7 +414,7 @@ async function synthesizeSpeech(text: string, turnId: string, chunkId: number): 
       'X-Turn-Id': turnId || 'unknown',
       'X-Chunk-Id': String(chunkId),
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, speed }),
   });
   return response.blob();
 }

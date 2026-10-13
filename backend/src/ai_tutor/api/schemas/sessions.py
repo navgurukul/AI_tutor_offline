@@ -16,6 +16,9 @@ class Profile(BaseModel):
 
 class SessionCreate(BaseModel):
     profile: Profile
+    profile_id: HexId | None = Field(
+        default=None, description="The student the chat belongs to, so it lists under them."
+    )
 
 
 class SessionUpdate(BaseModel):
@@ -24,6 +27,7 @@ class SessionUpdate(BaseModel):
 
 class Session(BaseModel):
     session_id: HexId
+    profile_id: HexId | None = Field(description="The student the chat belongs to, if known.")
     profile: Profile
     language: Literal["en-IN"] = "en-IN"
     turn_count: int

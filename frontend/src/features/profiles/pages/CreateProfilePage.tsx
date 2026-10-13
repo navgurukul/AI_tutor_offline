@@ -3,6 +3,9 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../../../shared/components/Button';
 import Card from '../../../shared/components/Card';
+import StatusBanner from '../../../shared/components/StatusBanner';
+import { toProblem } from '../../../api/http';
+import type { Problem } from '../../../api/types';
 import { ClassChip } from '../../../shared/components/Chip';
 import { animalOf, animals } from '../../../shared/utils/animals';
 import { cleanName, makeName, sameName } from '../../../shared/utils/names';
@@ -26,6 +29,9 @@ export default function CreateProfilePage() {
   const [name, setName] = useState('');
   const [typed, setTyped] = useState(false);
   const [classNum, setClassNum] = useState<ClassNum>();
+  // What the backend said when making the profile failed, such as NOT_IMPLEMENTED.
+  const [error, setError] = useState<Problem | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const taken = profiles.map((p) => p.name);
   const nameTaken = taken.some((other) => sameName(other, name));
@@ -75,7 +81,7 @@ export default function CreateProfilePage() {
 
   async function next(event: FormEvent) {
     event.preventDefault();
-    if (!canGoOn) return;
+    if (!canGoOn || saving) return;
 
     if (step < 3) {
       setStep(step + 1);
@@ -84,11 +90,20 @@ export default function CreateProfilePage() {
 
     if (!animalId || !classNum) return;
 
-    await addProfile({
-      name: cleanName(name),
-      animalId,
-      classNum,
-    });
+    setError(null);
+    setSaving(true);
+    try {
+      await addProfile({
+        name: cleanName(name),
+        animalId,
+        classNum,
+      });
+    } catch (err) {
+      setError(toProblem(err));
+      return;
+    } finally {
+      setSaving(false);
+    }
 
     navigate('/chat', { replace: true });
   }
@@ -168,11 +183,18 @@ export default function CreateProfilePage() {
             )}
           </div>
 
+          {error && (
+            <StatusBanner tone="error">
+              {error.detail}
+              {error.hint ? ` ${error.hint}` : ''}
+            </StatusBanner>
+          )}
+
           <div className={styles.actions}>
             <Button variant="outline" icon={<ArrowLeft aria-hidden="true" />} onClick={back}>
               Back
             </Button>
-            <Button type="submit" disabled={!canGoOn}>
+            <Button type="submit" disabled={!canGoOn} busy={saving}>
               {step === 3 ? 'Start Learning' : 'Next'}
             </Button>
           </div>

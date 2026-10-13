@@ -21,26 +21,45 @@ export function MessageComposer({
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(!isEmpty);
-  const [listening, setListening] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   const isVoiceTranscript = useRef(false);
-  const recognitionRef = useRef<any>(null);
 
-  // Hook into offline STT transcriber
+  // Offline Sherpa recognition on the backend: partial and final transcripts fill the draft.
   const transcriber = useTranscriber((text) => {
-    isVoiceTranscript.current = true;
     draftRef.current = text;
     setDraft(text);
   });
+  const listening = transcriber.status !== 'idle';
 
   useEffect(() => {
     if (isEmpty) {
       setTyping(false);
     }
   }, [isEmpty]);
+
+  const focusFieldEnd = () => {
+    setTimeout(() => {
+      if (fieldRef.current) {
+        fieldRef.current.focus();
+        fieldRef.current.selectionStart = fieldRef.current.value.length;
+        fieldRef.current.selectionEnd = fieldRef.current.value.length;
+      }
+    }, 50);
+  };
+
+  // Sherpa ends the capture on a pause, on a second tap or on an error. Whatever it heard goes
+  // into the box so the student can check it before sending.
+  const wasListening = useRef(false);
+  useEffect(() => {
+    if (wasListening.current && !listening && draftRef.current.trim()) {
+      setTyping(true);
+      focusFieldEnd();
+    }
+    wasListening.current = listening;
+  }, [listening]);
 
   const handleSend = () => {
     const text = draft.trim();
@@ -51,97 +70,36 @@ export function MessageComposer({
     isVoiceTranscript.current = false;
   };
 
-  const startListening = () => {
-    setListening(true);
-    setDraft('');
-    draftRef.current = '';
-    isVoiceTranscript.current = true;
-
-    // Start offline STT transcriber
-    void transcriber.start();
-
-    // Also support Web Speech API fallback for browser environment
-    const SpeechRecognition =
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).webkitSpeechRecognition;
-
-    if (SpeechRecognition) {
-      try {
-        const recognition = new SpeechRecognition();
-        recognition.lang = 'en-IN';
-        recognition.interimResults = true;
-        recognition.continuous = true;
-        recognition.onresult = (event: any) => {
-          const transcript = Array.from(event.results)
-            .map((r: any) => r[0].transcript)
-            .join('');
-          draftRef.current = transcript;
-          setDraft(transcript);
-        };
-        recognition.onerror = () => {
-          // ignore error
-        };
-        recognition.onend = () => {
-          // ended
-        };
-        recognition.start();
-        recognitionRef.current = recognition;
-      } catch {
-        // fallback
-      }
-    }
-  };
-
-  const stopListening = (shouldSwitchToType = true) => {
-    setListening(false);
-    try {
-      transcriber.stop();
-    } catch {
-      // ignore
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-      recognitionRef.current = null;
-    }
-
-    const currentText = draftRef.current.trim();
-    if (shouldSwitchToType && currentText) {
-      setTyping(true);
-      setTimeout(() => {
-        if (fieldRef.current) {
-          fieldRef.current.focus();
-          fieldRef.current.selectionStart = fieldRef.current.value.length;
-          fieldRef.current.selectionEnd = fieldRef.current.value.length;
-        }
-      }, 50);
-    }
-  };
-
   const handleToggleMic = () => {
     if (busy) return;
-    if (!listening) {
-      startListening();
+    if (transcriber.status === 'idle') {
+      setDraft('');
+      draftRef.current = '';
+      isVoiceTranscript.current = true;
+      void transcriber.start();
     } else {
-      // Tapping again when done stops listening and switches to text editing without sending
-      stopListening(true);
+      // Stops listening; the final transcript then lands in the box without being sent.
+      transcriber.stop();
     }
   };
 
   const handleCancel = () => {
+    transcriber.cancel();
     setDraft('');
     draftRef.current = '';
-    stopListening(false);
+    isVoiceTranscript.current = false;
   };
 
-  const micCaption = listening
-    ? 'Listening. Tap again when you are done.'
-    : busy
-      ? ''
-      : 'Tap to speak';
+  const micCaption =
+    transcriber.status === 'starting'
+      ? 'Getting the mic ready…'
+      : transcriber.status === 'listening'
+        ? 'Listening. Tap again when you are done.'
+        : transcriber.status === 'stopping'
+          ? 'Finishing what you said…'
+          : busy
+            ? ''
+            : transcriber.error || 'Tap to speak';
 
   const switchLine = (
     <div className={styles.below}>

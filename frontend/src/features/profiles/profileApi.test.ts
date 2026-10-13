@@ -1,120 +1,46 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createProfile, deleteProfile, fetchProfiles, loadStoredProfiles } from './profileApi';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-let storage: Record<string, string> = {};
+import { createProfile, fetchProfiles } from './profileApi';
 
-beforeEach(() => {
-  storage = {};
-  vi.stubGlobal('localStorage', {
-    getItem: vi.fn((key: string) => storage[key] ?? null),
-    setItem: vi.fn((key: string, value: string) => {
-      storage[key] = value;
-    }),
-    removeItem: vi.fn((key: string) => {
-      delete storage[key];
-    }),
-    clear: vi.fn(() => {
-      storage = {};
-    }),
-  });
-});
+const DOLPHIN = {
+  profile_id: 'e4b7c2a19f3d4e6b8a0c5d7f9e1b3a26',
+  name: 'Bright Dolphin',
+  class_level: 9,
+  avatar: 'dolphin',
+  created_at: '2026-10-12T00:00:00Z',
+  updated_at: '2026-10-12T00:00:00Z',
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('profileApi', () => {
-  it('creates and persists a profile to localStorage and synchronizes with backend sessions', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ session_id: '123' }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+  it("shows the backend's profiles with the screens' keys", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ profiles: [DOLPHIN], has_more: false })),
     );
-    vi.stubGlobal('fetch', fetchMock);
 
-    const profile = await createProfile({
-      name: 'Curious Butterfly',
-      animalId: 'butterfly',
-      classNum: 9,
-    });
-
-    expect(profile.name).toBe('Curious Butterfly');
-    expect(profile.animalId).toBe('butterfly');
-    expect(profile.classNum).toBe(9);
-    expect(profile.id).toBeDefined();
-
-    // Verify localStorage persistence
-    const stored = loadStoredProfiles();
-    expect(stored.length).toBe(1);
-    expect(stored[0]?.name).toBe('Curious Butterfly');
-
-    // Verify backend /api/v1/sessions call
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        profile: {
-          grade: 9,
-          subject: 'science',
-          display_name: 'Curious Butterfly',
-        },
-      }),
-    });
+    expect(await fetchProfiles()).toEqual([
+      {
+        id: DOLPHIN.profile_id,
+        name: 'Bright Dolphin',
+        animalId: 'dolphin',
+        classNum: 9,
+        createdAt: Date.parse(DOLPHIN.created_at),
+      },
+    ]);
   });
 
-  it('clamps classNum to backend supported grades (8..12) when sending to sessions', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ session_id: '123' }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
+  it('creates a profile through the backend, with the documented payload', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ ...DOLPHIN, name: 'Asha', avatar: 'owl' }, { status: 201 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await createProfile({
-      name: 'Young Learner',
-      animalId: 'fox',
-      classNum: 6,
-    });
+    const created = await createProfile({ name: ' Asha ', animalId: 'owl', classNum: 9 });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/sessions',
-      expect.objectContaining({
-        body: JSON.stringify({
-          profile: {
-            grade: 8,
-            subject: 'science',
-            display_name: 'Young Learner',
-          },
-        }),
-      }),
-    );
-  });
-
-  it('persists profile even when backend is temporarily unreachable', async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new Error('Network offline'));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const profile = await createProfile({
-      name: 'Offline Learner',
-      animalId: 'owl',
-      classNum: 10,
-    });
-
-    expect(profile.name).toBe('Offline Learner');
-    const stored = await fetchProfiles();
-    expect(stored.length).toBe(1);
-  });
-
-  it('deletes an existing profile from storage', async () => {
-    const p1 = await createProfile({ name: 'Asha', animalId: 'lion', classNum: 9 });
-    const p2 = await createProfile({ name: 'Ravi', animalId: 'bear', classNum: 10 });
-    expect((await fetchProfiles()).length).toBe(2);
-
-    await deleteProfile(p1.id);
-    const remaining = await fetchProfiles();
-    expect(remaining.length).toBe(1);
-    expect(remaining[0]?.id).toBe(p2.id);
+    expect(created).toMatchObject({ name: 'Asha', animalId: 'owl', classNum: 9 });
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({ name: 'Asha', class: 9, avatar: 'owl' });
   });
 });

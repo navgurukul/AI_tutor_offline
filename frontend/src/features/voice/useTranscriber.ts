@@ -40,6 +40,16 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     }
   }, [status]);
 
+  // Drops the capture without waiting for its final transcript, which would otherwise land late.
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    startupAbort.current?.abort();
+    startupAbort.current = null;
+    capture.current?.close();
+    capture.current = null;
+    setStatus('idle');
+  }, []);
+
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
     setError('');
@@ -79,5 +89,5 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     }
   }, [status]);
 
-  return { status, error, start, stop };
+  return { status, error, start, stop, cancel };
 }

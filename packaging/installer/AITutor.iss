@@ -314,9 +314,9 @@ begin
       ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
     Log('install check exit code ' + IntToStr(ResultCode));
     if not CheckPassed then
-      SuppressibleMsgBox('The AI Tutor was installed, but its check failed, so it may not start.' +
-        #13#10#13#10 + 'Send this file to support: ' + ExpandConstant('{commonappdata}') +
-        '\AITutor\logs\launcher.log', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('The AI Tutor was installed, but its check failed, so it may not ' +
+        'start.' + #13#10#13#10 + 'Send this file to support: ' +
+        ExpandConstant('{commonappdata}') + '\AITutor\logs\launcher.log', mbError, MB_OK, IDOK);
   end
   else if (CurStep = ssDone) and CheckPassed and not WizardSilent then
     { As the student who started Setup, not as the administrator it elevated to. }
@@ -327,8 +327,8 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    if MsgBox('Also delete the books students added, their chat history and the logs?' +
-      #13#10#13#10 + 'Keep them if the AI Tutor will be installed again.',
+    if MsgBox('Also delete the books students added, their chat history and the logs?' + #13#10#13#10 +
+      'Keep them if the AI Tutor will be installed again.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{commonappdata}\AITutor'), True, True, True);
 end;

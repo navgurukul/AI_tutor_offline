@@ -40,7 +40,8 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       # Downloads and models are large, pinned and immutable, so they are cached by their pins.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: payload-cache
         with:
           path: |
             build/cache/downloads
@@ -50,6 +51,16 @@ jobs:
 
       - name: Build the payload
         run: python backend/tools/payload/build_payload.py --out build/payload
+
+      # Saved before the compile, so a failing compile keeps the 5 GB of downloads.
+      - uses: actions/cache/save@v4
+        if: steps.payload-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/cache/downloads
+            build/cache/models
+            build/cache/ollama-blobs
+          key: ${{ steps.payload-cache.outputs.cache-primary-key }}
 
       - name: Install Inno Setup (pinned)
         shell: pwsh

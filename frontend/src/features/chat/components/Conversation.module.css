@@ -12,7 +12,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-5);
   width: 100%;
   max-width: var(--column-max);
   margin: auto;
@@ -42,17 +42,32 @@
 
 .greeting .layer {
   justify-content: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   text-align: center;
+}
+
+.greetingName {
+  margin: 0;
+  font-family: var(--font-text);
+  font-size: var(--text-lg-size);
+  line-height: var(--text-lg-line);
+  font-weight: var(--weight-regular);
+  color: var(--gray-700);
+}
+
+.greetingPrompt {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--h2-size);
+  line-height: var(--h2-line);
+  font-weight: var(--weight-heavy);
+  color: var(--gray-900);
+  text-wrap: balance;
 }
 
 /* The text box sits in the middle of the room the big mic leaves. */
 .ask .layer {
   justify-content: center;
-}
-
-.hello {
-  color: var(--gray-700);
 }
 
 /* What the mic has heard, on the lilac of the message it will become. As
@@ -99,8 +114,10 @@
 }
 
 .typeBox {
+  display: flex;
+  justify-content: center;
   width: 100%;
-  max-width: calc(var(--size-128) * 4);
+  max-width: 600px;
 }
 
 /* Messages */

@@ -21,7 +21,7 @@ export default function MicButton({ size = 'docked', listening = false, busy = f
     <button
       type={type}
       className={classes}
-      aria-label={listening ? 'Stop listening and send' : 'Speak your question'}
+      aria-label={listening ? 'Stop listening' : 'Speak your question'}
       aria-pressed={listening}
       aria-disabled={busy || undefined}
       onClick={busy ? undefined : onClick}

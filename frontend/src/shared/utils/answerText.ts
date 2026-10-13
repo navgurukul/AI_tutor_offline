@@ -53,3 +53,54 @@ export function parseAnswer(text: string): Block[] {
       return { kind: 'paragraph', lines: [line(block)] }
     })
 }
+
+export interface SpokenWordMap {
+  speechText: string
+  wordStarts: number[]
+  totalWords: number
+}
+
+export function extractSpokenWords(text: string): SpokenWordMap {
+  const blocks = parseAnswer(text)
+  const words: string[] = []
+  for (const block of blocks) {
+    for (const line of block.lines) {
+      for (const piece of line) {
+        if (piece.word !== undefined) {
+          words.push(piece.text)
+        }
+      }
+    }
+  }
+
+  const wordStarts: number[] = []
+  let speechText = ''
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0) {
+      speechText += ' '
+    }
+    wordStarts.push(speechText.length)
+    speechText += words[i]
+  }
+
+  return { speechText, wordStarts, totalWords: words.length }
+}
+
+export function charIndexToWordIndex(charIndex: number, wordStarts: number[]): number {
+  if (wordStarts.length === 0) return 0
+  let low = 0
+  let high = wordStarts.length - 1
+  let result = 0
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const start = wordStarts[mid]
+    if (start !== undefined && start <= charIndex) {
+      result = mid
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  return result
+}
+

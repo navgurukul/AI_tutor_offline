@@ -52,7 +52,13 @@ export default function Composer({ value, onChange, onSend, onSpeak, busy = fals
         aria-label="Type your question"
       />
 
-      <IconButton type="submit" variant="filled" label="Send" disabled={!canSend}>
+      <IconButton
+        type="submit"
+        variant="filled"
+        label="Send"
+        disabled={!canSend}
+        className={styles.sendButton}
+      >
         <ArrowUp aria-hidden="true" />
       </IconButton>
     </form>

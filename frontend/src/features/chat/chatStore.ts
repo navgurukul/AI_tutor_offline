@@ -1,9 +1,18 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { toProblem } from '../../api/http';
+import { ApiError, toProblem } from '../../api/http';
 import type { Problem, Profile, Source } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
-import { createSession, loadSavedChats, saveChats, streamTurn } from './chatApi';
+import {
+  createSession,
+  listBackendSessions,
+  loadSavedChats,
+  saveChats,
+  splitSpeechChunks,
+  streamTurn,
+  synthesizeSpeech,
+} from './chatApi';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
+import { charIndexToWordIndex, extractSpokenWords } from '../../shared/utils/answerText';
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -33,7 +42,7 @@ export interface ChatStoreContextType {
   spokenWord: number;
   openChat: (id: string | null) => void;
   newChat: () => void;
-  ask: (question: string) => Promise<void>;
+  ask: (question: string, inputMode?: 'text' | 'voice') => Promise<void>;
   stop: () => void;
   dismissError: () => void;
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
@@ -59,6 +68,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const runningController = useRef<AbortController | null>(null);
   const sessionMap = useRef<Map<string, string>>(new Map()); // chatId -> backend sessionId
+  const pendingSessionId = useRef<string | null>(null);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlsRef = useRef<string[]>([]);
+  const speechAbortRef = useRef<AbortController | null>(null);
 
   // Filter chats by active profile
   const profileChats = allChats.filter((c) => c.profileId === activeProfile?.id);
@@ -68,13 +81,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     saveChats(allChats);
   }, [allChats]);
 
-  // Clean up if profile changes
+  // Clean up and initialize backend session when active profile changes
   useEffect(() => {
     setActiveChatId(null);
     setPhase('idle');
     setThinking(null);
     setError(null);
     stopSpeaking();
+
+    if (activeProfile) {
+      // Pre-warm backend session and inspect recent sessions
+      const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
+      void listBackendSessions().catch(() => ({ sessions: [] }));
+      void createSession({
+        grade: backendGrade,
+        subject: 'science',
+        display_name: activeProfile.name,
+      })
+        .then((session) => {
+          pendingSessionId.current = session.session_id;
+        })
+        .catch((err) => {
+          console.warn('Backend session pre-warming failed:', err);
+        });
+    }
   }, [activeProfile?.id]);
 
   const setVoiceSettings = (update: Partial<VoiceSettings>) => {
@@ -96,11 +126,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const newChat = () => {
     openChat(null);
+    if (activeProfile) {
+      const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
+      void createSession({
+        grade: backendGrade,
+        subject: 'science',
+        display_name: activeProfile.name,
+      })
+        .then((session) => {
+          pendingSessionId.current = session.session_id;
+        })
+        .catch((err) => {
+          console.warn('Backend session creation for new chat failed:', err);
+        });
+    }
   };
 
   const dismissError = () => setError(null);
 
+  const tickerRef = useRef<number | null>(null);
+
   const stopSpeaking = () => {
+    if (speechAbortRef.current) {
+      speechAbortRef.current.abort();
+      speechAbortRef.current = null;
+    }
+    if (tickerRef.current !== null) {
+      clearInterval(tickerRef.current);
+      tickerRef.current = null;
+    }
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.src = '';
+      currentAudioRef.current = null;
+    }
+    for (const url of audioUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    audioUrlsRef.current = [];
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -108,38 +172,145 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setSpokenWord(-1);
   };
 
-  const speak = (message: ChatMessage) => {
+  const speak = async (message: ChatMessage) => {
     stopSpeaking();
-    if (!voiceSettings.voiceOn || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (!voiceSettings.voiceOn || typeof window === 'undefined') {
       return;
     }
 
-    const utterance = new SpeechSynthesisUtterance(message.text);
-    utterance.rate = voiceSettings.speed === 'slow' ? 0.85 : 1.0;
-    utterance.lang = 'en-IN';
+    const { speechText, wordStarts, totalWords } = extractSpokenWords(message.text);
+    if (!speechText.trim() || totalWords === 0) {
+      return;
+    }
 
-    utterance.onstart = () => {
-      setSpeakingId(message.id);
-      setSpokenWord(0);
-    };
+    const abortController = new AbortController();
+    speechAbortRef.current = abortController;
+    const speed = voiceSettings.speed === 'slow' ? 0.85 : 1.0;
 
-    utterance.onboundary = (event) => {
-      if (event.name === 'word') {
-        setSpokenWord(event.charIndex);
+    setSpeakingId(message.id);
+    setSpokenWord(0);
+
+    const fallbackToSpeechSynthesis = () => {
+      if (!('speechSynthesis' in window)) {
+        stopSpeaking();
+        return;
       }
+      const utterance = new SpeechSynthesisUtterance(speechText);
+      utterance.rate = speed;
+      utterance.lang = 'en-IN';
+
+      let hasBoundaryEvents = false;
+      let startTime = 0;
+      const msPerWord = voiceSettings.speed === 'slow' ? 570 : 440;
+
+      utterance.onstart = () => {
+        setSpeakingId(message.id);
+        setSpokenWord(0);
+        startTime = performance.now();
+
+        tickerRef.current = window.setInterval(() => {
+          if (!hasBoundaryEvents && startTime > 0) {
+            const elapsed = performance.now() - startTime;
+            const estimatedWord = Math.min(totalWords - 1, Math.floor(elapsed / msPerWord));
+            setSpokenWord(estimatedWord);
+          }
+        }, 80);
+      };
+
+      utterance.onboundary = (event) => {
+        if (event.name === 'word') {
+          hasBoundaryEvents = true;
+          const wordIndex = charIndexToWordIndex(event.charIndex, wordStarts);
+          setSpokenWord(wordIndex);
+        }
+      };
+
+      utterance.onend = () => stopSpeaking();
+      utterance.onerror = () => stopSpeaking();
+
+      window.speechSynthesis.speak(utterance);
     };
 
-    utterance.onend = () => {
-      setSpeakingId(null);
-      setSpokenWord(-1);
-    };
+    try {
+      // 1. Attempt backend TTS endpoint (/api/v1/speech/tts)
+      const chunks = splitSpeechChunks(speechText, 500);
+      if (chunks.length === 0) {
+        stopSpeaking();
+        return;
+      }
 
-    utterance.onerror = () => {
-      setSpeakingId(null);
-      setSpokenWord(-1);
-    };
+      const audioBlobs: Blob[] = [];
+      for (let i = 0; i < chunks.length; i++) {
+        if (abortController.signal.aborted) return;
+        const chunk = chunks[i];
+        if (!chunk) continue;
+        const blob = await synthesizeSpeech(chunk, speed, message.id, i + 1);
+        audioBlobs.push(blob);
+      }
 
-    window.speechSynthesis.speak(utterance);
+      if (abortController.signal.aborted) return;
+
+      // Play audio chunks sequentially
+      let currentChunkIndex = 0;
+      let wordsCoveredBeforeChunk = 0;
+
+      const playNextChunk = () => {
+        if (abortController.signal.aborted || currentChunkIndex >= audioBlobs.length) {
+          stopSpeaking();
+          return;
+        }
+
+        const blob = audioBlobs[currentChunkIndex];
+        const chunkText = chunks[currentChunkIndex];
+        if (!blob || !chunkText) {
+          stopSpeaking();
+          return;
+        }
+
+        const chunkWordCount = extractSpokenWords(chunkText).totalWords || 1;
+        const chunkStartWord = wordsCoveredBeforeChunk;
+
+        const url = URL.createObjectURL(blob);
+        audioUrlsRef.current.push(url);
+        const audio = new Audio(url);
+        currentAudioRef.current = audio;
+
+        audio.playbackRate = 1.0;
+
+        audio.ontimeupdate = () => {
+          if (abortController.signal.aborted) return;
+          const duration = audio.duration || 1;
+          const progress = Math.min(1, Math.max(0, audio.currentTime / duration));
+          const chunkWord = Math.min(chunkWordCount - 1, Math.floor(progress * chunkWordCount));
+          const globalWord = Math.min(totalWords - 1, chunkStartWord + chunkWord);
+          setSpokenWord(globalWord);
+        };
+
+        audio.onended = () => {
+          wordsCoveredBeforeChunk += chunkWordCount;
+          currentChunkIndex++;
+          playNextChunk();
+        };
+
+        audio.onerror = () => {
+          wordsCoveredBeforeChunk += chunkWordCount;
+          currentChunkIndex++;
+          playNextChunk();
+        };
+
+        void audio.play().catch((err) => {
+          console.warn('HTMLAudio play failed, falling back to speech synthesis', err);
+          fallbackToSpeechSynthesis();
+        });
+      };
+
+      playNextChunk();
+    } catch (err) {
+      console.warn('Backend TTS failed, using browser speech synthesis fallback:', err);
+      if (!abortController.signal.aborted) {
+        fallbackToSpeechSynthesis();
+      }
+    }
   };
 
   const stop = () => {
@@ -151,7 +322,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setThinking(null);
   };
 
-  const ask = async (question: string) => {
+  const ask = async (question: string, inputMode: 'text' | 'voice' = 'text') => {
     const text = question.trim();
     if (!text || !activeProfile || phase !== 'idle') return;
 
@@ -205,7 +376,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let rawSources: Source[] | undefined;
 
     try {
-      let backendSessionId = sessionMap.current.get(chatId);
+      let backendSessionId = sessionMap.current.get(chatId) ?? pendingSessionId.current;
+      pendingSessionId.current = null;
       if (!backendSessionId) {
         // Backend Grade serves classes 8 to 12
         const backendGrade = Math.max(8, Math.min(12, activeProfile.classNum)) as 8 | 9 | 10 | 11 | 12;
@@ -217,11 +389,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const createdSession = await createSession(profilePayload);
         backendSessionId = createdSession.session_id;
         sessionMap.current.set(chatId, backendSessionId);
+      } else {
+        sessionMap.current.set(chatId, backendSessionId);
       }
 
       for await (const event of streamTurn(
         backendSessionId,
-        { question: text, input_mode: 'text' },
+        { question: text, input_mode: inputMode },
         controller.signal,
       )) {
         if (event.type === 'turn.started') {
@@ -297,6 +471,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } catch (err: unknown) {
       if (controller.signal.aborted) {
         // Aborted
+      } else if (err instanceof ApiError && err.problem.code === 'SESSION_NOT_FOUND') {
+        sessionMap.current.delete(chatId);
+        setError(err.problem);
       } else {
         const prob = toProblem(err);
         setError(prob);

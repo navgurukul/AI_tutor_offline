@@ -1,3 +1,4 @@
+import { postJson } from '../../api/http';
 import type { CreateProfileInput, UserProfile } from './profileTypes';
 
 const STORAGE_KEY = 'ai_tutor_profiles';
@@ -53,6 +54,22 @@ export async function createProfile(input: CreateProfileInput): Promise<UserProf
 
   const updated = [...profiles, newProfile];
   saveStoredProfiles(updated);
+
+  // Synchronize with backend session creation
+  try {
+    const backendGrade = Math.max(8, Math.min(12, input.classNum));
+    await postJson('/api/v1/sessions', {
+      profile: {
+        grade: backendGrade,
+        subject: 'science',
+        display_name: newProfile.name,
+      },
+    });
+  } catch (err) {
+    // If backend is offline or starting up, local profile creation still succeeds
+    console.warn('Backend session creation during profile creation failed:', err);
+  }
+
   return newProfile;
 }
 

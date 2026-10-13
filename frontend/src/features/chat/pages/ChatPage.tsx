@@ -123,7 +123,7 @@ export default function ChatPage() {
         />
 
         <MessageComposer
-          onSend={(text) => void ask(text)}
+          onSend={(text, mode) => void ask(text, mode)}
           busy={phase !== 'idle'}
           isEmpty={isEmpty}
           profileName={activeProfile.name}

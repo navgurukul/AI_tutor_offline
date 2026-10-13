@@ -24,7 +24,7 @@ type Props = {
 // While the tutor speaks, the words still to come are grey, the word being
 // said is marked and the words already said are back to normal.
 function wordClass(word: number, spokenWord: number | undefined) {
-  if (spokenWord === undefined || word > spokenWord) return styles.word
+  if (spokenWord === undefined || spokenWord < 0 || word > spokenWord) return styles.word
   return word === spokenWord ? `${styles.word} ${styles.now}` : `${styles.word} ${styles.said}`
 }
 

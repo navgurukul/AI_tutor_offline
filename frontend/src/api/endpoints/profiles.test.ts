@@ -27,13 +27,14 @@ describe('profile calls', () => {
   it('list the profiles the backend keeps', async () => {
     const fetchMock = respond(200, { profiles: [ASHA], has_more: false });
     await expect(listProfiles()).resolves.toEqual({ profiles: [ASHA], has_more: false });
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/profiles?limit=100&offset=0', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('/api/v2/profiles?limit=100&offset=0', expect.anything());
   });
 
   it('send the create payload and return the saved profile', async () => {
     const fetchMock = respond(201, ASHA);
 
     await expect(createProfile({ name: 'Asha', class: 9, avatar: 'owl' })).resolves.toEqual(ASHA);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v2/profiles', expect.anything());
     const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({ name: 'Asha', class: 9, avatar: 'owl' });

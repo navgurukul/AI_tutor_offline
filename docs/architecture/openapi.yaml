@@ -100,7 +100,7 @@ paths:
         readiness.changed: { $ref: '#/components/schemas/Readiness' }
         shutdown.pending: { $ref: '#/components/schemas/ShutdownPendingEvent' }
 
-  /api/v1/profiles:
+  /api/v2/profiles:
     get:
       tags: [profiles]
       operationId: listProfiles
@@ -113,7 +113,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/StudentProfileList' }
+              schema: { $ref: '#/components/schemas/ProfileList' }
     post:
       tags: [profiles]
       operationId: createProfile
@@ -130,7 +130,7 @@ paths:
             Location: { schema: { type: string } }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/StudentProfile' }
+              schema: { $ref: '#/components/schemas/Profile' }
         '409':
           description: Another profile has this name, ignoring case (code PROFILE_NAME_TAKEN).
           content:
@@ -138,7 +138,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
-  /api/v1/profiles/{profile_id}:
+  /api/v2/profiles/{profile_id}:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
     get:
@@ -149,20 +149,47 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/StudentProfile' }
+              schema: { $ref: '#/components/schemas/Profile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [profiles]
+      operationId: updateProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: PROFILE_NAME_TAKEN.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [profiles]
+      operationId: deleteProfile
+      responses:
+        '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/profiles/{profile_id}/sessions:
+  /api/v2/profiles/{profile_id}/sessions:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
     get:
       tags: [profiles]
       operationId: listProfileSessions
       summary: >-
-        The profile's chat history, most recently active first: the chats saved in the state
-        database and those of this run. Open one with GET /api/v1/sessions/{session_id}/turns.
+        The profile's chat history, most recently active first.
       parameters:
         - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
       responses:
         '200':
           description: OK
@@ -170,12 +197,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SessionList' }
         '404': { $ref: '#/components/responses/NotFound' }
-
-  /api/v1/sessions:
     post:
       tags: [sessions]
       operationId: createSession
-      summary: Start a session
+      summary: Create an empty chat (optional; the first question can create it).
       requestBody:
         required: true
         content:
@@ -185,40 +210,26 @@ paths:
         '201':
           description: Created
           headers:
-            Location:
-              schema: { type: string }
-              description: /api/v1/sessions/{session_id}
+            Location: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
-    get:
-      tags: [sessions]
-      operationId: listSessions
-      summary: Recent sessions on this laptop, newest first
-      parameters:
-        - $ref: '#/components/parameters/Limit'
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SessionList' }
     delete:
       tags: [sessions]
       operationId: clearSessions
-      summary: Clear all history on this laptop
-      description: Deletes every session and turn. Used by the "Clear history" control for shared laptops.
       responses:
         '204': { description: Cleared }
+        '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/sessions/{session_id}:
+  /api/v2/profiles/{profile_id}/sessions/{session_id}:
     parameters:
+      - $ref: '#/components/parameters/ProfileId'
       - $ref: '#/components/parameters/SessionId'
     get:
       tags: [sessions]
       operationId: getSession
-      summary: One session
       responses:
         '200':
           description: OK
@@ -229,8 +240,7 @@ paths:
     patch:
       tags: [sessions]
       operationId: updateSession
-      summary: Change the grade or subject
-      description: Takes effect from the next turn. History is kept.
+      summary: Rename the chat or change its subject.
       requestBody:
         required: true
         content:
@@ -252,19 +262,16 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/sessions/{session_id}/turns:
+  /api/v2/profiles/{profile_id}/turns:
     parameters:
-      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/ProfileId'
     post:
       tags: [turns]
-      operationId: createTurn
-      summary: Ask a question
+      operationId: askInNewSession
+      summary: Ask the first question in a new chat.
       description: |
-        Streams the answer as Server-Sent Events when `Accept: text/event-stream` (the default).
-        Returns the finished turn as JSON when `Accept: application/json`.
-        Abort the request to cancel; the backend stops generation and records the turn as `cancelled`.
-        Only one turn runs at a time on a laptop.
-        (OpenAPI ignores `Accept` as a declared parameter, so the negotiation is described here and by the two response media types.)
+        The first `turn.started` event includes the created session_id. No chat is created merely
+        by opening the chat page or selecting New Chat.
       requestBody:
         required: true
         content:
@@ -272,18 +279,72 @@ paths:
             schema: { $ref: '#/components/schemas/TurnCreate' }
       responses:
         '200':
-          description: The answer stream, or the finished turn.
+          description: SSE answer stream by default, or finished Turn when Accept is application/json.
           content:
             text/event-stream:
-              schema:
-                type: string
-                description: SSE stream. See x-sse-events for the event names and their `data` schemas.
+              schema: { type: string }
             application/json:
               schema: { $ref: '#/components/schemas/Turn' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '504':
+          description: LLM_TIMEOUT.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+      x-sse-events:
+        turn.started: { $ref: '#/components/schemas/TurnStartedEvent' }
+        retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
+        answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
+        answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
+        error: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [turns]
+      operationId: listProfileTurns
+      summary: All of a profile's questions, newest first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [turns]
+      operationId: askInSession
+      summary: Ask a question in an existing chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnCreate' }
+      responses:
+        '200':
+          description: SSE answer stream by default, or finished Turn when Accept is application/json.
+          content:
+            text/event-stream:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/Turn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '504':
+          description: LLM_TIMEOUT.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
       x-sse-events:
         turn.started: { $ref: '#/components/schemas/TurnStartedEvent' }
         retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
@@ -293,9 +354,10 @@ paths:
     get:
       tags: [turns]
       operationId: listTurns
-      summary: The session's turns, oldest first
+      summary: The chat's turns, oldest first.
       parameters:
         - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
       responses:
         '200':
           description: OK
@@ -304,8 +366,9 @@ paths:
               schema: { $ref: '#/components/schemas/TurnList' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/sessions/{session_id}/turns/{turn_id}:
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}:
     parameters:
+      - $ref: '#/components/parameters/ProfileId'
       - $ref: '#/components/parameters/SessionId'
       - $ref: '#/components/parameters/TurnId'
     get:
@@ -725,6 +788,11 @@ components:
       minimum: 8
       maximum: 12
       description: CBSE class. v1 serves Classes 8 to 12.
+    ClassLevel:
+      type: integer
+      minimum: 6
+      maximum: 12
+      description: CBSE class attached to a profile or chat.
     LibraryName:
       type: string
       enum: [curated, student]
@@ -829,17 +897,14 @@ components:
 
     Profile:
       type: object
-      required: [grade, subject]
+      required: [profile_id, name, class_level, avatar, created_at, updated_at]
       properties:
-        grade: { $ref: '#/components/schemas/Grade' }
-        subject:
-          type: string
-          description: Subject id from the catalog.
-          examples: [science]
-        display_name:
-          type: [string, 'null']
-          maxLength: 40
-          description: Shown on screen only. Optional.
+        profile_id: { $ref: '#/components/schemas/HexId' }
+        name: { type: string }
+        class_level: { $ref: '#/components/schemas/ClassLevel' }
+        avatar: { type: [string, 'null'] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
 
     ProfileCreate:
       type: object
@@ -847,73 +912,67 @@ components:
       required: [name, class]
       properties:
         name: { type: string, minLength: 1, maxLength: 40, description: 'Trimmed. Unique on the device, ignoring case.' }
-        class: { type: integer, minimum: 6, maximum: 12, description: The student's class. Also accepted as class_level. }
-        avatar: { type: [string, 'null'], description: 'An avatar key the app knows, such as owl.' }
+        class: { $ref: '#/components/schemas/ClassLevel', description: The student's class. Also accepted as class_level. }
+        avatar: { type: [string, 'null'], minLength: 1, maxLength: 64, description: 'An avatar key the app knows, such as owl.' }
 
-    StudentProfile:
+    ProfileUpdate:
       type: object
-      required: [profile_id, name, class_level, avatar, created_at, updated_at]
+      additionalProperties: false
       properties:
-        profile_id: { $ref: '#/components/schemas/HexId' }
-        name: { type: string }
-        class_level: { type: integer, minimum: 6, maximum: 12 }
-        avatar: { type: [string, 'null'] }
-        created_at: { $ref: '#/components/schemas/Timestamp' }
-        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        class_level: { $ref: '#/components/schemas/ClassLevel', description: Also accepted as class. }
+        avatar: { type: [string, 'null'], maxLength: 64 }
 
-    StudentProfileList:
+    ProfileList:
       type: object
       required: [profiles, has_more]
       properties:
         profiles:
           type: array
-          items: { $ref: '#/components/schemas/StudentProfile' }
+          items: { $ref: '#/components/schemas/Profile' }
         has_more: { type: boolean }
 
     SessionCreate:
       type: object
-      required: [profile]
+      additionalProperties: false
       properties:
-        profile: { $ref: '#/components/schemas/Profile' }
-        profile_id:
-          oneOf:
-            - $ref: '#/components/schemas/HexId'
-            - type: 'null'
-          description: The student the chat belongs to, so it lists under them.
+        subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
+        language: { type: string, default: en-IN, maxLength: 35 }
+        title: { type: [string, 'null'], minLength: 1, maxLength: 120 }
 
     SessionUpdate:
       type: object
-      required: [profile]
+      additionalProperties: false
       properties:
-        profile: { $ref: '#/components/schemas/Profile' }
+        subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
+        title: { type: [string, 'null'], minLength: 1, maxLength: 120 }
 
     Session:
       type: object
-      required: [session_id, profile_id, profile, language, turn_count, created_at, updated_at]
+      required: [session_id, profile_id, class_level, subject, language, title, turn_count, created_at, updated_at]
       properties:
         session_id: { $ref: '#/components/schemas/HexId' }
-        profile_id:
-          oneOf:
-            - $ref: '#/components/schemas/HexId'
-            - type: 'null'
-          description: The student the chat belongs to, if known.
-        profile: { $ref: '#/components/schemas/Profile' }
-        language: { type: string, const: en-IN }
-        turn_count: { type: integer }
-        preview: { type: [string, 'null'], description: First question, truncated. }
+        profile_id: { $ref: '#/components/schemas/HexId' }
+        class_level: { $ref: '#/components/schemas/ClassLevel' }
+        subject: { type: [string, 'null'] }
+        language: { type: string }
+        title: { type: [string, 'null'], maxLength: 120, description: The first question unless renamed. }
+        turn_count: { type: integer, minimum: 0 }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
 
     SessionList:
       type: object
-      required: [sessions]
+      required: [sessions, has_more]
       properties:
         sessions:
           type: array
           items: { $ref: '#/components/schemas/Session' }
+        has_more: { type: boolean }
 
     TurnCreate:
       type: object
+      additionalProperties: false
       required: [question]
       properties:
         question: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
@@ -921,15 +980,16 @@ components:
           type: string
           enum: [voice, text]
           default: text
+        subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
 
     Source:
       type: object
-      required: [book_id, title, grade, subject, heading, page_start, page_end, library, distance]
+      required: [book_id, title, grade, heading, page_start, page_end, library, distance]
       properties:
         book_id: { $ref: '#/components/schemas/BookId' }
         title: { type: string }
         grade: { $ref: '#/components/schemas/Grade' }
-        subject: { type: string }
+        subject: { type: [string, 'null'] }
         chapter: { type: [string, 'null'] }
         heading: { type: string }
         page_start: { type: integer }
@@ -953,17 +1013,22 @@ components:
 
     Turn:
       type: object
-      required: [turn_id, session_id, seq, question, input_mode, status, sources, model, created_at]
+      required: [turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, sources, model, created_at]
       properties:
         turn_id: { $ref: '#/components/schemas/HexId' }
         session_id: { $ref: '#/components/schemas/HexId' }
+        profile_id: { $ref: '#/components/schemas/HexId' }
         seq: { type: integer, minimum: 1 }
         question: { type: string }
         input_mode: { type: string, enum: [voice, text] }
+        subject: { type: [string, 'null'] }
+        class_level: { $ref: '#/components/schemas/ClassLevel' }
         status:
           type: string
           enum: [streaming, completed, cancelled, failed]
         answer: { type: [string, 'null'] }
+        finish_reason: { type: [string, 'null'], enum: [stop, length, null] }
+        error_code: { type: [string, 'null'] }
         sources:
           type: array
           items: { $ref: '#/components/schemas/Source' }
@@ -984,18 +1049,24 @@ components:
 
     TurnList:
       type: object
-      required: [turns]
+      required: [turns, has_more]
       properties:
         turns:
           type: array
           items: { $ref: '#/components/schemas/Turn' }
+        has_more: { type: boolean }
 
     TurnStartedEvent:
       type: object
-      required: [turn_id, session_id, model, created_at]
+      required: [turn_id, session_id, profile_id, seq, subject, class_level, new_session, model, created_at]
       properties:
         turn_id: { $ref: '#/components/schemas/HexId' }
         session_id: { $ref: '#/components/schemas/HexId' }
+        profile_id: { $ref: '#/components/schemas/HexId' }
+        seq: { type: integer, minimum: 1 }
+        subject: { type: [string, 'null'] }
+        class_level: { $ref: '#/components/schemas/ClassLevel' }
+        new_session: { type: boolean }
         model: { type: string }
         created_at: { $ref: '#/components/schemas/Timestamp' }
 

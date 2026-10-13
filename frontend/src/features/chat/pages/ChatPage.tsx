@@ -21,6 +21,7 @@ export default function ChatPage() {
     phase,
     thinking,
     error,
+    retryAllowed,
     voiceSettings,
     speakingId,
     spokenWord,
@@ -114,12 +115,12 @@ export default function ChatPage() {
           busy={phase !== 'idle'}
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
-          onRetry={() => {
+          onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
               void ask(last.text);
             }
-          }}
+          } : undefined}
         />
 
         <MessageComposer

@@ -6,8 +6,7 @@ type Schemas = components['schemas'];
 
 export type Problem = Schemas['Problem'];
 export type Profile = Schemas['Profile'];
-export type StudentProfile = Schemas['StudentProfile'];
-export type StudentProfileList = Schemas['StudentProfileList'];
+export type ProfileList = Schemas['ProfileList'];
 export type ProfileCreate = Schemas['ProfileCreate'];
 export type Session = Schemas['Session'];
 export type SessionList = Schemas['SessionList'];

@@ -27,11 +27,15 @@ const TURN_EVENTS = new Set<string>([
 
 /** Asks a question and yields the answer's events as they arrive. Abort `signal` to stop it. */
 export async function* askQuestion(
-  sessionId: string,
+  profileId: string,
+  sessionId: string | null,
   turn: TurnCreate,
   signal: AbortSignal,
 ): AsyncGenerator<TurnEvent> {
-  const response = await send(`/api/v1/sessions/${sessionId}/turns`, {
+  const path = sessionId
+    ? `/api/v2/profiles/${profileId}/sessions/${sessionId}/turns`
+    : `/api/v2/profiles/${profileId}/turns`;
+  const response = await send(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(turn),

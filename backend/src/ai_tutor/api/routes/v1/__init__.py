@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter
 
-from ai_tutor.api.routes.v1 import library, rag, sessions, speech, turns
+from ai_tutor.api.routes.v1 import library, profiles, rag, sessions, speech, turns
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(profiles.router)
 router.include_router(sessions.router)
 router.include_router(turns.router)
 router.include_router(speech.router)

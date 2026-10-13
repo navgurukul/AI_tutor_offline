@@ -31,6 +31,18 @@ class SessionNotFound(_ConversationError):
     title = "Session not found"
 
 
+class ProfileNotFound(_ConversationError):
+    code = "PROFILE_NOT_FOUND"
+    status = 404
+    title = "Profile not found"
+
+
+class ProfileNameTaken(_ConversationError):
+    code = "PROFILE_NAME_TAKEN"
+    status = 409
+    title = "Name already taken"
+
+
 class TurnNotFound(_ConversationError):
     code = "TURN_NOT_FOUND"
     status = 404
@@ -63,6 +75,18 @@ class EmbeddingModelUnavailable(TutorError):
 class IndexUnavailable(TutorError):
     def __init__(self, detail: str) -> None:
         super().__init__("INDEX_UNAVAILABLE", detail)
+
+
+class StorageUnavailable(TutorError):
+    """The state database (profiles, chats and turns) can't be opened or read."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            "STORAGE_UNAVAILABLE",
+            detail,
+            hint="Restart the AI Tutor app. Your chats are kept.",
+            title="The tutor's history is unavailable",
+        )
 
 
 class UnreadableDocument(TutorError):

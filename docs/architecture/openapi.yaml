@@ -23,6 +23,7 @@ servers:
     description: Development
 tags:
   - name: system
+  - name: profiles
   - name: sessions
   - name: turns
   - name: speech
@@ -98,6 +99,77 @@ paths:
       x-sse-events:
         readiness.changed: { $ref: '#/components/schemas/Readiness' }
         shutdown.pending: { $ref: '#/components/schemas/ShutdownPendingEvent' }
+
+  /api/v1/profiles:
+    get:
+      tags: [profiles]
+      operationId: listProfiles
+      summary: Every profile on this laptop, oldest first, so a profile picker keeps its order
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentProfileList' }
+    post:
+      tags: [profiles]
+      operationId: createProfile
+      summary: Create a profile. It is saved, and lists after the others.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileCreate' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentProfile' }
+        '409':
+          description: Another profile has this name, ignoring case (code PROFILE_NAME_TAKEN).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/v1/profiles/{profile_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    get:
+      tags: [profiles]
+      operationId: getProfile
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentProfile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/profiles/{profile_id}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    get:
+      tags: [profiles]
+      operationId: listProfileSessions
+      summary: >-
+        The profile's chat history, most recently active first: the chats saved in the state
+        database and those of this run. Open one with GET /api/v1/sessions/{session_id}/turns.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/sessions:
     post:
@@ -552,6 +624,11 @@ paths:
 
 components:
   parameters:
+    ProfileId:
+      name: profile_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/HexId' }
     SessionId:
       name: session_id
       in: path
@@ -576,6 +653,10 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
 
   headers:
     RetryAfter:
@@ -760,11 +841,45 @@ components:
           maxLength: 40
           description: Shown on screen only. Optional.
 
+    ProfileCreate:
+      type: object
+      additionalProperties: false
+      required: [name, class]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 40, description: 'Trimmed. Unique on the device, ignoring case.' }
+        class: { type: integer, minimum: 6, maximum: 12, description: The student's class. Also accepted as class_level. }
+        avatar: { type: [string, 'null'], description: 'An avatar key the app knows, such as owl.' }
+
+    StudentProfile:
+      type: object
+      required: [profile_id, name, class_level, avatar, created_at, updated_at]
+      properties:
+        profile_id: { $ref: '#/components/schemas/HexId' }
+        name: { type: string }
+        class_level: { type: integer, minimum: 6, maximum: 12 }
+        avatar: { type: [string, 'null'] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    StudentProfileList:
+      type: object
+      required: [profiles, has_more]
+      properties:
+        profiles:
+          type: array
+          items: { $ref: '#/components/schemas/StudentProfile' }
+        has_more: { type: boolean }
+
     SessionCreate:
       type: object
       required: [profile]
       properties:
         profile: { $ref: '#/components/schemas/Profile' }
+        profile_id:
+          oneOf:
+            - $ref: '#/components/schemas/HexId'
+            - type: 'null'
+          description: The student the chat belongs to, so it lists under them.
 
     SessionUpdate:
       type: object
@@ -774,9 +889,14 @@ components:
 
     Session:
       type: object
-      required: [session_id, profile, language, turn_count, created_at, updated_at]
+      required: [session_id, profile_id, profile, language, turn_count, created_at, updated_at]
       properties:
         session_id: { $ref: '#/components/schemas/HexId' }
+        profile_id:
+          oneOf:
+            - $ref: '#/components/schemas/HexId'
+            - type: 'null'
+          description: The student the chat belongs to, if known.
         profile: { $ref: '#/components/schemas/Profile' }
         language: { type: string, const: en-IN }
         turn_count: { type: integer }

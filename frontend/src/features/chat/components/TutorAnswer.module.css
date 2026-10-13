@@ -1,0 +1,64 @@
+.answer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-width: var(--answer-max);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--gray-900);
+}
+
+/* A little more air above a heading than under it. */
+.body > :is(h3, h4):not(:first-child) {
+  margin-top: var(--space-2);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+  list-style: disc;
+}
+
+/* Key terms: bold against the medium body, and nothing that looks like a link. */
+.term {
+  font-weight: var(--weight-bold);
+}
+
+/* Each word takes its colour from the answer, until the tutor reads it out.
+   Then the words still to come go grey, the one being said sits on lilac and
+   the ones already said go back to normal. The lilac is padding with the
+   same margin taken away, so marking a word moves nothing. */
+.word {
+  margin: 0 calc(var(--space-1) * -1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-8);
+  transition: color 250ms ease-out, background-color 250ms ease-out;
+}
+
+.speaking .word {
+  color: var(--gray-500);
+}
+
+.speaking .said {
+  color: var(--gray-900);
+}
+
+.speaking .now {
+  background: var(--lilac);
+  color: var(--purple-dark);
+}
+
+/* Text buttons, pulled left so their words line up with the answer. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: calc(var(--space-2) * -1);
+}

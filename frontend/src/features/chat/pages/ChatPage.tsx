@@ -1,0 +1,142 @@
+import { PanelLeftOpen } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import Drawer from '../../../shared/components/Drawer';
+import IconButton from '../../../shared/components/IconButton';
+import { animalOf } from '../../../shared/utils/animals';
+import { useProfileStore } from '../../profiles/profileStore';
+import ChatSidebar from '../components/ChatSidebar';
+import MessageComposer from '../components/MessageComposer';
+import MessageList from '../components/MessageList';
+import VoiceControl from '../components/VoiceControl';
+import { useChatStore } from '../chatStore';
+import styles from './ChatPage.module.css';
+
+export default function ChatPage() {
+  const { activeProfile, setActiveProfile } = useProfileStore();
+  const {
+    chats,
+    activeChatId,
+    activeChat,
+    phase,
+    thinking,
+    error,
+    voiceSettings,
+    speakingId,
+    spokenWord,
+    openChat,
+    newChat,
+    ask,
+    speak,
+    stopSpeaking,
+    setVoiceSettings,
+  } = useChatStore();
+
+  const navigate = useNavigate();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [windowWidth, setWindowWidth] = useState(
+    typeof window !== 'undefined' ? window.innerWidth : 1200,
+  );
+
+  useEffect(() => {
+    const handleResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  if (!activeProfile) {
+    return <Navigate to="/profiles" replace />;
+  }
+
+  const mode = windowWidth >= 1200 ? 'full' : windowWidth >= 1024 ? 'rail' : 'drawer';
+
+  const handleSwitch = () => {
+    setActiveProfile(null);
+    navigate('/profiles');
+  };
+
+  const sidebarProps = {
+    profile: {
+      name: activeProfile.name,
+      animal: animalOf(activeProfile.animalId),
+    },
+    chats,
+    activeChatId,
+    onNewChat: () => {
+      newChat();
+      setDrawerOpen(false);
+    },
+    onOpenChat: (id: string) => {
+      openChat(id);
+      setDrawerOpen(false);
+    },
+    onSwitch: handleSwitch,
+  };
+
+  const messages = activeChat?.messages ?? [];
+  const isEmpty = messages.length === 0;
+
+  return (
+    <div className={styles.chat}>
+      {mode !== 'drawer' && (
+        <ChatSidebar
+          {...sidebarProps}
+          variant={mode}
+          onExpand={() => setDrawerOpen(true)}
+        />
+      )}
+
+      <main className={styles.main}>
+        <div className={styles.top}>
+          {mode === 'drawer' && (
+            <IconButton
+              label="Show Recent Chats"
+              className={styles.menu}
+              onClick={() => setDrawerOpen(true)}
+            >
+              <PanelLeftOpen aria-hidden="true" />
+            </IconButton>
+          )}
+          <VoiceControl
+            voiceOn={voiceSettings.voiceOn}
+            speed={voiceSettings.speed}
+            onVoice={(voiceOn) => setVoiceSettings({ voiceOn })}
+            onSpeed={(speed) => setVoiceSettings({ speed })}
+          />
+        </div>
+
+        <MessageList
+          messages={messages}
+          thinking={thinking}
+          error={error}
+          speakingId={speakingId}
+          spokenWord={spokenWord}
+          busy={phase !== 'idle'}
+          onSpeak={speak}
+          onStopSpeaking={stopSpeaking}
+          onRetry={() => {
+            const last = messages.at(-1);
+            if (last && last.role === 'student') {
+              void ask(last.text);
+            }
+          }}
+        />
+
+        <MessageComposer
+          onSend={(text, mode) => void ask(text, mode)}
+          busy={phase !== 'idle'}
+          isEmpty={isEmpty}
+          profileName={activeProfile.name}
+        />
+      </main>
+
+      <Drawer
+        open={drawerOpen && mode !== 'full'}
+        onClose={() => setDrawerOpen(false)}
+        label="Chats and profile"
+      >
+        <ChatSidebar {...sidebarProps} variant="full" />
+      </Drawer>
+    </div>
+  );
+}

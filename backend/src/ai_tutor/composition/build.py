@@ -6,10 +6,11 @@ import asyncio
 import logging
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ai_tutor.common.errors import StorageUnavailable
 from ai_tutor.common.profile import Profile, ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.registry import load_factory
@@ -21,6 +22,7 @@ from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
 from ai_tutor.speech import SpeechService, create_speech_to_text
 from ai_tutor.speech.casing import make_transcript_case_restorer
+from ai_tutor.storage.providers.sqlite.state import SqliteStateStore
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
@@ -29,8 +31,17 @@ from ai_tutor.tutor import (
     TurnPolicy,
     TurnService,
 )
+from ai_tutor.tutor.profiles import ProfileService
 
 logger = logging.getLogger(__name__)
+
+_BACKEND = Path(__file__).resolve().parents[3]
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    # The state database (06 §3), relative to backend/. Without one, an empty one in memory.
+    path: str = ":memory:"
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,9 @@ class Services:
     sessions: SessionService
     turns: TurnService
     rag: RagComponents | None = None
+    # The state database: profiles and the saved chat history. None if it did not open.
+    store: SqliteStateStore | None = None
+    profiles: ProfileService = field(default_factory=lambda: ProfileService(None))
 
     async def aclose(self) -> None:
         try:
@@ -48,8 +62,12 @@ class Services:
             try:
                 await self.chat_model.aclose()
             finally:
-                if self.rag is not None:
-                    await self.rag.aclose()
+                try:
+                    if self.rag is not None:
+                        await self.rag.aclose()
+                finally:
+                    if self.store is not None:
+                        self.store.close()
 
 
 async def build(
@@ -70,9 +88,16 @@ async def build(
         context=policy_section(ContextSettings, "context"),
         prompts=policy_section(PromptSettings, "prompts"),
     )
-    sessions = SessionService()
+    storage = read_settings(StorageSettings, profile.section("storage", required=False), "storage")
+    store = _open_store(storage.path)
+    sessions = SessionService(store=store)
     # Last, as it may open connections: closed again if the template set fails to load.
-    chat_model: ChatModel = _create(profile, "chat_model", "llm", "create_chat_model")
+    try:
+        chat_model: ChatModel = _create(profile, "chat_model", "llm", "create_chat_model")
+    except BaseException:
+        if store is not None:
+            store.close()
+        raise
     rag: RagComponents | None = None
     try:
         knowledge_base: KnowledgeBase
@@ -86,10 +111,28 @@ async def build(
         try:
             await chat_model.aclose()
         finally:
-            if rag is not None:
-                await rag.aclose()
+            try:
+                if rag is not None:
+                    await rag.aclose()
+            finally:
+                if store is not None:
+                    store.close()
         raise
-    return Services(profile.name, chat_model, sessions, turns, rag)
+    return Services(
+        profile.name, chat_model, sessions, turns, rag, store=store, profiles=ProfileService(store)
+    )
+
+
+def _open_store(path: str) -> SqliteStateStore | None:
+    """The state database. If it can't open, the tutor still answers; only the history is gone."""
+    if path != ":memory:":
+        resolved = Path(path).expanduser()
+        path = str(resolved if resolved.is_absolute() else _BACKEND / resolved)
+    try:
+        return SqliteStateStore(path)
+    except StorageUnavailable as error:
+        logger.error("storage.unavailable %s", error.detail)
+        return None
 
 
 def build_speech_service() -> SpeechService | None:

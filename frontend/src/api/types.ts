@@ -6,7 +6,13 @@ type Schemas = components['schemas'];
 
 export type Problem = Schemas['Problem'];
 export type Profile = Schemas['Profile'];
+export type StudentProfile = Schemas['StudentProfile'];
+export type StudentProfileList = Schemas['StudentProfileList'];
+export type ProfileCreate = Schemas['ProfileCreate'];
 export type Session = Schemas['Session'];
+export type SessionList = Schemas['SessionList'];
+export type Turn = Schemas['Turn'];
+export type TurnList = Schemas['TurnList'];
 export type Source = Schemas['Source'];
 export type TurnCreate = Schemas['TurnCreate'];
 export type TurnStartedEvent = Schemas['TurnStartedEvent'];

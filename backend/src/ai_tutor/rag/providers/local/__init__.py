@@ -34,13 +34,17 @@ class LocalKnowledgeBase:
         started = time.perf_counter()
         ran: list[float] = []
 
-        def search() -> list[Chunk]:
+        def search(subject: str | None) -> list[Chunk]:
             ran.append(time.perf_counter())
             return self._library.retrieve(
-                query.text, query.grade, query.subject, self._settings.k, self._settings.max_distance,
+                query.text, query.grade, subject, self._settings.k, self._settings.max_distance,
             )
 
-        chunks = await asyncio.to_thread(search)
+        chunks = await asyncio.to_thread(search, query.subject)
+        # Nothing close in that subject (or no books in it yet): search the whole class instead.
+        subject_fallback = query.subject is not None and not chunks
+        if subject_fallback:
+            chunks = await asyncio.to_thread(search, None)
         passages = tuple(
             Passage(
                 chunk_id=str(chunk.chunk_id), text=chunk.text, book_id=chunk.book_id,
@@ -60,5 +64,7 @@ class LocalKnowledgeBase:
             thread_wait_ms=round((ran[0] - started) * 1000),
             retrieval_ms=retrieval_ms,
             passages=len(passages),
+            subject=query.subject,
+            subject_fallback=subject_fallback,
         )
         return RetrievalResult(passages, retrieval_ms)

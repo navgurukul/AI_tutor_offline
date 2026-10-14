@@ -35,6 +35,17 @@ async def test_local_adapter_preserves_filters_limits_and_both_library_labels(tm
         kb.close()
 
 
+async def test_a_subject_with_nothing_close_falls_back_to_the_whole_class(tmp_path: Path):
+    kb = SqliteVecKnowledgeBase(tmp_path / "library.db", FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document(), "s-aaaaaaaaaaaa", "Student Science", 9, "science")
+        adapter = LocalKnowledgeBase(kb, LocalSettings(k=10, max_distance=0.1))
+        found = await adapter.retrieve(RetrievalQuery("photosynthesis", 9, "social-science"))
+        assert [p.book_id for p in found.passages] == ["s-aaaaaaaaaaaa"]
+    finally:
+        kb.close()
+
+
 async def test_retrieval_does_not_block_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kb = SqliteVecKnowledgeBase(tmp_path / "library.db", FakeEmbedding())
     entered, release = threading.Event(), threading.Event()

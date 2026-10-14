@@ -83,13 +83,16 @@ def test_other_apis_are_responsive_while_ingesting(client: TestClient):
         assert response.status_code == 202
         assert started.wait(5)
         start = time.monotonic()
-        session = client.post("/api/v1/sessions", json={"profile": {"grade": 10, "subject": "science"}})
+        profile = client.post("/api/v2/profiles", json={"name": "Asha", "class": 10})
+        assert profile.status_code == 201
+        sessions = f"/api/v2/profiles/{profile.json()['profile_id']}/sessions"
+        session = client.post(sessions, json={"subject": "science"})
         assert session.status_code == 201
         assert time.monotonic() - start < 1.0
         assert client.get(response.headers["Location"]).json()["status"] == "extracting"
         assert client.get("/api/v1/library/books").json()["books"][0]["status"] == "ingesting"
         turn = client.post(
-            f"/api/v1/sessions/{session.json()['session_id']}/turns",
+            f"{sessions}/{session.json()['session_id']}/turns",
             json={"question": "What is a plant?", "input_mode": "text"},
             headers={"Accept": "application/json"},
         )
@@ -219,11 +222,11 @@ def test_real_offline_api_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
         assert response.json()["chunks"][0]["book_id"] == job["book_id"]
         assert "photosynthesis" in response.json()["chunks"][0]["text"]
         assert 0 <= response.json()["chunks"][0]["distance"] < 0.9
-        session = client.post("/api/v1/sessions", json={
-            "profile": {"grade": 10, "subject": "science"},
-        }).json()
+        profile = client.post("/api/v2/profiles", json={"name": "Asha", "class": 10}).json()
+        sessions = f"/api/v2/profiles/{profile['profile_id']}/sessions"
+        session = client.post(sessions, json={"subject": "science"}).json()
         turn = client.post(
-            f"/api/v1/sessions/{session['session_id']}/turns",
+            f"{sessions}/{session['session_id']}/turns",
             json={"question": "How do plants make food?"},
             headers={"Accept": "application/json"},
         )
@@ -234,17 +237,34 @@ def test_real_offline_api_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_existing_conversation_and_speech_contracts(client: TestClient):
-    session = client.post("/api/v1/sessions", json={"profile": {"grade": 10, "subject": "science"}})
+    profile = client.post("/api/v2/profiles", json={"name": "Asha", "class": 10})
+    assert profile.status_code == 201
+    sessions = f"/api/v2/profiles/{profile.json()['profile_id']}/sessions"
+    session = client.post(sessions, json={"subject": "science"})
     assert session.status_code == 201
     session_id = session.json()["session_id"]
-    assert client.get("/api/v1/sessions/" + session_id).status_code == 200
+    assert client.get(f"{sessions}/{session_id}").status_code == 200
     response = client.post(
-        f"/api/v1/sessions/{session_id}/turns",
+        f"{sessions}/{session_id}/turns",
         json={"question": "Explain photosynthesis.", "input_mode": "text"},
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "event: answer.completed" in response.text
-    assert client.get(f"/api/v1/sessions/{session_id}/turns").status_code == 200
+    assert client.get(f"{sessions}/{session_id}/turns").status_code == 200
     assert client.get("/api/v1/speech/voices").status_code == 200
-    assert client.post("/api/v1/sessions", json={"profile": {"grade": 7, "subject": "science"}}).status_code == 422
+    assert client.post("/api/v2/profiles", json={"name": "Ravi", "class": 5}).status_code == 422
+
+
+def test_retrieve_defaults_to_tutor_settings(client: TestClient):
+    """Omitted k/max_distance use the tutor's values, so v1 shows what a v2 turn sees."""
+    calls = []
+    rag = client.app.state.rag
+    rag.knowledge_base.retrieve = lambda *args: calls.append(args) or []
+    body = {"query": "q", "grade": 9}
+    assert client.post("/api/v1/rag/retrieve", json=body).status_code == 200
+    assert client.post(
+        "/api/v1/rag/retrieve", json={**body, "k": 7, "max_distance": 2},
+    ).status_code == 200
+    assert calls[0][3:] == (rag.retrieval.k, rag.retrieval.max_distance)
+    assert calls[1][3:] == (7, 2)

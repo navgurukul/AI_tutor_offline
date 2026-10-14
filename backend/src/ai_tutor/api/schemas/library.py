@@ -19,7 +19,7 @@ class Book(BaseModel):
     book_id: BookId
     title: str
     grade: Grade
-    subject: str
+    subject: str | None = None
     part: int | None = None
     edition: str | None = None
     library: Literal["student", "curated"] = "student"
@@ -46,7 +46,7 @@ class Job(BaseModel):
     filename: str
     title: str
     grade: Grade
-    subject: str
+    subject: str | None = None
     status: JobStatus
     stage_detail: str
     progress: float = Field(ge=0, le=1)

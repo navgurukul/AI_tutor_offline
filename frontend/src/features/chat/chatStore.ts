@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { createSession, listProfileSessions, listTurns } from '../../api/endpoints/sessions';
+import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Profile, Session, Source, Turn } from '../../api/types';
+import type { Problem, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords } from '../../shared/utils/answerText';
@@ -46,8 +46,7 @@ function turnMessages(turn: Turn): ChatMessage[] {
 }
 
 function toChatItem(session: Session, messages: ChatMessage[] | undefined): ChatItem {
-  // Named by its first question, on one line.
-  const title = (session.preview ?? '').replace(/\s+/g, ' ').trim();
+  const title = (session.title ?? '').replace(/\s+/g, ' ').trim();
   return {
     id: session.session_id,
     profileId: session.profile_id ?? '',
@@ -59,6 +58,15 @@ function toChatItem(session: Session, messages: ChatMessage[] | undefined): Chat
   };
 }
 
+const SESSION_START_UNCONFIRMED: Problem = {
+  type: 'urn:ai-tutor:error:session-start-unconfirmed',
+  title: 'Chat start could not be confirmed',
+  status: 0,
+  code: 'SESSION_START_UNCONFIRMED',
+  detail: 'The request may have reached the tutor, but the new chat could not be confirmed.',
+  hint: 'Check chat history before asking this question again.',
+};
+
 export interface ChatStoreContextType {
   chats: ChatItem[];
   activeChatId: string | null;
@@ -66,6 +74,7 @@ export interface ChatStoreContextType {
   phase: ChatPhase;
   thinking: ThinkingState | null;
   error: Problem | null;
+  retryAllowed: boolean;
   voiceSettings: VoiceSettings;
   speakingId: string | null;
   spokenWord: number;
@@ -91,6 +100,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [thinking, setThinking] = useState<ThinkingState | null>(null);
   const [error, setError] = useState<Problem | null>(null);
+  const [retryAllowed, setRetryAllowed] = useState(true);
   const [voiceSettings, setVoiceSettingsState] = useState<VoiceSettings>({
     voiceOn: true,
     speed: 'normal',
@@ -99,6 +109,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [spokenWord, setSpokenWord] = useState<number>(-1);
 
   const runningController = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
+  const requestGenerationRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
   const tickerRef = useRef<number | null>(null);
   // Answers from a profile that is no longer active are dropped.
@@ -110,7 +122,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     .filter((session) => session.turn_count > 0 || session.session_id === activeChatId)
     .map((session) => toChatItem(session, messages[session.session_id]));
   const activeChat = activeChatId
-    ? (chats.find((c) => c.id === activeChatId) ?? null)
+    ? (chats.find((c) => c.id === activeChatId) ??
+      (messages[activeChatId]
+        ? {
+            id: activeChatId,
+            profileId: activeProfile?.id ?? '',
+            title: 'New chat',
+            titled: false,
+            messages: messages[activeChatId],
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          }
+        : null))
     : messages[NEW_CHAT]?.length && activeProfile
       ? {
           id: NEW_CHAT,
@@ -127,14 +150,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setMessages((prev) => ({ ...prev, [key]: change(prev[key] ?? []) }));
   };
 
-  /** The profile's chats: those saved in the backend's history and those of this run. */
+  /** The profile's saved chats, most recently active first. */
   const refreshSessions = async (profileId: string) => {
     try {
-      const { sessions: list } = await listProfileSessions(profileId, 100);
+      const list: Session[] = [];
+      let offset = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const page = await listProfileSessions(profileId, 100, offset);
+        list.push(...page.sessions);
+        hasMore = page.has_more;
+        offset += page.sessions.length;
+      }
       if (profileIdRef.current === profileId) setSessions(list);
     } catch (err) {
       if (profileIdRef.current !== profileId) return;
-      // A profile made in this browser, with no chats yet: the backend doesn't know it.
+      // A previously selected profile may have been removed from the backend.
       if (err instanceof ApiError && err.problem.code === 'PROFILE_NOT_FOUND') setSessions([]);
       else setError(toProblem(err));
     }
@@ -143,7 +174,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /** Loads a chat's questions and answers from its history, oldest first. */
   const loadHistory = async (profileId: string, sessionId: string) => {
     try {
-      const { turns } = await listTurns(sessionId, 100);
+      const turns: Turn[] = [];
+      let offset = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const page = await listTurns(profileId, sessionId, 100, offset);
+        turns.push(...page.turns);
+        hasMore = page.has_more;
+        offset += page.turns.length;
+      }
       if (profileIdRef.current !== profileId) return;
       setMessages((prev) => ({ ...prev, [sessionId]: turns.flatMap(turnMessages) }));
     } catch (err) {
@@ -154,12 +193,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // A different profile: its own chat list, and a fresh new chat.
   useEffect(() => {
     runningController.current?.abort();
+    runningController.current = null;
+    requestGenerationRef.current += 1;
+    submittingRef.current = false;
     setSessions([]);
     setMessages({});
     setActiveChatId(null);
     setPhase('idle');
     setThinking(null);
     setError(null);
+    setRetryAllowed(true);
     stopSpeaking();
     if (activeProfile) void refreshSessions(activeProfile.id);
   }, [activeProfile?.id]);
@@ -173,13 +216,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const openChat = (id: string | null) => {
     stopSpeaking();
-    if (runningController.current) {
-      runningController.current.abort();
-    }
+    runningController.current?.abort();
+    runningController.current = null;
+    requestGenerationRef.current += 1;
+    submittingRef.current = false;
     setActiveChatId(id);
     setPhase('idle');
     setThinking(null);
     setError(null);
+    setRetryAllowed(true);
     if (id && activeProfile && messages[id] === undefined) void loadHistory(activeProfile.id, id);
   };
 
@@ -283,8 +328,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const ask = async (question: string, inputMode: 'text' | 'voice' = 'text') => {
     const text = question.trim();
-    if (!text || !activeProfile || phase !== 'idle') return;
+    if (!text || !activeProfile || phase !== 'idle' || submittingRef.current) return;
     const profileId = activeProfile.id;
+    submittingRef.current = true;
+    const requestGeneration = ++requestGenerationRef.current;
 
     stopSpeaking();
     setError(null);
@@ -294,6 +341,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     // Where this question's messages go. A new chat gets its id from turn.started.
     let chatKey = activeChatId ?? NEW_CHAT;
+    let sessionId = activeChatId;
+    let sawTurnStarted = false;
     const studentMsg: ChatMessage = {
       id: generateId(),
       role: 'student',
@@ -332,33 +381,44 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
 
     try {
-      let sessionId = activeChatId;
-      if (!sessionId) {
-        // A new chat, made under this student so it lists in their history. v1 answers
-        // classes 8 to 12, within one subject.
-        const profile: Profile = {
-          grade: Math.max(8, Math.min(12, activeProfile.classNum)) as Profile['grade'],
-          subject: 'science',
-          display_name: activeProfile.name.slice(0, 40),
-        };
-        const created = await createSession(profile, profileId);
-        if (profileIdRef.current !== profileId) return;
-        const newId = created.session_id;
-        sessionId = newId;
-        const draft = chatKey;
-        chatKey = newId;
-        setMessages((prev) => {
-          const { [draft]: moved = [], ...rest } = prev;
-          return { ...rest, [newId]: moved };
-        });
-        setActiveChatId(newId);
-        setSessions((prev) => [{ ...created, preview: text.slice(0, 120) }, ...prev]);
-      }
-
-      const stream = askQuestion(sessionId, { question: text, input_mode: inputMode }, controller.signal);
+      const stream = askQuestion(
+        profileId,
+        sessionId,
+        {
+          question: text,
+          input_mode: inputMode,
+          ...(sessionId ? {} : { subject: 'science' }),
+        },
+        controller.signal,
+      );
       for await (const event of stream) {
-        if (profileIdRef.current !== profileId) break;
+        if (
+          profileIdRef.current !== profileId ||
+          requestGenerationRef.current !== requestGeneration
+        ) {
+          break;
+        }
         if (event.type === 'turn.started') {
+          if (
+            event.data.profile_id !== profileId ||
+            (sessionId && event.data.session_id !== sessionId) ||
+            (sessionId ? event.data.new_session : !event.data.new_session)
+          ) {
+            throw new Error('The tutor returned a session that does not match this chat.');
+          }
+          sawTurnStarted = true;
+          if (!sessionId) {
+            const newSessionId = event.data.session_id;
+            sessionId = newSessionId;
+            const draft = chatKey;
+            chatKey = newSessionId;
+            setMessages((prev) => {
+              const { [draft]: moved = [], ...rest } = prev;
+              return { ...rest, [newSessionId]: moved };
+            });
+            setActiveChatId(newSessionId);
+            setRetryAllowed(true);
+          }
           speech?.beginTurn(event.data.turn_id);
         } else if (event.type === 'retrieval.completed') {
           if (event.data.sources && event.data.sources.length > 0 && event.data.sources[0]) {
@@ -388,9 +448,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setError(event.data);
         }
       }
+      if (!sawTurnStarted) {
+        throw new Error('The answer stream ended before the chat session was confirmed.');
+      }
     } catch (err: unknown) {
-      if (controller.signal.aborted) {
-        // Aborted
+      const requestIsCurrent =
+        profileIdRef.current === profileId &&
+        requestGenerationRef.current === requestGeneration;
+      if (!requestIsCurrent) {
+        // A different chat or profile now owns the screen.
+      } else if (
+        !sessionId &&
+        !(err instanceof ApiError && err.problem.status > 0)
+      ) {
+        setRetryAllowed(false);
+        setError(SESSION_START_UNCONFIRMED);
+      } else if (controller.signal.aborted) {
+        // The request was cancelled before an initial session was created.
       } else if (err instanceof ApiError && err.problem.code === 'SESSION_NOT_FOUND') {
         // The chat is gone (a chat of an earlier run, after a restart): drop it from the list.
         setSessions((prev) => prev.filter((s) => s.session_id !== chatKey));
@@ -410,8 +484,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
       }
       if (runningController.current === controller) runningController.current = null;
-      setPhase('idle');
-      setThinking(null);
+      if (requestGenerationRef.current === requestGeneration) {
+        submittingRef.current = false;
+        setPhase('idle');
+        setThinking(null);
+      }
       // The list's order and titles as the backend now has them.
       if (profileIdRef.current === profileId) void refreshSessions(profileId);
     }
@@ -424,6 +501,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     phase,
     thinking,
     error,
+    retryAllowed,
     voiceSettings,
     speakingId,
     spokenWord,

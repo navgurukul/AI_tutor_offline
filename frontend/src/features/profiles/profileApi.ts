@@ -1,9 +1,9 @@
 import { createProfile as createBackendProfile, listProfiles } from '../../api/endpoints/profiles';
-import type { StudentProfile } from '../../api/types';
+import type { Profile } from '../../api/types';
 import type { ClassNum, CreateProfileInput, UserProfile } from './profileTypes';
 
 /** The screens' profile, from the backend's (profile_id, class_level, avatar). */
-export function toUserProfile(profile: StudentProfile): UserProfile {
+export function toUserProfile(profile: Profile): UserProfile {
   return {
     id: profile.profile_id,
     name: profile.name,
@@ -15,7 +15,7 @@ export function toUserProfile(profile: StudentProfile): UserProfile {
 
 /** Every profile on this laptop, oldest first so the picker keeps its order. */
 export async function fetchProfiles(): Promise<UserProfile[]> {
-  const profiles: StudentProfile[] = [];
+  const profiles: Profile[] = [];
   for (let offset = 0; ; offset += 100) {
     const page = await listProfiles(100, offset);
     profiles.push(...page.profiles);

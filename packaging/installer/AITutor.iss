@@ -449,7 +449,7 @@ begin
   for I := 0 to GetArrayLength(Names) - 1 do
   begin
     ForceDirectories(ExtractFileDir(ToDir + '\' + Names[I]));
-    if not FileCopy(FromDir + '\' + Names[I], ToDir + '\' + Names[I], False) then
+    if not CopyFile(FromDir + '\' + Names[I], ToDir + '\' + Names[I], False) then
       Log('Could not copy ' + FromDir + '\' + Names[I]);
   end;
 end;

@@ -120,12 +120,16 @@
   max-width: 600px;
 }
 
-/* Messages */
+/* Messages. Positioned so hidden screen reader text stays inside the
+   scroller instead of stretching the page, and a scroll that reaches either
+   end stops here rather than moving the page. */
 .scroller {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: var(--space-4) var(--space-5);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .column {

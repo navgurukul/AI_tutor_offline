@@ -370,6 +370,10 @@ def step_app(payload: Path, cache: Path) -> None:
     script = (installer / "AITutor.iss").read_text(encoding="utf-8")
     if f'#define VCRedistVersion "{redist["version"]}"' not in script:
         raise SystemExit("AITutor.iss and pins/runtime.json name different VC++ runtimes.")
+    # A lite install copies exactly these files from a tester's E5 folder.
+    e5_files = "|".join(sorted(name.replace("/", "\\") for name in pins()["embedding_model"]["files"]))
+    if f'#define E5Files "{e5_files}"' not in script:
+        raise SystemExit("AITutor.iss and pins/runtime.json list different E5 files.")
 
     config = payload / "config"
     config.mkdir(exist_ok=True)

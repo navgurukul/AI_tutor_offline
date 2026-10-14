@@ -4845,10 +4845,11 @@ Add a line here in every pull request that changes the pack: the document, what 
   interim Python launcher stands in for `AITutor.exe` (12) until it exists. The payload comes
   from `backend/tools/payload/build_payload.py` and `packaging/pins/runtime.json`. Unlike 08 §2,
   the app code sits in Program Files, because nothing updates it in place yet, and test builds
-  install to `AITutor-Test` folders beside the POC; a lite variant reuses the POC's Ollama and
-  chat model. tutor-api gains
-  `GET /health`, serves the built UI from `WEB_DIR`, and hides `/docs` when `PACKAGED` (02 §8,
-  03 §1).
+  install to `AITutor-Test` folders beside the POC. A lite variant brings no Ollama, chat model
+  or E5: it reuses the ones on the laptop, found at the POC's and an earlier test build's paths
+  or browsed to at install. tutor-api gains `GET /health`, serves the built UI from `WEB_DIR`,
+  hides `/docs` when `PACKAGED`, and fills the profile's `{state}` placeholder from
+  `AITUTOR_STATE_DIR` (02 §8, 03 §1).
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
   numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
   (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV

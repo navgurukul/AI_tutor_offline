@@ -86,7 +86,8 @@ jobs:
             "/DBuildId=$($build.commit)", "/DPayloadMB=$($build.payload_mb)",
             "/DChatModelName=$model", "/DChatModelTag=$tag", "/DOutputDir=$PWD\build\installer")
           if ("${{ github.ref_name }}" -like "*lite*") {
-            # The installed size leaves out Ollama and the chat model.
+            # The installed size leaves out Ollama and the chat model. E5 still counts: Setup
+            # copies it in from the folder the tester picks.
             $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
             $defines[3] = "/DPayloadMB=$($build.payload_mb - $ollamaMB)"
             $defines += "/DLite"

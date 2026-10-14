@@ -7,7 +7,8 @@
 ;
 ; Test builds install beside the earlier AI Tutor (the POC), which owns C:\Program Files\AITutor,
 ; C:\ProgramData\AITutor and the "AI Tutor" shortcuts, and never touch them. /DLite builds the
-; lite variant: no Ollama and no chat model of its own; it uses the ones the POC installed.
+; lite variant: no Ollama, chat model or E5 of its own. It uses the ones already on the laptop,
+; at the POC's paths and an earlier test build's, or wherever the tester browses to.
 ;
 ; Build the payload first (backend/tools/payload/build_payload.py), then, on Windows:
 ;   ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=1d64d1c /DPayloadMB=3800 AITutor.iss
@@ -38,6 +39,15 @@
 #endif
 ; Must match vc_redist in packaging/pins/runtime.json; the payload build checks.
 #define VCRedistVersion "14.44.35211.0"
+; The E5 files a lite install copies from the folder the tester picks. Must match embedding_model
+; in packaging/pins/runtime.json, sorted; the payload build checks.
+#define E5Files "1_Pooling\config.json|config.json|model.safetensors|modules.json|sentence_bert_config.json|sentencepiece.bpe.model|special_tokens_map.json|tokenizer.json|tokenizer_config.json"
+#ifdef Lite
+  #define E5WeightsSize FileSize(Payload + "\models\embeddings\e5-small\model.safetensors")
+  #if E5WeightsSize <= 0
+    #error The payload has no E5 model to check a tester's copy against. Build the payload first.
+  #endif
+#endif
 
 #define InstallName "AITutor-Test"
 #define ShortcutName "AI Tutor (test build)"
@@ -100,7 +110,15 @@ Name: "{app}\models\ollama\manifests-v2"
 ; An upgrade replaces the app whole, so no file from an older build lingers.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\ollama"
+#ifdef Lite
+; Except an earlier build's E5, when this install reuses it where it is.
+Type: filesandordirs; Name: "{app}\models\ollama"
+Type: filesandordirs; Name: "{app}\models\stt"
+Type: filesandordirs; Name: "{app}\models\tts"
+Type: filesandordirs; Name: "{app}\models\embeddings"; Check: not E5InPlace
+#else
 Type: filesandordirs; Name: "{app}\models"
+#endif
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\profiles"
 Type: filesandordirs; Name: "{app}\launcher"
@@ -108,7 +126,7 @@ Type: filesandordirs; Name: "{app}\launcher"
 [Files]
 #ifdef Lite
 Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\ollama\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-Source: "{#Payload}\models\*"; Excludes: "\ollama\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs nocompression
+Source: "{#Payload}\models\*"; Excludes: "\ollama\*,\embeddings\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs nocompression
 #else
 Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs nocompression
@@ -150,8 +168,12 @@ var
   SiteIdEdit: TNewEdit;
   RamMB, FreeMB, NeededMB: Int64;
   CheckPassed: Boolean;
-  PocOllamaExe, PocOllamaModels: String;
-  PocOllamaFound: Boolean;
+#ifdef Lite
+  PathsPage: TWizardPage;
+  OllamaExeEdit, OllamaModelsEdit, E5DirEdit: TNewEdit;
+  OllamaExeMark, OllamaModelsMark, E5DirMark: TNewStaticText;
+  OllamaExeNote, OllamaModelsNote, E5DirNote: TNewStaticText;
+#endif
 
 function GetRamMB: Int64;
 var
@@ -179,13 +201,13 @@ begin
   Result := IntToStr(MB div 1024) + '.' + IntToStr((MB mod 1024) * 10 div 1024) + ' GB';
 end;
 
-function AddLabel(Top: Integer; Caption: String): TNewStaticText;
+function AddLabel(Page: TWizardPage; Top: Integer; Caption: String): TNewStaticText;
 begin
-  Result := TNewStaticText.Create(StartPage);
-  Result.Parent := StartPage.Surface;
+  Result := TNewStaticText.Create(Page);
+  Result.Parent := Page.Surface;
   Result.Top := Top;
   Result.Left := 0;
-  Result.Width := StartPage.SurfaceWidth;
+  Result.Width := Page.SurfaceWidth;
   Result.WordWrap := True;
   Result.Caption := Caption;
 end;
@@ -195,7 +217,7 @@ function AddCheck(Top: Integer; Ok: Boolean; Text: String): Integer;
 var
   Mark, Line: TNewStaticText;
 begin
-  Mark := AddLabel(Top, '');
+  Mark := AddLabel(StartPage, Top, '');
   Mark.Width := ScaleX(16);
   Mark.Font.Style := [fsBold];
   if Ok then
@@ -208,30 +230,249 @@ begin
     Mark.Caption := '!';
     Mark.Font.Color := $0066E0;
   end;
-  Line := AddLabel(Top, Text);
+  Line := AddLabel(StartPage, Top, Text);
   Line.Left := ScaleX(20);
   Line.Width := StartPage.SurfaceWidth - ScaleX(20);
   Result := Top + Line.Height + ScaleY(6);
 end;
 
-procedure InitializeWizard;
+#ifdef Lite
+{ A path as typed or pasted: no quotes, outer spaces or trailing backslash. }
+function Clean(Path: String): String;
+begin
+  Result := RemoveBackslashUnlessRoot(RemoveQuotes(Trim(Path)));
+end;
+
+function SamePath(A, B: String): Boolean;
+begin
+  Result := CompareText(Clean(A), Clean(B)) = 0;
+end;
+
+{ Setup replaces the test build's own folder, so the Ollama a lite install uses cannot live there. }
+function InsideApp(Path: String): Boolean;
+begin
+  Result := Pos(Lowercase(AddBackslash(ExpandConstant('{autopf}\{#InstallName}'))),
+    Lowercase(AddBackslash(Clean(Path)))) = 1;
+end;
+
+function ParamOr(Name, Default: String): String;
+begin
+  Result := ExpandConstant('{param:' + Name + '}');
+  if Result = '' then
+    Result := Default;
+end;
+
+{ Each check returns '' when the path is usable, or what is wrong, short enough for one line. }
+function OllamaExeProblem(Path: String): String;
+begin
+  Path := Clean(Path);
+  Result := '';
+  if (CompareText(ExtractFileName(Path), 'ollama.exe') <> 0) or not FileExists(Path) then
+    Result := 'Not found. Browse to ollama.exe.'
+  else if InsideApp(Path) then
+    Result := 'Setup replaces this folder. Choose the earlier AI Tutor''s.';
+end;
+
+function ChatModelProblem(Dir: String): String;
+begin
+  Dir := Clean(Dir);
+  Result := '';
+  if not FileExists(Dir + '\manifests\registry.ollama.ai\library\{#ChatModelName}\{#ChatModelTag}') and
+     not FileExists(Dir + '\manifests-v2\ollama.com\library\{#ChatModelName}\{#ChatModelTag}') then
+    Result := 'No {#ChatModelName}:{#ChatModelTag} here. Browse to the folder with "manifests".'
+  else if InsideApp(Dir) then
+    Result := 'Setup replaces this folder. Choose the earlier AI Tutor''s.';
+end;
+
+{ Every pinned E5 file, and weights of exactly the bundled size, so a different model is refused. }
+function E5Problem(Dir: String): String;
+var
+  Names: TArrayOfString;
+  I, Size: Integer;
+begin
+  Dir := Clean(Dir);
+  Result := '';
+  if not DirExists(Dir) then
+  begin
+    Result := 'Not found. Browse to e5-small, from a test build or a copy.';
+    Exit;
+  end;
+  Names := StringSplit('{#E5Files}', ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if not FileExists(Dir + '\' + Names[I]) then
+    begin
+      Result := 'No ' + Names[I] + ' here. Browse to the e5-small folder.';
+      Exit;
+    end;
+  if not FileSize(Dir + '\model.safetensors', Size) or (Size <> {#E5WeightsSize}) then
+    Result := 'A different E5 model. Browse to multilingual-e5-small.';
+end;
+
+{ True when the E5 to use is an earlier test build's, already where this install puts it. }
+function E5InPlace: Boolean;
+begin
+  Result := SamePath(E5DirEdit.Text, ExpandConstant('{app}\models\embeddings\e5-small'));
+end;
+
+procedure ShowFound(Mark, Note: TNewStaticText; Problem: String);
+begin
+  if Problem = '' then
+  begin
+    Mark.Caption := #$2713;
+    Mark.Font.Color := $3C8C2E;
+    Note.Caption := 'Found';
+  end
+  else
+  begin
+    Mark.Caption := '!';
+    Mark.Font.Color := $0066E0;
+    Note.Caption := Problem;
+  end;
+end;
+
+procedure PathChanged(Sender: TObject);
+begin
+  ShowFound(OllamaExeMark, OllamaExeNote, OllamaExeProblem(OllamaExeEdit.Text));
+  ShowFound(OllamaModelsMark, OllamaModelsNote, ChatModelProblem(OllamaModelsEdit.Text));
+  ShowFound(E5DirMark, E5DirNote, E5Problem(E5DirEdit.Text));
+end;
+
+procedure OllamaExeBrowse(Sender: TObject);
+var
+  FileName: String;
+begin
+  FileName := Clean(OllamaExeEdit.Text);
+  if GetOpenFileName('Find ollama.exe', FileName, ExtractFileDir(FileName),
+       'Ollama (ollama.exe)|ollama.exe|Programs (*.exe)|*.exe', 'exe') then
+    OllamaExeEdit.Text := FileName;
+end;
+
+procedure OllamaModelsBrowse(Sender: TObject);
+var
+  Dir: String;
+begin
+  Dir := Clean(OllamaModelsEdit.Text);
+  if BrowseForFolder('Choose the model folder this Ollama uses itself: the one that holds ' +
+       '"manifests" and "blobs".', Dir, False) then
+    OllamaModelsEdit.Text := Dir;
+end;
+
+procedure E5DirBrowse(Sender: TObject);
+var
+  Dir: String;
+begin
+  Dir := Clean(E5DirEdit.Text);
+  if BrowseForFolder('Choose the e5-small folder: the one that holds model.safetensors.', Dir,
+       False) then
+    E5DirEdit.Text := Dir;
+end;
+
+{ One thing a lite install reuses: what it is, its path with a Browse button, and whether Setup
+  found it. Returns where the next row starts. }
+function AddPathRow(Top: Integer; Caption, Path: String; var Edit: TNewEdit;
+  var Button: TNewButton; var Mark, Note: TNewStaticText): Integer;
+var
+  Heading: TNewStaticText;
+begin
+  Heading := AddLabel(PathsPage, Top, Caption);
+  Button := TNewButton.Create(PathsPage);
+  Button.Parent := PathsPage.Surface;
+  Button.Width := ScaleX(80);
+  Button.Height := ScaleY(23);
+  Button.Left := PathsPage.SurfaceWidth - Button.Width;
+  Button.Top := Heading.Top + Heading.Height + ScaleY(3);
+  Button.Caption := SetupMessage(msgButtonWizardBrowse);
+  Edit := TNewEdit.Create(PathsPage);
+  Edit.Parent := PathsPage.Surface;
+  Edit.Left := 0;
+  Edit.Top := Button.Top + ScaleY(1);
+  Edit.Width := Button.Left - ScaleX(8);
+  Edit.Text := Path;
+  Edit.OnChange := @PathChanged;
+  Mark := AddLabel(PathsPage, Edit.Top + Edit.Height + ScaleY(3), '');
+  Mark.Width := ScaleX(16);
+  Mark.Font.Style := [fsBold];
+  Note := AddLabel(PathsPage, Mark.Top, 'Found');
+  Note.Left := ScaleX(20);
+  Note.Width := PathsPage.SurfaceWidth - ScaleX(20);
+  Result := Note.Top + Note.Height + ScaleY(10);
+end;
+
+{ The lite install's first page. The defaults are the POC's Ollama and models, and the E5 an
+  earlier test build left; /OLLAMAEXE=, /OLLAMAMODELS= and /E5DIR= set them on the command line. }
+procedure CreatePathsPage;
 var
   Top: Integer;
+  OllamaExeButton, OllamaModelsButton, E5DirButton: TNewButton;
+begin
+  PathsPage := CreateCustomPage(wpWelcome, 'Use what is already on this laptop',
+    'The lite installer brings no Ollama, chat model or E5 of its own. Setup uses the ones on ' +
+    'this laptop: browse to any it did not find.');
+  Top := AddPathRow(0, 'Ollama program (ollama.exe)',
+    ParamOr('OLLAMAEXE', GetPreviousData('OllamaExe',
+      ExpandConstant('{autopf}\AITutor\runtime\ollama\ollama.exe'))),
+    OllamaExeEdit, OllamaExeButton, OllamaExeMark, OllamaExeNote);
+  Top := AddPathRow(Top, 'The model folder that Ollama uses, with {#ChatModelName}:{#ChatModelTag}',
+    ParamOr('OLLAMAMODELS', GetPreviousData('OllamaModels',
+      ExpandConstant('{autopf}\AITutor\runtime\models\ollama'))),
+    OllamaModelsEdit, OllamaModelsButton, OllamaModelsMark, OllamaModelsNote);
+  Top := AddPathRow(Top, 'E5 embedding model (multilingual-e5-small)',
+    ParamOr('E5DIR', ExpandConstant('{autopf}\{#InstallName}\models\embeddings\e5-small')),
+    E5DirEdit, E5DirButton, E5DirMark, E5DirNote);
+  OllamaExeButton.OnClick := @OllamaExeBrowse;
+  OllamaModelsButton.OnClick := @OllamaModelsBrowse;
+  E5DirButton.OnClick := @E5DirBrowse;
+  PathChanged(nil);
+end;
+
+function PathLine(Name, Problem: String): String;
+begin
+  Result := '';
+  if Problem <> '' then
+    Result := Name + ': ' + Problem + #13#10;
+end;
+
+{ Copies the E5 files from the folder the tester picked, unless it is an earlier test build's,
+  already in place. }
+procedure CopyE5(App: String);
+var
+  Names: TArrayOfString;
+  I: Integer;
+  FromDir, ToDir: String;
+begin
+  FromDir := Clean(E5DirEdit.Text);
+  ToDir := App + '\models\embeddings\e5-small';
+  if SamePath(FromDir, ToDir) then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Copying the E5 embedding model...';
+  Names := StringSplit('{#E5Files}', ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Names) - 1 do
+  begin
+    ForceDirectories(ExtractFileDir(ToDir + '\' + Names[I]));
+    if not FileCopy(FromDir + '\' + Names[I], ToDir + '\' + Names[I], False) then
+      Log('Could not copy ' + FromDir + '\' + Names[I]);
+  end;
+end;
+#endif
+
+procedure InitializeWizard;
+var
+  Top, AfterID: Integer;
   Heading, SiteLabel, Note: TNewStaticText;
 begin
   RamMB := GetRamMB;
   FreeMB := GetFreeMB;
   NeededMB := {#PayloadMB} + DataRoomMB;
-  { Where the POC keeps its Ollama and models; only a lite install uses them, read-only. }
-  PocOllamaExe := ExpandConstant('{autopf}\AITutor\runtime\ollama\ollama.exe');
-  PocOllamaModels := ExpandConstant('{autopf}\AITutor\runtime\models\ollama');
-  PocOllamaFound := FileExists(PocOllamaExe) and FileExists(PocOllamaModels +
-    '\manifests\registry.ollama.ai\library\{#ChatModelName}\{#ChatModelTag}');
 
-  StartPage := CreateCustomPage(wpWelcome, 'Install {#DisplayName}',
+  AfterID := wpWelcome;
+#ifdef Lite
+  CreatePathsPage;
+  AfterID := PathsPage.ID;
+#endif
+  StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
     'Ask questions about your textbooks, by voice or text. Everything runs on this laptop; nothing goes over the internet.');
 
-  Heading := AddLabel(0, 'This laptop');
+  Heading := AddLabel(StartPage, 0, 'This laptop');
   Heading.Font.Style := [fsBold];
   Top := Heading.Height + ScaleY(8);
   Top := AddCheck(Top, True, '64-bit Windows 10 or 11');
@@ -240,13 +481,8 @@ begin
   Top := AddCheck(Top, (FreeMB < 0) or (FreeMB >= NeededMB),
     'Free space on ' + ExtractFileDrive(ExpandConstant('{autopf}')) + ' ' + GB(FreeMB) +
     ' (' + GB(NeededMB) + ' needed)');
-#ifdef Lite
-  Top := AddCheck(Top, PocOllamaFound,
-    'Ollama and {#ChatModelName}:{#ChatModelTag} from the earlier AI Tutor, in ' +
-    ExtractFileDir(ExtractFileDir(PocOllamaExe)));
-#endif
 
-  SiteLabel := AddLabel(Top + ScaleY(10), 'School or site ID (optional)');
+  SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
   SiteIdEdit := TNewEdit.Create(StartPage);
   SiteIdEdit.Parent := StartPage.Surface;
   SiteIdEdit.Top := SiteLabel.Top + SiteLabel.Height + ScaleY(4);
@@ -254,7 +490,7 @@ begin
   SiteIdEdit.MaxLength := 40;
   SiteIdEdit.Text := ExpandConstant('{param:SITEID|' + GetPreviousData('SiteId', '') + '}');
 
-  Note := AddLabel(SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
+  Note := AddLabel(StartPage, SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
     'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs beside the earlier ' +
     'AI Tutor and leaves it unchanged. When Setup finishes, the AI Tutor opens by itself.');
 end;
@@ -284,8 +520,30 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+#ifdef Lite
+var
+  Missing: String;
+#endif
 begin
   Result := True;
+#ifdef Lite
+  { Also called on a silent install, which then stops here when something is missing. }
+  if CurPageID = PathsPage.ID then
+  begin
+    Missing := PathLine('Ollama program', OllamaExeProblem(OllamaExeEdit.Text)) +
+      PathLine('Ollama model folder', ChatModelProblem(OllamaModelsEdit.Text)) +
+      PathLine('E5 embedding model', E5Problem(E5DirEdit.Text));
+    if Missing <> '' then
+    begin
+      Log('Lite install is missing:' + #13#10 + Missing);
+      SuppressibleMsgBox('Setup cannot find everything the lite installer needs:' + #13#10#13#10 +
+        Missing + #13#10 + 'Browse to each one, or use the full installer, which brings its own.',
+        mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+    Exit;
+  end;
+#endif
   if CurPageID <> StartPage.ID then
     Exit;
   SiteIdEdit.Text := Trim(SiteIdEdit.Text);
@@ -294,15 +552,6 @@ begin
     SuppressibleMsgBox('A school or site ID can use only letters, digits, - and _.', mbError, MB_OK, IDOK);
     Result := False;
   end
-#ifdef Lite
-  else if not PocOllamaFound then
-  begin
-    SuppressibleMsgBox('This lite installer uses the Ollama and the {#ChatModelName}:{#ChatModelTag} ' +
-      'model that the earlier AI Tutor installed in ' + ExtractFileDir(ExtractFileDir(PocOllamaExe)) +
-      ', and they are not on this laptop. Use the full installer instead.', mbError, MB_OK, IDOK);
-    Result := False;
-  end
-#endif
   else if (FreeMB >= 0) and (FreeMB < NeededMB) then
   begin
     SuppressibleMsgBox('The AI Tutor needs ' + GB(NeededMB) + ' free on drive ' +
@@ -319,6 +568,10 @@ end;
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
   SetPreviousData(PreviousDataKey, 'SiteId', SiteIdEdit.Text);
+#ifdef Lite
+  SetPreviousData(PreviousDataKey, 'OllamaExe', Clean(OllamaExeEdit.Text));
+  SetPreviousData(PreviousDataKey, 'OllamaModels', Clean(OllamaModelsEdit.Text));
+#endif
 end;
 
 { True when this laptop's Visual C++ runtime is missing or older than the bundled one, which
@@ -348,14 +601,14 @@ begin
 end;
 
 { config\launcher.json tells the launcher this install's name, data folder, and which Ollama
-  and model folder to use: its own, or, for a lite install, the POC's. }
+  and model folder to use: its own, or, for a lite install, the ones on the first page. }
 procedure WriteLauncherConfig(App: String);
 var
   OllamaExe, OllamaModels: String;
 begin
 #ifdef Lite
-  OllamaExe := PocOllamaExe;
-  OllamaModels := PocOllamaModels;
+  OllamaExe := Clean(OllamaExeEdit.Text);
+  OllamaModels := Clean(OllamaModelsEdit.Text);
 #else
   OllamaExe := App + '\ollama\ollama.exe';
   OllamaModels := App + '\models\ollama';
@@ -383,6 +636,9 @@ begin
         SW_HIDE, ewWaitUntilTerminated, ResultCode);
       Log('vc_redist.x64.exe exit code ' + IntToStr(ResultCode));
     end;
+#ifdef Lite
+    CopyE5(App);
+#endif
     SaveStringToFile(App + '\config\device.json',
       '{"site_id": "' + SiteIdEdit.Text + '"}' + #13#10, False);
     WriteLauncherConfig(App);
@@ -406,7 +662,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    if MsgBox('Also delete the books students added, their chat history and the logs?' + #13#10#13#10 +
+    if MsgBox('Also delete the books students added, their profiles and chat history, and the logs?' + #13#10#13#10 +
       'Keep them if the AI Tutor will be installed again.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{commonappdata}\{#InstallName}'), True, True, True);

@@ -12,7 +12,7 @@ It comes in two variants:
 | Variant | Download | For |
 |---|---|---|
 | **Full** | about 2.9 GB | Any laptop. Carries its own Ollama and chat model. |
-| **Lite** (`…-lite.exe`) | Ollama and the chat model left out | A laptop where the earlier AI Tutor (the POC) is installed with Ollama 0.32 and `qwen3.5:2b-q4_K_M` in `C:\Program Files\AITutor\runtime`. The lite build uses those, read-only, and Setup refuses to install when they are missing. |
+| **Lite** (`…-lite.exe`) | about 0.6 GB: Ollama, the chat model and E5 left out | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC), and a copy of E5. Setup finds them, or you browse to them, and refuses to install while any is missing. |
 
 Both install **beside** the POC, in their own folders and with their own "AI Tutor (test build)"
 shortcuts, and never change the POC's files, shortcuts or data.
@@ -63,13 +63,25 @@ ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPay
 2. Turn off Wi-Fi, so the test proves the app works offline.
 3. Double-click the `.exe`. Windows SmartScreen warns about an unknown publisher, because the
    build is unsigned. Choose **More info → Run anyway**, then accept the administrator prompt.
-4. The one screen shows the laptop's memory and free disk, and for the lite variant whether the
-   POC's Ollama and model were found. Enter a school or site ID if you have one, then choose
-   **Install**.
-5. Setup copies the files (about 3.8 GB for full, 1.8 GB for lite), installs the Microsoft
+4. **Lite only:** the first screen shows the three things lite reuses, and whether Setup found
+   each one. Choose **Browse…** for any marked "!", then **Next**:
+
+   | What | Where Setup looks first | Browse to |
+   |---|---|---|
+   | Ollama program | `C:\Program Files\AITutor\runtime\ollama\ollama.exe` (the POC's) | `ollama.exe` |
+   | Ollama model folder | `C:\Program Files\AITutor\runtime\models\ollama` (the POC's) | The folder with `manifests` and `blobs` that holds `qwen3.5:2b-q4_K_M` |
+   | E5 embedding model | `C:\Program Files\AITutor-Test\models\embeddings\e5-small` (any earlier test build) | An `e5-small` folder, for example copied from another laptop's test build |
+
+   Pick an Ollama together with the model folder **it** uses: a newer Ollama tries to upgrade an
+   older one's folder, and fails on a read-only one. Setup remembers the Ollama paths for the next
+   install. It copies E5 into the test build's folder, so a copy on a USB stick can be removed
+   afterwards, and it checks that the copy is the same E5 model the build uses.
+5. The next screen shows the laptop's memory and free disk. Enter a school or site ID if you have
+   one, then choose **Install**.
+6. Setup copies the files (about 3.8 GB for full, 1.9 GB for lite), installs the Microsoft
    Visual C++ runtime if the laptop needs it, and checks that Python and Ollama run. This takes a
    few minutes.
-6. The AI Tutor opens by itself in a Chrome or Edge window. A small "Starting…" window shows
+7. The AI Tutor opens by itself in a Chrome or Edge window. A small "Starting…" window shows
    first; the first start can take a minute or more on a slow laptop.
 
 Closing the AI Tutor window stops everything and frees the memory. Open it again with
@@ -85,6 +97,9 @@ For IT, Setup also installs without any screens:
 ```powershell
 AITutor-Setup-0.1.0-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /SITEID=MH-PUNE-042
 ```
+
+A silent lite install takes the paths as `/OLLAMAEXE=`, `/OLLAMAMODELS=` and `/E5DIR=`, and stops
+if any is missing; Setup's log in `%TEMP%` says which.
 
 ### What to send back
 
@@ -103,14 +118,15 @@ The logs never contain students' questions in a packaged build.
 
 | Where | What |
 |---|---|
-| `C:\Program Files\AITutor-Test\` | `python\` (CPython 3.12 and every wheel), `ollama\` (CPU only; not in lite), `models\` (the chat model not in lite), `web\`, `profiles\`, `launcher\`, `config\`. Read-only to students. |
+| `C:\Program Files\AITutor-Test\` | `python\` (CPython 3.12 and every wheel), `ollama\` (CPU only; not in lite), `models\` (lite has no chat model, and copies E5 from the folder chosen at install), `web\`, `profiles\`, `launcher\`, `config\`. Read-only to students. |
 | `C:\ProgramData\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles, `state.db`), `logs\`, `cache\`. Writable by every user. |
 | `%LOCALAPPDATA%\AITutor-Test\Browser` | The app window's own Chrome or Edge profile, per Windows user |
 
 Setup writes `config\launcher.json` with the data folder and which Ollama and model folder to
-use: the bundled ones, or for lite the POC's `runtime\ollama\ollama.exe` and
-`runtime\models\ollama`. Ollama always runs on the model folder it wrote itself: a newer Ollama
-would try to upgrade the folder, which is read-only in Program Files.
+use: the bundled ones, or for lite the ones on its first screen, by default the POC's
+`runtime\ollama\ollama.exe` and `runtime\models\ollama`. Ollama always runs on the model folder
+it wrote itself: a newer Ollama would try to upgrade the folder, which is read-only in Program
+Files.
 
 The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`, so no console
 window appears. It does the following:
@@ -139,7 +155,9 @@ touches the POC.
   runner about 2.3 GB (including the 671 MB vision projector the chat does not need) and the
   backend about 1.35 GB (torch, E5 and the speech models). On an 8 GB laptop this is the number
   to watch (risk R-1).
-- **Lite runs the POC's Ollama 0.32.15**, while every other test of this backend used 0.40.0. If
-  it misbehaves, the full variant is the comparison. Uninstalling the POC breaks a lite install.
+- **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test
+  of this backend used 0.40.0. If it misbehaves, the full variant is the comparison. Uninstalling
+  that Ollama, or moving its model folder, breaks a lite install: install lite again and browse
+  to the new place.
 - **Licences are not cleared (D-3).** The Piper voice and espeak-ng (GPL-3.0) ship inside the
   build. This is for internal testing only, not for distribution to schools.

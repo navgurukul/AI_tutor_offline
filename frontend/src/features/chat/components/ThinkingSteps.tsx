@@ -1,4 +1,4 @@
-import { Check, Clock, LoaderCircle, type LucideIcon } from 'lucide-react'
+import { Check, Clock, Search, type LucideIcon } from 'lucide-react'
 import styles from './ThinkingSteps.module.css'
 
 export type ThinkingStep = {
@@ -22,7 +22,7 @@ export default function ThinkingSteps({ steps, slow = false }: Props) {
     <div className={styles.wrap} data-inspect="ThinkingSteps">
       <ol className={styles.steps}>
         {steps.map((step, index) => {
-          const Icon = step.state === 'done' ? (step.doneIcon ?? Check) : (step.icon ?? LoaderCircle)
+          const Icon = step.state === 'done' ? (step.doneIcon ?? Check) : (step.icon ?? Search)
           return (
             <li key={index} className={`text-sm ${styles.step} ${styles[step.state]}`}>
               <Icon aria-hidden="true" />

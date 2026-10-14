@@ -1,3 +1,4 @@
+import { BookOpenCheck, PenLine, Search } from 'lucide-react';
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion } from '../../api/endpoints/turns';
@@ -18,12 +19,23 @@ function generateId(): string {
   return 'msg_' + Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
 }
 
+function cleanChapterNumber(chapter?: string | null): string {
+  if (!chapter) return '';
+  const trimmed = chapter.trim();
+  // Strip redundant "Chapter" / "Ch." prefix (e.g. "Chapter 10" -> "10", "Chapter 8" -> "8")
+  return trimmed.replace(/^(?:chapter|ch\.?)\s*/i, '').trim();
+}
+
 function formatSource(source: Source): ChatSource {
-  const chapterPart = source.chapter ? `Ch ${source.chapter} · ` : '';
-  const pagePart = source.page_start === source.page_end ? `p. ${source.page_start}` : `pp. ${source.page_start}–${source.page_end}`;
+  const cleanChapter = cleanChapterNumber(source.chapter);
+  const subject = source.subject
+    ? source.subject.charAt(0).toUpperCase() + source.subject.slice(1).toLowerCase()
+    : '';
+  const chapterPart = cleanChapter ? `Ch ${cleanChapter} · ` : '';
+  const pagePart = source.page_start ? `p. ${source.page_start}` : '';
   return {
-    label: `NCERT · Class ${source.grade} ${source.subject} · ${chapterPart}${pagePart}`,
-    detail: `${source.title} · ${source.heading} · ${pagePart}`,
+    label: `NCERT · Class ${source.grade} ${subject} · ${chapterPart}${pagePart}`,
+    detail: `${source.title}${cleanChapter ? `, Chapter ${cleanChapter}` : ''}${source.heading ? `: ${source.heading}` : ''} · ${pagePart}`,
   };
 }
 
@@ -353,7 +365,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     setPhase('thinking');
     setThinking({
-      steps: [{ label: 'Looking in your textbook', state: 'current' }],
+      steps: [
+        {
+          label: `Searching your Class ${activeProfile.classNum} books`,
+          state: 'current',
+          icon: Search,
+        },
+      ],
       slow: false,
     });
 
@@ -423,16 +441,43 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'retrieval.completed') {
           if (event.data.sources && event.data.sources.length > 0 && event.data.sources[0]) {
             rawSources = event.data.sources;
-            retrievedSource = formatSource(event.data.sources[0]);
+            const first = event.data.sources[0];
+            retrievedSource = formatSource(first);
+            const cleanChapter = cleanChapterNumber(first.chapter);
+            const subject = first.subject
+              ? first.subject.charAt(0).toUpperCase() + first.subject.slice(1).toLowerCase()
+              : '';
+            const chapterPart = cleanChapter ? `, Chapter ${cleanChapter}` : '';
+            const pagePart = first.page_start ? `, page ${first.page_start}` : '';
+            const foundText = `Found it in ${subject}${chapterPart}${pagePart}`;
             setThinking({
               steps: [
-                { label: 'Looking in your textbook', state: 'done' },
-                { label: 'Found it in ' + retrievedSource.label, state: 'current' },
+                {
+                  label: foundText,
+                  state: 'done',
+                  doneIcon: BookOpenCheck,
+                },
+                {
+                  label: 'Putting it into simple words',
+                  state: 'current',
+                  icon: PenLine,
+                },
               ],
             });
           } else {
             setThinking({
-              steps: [{ label: 'Looking in your textbook', state: 'done' }],
+              steps: [
+                {
+                  label: `Searching your Class ${activeProfile.classNum} books`,
+                  state: 'done',
+                  doneIcon: BookOpenCheck,
+                },
+                {
+                  label: 'Putting it into simple words',
+                  state: 'current',
+                  icon: PenLine,
+                },
+              ],
             });
           }
         } else if (event.type === 'answer.delta') {

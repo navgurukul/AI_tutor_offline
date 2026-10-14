@@ -1,4 +1,6 @@
-# Builds the Windows test installer: AITutor-Setup-<version>-<commit>.exe and the .bin beside it.
+# Builds the Windows test installers from one payload: full, AITutor-Setup-<version>-<commit>.exe
+# and the .bin beside it, and lite, the same names with -lite. Each is its own artifact, so a
+# tester downloads only the one they need.
 #
 # Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
 # the Actions tab once this file is on the default branch. The payload build is portable; only the
@@ -75,30 +77,40 @@ jobs:
           if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe was not installed in $dir" }
           "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # A tag with "lite" in it, such as installer-0.1.0-test3-lite, builds the lite variant,
-      # which uses the Ollama and chat model the earlier AI Tutor (the POC) installed.
-      - name: Compile the installer
+      # Full carries its own Ollama, chat model and E5. Lite leaves them out and uses the ones
+      # already on the laptop, which Setup finds or the tester browses to.
+      - name: Compile the installers
         shell: pwsh
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
-          $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
-            "/DBuildId=$($build.commit)", "/DPayloadMB=$($build.payload_mb)",
-            "/DChatModelName=$model", "/DChatModelTag=$tag", "/DOutputDir=$PWD\build\installer")
-          if ("${{ github.ref_name }}" -like "*lite*") {
-            # The installed size leaves out Ollama and the chat model. E5 still counts: Setup
-            # copies it in from the folder the tester picks.
-            $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
-            $defines[3] = "/DPayloadMB=$($build.payload_mb - $ollamaMB)"
-            $defines += "/DLite"
+          # Lite's installed size leaves out Ollama and the chat model. E5 still counts: Setup
+          # copies it in from the folder the tester picks.
+          $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
+          foreach ($variant in "full", "lite") {
+            $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
+              "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
+              "/DOutputDir=$PWD\build\installer\$variant")
+            if ($variant -eq "lite") {
+              $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
+            } else {
+              $defines += "/DPayloadMB=$($build.payload_mb)"
+            }
+            & $env:ISCC @defines packaging\installer\AITutor.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $variant with exit code $LASTEXITCODE" }
+            Get-ChildItem build/installer/$variant | ForEach-Object { "{0,-50} {1,8:N0} MB" -f $_.Name, ($_.Length / 1MB) }
           }
-          & $env:ISCC @defines packaging\installer\AITutor.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          Get-ChildItem build/installer | ForEach-Object { "{0,-50} {1,8:N0} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AITutor-Setup-${{ github.ref_name }}
-          path: build/installer/*
+          name: AITutor-Setup-${{ github.ref_name }}-full
+          path: build/installer/full/*
           retention-days: 14
           compression-level: 0  # the .bin is already compressed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-Setup-${{ github.ref_name }}-lite
+          path: build/installer/lite/*
+          retention-days: 14
+          compression-level: 0

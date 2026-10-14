@@ -94,14 +94,14 @@ else
 fi
 
 step "Backend ($api)"
-if up "$api/api/v1/sessions"; then
+if up "$api/api/v2/profiles"; then
   echo "    already running"
 else
   (cd "$backend" && exec uv run uvicorn --app-dir src ai_tutor.api.main:create_app --factory \
     --host 127.0.0.1 --port 8000) >"$backend/logs/start-backend.log" 2>&1 &
   started+=($!)
   # The first start loads the speech and embedding models.
-  wait_for "$api/api/v1/sessions" 120 "The backend" "backend/logs/start-backend.log"
+  wait_for "$api/api/v2/profiles" 120 "The backend" "backend/logs/start-backend.log"
 fi
 
 step "App"

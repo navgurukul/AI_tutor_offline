@@ -30,7 +30,9 @@ max_tokens  = 400
 [knowledge_base]
 provider     = "local"             # shared with the library and retrieval API
 k            = 2
-max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapter (05)
+max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapter (05). Rechecked on NCERT
+                                   # Physics XII: on-topic questions 0.08-0.155, off-topic 0.14-0.25.
+                                   # Raising it lets unrelated passages into the prompt.
 
 [context]
 passage_max_chars = 600
@@ -46,6 +48,3 @@ console         = "pretty"
 file            = true         # backend/logs/backend.log, or in AITUTOR_LOG_DIR
 turn_csv        = true         # backend/logs/turns-backend.csv
 capture_prompts = true         # backend/logs/prompts.jsonl: your own questions, on your machine
-
-[storage]
-path = "data/state.db"   # profiles, chats and turns (06 §3), relative to backend/

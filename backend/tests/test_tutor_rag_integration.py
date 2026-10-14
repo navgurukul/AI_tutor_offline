@@ -5,10 +5,12 @@ import importlib
 import json
 import logging
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from test_rag_api import upload, wait_for_job
 
 from ai_tutor.api.main import create_app
 from ai_tutor.api.tests.test_turns import parse_events
@@ -79,16 +81,20 @@ def test_start_warns_when_the_library_is_empty(
 
 
 def new_session(client: TestClient, grade: int = 10, subject: str = "science") -> str:
-    response = client.post("/api/v1/sessions", json={
-        "profile": {"grade": grade, "subject": subject},
+    """A fresh profile in `grade` with one session in `subject`; returns its turns URL."""
+    profile = client.post("/api/v2/profiles", json={
+        "name": f"Student {uuid4().hex[:8]}", "class": grade,
     })
+    assert profile.status_code == 201
+    sessions = f"/api/v2/profiles/{profile.json()['profile_id']}/sessions"
+    response = client.post(sessions, json={"subject": subject})
     assert response.status_code == 201
-    return response.json()["session_id"]
+    return f"{sessions}/{response.json()['session_id']}/turns"
 
 
-def ask(client: TestClient, session_id: str, *, stream: bool = False):
+def ask(client: TestClient, turns_url: str, *, stream: bool = False):
     return client.post(
-        f"/api/v1/sessions/{session_id}/turns",
+        turns_url,
         json={"question": "Explain photosynthesis.", "input_mode": "text"},
         headers={"Accept": "text/event-stream" if stream else "application/json"},
     )
@@ -112,7 +118,9 @@ def test_uploaded_book_feeds_prompt_json_and_sse_then_disappears_when_deleted(cl
     assert events[1][2]["sources"] == response.json()["sources"]
     assert events[-1][1] == "answer.completed"
     assert ask(client, new_session(client, grade=9)).json()["sources"] == []
-    assert ask(client, new_session(client, subject="math")).json()["sources"] == []
+    # No maths book: the subject filter falls back to the whole grade rather than answering blind.
+    fallback = ask(client, new_session(client, subject="math")).json()["sources"]
+    assert [s["book_id"] for s in fallback] == [job["book_id"]]
     assert client.delete(f"/api/v1/library/books/{job['book_id']}").status_code == 204
     assert ask(client, session_id).json()["sources"] == []
     assert "photosynthesis" not in chat.requests[-1].messages[0].content.lower()

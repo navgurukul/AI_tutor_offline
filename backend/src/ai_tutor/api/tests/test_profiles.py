@@ -1,0 +1,119 @@
+from fastapi.testclient import TestClient
+
+PROFILES = "/api/v2/profiles"
+UNKNOWN = "0" * 32
+
+
+def test_a_created_profile_can_be_read_back(client: TestClient) -> None:
+    created = client.post(PROFILES, json={"name": "  Asha ", "class": 9})
+
+    assert created.status_code == 201
+    profile = created.json()
+    assert len(profile["profile_id"]) == 32
+    assert (profile["name"], profile["class_level"], profile["avatar"]) == ("Asha", 9, None)
+    assert profile["created_at"] == profile["updated_at"]
+    assert profile["created_at"].endswith("Z")
+    assert created.headers["location"] == f"{PROFILES}/{profile['profile_id']}"
+    assert client.get(created.headers["location"]).json() == profile
+
+
+def test_class_level_is_accepted_as_well_as_class(client: TestClient) -> None:
+    response = client.post(PROFILES, json={"name": "Ravi", "class_level": 6, "avatar": "owl"})
+
+    assert response.status_code == 201
+    assert (response.json()["class_level"], response.json()["avatar"]) == (6, "owl")
+
+
+def test_names_are_unique_ignoring_case(client: TestClient) -> None:
+    client.post(PROFILES, json={"name": "Asha", "class": 9})
+
+    response = client.post(PROFILES, json={"name": "ASHA", "class": 10})
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "PROFILE_NAME_TAKEN"
+
+
+def test_a_class_outside_6_to_12_or_a_missing_name_is_a_validation_problem(
+    client: TestClient,
+) -> None:
+    for body, field in (
+        ({"name": "Asha", "class": 5}, "class"),
+        ({"name": "Asha", "class_level": 13}, "class_level"),
+        ({"name": "   ", "class": 9}, "name"),
+        ({"class": 9}, "name"),
+    ):
+        response = client.post(PROFILES, json=body)
+        assert response.status_code == 422, body
+        problem = response.json()
+        assert problem["code"] == "VALIDATION_FAILED"
+        assert field in problem["errors"][0]["field"], problem
+
+
+def test_unknown_fields_are_refused(client: TestClient) -> None:
+    response = client.post(PROFILES, json={"name": "Asha", "class": 9, "grade": 9})
+
+    assert response.status_code == 422
+
+
+def test_the_list_is_oldest_first_and_pages(client: TestClient) -> None:
+    ids = [
+        client.post(PROFILES, json={"name": name, "class": 9}).json()["profile_id"]
+        for name in ("A", "B", "C")
+    ]
+
+    page = client.get(PROFILES, params={"limit": 2}).json()
+    rest = client.get(PROFILES, params={"limit": 2, "offset": 2}).json()
+
+    assert [p["profile_id"] for p in page["profiles"]] == ids[:2]
+    assert page["has_more"] is True
+    assert [p["profile_id"] for p in rest["profiles"]] == ids[2:]
+    assert rest["has_more"] is False
+
+
+def test_a_patch_changes_only_the_fields_sent(client: TestClient) -> None:
+    profile = client.post(PROFILES, json={"name": "Asha", "class": 9, "avatar": "owl"}).json()
+    url = f"{PROFILES}/{profile['profile_id']}"
+
+    updated = client.patch(url, json={"class": 10}).json()
+    assert (updated["name"], updated["class_level"], updated["avatar"]) == ("Asha", 10, "owl")
+
+    cleared = client.patch(url, json={"avatar": None, "name": "Asha K"}).json()
+    assert (cleared["name"], cleared["avatar"]) == ("Asha K", None)
+    assert client.get(url).json() == cleared
+
+
+def test_a_patch_cannot_null_the_name_or_class_or_take_a_used_name(client: TestClient) -> None:
+    client.post(PROFILES, json={"name": "Ravi", "class": 9})
+    asha = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()
+    url = f"{PROFILES}/{asha['profile_id']}"
+
+    assert client.patch(url, json={"name": None}).status_code == 422
+    assert client.patch(url, json={"class": None}).status_code == 422
+    assert client.patch(url, json={"name": "ravi"}).json()["code"] == "PROFILE_NAME_TAKEN"
+    assert client.patch(url, json={"name": "ASHA"}).status_code == 200  # its own name
+
+
+def test_deleting_a_profile_deletes_its_chats(client: TestClient) -> None:
+    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
+    asked = client.post(
+        f"{PROFILES}/{profile_id}/turns",
+        json={"question": "What is inertia?"},
+        headers={"Accept": "application/json"},
+    ).json()
+
+    assert client.delete(f"{PROFILES}/{profile_id}").status_code == 204
+
+    assert client.get(f"{PROFILES}/{profile_id}").json()["code"] == "PROFILE_NOT_FOUND"
+    session = f"{PROFILES}/{profile_id}/sessions/{asked['session_id']}"
+    assert client.get(session).status_code == 404
+    assert client.delete(f"{PROFILES}/{profile_id}").status_code == 404
+    # The name is free again.
+    assert client.post(PROFILES, json={"name": "Asha", "class": 9}).status_code == 201
+
+
+def test_an_unknown_or_malformed_profile_id(client: TestClient) -> None:
+    unknown = client.get(f"{PROFILES}/{UNKNOWN}")
+    assert unknown.status_code == 404
+    assert unknown.json()["code"] == "PROFILE_NOT_FOUND"
+    assert client.get(f"{PROFILES}/not-an-id").status_code == 422

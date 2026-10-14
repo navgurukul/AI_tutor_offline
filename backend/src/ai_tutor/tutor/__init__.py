@@ -2,7 +2,20 @@
 
 # Passage is part of SourcesFound, so it is part of this surface too.
 from ai_tutor.rag import Passage
-from ai_tutor.tutor.sessions import InputMode, PastTurn, Session, SessionService
+from ai_tutor.tutor.profiles import ProfileService
+from ai_tutor.tutor.records import (
+    DEFAULT_LANGUAGE,
+    MAX_CLASS,
+    MIN_CLASS,
+    UNSET,
+    InputMode,
+    Page,
+    PastTurn,
+    Session,
+    StudentProfile,
+    TutorStore,
+)
+from ai_tutor.tutor.sessions import SessionService
 from ai_tutor.tutor.turns import (
     AcceptedTurn,
     AnswerDelta,
@@ -19,21 +32,29 @@ from ai_tutor.tutor.turns import (
 )
 
 __all__ = [
+    "DEFAULT_LANGUAGE",
+    "MAX_CLASS",
+    "MIN_CLASS",
+    "UNSET",
     "AcceptedTurn",
     "AnswerDelta",
     "AnswerFinished",
     "ContextSettings",
     "GenerationSettings",
     "InputMode",
+    "Page",
     "Passage",
     "PastTurn",
+    "ProfileService",
     "PromptSettings",
     "Session",
     "SessionService",
     "SourcesFound",
+    "StudentProfile",
     "TurnEvent",
     "TurnPolicy",
     "TurnService",
     "TurnStarted",
     "TurnTimings",
+    "TutorStore",
 ]

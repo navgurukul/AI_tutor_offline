@@ -46,6 +46,3 @@ console         = "off"        # nobody reads a console on a student's laptop
 file            = true         # backend.log in AITUTOR_LOG_DIR
 turn_csv        = true
 capture_prompts = false        # students' questions stay out of the logs (09 §4)
-
-[storage]
-path = "{state}/state.db"      # profiles, chats and turns (06 §3); the launcher names {state}

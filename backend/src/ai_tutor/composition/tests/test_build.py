@@ -59,19 +59,3 @@ async def test_a_failed_local_build_closes_the_index_jobs_and_chat_model(
     rag.jobs.close.assert_called_once()
     rag.knowledge_base.close.assert_called_once()
 
-
-async def test_the_state_database_goes_in_the_folder_the_launcher_names(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    monkeypatch.setenv("AITUTOR_STATE_DIR", str(tmp_path))
-    profile = Profile("test", {
-        "chat_model": {"provider": "fake", "reply": "Hello."},
-        "knowledge_base": {"provider": "sample"},
-        "storage": {"path": "{state}/state.db"},
-    })
-    services = await build(profile)
-    try:
-        assert services.store is not None
-        assert (tmp_path / "state.db").is_file()
-    finally:
-        await services.aclose()

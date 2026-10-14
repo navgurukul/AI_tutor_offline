@@ -37,7 +37,7 @@ describe('send', () => {
   it('reports a backend that cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
 
-    await expect(send('/api/v1/sessions', {})).rejects.toMatchObject({
+    await expect(send('/api/v2/profiles', {})).rejects.toMatchObject({
       problem: { code: 'UNREACHABLE' },
     });
   });
@@ -48,7 +48,7 @@ describe('send', () => {
     const abortError = new DOMException('The user aborted a request.', 'AbortError');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError));
 
-    await expect(send('/api/v1/sessions', { signal: controller.signal })).rejects.toBe(abortError);
+    await expect(send('/api/v2/profiles', { signal: controller.signal })).rejects.toBe(abortError);
   });
 
   it('throws the problem from an error response', async () => {
@@ -57,7 +57,7 @@ describe('send', () => {
       vi.fn().mockResolvedValue(new Response(JSON.stringify(LLM_LOADING), { status: 503 })),
     );
 
-    const error = await send('/api/v1/sessions', {}).catch((e: unknown) => e);
+    const error = await send('/api/v2/profiles', {}).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ApiError);
     expect(toProblem(error)).toEqual(LLM_LOADING);

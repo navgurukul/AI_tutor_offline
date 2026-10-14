@@ -139,7 +139,7 @@ The logs never contain students' questions in a packaged build.
 | Where | What |
 |---|---|
 | `C:\Program Files\AITutor-Test\` | `python\` (CPython 3.12 and every wheel), `ollama\` (CPU only; not in lite), `models\` (lite has no chat model, and copies E5 from the folder chosen at install), `web\`, `profiles\`, `launcher\`, `config\`. Read-only to students. |
-| `C:\ProgramData\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles, `state.db`), `logs\`, `cache\`. Writable by every user. |
+| `C:\ProgramData\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles and chats, `tutor.db`), `logs\`, `cache\`. Writable by every user. |
 | `%LOCALAPPDATA%\AITutor-Test\Browser` | The app window's own Chrome or Edge profile, per Windows user |
 
 Setup writes `config\launcher.json` with the data folder and which Ollama and model folder to

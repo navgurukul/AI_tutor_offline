@@ -30,7 +30,7 @@ def test_the_built_ui_is_served_beside_the_api(
     assert "<title>AI Tutor</title>" in client.get("/").text
     assert "<title>Logs</title>" in client.get("/log-viewer.html").text
     assert client.get("/health").json()["status"] == "ok"
-    assert client.get("/api/v1/sessions").status_code == 200
+    assert client.get("/api/v2/profiles").status_code == 200
 
 
 def test_a_web_dir_without_the_ui_stops_the_start(

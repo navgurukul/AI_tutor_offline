@@ -1,31 +1,43 @@
-"""HTTP models for /api/v1/profiles: the students using this laptop (keys as in api-v2.md)."""
+"""HTTP models for /api/v2/profiles: the students on this device."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Self
 
-from fastapi import Query
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ai_tutor.api.schemas.common import HexId
-
-ClassLevel = Annotated[int, Field(ge=6, le=12, description="The student's class.")]
-Offset = Annotated[int, Query(ge=0)]
+from ai_tutor.api.schemas.common import CLASS_ALIASES, Avatar, ClassLevel, HexId, ProfileName
 
 
 class ProfileCreate(BaseModel):
-    """What creating a profile takes. Unknown fields are refused (422)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] = (
-        Field(description="Unique on the device, ignoring case.")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra={"examples": [{"name": "Asha", "class": 9}]}
     )
-    # Sent as `class` (or `class_level`); a Python keyword, so it is named class_level here.
-    class_level: ClassLevel = Field(validation_alias=AliasChoices("class", "class_level"))
-    avatar: str | None = Field(default=None, description="An avatar key the app knows, such as owl.")
+
+    name: ProfileName = Field(description="Unique on this device, ignoring case.")
+    class_level: ClassLevel = Field(validation_alias=CLASS_ALIASES)
+    avatar: Avatar | None = None
 
 
-class StudentProfile(BaseModel):
+class ProfileUpdate(BaseModel):
+    """Only the fields sent change. `avatar: null` removes the avatar."""
+
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra={"examples": [{"class": 10}]}
+    )
+
+    name: ProfileName | None = None
+    class_level: ClassLevel | None = Field(default=None, validation_alias=CLASS_ALIASES)
+    avatar: Avatar | None = None
+
+    @model_validator(mode="after")
+    def _required_if_sent(self) -> Self:
+        for field in ("name", "class_level"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class Profile(BaseModel):
     profile_id: HexId
     name: str
     class_level: ClassLevel
@@ -34,6 +46,6 @@ class StudentProfile(BaseModel):
     updated_at: datetime
 
 
-class StudentProfileList(BaseModel):
-    profiles: list[StudentProfile]
-    has_more: bool
+class ProfileList(BaseModel):
+    profiles: list[Profile]
+    has_more: bool = Field(description="True if another page follows; ask with a larger offset.")

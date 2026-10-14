@@ -1,25 +1,22 @@
-import { getJson, postJson } from '../httpClient';
-import type { Profile, Session, SessionList, Turn, TurnList } from '../types';
+import { getJson } from '../httpClient';
+import type { Session, SessionList, Turn, TurnList } from '../types';
 
-/** Starts a chat. With `profileId` it lists under that student's history. */
-export function createSession(profile: Profile, profileId?: string): Promise<Session> {
-  return postJson<Session>('/api/v1/sessions', profileId ? { profile, profile_id: profileId } : { profile });
+/** A student's chats, most recently active first. */
+export function listProfileSessions(profileId: string, limit = 50, offset = 0): Promise<SessionList> {
+  return getJson<SessionList>(`/api/v2/profiles/${profileId}/sessions?limit=${limit}&offset=${offset}`);
 }
 
-/** A student's chats, most recently active first: the saved ones and those of this run. */
-export function listProfileSessions(profileId: string, limit = 50): Promise<SessionList> {
-  return getJson<SessionList>(`/api/v1/profiles/${profileId}/sessions?limit=${limit}`);
-}
-
-export function getSession(sessionId: string): Promise<Session> {
-  return getJson<Session>(`/api/v1/sessions/${sessionId}`);
+export function getSession(profileId: string, sessionId: string): Promise<Session> {
+  return getJson<Session>(`/api/v2/profiles/${profileId}/sessions/${sessionId}`);
 }
 
 /** A chat's questions and answers, oldest first. */
-export function listTurns(sessionId: string, limit = 100): Promise<TurnList> {
-  return getJson<TurnList>(`/api/v1/sessions/${sessionId}/turns?limit=${limit}`);
+export function listTurns(profileId: string, sessionId: string, limit = 100, offset = 0): Promise<TurnList> {
+  return getJson<TurnList>(
+    `/api/v2/profiles/${profileId}/sessions/${sessionId}/turns?limit=${limit}&offset=${offset}`,
+  );
 }
 
-export function getTurn(sessionId: string, turnId: string): Promise<Turn> {
-  return getJson<Turn>(`/api/v1/sessions/${sessionId}/turns/${turnId}`);
+export function getTurn(profileId: string, sessionId: string, turnId: string): Promise<Turn> {
+  return getJson<Turn>(`/api/v2/profiles/${profileId}/sessions/${sessionId}/turns/${turnId}`);
 }

@@ -1,39 +1,43 @@
 .composer {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  flex-direction: column;
+  gap: var(--space-1);
   width: 100%;
-  max-width: 600px;
-  min-height: 104px;
-  padding: var(--space-3) var(--space-4);
-  border: var(--border-2) solid var(--purple);
-  border-radius: 28px;
+  max-width: var(--column-max);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-2) solid transparent;
+  border-radius: var(--radius-24);
   background: var(--white);
-  box-shadow: var(--elevation-2);
+  box-shadow: var(--elevation-3);
   transition: border-color var(--motion), box-shadow var(--motion);
 }
 
 .composer:focus-within {
-  border-color: var(--purple-dark);
-  box-shadow: 0 0 0 3px var(--purple-tint), var(--elevation-2);
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px var(--purple-tint), var(--elevation-3);
+}
+
+.composer.listeningComposer,
+.composer.listeningComposer:focus-within {
+  border-color: transparent;
+  box-shadow: var(--elevation-3);
 }
 
 /* Grows with the text, up to four lines. */
 .input {
   display: block;
-  flex: 1;
-  min-width: 0;
-  min-height: 64px;
-  max-height: 160px;
-  padding: var(--space-2) var(--space-2);
+  width: 100%;
+  min-height: 48px;
+  max-height: calc(var(--text-line) * 4 + var(--space-2) * 2);
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--radius-8);
-  background: none;
+  background: transparent;
   color: var(--gray-900);
   font-family: var(--font-text);
-  font-size: var(--text-lg-size);
-  line-height: var(--text-lg-line);
+  font-size: var(--text-size);
+  line-height: var(--text-line);
   font-weight: var(--weight-regular);
   resize: none;
   field-sizing: content;
@@ -48,34 +52,63 @@
   opacity: 1;
 }
 
-/* Send button anchored inside the right edge, vertically centered. */
-.sendButton {
-  display: grid;
-  place-items: center;
+/* Bottom row: hint/wave on the left, buttons grouped on the right. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space-2) + var(--space-1));
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  padding-left: var(--space-2);
+  color: var(--gray-700);
+  margin: 0;
+}
+
+.wave {
+  display: flex;
+  align-items: center;
+  gap: var(--border-2);
+  height: var(--icon-16);
   flex: none;
-  align-self: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-circle);
+}
+
+.wave span {
+  width: var(--border-2);
+  height: 100%;
+  border-radius: var(--radius-pill);
   background: var(--purple);
-  color: var(--white);
-  transition: background-color var(--motion), transform var(--motion), opacity var(--motion);
+  animation: wave calc(var(--motion-pulse) / 4) ease-in-out infinite alternate;
+  transform: scaleY(0.5);
 }
 
-.sendButton:hover:not(:disabled) {
-  background: var(--purple-dark);
+.wave span:nth-child(2) {
+  animation-delay: calc(var(--motion-pulse) / -8);
+  transform: scaleY(1);
 }
 
-.sendButton:active:not(:disabled) {
-  background: var(--purple-dark);
-  transform: scale(0.94);
+.wave span:nth-child(3) {
+  animation-delay: calc(var(--motion-pulse) / -3);
+  transform: scaleY(0.75);
 }
 
-.sendButton:disabled {
-  background: var(--gray-200);
-  color: var(--gray-400);
+.wave span:nth-child(4) {
+  animation-delay: calc(var(--motion-pulse) / -5);
+  transform: scaleY(0.375);
+}
+
+@keyframes wave {
+  0% {
+    transform: scaleY(0.25);
+  }
+  100% {
+    transform: scaleY(1);
+  }
 }
 
 /* The way back to speaking, in the mic's colour. */
@@ -83,4 +116,42 @@
 .composer .speak:hover:not(:disabled) {
   background: var(--lilac);
   color: var(--purple-dark);
+}
+
+.composer .speak:disabled {
+  background: var(--gray-200);
+  color: var(--gray-400);
+}
+
+.composer .listening,
+.composer .listening:hover:not(:disabled) {
+  background: var(--purple-dark);
+  color: var(--white);
+  position: relative;
+}
+
+.composer .listening:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: var(--border-2) solid var(--purple-dark);
+  border-radius: var(--radius-circle);
+  opacity: 0;
+  pointer-events: none;
+  animation: ring var(--motion-pulse) ease-out infinite;
+}
+
+@keyframes ring {
+  0% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+.sendButton {
+  flex: none;
 }

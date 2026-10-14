@@ -20,7 +20,7 @@ export function MessageComposer({
   profileName = 'Learner',
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
-  const [typing, setTyping] = useState(!isEmpty);
+  const [typing, setTyping] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -54,9 +54,11 @@ export function MessageComposer({
   // into the box so the student can check it before sending.
   const wasListening = useRef(false);
   useEffect(() => {
-    if (wasListening.current && !listening && draftRef.current.trim()) {
-      setTyping(true);
-      focusFieldEnd();
+    if (wasListening.current && !listening) {
+      if (draftRef.current.trim()) {
+        setTyping(true);
+        focusFieldEnd();
+      }
     }
     wasListening.current = listening;
   }, [listening]);
@@ -142,26 +144,22 @@ export function MessageComposer({
     return (
       <div className={styles.empty}>
         <div className={styles.emptyColumn}>
-          {listening ? (
-            <div className={styles.greeting}>
-              <div className={styles.layer}>
-                {draft.trim() ? (
-                  <div className={styles.heard}>
-                    <div className={styles.heardWords}>{draft}</div>
-                  </div>
-                ) : null}
-              </div>
+          <div className={styles.greeting}>
+            <div className={styles.layer}>
+              {listening && draft.trim() ? (
+                <div className={styles.heard}>
+                  <div className={styles.heardWords}>{draft}</div>
+                </div>
+              ) : (
+                <>
+                  <p className={styles.greetingName}>Hi, {profileName}</p>
+                  <h1 className={styles.greetingPrompt}>
+                    What do you want to understand today?
+                  </h1>
+                </>
+              )}
             </div>
-          ) : (
-            <div className={styles.greeting}>
-              <div className={styles.layer}>
-                <p className={styles.greetingName}>Hi, {profileName}</p>
-                <h1 className={styles.greetingPrompt}>
-                  What do you want to understand today?
-                </h1>
-              </div>
-            </div>
-          )}
+          </div>
 
           <div className={styles.ask}>
             <div className={`${styles.layer} ${typing ? styles.away : ''}`}>
@@ -208,49 +206,18 @@ export function MessageComposer({
 
   return (
     <div className={styles.dock}>
-      {typing ? (
-        <div className={styles.typeDock}>
-          <Composer
-            value={draft}
-            onChange={setDraft}
-            onSend={handleSend}
-            onSpeak={() => {
-              setTyping(false);
-              setDraft('');
-              draftRef.current = '';
-            }}
-            busy={busy}
-            inputRef={fieldRef}
-          />
-          {switchLine}
-        </div>
-      ) : (
-        <div className={styles.voice}>
-          {listening && draft.trim() ? (
-            <div className={styles.heard}>
-              <div className={styles.heardWords}>{draft}</div>
-            </div>
-          ) : null}
-          <div className={styles.micBlock}>
-            <MicButton
-              size="docked"
-              listening={listening}
-              busy={busy}
-              onClick={handleToggleMic}
-            />
-            <p className={`caption ${styles.micCaption}`} role="status">
-              {micCaption}
-            </p>
-          </div>
-          {listening ? (
-            <Button variant="outline" onClick={handleCancel}>
-              Cancel
-            </Button>
-          ) : (
-            switchLine
-          )}
-        </div>
-      )}
+      <div className={styles.typeDock}>
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSend={handleSend}
+          onSpeak={handleToggleMic}
+          listening={listening}
+          hint={listening ? 'Listening. Tap the tick when you are done.' : ''}
+          busy={busy}
+          inputRef={fieldRef}
+        />
+      </div>
     </div>
   );
 }

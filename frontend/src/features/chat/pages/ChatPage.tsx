@@ -124,6 +124,7 @@ export default function ChatPage() {
         />
 
         <MessageComposer
+          key={activeChatId ?? 'new'}
           onSend={(text, mode) => void ask(text, mode)}
           busy={phase !== 'idle'}
           isEmpty={isEmpty}

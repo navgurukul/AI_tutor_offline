@@ -101,6 +101,26 @@ AITutor-Setup-0.1.0-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /SITEID=MH-PUNE-0
 A silent lite install takes the paths as `/OLLAMAEXE=`, `/OLLAMAMODELS=` and `/E5DIR=`, and stops
 if any is missing; Setup's log in `%TEMP%` says which.
 
+### Putting a textbook library on the laptop
+
+The test build ships no textbooks. Until one is added, every answer comes from the model alone.
+To use a library built on another machine:
+
+1. Close the AI Tutor window, and wait until `python.exe` and `ollama.exe` are gone from Task
+   Manager.
+2. In `C:\ProgramData\AITutor-Test\data\`, delete `user-library.db-wal` and
+   `user-library.db-shm` if they are there. Builds before this one were killed rather than
+   stopped, which left these files behind, and SQLite reads a new `user-library.db` through a
+   leftover `-wal` file as an empty library, without any error.
+3. Copy the library in as `user-library.db`, replacing the old one. It replaces any books students
+   added on this laptop.
+4. Start the AI Tutor. The `library.opened` line in `backend.log` names the file and counts its
+   books and passages per grade and subject. It is a warning when the library is empty.
+
+Each question's `rag.searched` line lists the distances of the nearest passages. An empty list
+means the library has nothing for that grade and subject. Distances that are all above
+`max_distance` mean the passages were found but judged too far from the question.
+
 ### What to send back
 
 Zip `C:\ProgramData\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt`:
@@ -134,7 +154,9 @@ window appears. It does the following:
   outlive it
 - restarts either one once if it crashes
 - opens Chrome, or Edge if Chrome is missing, in app mode
-- stops everything when that window closes
+- stops everything when that window closes: it asks tutor-api to stop through
+  `POST /internal/shutdown`, with a token made for that start, so the backend closes its
+  databases; after 10 seconds, or if the request fails, it stops it by force
 
 `aitutor_launcher.py --check` is the install check that Setup runs.
 

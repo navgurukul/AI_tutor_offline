@@ -3,6 +3,7 @@
 import csv
 import importlib
 import json
+import logging
 from pathlib import Path
 
 import httpx
@@ -14,7 +15,13 @@ from ai_tutor.api.tests.test_turns import parse_events
 from ai_tutor.common.errors import EmbeddingModelUnavailable
 from ai_tutor.common.profile import Profile
 from ai_tutor.llm.providers.ollama import OllamaChatModel, OllamaSettings
+from ai_tutor.composition.rag import RagComponents
+from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
+from ai_tutor.ingestion.service import IngestionService
 from ai_tutor.rag.config import RagSettings
+from ai_tutor.rag.providers.sqlite_vec import SqliteVecKnowledgeBase
+from ai_tutor.storage.providers.sqlite.jobs import SqliteJobRepository
+from conftest import FakeEmbedding, parsed_document
 from test_rag_api import upload, wait_for_job
 
 
@@ -23,6 +30,52 @@ def test_app_factory_retains_the_rag_branch_positional_settings_api(tmp_path: Pa
     assert create_app(settings).state.rag_settings is settings
     with pytest.raises(ValueError, match="either positionally or by keyword"):
         create_app(settings, rag_settings=settings)
+
+
+def library_line(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> logging.LogRecord:
+    def build(settings: RagSettings) -> RagComponents:
+        kb = SqliteVecKnowledgeBase(settings.db_path, FakeEmbedding())
+        kb.initialize()
+        jobs = SqliteJobRepository(settings.db_path)
+        return RagComponents(kb, jobs, IngestionService(TextbookIngestParser(10), kb, jobs))
+
+    monkeypatch.setattr(importlib.import_module("ai_tutor.composition.build"), "build_rag", build)
+    caplog.set_level(logging.INFO, logger="ai_tutor")
+    profile = Profile("test-local", {
+        "chat_model": {"provider": "fake", "reply": "ok"}, "knowledge_base": {"provider": "local"},
+    })
+    with TestClient(create_app(profile, rag_settings=RagSettings(db_path=db_path))):
+        pass
+    [line] = [r for r in caplog.records if getattr(r, "event", None) == "library.opened"]
+    return line
+
+
+def test_start_logs_which_library_it_searches_and_what_is_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+):
+    db_path = tmp_path / "user-library.db"
+    kb = SqliteVecKnowledgeBase(db_path, FakeEmbedding())
+    kb.ingest_document(parsed_document(), "a", "Class 9 Science", 9, "science")
+    kb.close()
+
+    line = library_line(db_path, monkeypatch, caplog)
+
+    assert line.levelno == logging.INFO
+    assert line.fields == {
+        "db_path": str(db_path), "books": 1, "chunks": 1,
+        "chunks_by_grade_subject": {"9/science": 1},
+    }
+
+
+def test_start_warns_when_the_library_is_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+):
+    line = library_line(tmp_path / "user-library.db", monkeypatch, caplog)
+
+    assert line.levelno == logging.WARNING
+    assert (line.fields["books"], line.fields["chunks"]) == (0, 0)
 
 
 def new_session(client: TestClient, grade: int = 10, subject: str = "science") -> str:

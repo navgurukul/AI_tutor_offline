@@ -13,7 +13,7 @@ from fastapi import FastAPI
 
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
-from ai_tutor.api.routes import health, v1
+from ai_tutor.api.routes import health, internal, v1
 from ai_tutor.api.settings import ApiSettings
 from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
 from ai_tutor.api.telemetry.run import app_version, is_packaged
@@ -72,6 +72,7 @@ def create_app(
             rag = services.rag
             if rag is not None:
                 app.state.rag = rag
+                await asyncio.to_thread(_log_library, rag, rag_settings.db_path)
                 await rag.ingestion.start()
                 warming.append(asyncio.create_task(_warm_embedding(rag)))
             try:
@@ -135,6 +136,7 @@ def create_app(
     app.state.tts_service = tts_service
     errors.install(app)
     app.include_router(health.router)
+    app.include_router(internal.router)
     app.include_router(v1.router)
     mount_ui(app)
     app.add_middleware(RequestId)
@@ -159,6 +161,32 @@ def _log_start(run: RunIdentity, log_dir: Path) -> None:
         ram_total_mb=machine.ram_total_mb(),
         ram_free_mb=machine.free_ram_mb(),
         log_dir=str(log_dir),
+    )
+
+
+def _log_library(rag: RagComponents, db_path: Path) -> None:
+    """Which library this run searches, and what is in it. Without this line, an empty or
+    misplaced library shows up only as retrievals that find nothing (15 §3.3)."""
+    try:
+        books = [book for book in rag.knowledge_base.list_books() if book["status"] == "active"]
+    except Exception:
+        logger.exception("The library at %s could not be listed", db_path)
+        return
+    by_grade_subject: dict[str, int] = {}
+    for book in books:
+        shelf = f"{book['grade']}/{book['subject']}"
+        by_grade_subject[shelf] = by_grade_subject.get(shelf, 0) + book["chunk_count"]
+    chunks = sum(by_grade_subject.values())
+    log_event(
+        logger,
+        "library.opened",
+        f"Library {db_path}: {len(books)} books, {chunks} passages"
+        if books else f"Library {db_path} has no books: answers will not use any textbook",
+        level=logging.INFO if books else logging.WARNING,
+        db_path=str(db_path),
+        books=len(books),
+        chunks=chunks,
+        chunks_by_grade_subject=by_grade_subject,
     )
 
 

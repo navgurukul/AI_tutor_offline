@@ -26,6 +26,7 @@ import json
 import logging
 import logging.handlers
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -65,6 +66,7 @@ OLLAMA_PORT = 11435  # not 11434, so a separately installed Ollama never collide
 APP_URL = f"http://127.0.0.1:{API_PORT}/"
 OLLAMA_READY_S = 60
 BACKEND_READY_S = 300  # the first start on a slow laptop loads torch, E5 and the speech models
+BACKEND_STOP_S = 10  # 12 §4: how long a graceful stop may take before the backend is killed
 MUTEX_NAME = f"Global\\{NAME}.Launcher"
 CREATE_NO_WINDOW = 0x08000000
 
@@ -111,11 +113,12 @@ def ollama_env() -> dict[str, str]:
     }
 
 
-def backend_env() -> dict[str, str]:
-    """The process settings of 02 §8."""
+def backend_env(control_token: str | None = None) -> dict[str, str]:
+    """The process settings of 02 §8, and the token for its /internal/ routes (12 §7)."""
     models = APP / "models"
     return {
         **os.environ,
+        **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
         "AITUTOR_MODELS_DIR": str(models),
@@ -375,6 +378,8 @@ class Stack:
         self.job = JobObject()
         self.running: dict[str, subprocess.Popen[bytes]] = {}
         self.stopping = threading.Event()
+        # Only the backend learns it, through its environment, so no web page can stop it.
+        self.control_token = secrets.token_urlsafe(32)
 
     def spawn(self, args: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen[bytes]:
         output = child_log(log_name)
@@ -401,7 +406,8 @@ class Stack:
 
     def start_backend(self) -> None:
         process = self.spawn(
-            [str(python_exe()), "-m", "ai_tutor.api.serve"], backend_env(), "backend.stdio.log"
+            [str(python_exe()), "-m", "ai_tutor.api.serve"], backend_env(self.control_token),
+            "backend.stdio.log",
         )
         self.running["backend"] = process
         wait_until_ready(f"{APP_URL}health", BACKEND_READY_S, process, "The AI Tutor")
@@ -441,6 +447,9 @@ class Stack:
 
     def stop(self) -> None:
         self.stopping.set()
+        backend = self.running.get("backend")
+        if backend is not None and backend.poll() is None:
+            self.stop_backend(backend)
         children = list(self.running.values())
         for process in reversed(children):
             if process.poll() is None:
@@ -452,6 +461,27 @@ class Stack:
                 process.kill()
         self.job.close()  # whatever is left, such as Ollama's model runners, ends here
         log.info("stopped")
+
+    def stop_backend(self, process: subprocess.Popen[bytes]) -> None:
+        """Asks tutor-api to stop, so it closes its databases (12 §4). terminate() is
+        TerminateProcess on Windows: the databases stay open and their -wal files stay behind,
+        and SQLite reads a library copied in later through that stale log, as an empty one."""
+        request = urllib.request.Request(
+            f"{APP_URL}internal/shutdown", data=b"", method="POST",
+            headers={"Authorization": f"Bearer {self.control_token}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5):
+                pass
+        except (urllib.error.URLError, OSError) as error:
+            log.warning("tutor-api did not take the stop request (%s); stopping it by force", error)
+            return
+        try:
+            process.wait(timeout=BACKEND_STOP_S)
+        except subprocess.TimeoutExpired:
+            log.warning("tutor-api did not stop within %s s; stopping it by force", BACKEND_STOP_S)
+            return
+        log.info("tutor-api stopped cleanly")
 
 
 # ---------------------------------------------------------------- start-up window

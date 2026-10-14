@@ -51,3 +51,30 @@ def test_a_packaged_build_has_no_api_browser(
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/health").status_code == 200
+
+
+def test_only_the_launcher_can_stop_the_backend(
+    monkeypatch: pytest.MonkeyPatch, client_with: Callable[..., TestClient]
+) -> None:
+    monkeypatch.setenv("AITUTOR_CONTROL_TOKEN", "launcher-secret")
+    client = client_with()
+    stops: list[bool] = []
+    client.app.state.request_exit = lambda: stops.append(True)
+
+    for headers in ({}, {"Authorization": "Bearer guess"}, {"Authorization": "launcher-secret"}):
+        assert client.post("/internal/shutdown", headers=headers).status_code == 404
+    assert stops == []
+    stopped = client.post("/internal/shutdown", headers={"Authorization": "Bearer launcher-secret"})
+    assert stopped.status_code == 202
+    assert stops == [True]
+
+
+def test_without_a_control_token_there_are_no_control_routes(
+    monkeypatch: pytest.MonkeyPatch, client_with: Callable[..., TestClient]
+) -> None:
+    monkeypatch.delenv("AITUTOR_CONTROL_TOKEN", raising=False)
+    client = client_with()
+    client.app.state.request_exit = lambda: pytest.fail("a request without the token stopped it")
+
+    assert client.post("/internal/shutdown", headers={"Authorization": "Bearer "}).status_code == 404
+    assert "/internal/shutdown" not in client.get("/openapi.json").json()["paths"]

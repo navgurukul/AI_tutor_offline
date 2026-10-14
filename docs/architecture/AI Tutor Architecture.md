@@ -3930,6 +3930,8 @@ A test checks that every line of a turn, from the request to `turn.completed`, c
 | `app.started` | INFO | Logging is configured | `app_version`, `profile`, `profile_hash`, `packaged`, `run_label`, `python`, `os`, `cpu`, `logical_cpus`, `ram_total_mb`, `ram_free_mb`, `log_dir` |
 | `model.warmed` | INFO | Warm-up finished | `chat_model`, `warm_ms` (wall time: Ollama reports `load_duration` 0 on a load-only call, POC), `model_digest` when the provider knows it |
 | `model.warm_failed` | WARNING | Warm-up failed | `chat_model`, `code` |
+| `library.opened` | INFO; WARNING when it has no books | The student library is open, before the first question | `db_path`, `books`, `chunks`, `chunks_by_grade_subject` (such as `{"9/science": 58}`) |
+| `app.stopping` | INFO | The launcher asked for a graceful stop (`POST /internal/shutdown`, 12 §4) | `reason` |
 | `app.ready` | INFO | Every component reports ready | `startup_ms`, from the start of the lifespan |
 | `http.request` | INFO; DEBUG for `/ready`, `/health` and telemetry posts | A request or stream ends | `method`, `route` (the template, not the path), `status`, `duration_ms`, `client_gone` |
 | `turn.refused` | INFO | `start()` refuses a question | `code`: `TURN_IN_PROGRESS`, `MODEL_UNAVAILABLE`, `SESSION_NOT_FOUND` |
@@ -4190,6 +4192,7 @@ The report computes the last three. They are not CSV columns.
 | The answer paused mid-way | `max_gap_ms`, then `ollama.log` at that time | The engine stalled; the UI did not. |
 | The screen felt slower than the numbers | Delivery (§6.1); `first_audio_ms` − `first_sentence_ms` | Transport or rendering; or the voice was slow to synthesize. |
 | The answer was cut off | `finish_reason` = `length` | `generation.max_tokens` was reached. |
+| Answers never use the textbook | `library.opened`, then `distances` in `rag.searched` | No books, or none for that grade and subject: check `db_path`. An empty `distances` list means the index has nothing to compare against. Distances that are all over `max_distance` mean the threshold rejected them. |
 | "The answer stopped" banner | `status` = `failed`, `error_code`, `last_stage`; `ollama.log` | Engine error, timeout, or a crash mid-stream, and at which stage. |
 | A 500 | The `ERROR` line with the request id from the problem+json | The stack trace. |
 | An odd answer (development) | `prompts.jsonl` for the `turn_id` | The exact messages and excerpts the model read. |

@@ -35,6 +35,12 @@ body,
   height: 100%;
 }
 
+/* The app fills the window and scrolls inside its own areas, never the page. */
+html,
+body {
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   background: var(--bg);

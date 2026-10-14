@@ -688,6 +688,7 @@ Precedence: an allowed environment override, then the profile, then the provider
 | `BIND_HOST`, `BIND_PORT` | Launcher | 127.0.0.1, 8756. Never 0.0.0.0 in a packaged build. |
 | `PACKAGED` | Launcher | Turns on the local-only guard, turns off `/docs` and dev routes |
 | `AITUTOR_CONTROL_TOKEN` | Launcher, at each start | Required by `/internal/*` (12 §7). Unset in development, which turns those routes off. |
+| `AITUTOR_BUILD_ID` | Launcher, from the payload's `config/build.json` | The commit a packaged build was made from, added to `app_version` as `0.1.0+e612ab0` |
 | `AITUTOR__<SECTION>__<KEY>` | Launcher, from the site allow-list | Overrides one profile value (14 §5) |
 | `AITUTOR_RUN_LABEL` | A developer or the evals tool | Names a measurement run, such as `exp007-k3`, in `app.started` and every turn row (15 §3.5) |
 
@@ -4065,7 +4066,7 @@ repurposed (02 §10).
 | 30 | `free_ram_mb` | Available physical memory as the turn starts running (read on Windows and Linux) | New |
 | 31 | `template_set` | The prompt template set | New |
 | 32 | `profile_hash` | First 12 hex digits of the SHA-256 of the profile after overrides and before paths are filled in, so the same settings hash the same on every laptop | New |
-| 33 | `app_version` | The backend's version; in development with the git commit, such as `0.1.0+27fe940` | New |
+| 33 | `app_version` | The backend's version; in development, and in a packaged test build, with the git commit, such as `0.1.0+27fe940` | New |
 | 34 | `run_label` | `AITUTOR_RUN_LABEL`, or empty | New |
 
 Columns 28–30 are there because the slow turns on school laptops are mostly explained by the
@@ -4852,7 +4853,9 @@ Add a line here in every pull request that changes the pack: the document, what 
   or E5: it reuses the ones on the laptop, found at the POC's and an earlier test build's paths
   or browsed to at install. tutor-api gains `GET /health`, serves the built UI from `WEB_DIR`,
   hides `/docs` when `PACKAGED`, and keeps profiles and chats in the writable data folder by
-  setting `AITUTOR_TUTOR_DB_PATH` (02 §8, 03 §1).
+  setting `AITUTOR_TUTOR_DB_PATH` (02 §8, 03 §1). `GET /api/v1/system/info` now answers, and the
+  welcome screen and the chat sidebar show its `app_version`, which a test build gives with the
+  commit it was built from.
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
   numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
   (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV

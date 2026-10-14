@@ -19,22 +19,21 @@ shortcuts, and never change the POC's files, shortcuts or data.
 
 ## Build it
 
-**On GitHub (recommended).** Push a tag that starts with `installer-`, from any branch. A tag
-with `lite` in it builds the lite variant:
+**On GitHub (recommended).** Push a tag that starts with `installer-`, from any branch:
 
 ```bash
-git tag installer-0.1.0-test3          # full
-git tag installer-0.1.0-test3-lite     # lite
-git push origin <tag>
+git tag installer-0.1.0-test6
+git push origin installer-0.1.0-test6
 ```
 
 The **Windows installer** workflow (`.github/workflows/windows-installer.yml`) builds the payload
-on a Windows runner, compiles the installer with Inno Setup and uploads both files as the run's
-artifact `AITutor-Setup-<tag>`. A first run downloads about 5 GB; later runs reuse the cached
+once on a Windows runner, compiles both variants from it with Inno Setup, and uploads each as
+its own artifact: `AITutor-Setup-<tag>-full` and `AITutor-Setup-<tag>-lite`, each holding an
+`.exe` and its `.bin`. A first run downloads about 5 GB; later runs reuse the cached
 downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
 
-To download the installer, open the run's page, choose **Summary** in the left sidebar, and click
-the artifact under **Artifacts**. GitHub serves artifacts slowly, so expect a long download.
+To download an installer, open the run's page, choose **Summary** in the left sidebar, and click
+the variant you need under **Artifacts**. GitHub serves artifacts slowly, so expect a long download.
 
 **By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows.
 
@@ -123,7 +122,9 @@ means the library has nothing for that grade and subject. Distances that are all
 
 ### What to send back
 
-Zip `C:\ProgramData\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt`:
+Note the version the AI Tutor shows under **Start Asking** and at the bottom of the chat sidebar,
+such as `Version 0.1.0+e612ab0`: the part after `+` is the commit the build was made from. Zip
+`C:\ProgramData\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt`:
 
 | File | What it holds |
 |---|---|

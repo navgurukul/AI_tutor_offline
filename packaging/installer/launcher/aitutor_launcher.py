@@ -45,14 +45,17 @@ WINDOWS = sys.platform == "win32"
 APP = Path(__file__).resolve().parents[1]
 
 
-def read_settings() -> dict[str, str]:
+def read_config(name: str) -> dict[str, str]:
     try:
-        return json.loads((APP / "config" / "launcher.json").read_text(encoding="utf-8"))
+        return json.loads((APP / "config" / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-SETTINGS = read_settings()
+SETTINGS = read_config("launcher.json")
+# The commit the payload was built from, such as e612ab0. tutor-api adds it to the version the
+# UI shows, so a tester can say which build they used.
+BUILD_ID = str(read_config("build.json").get("commit", ""))
 NAME = SETTINGS.get("name", "AITutor")
 DATA = Path(
     os.environ.get("AITUTOR_DATA_DIR")
@@ -119,6 +122,7 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
     return {
         **os.environ,
         **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
+        **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
         "AITUTOR_MODELS_DIR": str(models),

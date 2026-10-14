@@ -8,7 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
+from ai_tutor.api.schemas.system import SystemInfo
+from ai_tutor.api.telemetry.run import app_version
 from ai_tutor.common.profile import Profile
+
+CONTRACT = Path(__file__).resolve().parents[5] / "docs" / "architecture" / "openapi.yaml"
 
 
 def test_health_says_the_process_is_up(client: TestClient) -> None:
@@ -78,3 +82,29 @@ def test_without_a_control_token_there_are_no_control_routes(
 
     assert client.post("/internal/shutdown", headers={"Authorization": "Bearer "}).status_code == 404
     assert "/internal/shutdown" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_system_info_tells_the_ui_which_version_this_is(client: TestClient) -> None:
+    info = client.get("/api/v1/system/info").json()
+
+    assert info["app_version"] == client.get("/health").json()["version"]
+    assert (info["api_version"], info["packaged"]) == ("v1", False)
+    assert info["models"]["llm"] == "fake:scripted"
+    assert "embedder" not in info["models"]  # the sample library embeds nothing
+
+
+def test_system_info_has_the_contracts_fields() -> None:
+    import yaml
+
+    draft = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    live = SystemInfo.model_json_schema()
+    assert set(live["properties"]) == set(draft["SystemInfo"]["properties"])
+    assert set(live["$defs"]["SystemModels"]["properties"]) == set(
+        draft["SystemInfo"]["properties"]["models"]["properties"]
+    )
+
+
+def test_a_test_build_names_the_commit_it_was_built_from() -> None:
+    assert app_version(True, {"AITUTOR_BUILD_ID": "e612ab0"}).endswith("+e612ab0")
+    assert app_version(True, {"AITUTOR_BUILD_ID": "e612ab0-dirty"}).endswith("+e612ab0.dirty")
+    assert "+" not in app_version(True, {})

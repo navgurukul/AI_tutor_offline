@@ -1,5 +1,6 @@
 import { ArrowRight, BookOpen, WifiOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import AppVersion from '../../../shared/components/AppVersion';
 import Button from '../../../shared/components/Button';
 import { APP_NAME } from '../../../shared/utils/config';
 import WelcomeShelf from '../components/WelcomeShelf';
@@ -41,6 +42,7 @@ export default function WelcomePage() {
         <WifiOff aria-hidden="true" />
         Works without internet
       </p>
+      <AppVersion />
     </div>
   );
 

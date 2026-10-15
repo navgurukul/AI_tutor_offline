@@ -405,7 +405,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         {
           question: text,
           input_mode: inputMode,
-          ...(sessionId ? {} : { subject: 'science' }),
+          // null: a new chat searches every subject's books for the student's class.
+          ...(sessionId ? {} : { subject: null }),
         },
         controller.signal,
       );

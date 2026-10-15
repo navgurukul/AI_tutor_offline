@@ -187,6 +187,7 @@ Replace roles with names once the team is staffed.
 | Grounded answer | An answer whose claims are supported by the textbook passages it was given |
 | Payload layers | runtime (Python, Ollama, model weights), app (backend and UI code), content (curated library) |
 | Launcher | `AITutor.exe`: starts, supervises, updates and stops the stack, and shows the tray icon |
+| Test build | A Windows installer for internal testing, built from a tag `installer-*`, with the interim Python launcher in place of `AITutor.exe`. Comes as **full** (its own Ollama, chat model and E5) or **lite** (reuses the ones already on the laptop). See 08 §9. |
 | textbook-ingest | The library in `backend/libs/textbook-ingest` (POC: `libs/textbook-ingest`) that turns a textbook PDF into clean, chunked text |
 | Component | A major part of the backend with its own folder: tutor, rag, ingestion, llm, speech or storage. It owns its ports, workflow, providers and tests (07). |
 | Port | A Python `Protocol` in a component's `ports.py` for one capability, such as `ChatModel` or `VectorIndex` |
@@ -356,6 +357,11 @@ flowchart TB
 | library.db | SQLite + sqlite-vec | Curated corpus. Read-only on the laptop, replaced by content updates |
 | user-library.db | SQLite + sqlite-vec | Books the student added. Survives content updates |
 | state.db | SQLite | Sessions, turns, ingestion jobs |
+
+> **Test builds today** (08 §9) differ from this picture: an interim Python launcher stands in
+> for `AITutor.exe`, E5 runs inside tutor-api rather than in Ollama, there is no curated
+> `library.db` yet (the NCERT library ships as `user-library.db`), and profiles and chats are in
+> `tutor.db`.
 
 ### 7. One voice turn, in brief
 
@@ -684,8 +690,10 @@ Precedence: an allowed environment override, then the profile, then the provider
 | Variable | Set by | Purpose |
 |---|---|---|
 | `AITUTOR_PROFILE` | Launcher | Path of the profile to load |
-| `AITUTOR_CONTENT_DIR`, `AITUTOR_STATE_DIR`, `AITUTOR_MODELS_DIR`, `AITUTOR_LOG_DIR` | Launcher | Fill the profile's `{content}`, `{state}`, `{models}` placeholders; where logs go |
-| `BIND_HOST`, `BIND_PORT` | Launcher | 127.0.0.1, 8756. Never 0.0.0.0 in a packaged build. |
+| `AITUTOR_CONTENT_DIR`, `AITUTOR_STATE_DIR`, `AITUTOR_MODELS_DIR`, `AITUTOR_LOG_DIR` | Launcher | Fill the profile's `{content}`, `{state}`, `{models}` placeholders; where logs go. Today only `{models}` and the log directory are read. |
+| `AITUTOR_DB_PATH`, `AITUTOR_TUTOR_DB_PATH`, `AITUTOR_EMBEDDING_MODEL_PATH`, `AI_TUTOR_TTS_MODEL_DIR` | Launcher (test builds) | The student library, `tutor.db`, the E5 folder and the TTS voice folder, named directly until the profile's placeholders cover them (08 §9.7) |
+| `WEB_DIR` | Launcher | The built UI, served at `/` from the API's origin. Unset in development, where Vite serves the UI. |
+| `BIND_HOST`, `BIND_PORT` | Launcher | 127.0.0.1, 8756. Never 0.0.0.0 in a packaged build: `ai_tutor.api.serve` refuses a non-loopback host when `PACKAGED`. |
 | `PACKAGED` | Launcher | Turns on the local-only guard, turns off `/docs` and dev routes |
 | `AITUTOR_CONTROL_TOKEN` | Launcher, at each start | Required by `/internal/*` (12 §7). Unset in development, which turns those routes off. |
 | `AITUTOR_BUILD_ID` | Launcher, from the payload's `config/build.json` | The commit a packaged build was made from, added to `app_version` as `0.1.0+e612ab0` |
@@ -2076,7 +2084,8 @@ ai-tutor/
 │   │   ├── corpus-builder/                 catalog + profile → library.db + manifest (05 §6)
 │   │   ├── evals/                          latency, retrieval, groundedness, STT, ingestion comparison; any profile
 │   │   ├── index-migrate/                  copies books between two VectorIndex providers (14 §9)
-│   │   └── payload/                        pins + profile → runtime, app and content layers + signed payload.json
+│   │   └── payload/                        pins + profile → runtime, app and content layers + signed payload.json;
+│   │                                       today build_payload.py, the test installer's payload (08 §9.2)
 │   ├── profiles/
 │   │   ├── reference-8gb.toml              the shipped profile (14 §5)
 │   │   ├── dev.toml                        a developer machine: Ollama on 11434, local paths
@@ -2098,7 +2107,7 @@ ai-tutor/
 │   │   └── lib/                            telemetry.ts, time.ts, logger.ts
 │   ├── public/                             log-viewer.html: the log viewer (08 §6), copied into the build as is
 │   └── e2e/                                Playwright flows against the backend with backend/profiles/test.toml
-├── launcher/                               AITutor.exe (Go, 12)
+├── launcher/                               AITutor.exe (Go, 12); empty today, the interim launcher is in packaging/installer/
 │   ├── go.mod
 │   ├── cmd/aitutor/
 │   └── internal/                           instance, preflight, update, supervisor, config, browser, tray, logs
@@ -2107,14 +2116,15 @@ ai-tutor/
 │   ├── eval/                               retrieval/, groundedness/, stt/, latency/ gold sets
 │   └── reports/                            ingestion and evaluation reports per corpus version
 ├── packaging/
-│   ├── pins/                               exact versions and hashes of Python, engines and models, per profile
-│   ├── installer/                          Inno Setup installer, interim launcher, icons (test builds)
+│   ├── pins/                               exact versions and hashes of Python, engines and models, per profile;
+│   │                                       today runtime.json, content.json (textbook library) and the speech model pins
+│   ├── installer/                          Inno Setup installer, interim launcher, icons (test builds, 08 §9)
 │   └── dev/                                developer scripts, including the POC's launch.ps1 for comparison runs
 ├── docs/
 │   ├── architecture/                       this pack, its ADRs and openapi.yaml
 │   └── experiments/                        measured experiments (EXP-*.md)
 ├── Taskfile.yml                            one command per job across backend, frontend and launcher
-└── .github/workflows/                      ci.yml, nightly.yml, release.yml
+└── .github/workflows/                      ci.yml, nightly.yml, release.yml; today windows-installer.yml (08 §9.2)
 ```
 
 **Every component has the same shape**, so a reader who knows one knows them all:
@@ -2344,6 +2354,9 @@ Paths starting `ai_tutor/` are under `backend/src/`.
 
 > **Status:** Draft v0.1 · **Owner:** Packaging · **Last reviewed:** not yet
 
+§1–§8 are the production target. What test builds install today, and where that differs from
+the target, is in [§9](#9-test-builds-the-windows-installer-as-built).
+
 ### 1. Deployment view
 
 ```mermaid
@@ -2526,8 +2539,8 @@ There are two ways to open it:
   and the log directory, read-only, on 127.0.0.1, then opens the browser. The directory is
   `AITUTOR_LOG_DIR`, else `backend/logs` in a checkout, else `C:\ProgramData\AITutor\logs`. The
   page then follows the files live. The command uses only the standard library, so on a laptop it
-  runs on the bundled Python, as a Start-menu shortcut (to add with the installer) or a later
-  `AITutor.exe --logs`. It refuses requests whose Host is not its own, so a website cannot reach
+  runs on the bundled Python: test builds add the Start-menu shortcut **AI Tutor (test build)
+  Logs** for it (§9.5), and a later `AITutor.exe --logs` may replace that. It refuses requests whose Host is not its own, so a website cannot reach
   the logs through DNS rebinding.
 - **From disk.** A page opened from disk may read a folder only after someone picks it, so the
   viewer asks for one. This is the way to read a support bundle unzipped on another machine.
@@ -2559,6 +2572,329 @@ There are two ways to open it:
 
 The fleet includes 15 W dual-core laptops at the low end (`store.py` docstring). They are below the
 proposed minimum; whether to support them with a smaller model is decision D-6.
+
+### 9. Test builds: the Windows installer as built
+
+> **As built**, as of commit `fb490d8` (15 Oct 2026). §1–§8 describe the production target. This
+> section describes what the test installer puts on a laptop today, for internal testing on the
+> reference laptop. §9.9 lists where it differs from the target. The tester's guide is
+> `packaging/installer/README.md`.
+
+#### 9.1 The pieces
+
+| Piece | Where | Job |
+|---|---|---|
+| Pins | `packaging/pins/runtime.json` (Python, VC++ runtime, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-model.json`, `stt-case-restorer.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads. A mismatch stops the build. |
+| Payload build | `backend/tools/payload/build_payload.py` | Downloads, checks and lays out everything the laptop needs in `build/payload`. Runs on macOS, Linux or Windows. |
+| Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **full** and **lite** (§9.3). One screen, then install. Runs elevated. |
+| Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
+| CI | `.github/workflows/windows-installer.yml` | Builds both variants on a `windows-latest` runner when a tag `installer-*` is pushed. |
+
+#### 9.2 Building the payload and the installers
+
+```mermaid
+flowchart LR
+  trigger["Push a tag installer-*<br/>or run from the Actions tab"] --> restore
+  subgraph ci["windows-installer.yml · windows-latest runner"]
+    restore["Restore the cache<br/>downloads · models · ollama-blobs<br/>keyed by packaging/pins/*.json"] --> build
+    build["build_payload.py<br/>python → ollama → packages → web<br/>→ models → library → app → manifest"] --> payload[("build/payload<br/>config/build.json")]
+    payload --> save["Save the cache<br/>before the compile"]
+    save --> inno["Install Inno Setup 6.7.3<br/>SHA-256 checked"]
+    inno --> iscc["ISCC AITutor.iss<br/>once per variant"]
+  end
+  pins["packaging/pins/*.json<br/>backend/uv.lock · frontend/pnpm-lock.yaml"] -. "every download checked" .-> build
+  up["python-build-standalone · Ollama release<br/>registry.ollama.ai · Hugging Face<br/>Python package index"] --> build
+  rel["GitHub release library-2026-10-15<br/>gh with GH_TOKEN"] --> build
+  iscc -- "full" --> fa["Artifact AITutor-Setup-tag-full<br/>.exe + .bin"]
+  iscc -- "/DLite" --> la["Artifact AITutor-Setup-tag-lite<br/>.exe + .bin"]
+```
+
+The payload build runs these steps in order; `--only` and `--skip` take their names.
+
+| Step | Puts in `build/payload` | Checks, and why |
+|---|---|---|
+| `python` | `python\`: CPython 3.12.15 for Windows from python-build-standalone (`install_only_stripped`) | Pinned digest. Not PyInstaller: nothing unpacks itself into a temp folder, which school antivirus watches. |
+| `ollama` | `ollama\`: Ollama 0.40.0 for Windows, CPU runners only | Pinned digest. The CUDA and Vulkan runners are dropped (1.8 GB), so a GPU runner can never be picked. `llama-server.exe` and the ggml DLLs must stay. |
+| `packages` | Every wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; torch is the CPU build. |
+| `web` | `web\`: `pnpm build` of `frontend/` | `index.html` exists. |
+| `models` | `models\stt\` (Indian-English Zipformer int8, case restorer), `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
+| `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the build ships, or the tutor would refuse it. |
+| `app` | `profiles\reference-8gb.toml`, `launcher\`, `redist\vc_redist.x64.exe`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned VC++ runtime and the pinned E5 files. |
+| `manifest` | Prunes build-only files (headers, link libraries, IDLE, `torch\include`), compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`, writes `config\manifest.json` (SHA-256 of every file) and the installed size into `build.json` | Every expected file is present. Students cannot write to Program Files, so without shipped `.pyc` files every start would recompile torch and transformers in memory. |
+
+The CI cache is keyed by the hash of `packaging/pins/*.json` and is saved before the compile, so
+a failed compile keeps the ~5 GB of downloads. Both variants are compiled from the one payload:
+lite with `/DLite` and an installed size that leaves out `ollama\` and `models\ollama\`. Each
+variant is its own artifact, kept 14 days. Built by hand, the payload needs uv, pnpm, `gh` (signed
+in) and the network, and the compile needs Windows (`packaging/installer/README.md`).
+
+#### 9.3 Full and lite
+
+| | Full | Lite |
+|---|---|---|
+| Files | `AITutor-Setup-<version>-<commit>.exe` and its `.bin` | `AITutor-Setup-<version>-<commit>-lite.exe` and its `.bin` |
+| Download | About 2.9 GB | About 0.6 GB |
+| Ollama and chat model | Its own, in Program Files | The laptop's: by default the POC's `C:\Program Files\AITutor\runtime\ollama\ollama.exe` and `runtime\models\ollama`, or browsed to at install. Setup remembers them for the next install. |
+| E5 | Its own | Copied at install from a folder the tester picks (by default an earlier test build's), file by file, and refused unless the weights are exactly the bundled size |
+| Extra first page | – | "Use what is already on this laptop": each path with a ✓ or a "!" and a Browse button. Setup will not go on while any is missing. |
+| Silent install | `/SITEID=`, `/LIBRARY=replace` | The same, plus `/OLLAMAEXE=`, `/OLLAMAMODELS=`, `/E5DIR=` |
+| Everything else | Python, speech models, UI, launcher, textbook library | The same |
+
+An Ollama must be used with the model folder it wrote itself: a newer Ollama tries to upgrade an
+older one's folder and fails on a read-only one. Lite refuses an Ollama or model folder inside the
+test build's own folder, because Setup replaces that folder. Both variants share one `AppId`, so
+installing one over the other replaces it.
+
+#### 9.4 What Setup does
+
+```mermaid
+flowchart TD
+  run(["Run AITutor-Setup-….exe<br/>administrator prompt"]) --> variant{"Lite?"}
+  variant -- yes --> paths["Page: use what is already on this laptop<br/>ollama.exe · its model folder · e5-small<br/>found, or Browse"]
+  paths --> pathsok{"All three usable?"}
+  pathsok -- no --> paths
+  pathsok -- yes --> page
+  variant -- no --> page["Page: Install AI Tutor<br/>64-bit Windows · memory · free disk<br/>textbook library · school or site ID"]
+  page --> pageok{"Enough disk, valid site ID,<br/>8 GB or confirmed?"}
+  pageok -- no --> page
+  pageok -- yes --> clear["Delete the old build's app folders<br/>and, when the library is replaced,<br/>its -wal and -shm files"]
+  clear --> copy["Copy the payload to Program Files<br/>and the library to ProgramData, when it goes in"]
+  copy --> vc["Install the VC++ runtime<br/>when the laptop's is older"]
+  vc --> e5["Lite: copy E5<br/>from the chosen folder"]
+  e5 --> cfg["Write config/device.json<br/>and config/launcher.json"]
+  cfg --> check["aitutor_launcher.py --check"]
+  check -- fails --> warn["Message: send launcher.log to support<br/>the app is not started"]
+  check -- passes --> open(["Open the AI Tutor<br/>as the signed-in user"])
+```
+
+| Step | Rule |
+|---|---|
+| Folder | Always `C:\Program Files\AITutor-Test`, with no folder page: AppLocker's default rules allow programs to run from Program Files (§1). Windows 10 1809 or later, 64-bit. |
+| Laptop check | Under 7,400 MB of memory (an "8 GB" laptop shows Windows about 7.7 GB), Setup asks "Install anyway?". Less free disk than the installed size plus 1 GB, and it refuses. |
+| Site ID | Optional, letters, digits, `-` and `_`, up to 40 characters, remembered for the next install. Written to `config\device.json`; nothing reads it yet. |
+| Upgrade | `python\`, `ollama\`, `models\`, `web\`, `profiles\` and `launcher\` are deleted before the copy, so no file of an older build lingers. Lite keeps an E5 that is already in place. `ProgramData` is never touched. |
+| VC++ runtime | 14.44 runs only when the registry shows an older one. torch, onnxruntime and pymupdf need `msvcp140.dll`, which a fresh Windows lacks and python-build-standalone does not ship. |
+| `launcher.json` | The install's name, the data folder, and which `ollama.exe` and model folder to use: the bundled ones, or lite's choices. |
+| Install check | `aitutor_launcher.py --check`: every file in `expected-files.json` exists; the bundled Python loads sqlite-vec and imports torch, sentence-transformers, sherpa-onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn and the app; `ollama.exe --version` runs; the profile's chat model is in the model folder (either manifest layout). |
+| First start | After a passing check, Setup starts the launcher with `ExecAsOriginalUser`, so the app runs as the student who started Setup, never as the administrator. A silent install does not start it. |
+| Uninstall | Removes `Program Files\AITutor-Test` and `ProgramData\AITutor-Test\cache`. It asks whether to delete the students' books, profiles, history and logs too, and keeps them by default. |
+
+#### 9.5 Install layout
+
+```text
+C:\Program Files\AITutor-Test\            admin to change; students read and run
+├── python\                               CPython 3.12, every wheel and ai-tutor-backend; .pyc files shipped
+├── ollama\                               ollama.exe 0.40.0 and lib\ollama\ CPU runners (full only)
+├── models\
+│   ├── ollama\                           qwen3.5:2b-q4_K_M, the store already settled (full only)
+│   ├── embeddings\e5-small\              multilingual-e5-small (lite: copied in at install)
+│   ├── stt\                              indian-english-zipformer-int8\, case-restorer\
+│   └── tts\                              Piper en_IN-indian_accent_60: model.onnx, model.json
+├── web\                                  the built UI, served by tutor-api
+├── profiles\reference-8gb.toml
+├── launcher\                             aitutor_launcher.py, aitutor.ico
+└── config\                               build.json, manifest.json, expected-files.json (payload);
+                                          launcher.json, device.json (written by Setup)
+
+C:\ProgramData\AITutor-Test\              Users=Modify; data and logs kept on uninstall by default
+├── data\                                 user-library.db (textbooks and ingestion jobs), tutor.db (profiles, chats)
+├── logs\                                 launcher.log, backend.log, turns-backend.csv, backend.stdio.log,
+│                                         ollama.log, stt_latency.jsonl
+└── cache\huggingface\                    HF_HOME, never downloaded into (offline)
+
+%LOCALAPPDATA%\AITutor-Test\Browser\      the app window's own Chrome or Edge profile, per Windows user
+```
+
+```mermaid
+flowchart LR
+  subgraph pf["Program Files/AITutor-Test · read-only to students"]
+    py["python<br/>CPython 3.12 + wheels + ai-tutor-backend"]
+    ol["ollama<br/>Ollama 0.40, CPU runners · full only"]
+    mo["models<br/>ollama (full only) · embeddings/e5-small<br/>stt · tts"]
+    web["web<br/>built UI"]
+    lc["launcher · profiles · config"]
+  end
+  subgraph poc["Program Files/AITutor · the POC, never changed"]
+    pol["runtime/ollama/ollama.exe"]
+    pom["runtime/models/ollama"]
+  end
+  subgraph pd["ProgramData/AITutor-Test · Users=Modify"]
+    db[("data<br/>user-library.db · tutor.db")]
+    lg[["logs"]]
+  end
+  subgraph procs["Processes · loopback only"]
+    p1["pythonw.exe aitutor_launcher.py<br/>owns the Job Object"]
+    p2["ollama.exe serve<br/>127.0.0.1:11435"]
+    p3["python.exe -m ai_tutor.api.serve<br/>127.0.0.1:8756<br/>E5, STT and TTS in process"]
+    p4["chrome or msedge --app<br/>profile in LOCALAPPDATA"]
+  end
+  lc --> p1
+  p1 -- starts --> p2
+  p1 -- starts --> p3
+  p1 -. "opens, outside the job" .-> p4
+  ol -- full --> p2
+  pol -. lite .-> p2
+  pom -. lite .-> p2
+  mo --> p2
+  py --> p3
+  mo --> p3
+  web --> p3
+  p3 --> db
+  p3 --> lg
+  p4 -- "HTTP · SSE · WebSocket" --> p3
+  p3 -- "/api/chat" --> p2
+```
+
+Test builds install **beside** the POC, which owns `C:\Program Files\AITutor`,
+`C:\ProgramData\AITutor` and the "AI Tutor" shortcuts. A test build has its own folders and its
+own shortcuts, **AI Tutor (test build)** on the desktop and in the Start menu, and **AI Tutor
+(test build) Logs**, which opens the log viewer (§6) on the logs folder. The POC and a test build
+use the same ports, so only one runs at a time.
+
+#### 9.6 The textbook library
+
+The curated library (`library.db`, 05 §6) does not exist yet, so test builds ship a pre-built
+NCERT library as the **student** library, `user-library.db`:
+
+- It is a release file of this repository, `library-2026-10-15`, too big for git: 354 books for
+  Classes 8–12, 31,125 passages, embedded with E5 at the revision the build ships. It was
+  compacted (`VACUUM`) and switched to a rollback journal, so the 75 MB `.db` is the whole library.
+- `packaging/pins/content.json` pins the zip and the database inside it. The build stops on any
+  mismatch, or if the library was embedded with another model.
+- Setup installs it on a laptop that has no `user-library.db`. A laptop that has one keeps it,
+  with any books students added there, unless the tester ticks **Replace the textbook library on
+  this laptop** or a silent install passes `/LIBRARY=replace`. Uninstalling never removes it.
+
+A stale `-wal` file is the one way a replaced library breaks silently: SQLite replays it over the
+new `.db`, and the library reads as empty with no error. Three things prevent it:
+
+1. Setup deletes `user-library.db-wal` and `-shm` before it installs a library.
+2. tutor-api empties the WAL after every write to the library and its job table
+   (`PRAGMA wal_checkpoint(TRUNCATE)`), so even a killed backend leaves nothing to replay.
+3. The launcher stops tutor-api gracefully, so it closes its databases (§9.7).
+
+At every start tutor-api logs `library.opened` with the file, its books, and its passages per grade
+and subject. It is a warning when the library is empty (15 §3.3, §7).
+
+#### 9.7 The interim launcher
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as Student
+  participant L as Launcher (pythonw.exe)
+  participant O as Ollama
+  participant B as tutor-api
+  participant W as Chrome or Edge window
+
+  S->>L: AI Tutor (test build) shortcut
+  L->>L: take mutex Global\AITutor-Test.Launcher, check ports 11435 and 8756 are free
+  L->>L: "Starting…" window, create the Job Object
+  L->>O: ollama serve, in the job
+  loop backoff 100 ms doubling to 2 s, up to 60 s
+    L->>O: GET /api/version
+  end
+  L->>B: python -m ai_tutor.api.serve, in the job, with the control token
+  loop backoff, up to 300 s
+    L->>B: GET /health
+  end
+  L->>W: --app=http://127.0.0.1:8756/ with its own profile
+  W->>B: the UI, then /api/v1/...
+  Note over L,B: every 2 s: a child that exited on its own is restarted, once
+  S->>W: closes the window
+  L->>B: POST /internal/shutdown, Bearer token
+  B-->>L: 202
+  B->>B: uvicorn stops, open requests get 5 s, the lifespan closes the databases, the process exits
+  Note over L,B: not exited within 10 s, or the request failed: the launcher ends tutor-api by force
+  L->>O: terminate
+  L->>L: close the Job Object, so anything left ends
+```
+
+| Concern | As built |
+|---|---|
+| Single instance | Mutex `Global\AITutor-Test.Launcher`, named after `launcher.json`. A second start, or any start while `/health` answers, only opens another window. |
+| Pre-flight | Port 11435 or 8756 in use stops the start with a message. There is no manifest check at start; Setup's `--check` covers the install. |
+| Readiness | Ollama gets 60 s; tutor-api gets 300 s, because the first start on a slow laptop loads torch, E5 and the speech models. A small Tk "Starting…" window shows meanwhile. |
+| Job Object | Ollama and tutor-api join a job with `KILL_ON_JOB_CLOSE`, and Ollama's runners inherit it, so nothing outlives the launcher, however it ends. The browser stays outside the job. |
+| Window | Chrome, then Edge; otherwise the default browser, which cannot be watched. `--app=http://127.0.0.1:8756/`, `--user-data-dir` in `%LOCALAPPDATA%\AITutor-Test\Browser`, `--disable-extensions`, `--no-first-run`, `--no-default-browser-check`. |
+| Window closed | The browser can hand the window to a process it already runs for that profile and exit at once, so the launcher watches the profile's `lockfile` (Windows) or `SingletonLock` (macOS) rather than its child. |
+| Supervision | A child that exits on its own is restarted once. A second exit is logged and left: the window shows the tutor as unavailable. |
+| Stop | `POST /internal/shutdown` with the per-start token, then up to 10 s for tutor-api to exit. If the request fails or the time runs out, the process is ended by force. Then Ollama is terminated and the job closed. |
+| Errors | One sentence in a Windows message box, with the path of `launcher.log`. |
+| Logs | `launcher.log`, plain text, rotated at 1 MB × 3. `ollama.log` and `backend.stdio.log` are the children's output; the previous run's copy is kept as `.1`. |
+| Flags | `--check` (Setup's install check) and `--no-browser` (support and tests). `AITUTOR_LAUNCHER_PYTHON`, `AITUTOR_LAUNCHER_OLLAMA`, `AITUTOR_LAUNCHER_OLLAMA_MODELS` and `AITUTOR_DATA_DIR` replace the bundled paths for a smoke test outside Windows. |
+
+The launcher starts each child with no console window (`CREATE_NO_WINDOW`), in the data folder,
+with this environment:
+
+| Process | Variable | Value |
+|---|---|---|
+| Ollama | `OLLAMA_HOST` | `127.0.0.1:11435`: never 11434, so it does not collide with a separately installed Ollama |
+| | `OLLAMA_MODELS` | `launcher.json`'s model folder: the bundled one, or lite's choice |
+| | `OLLAMA_NOPRUNE`, `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_NUM_PARALLEL` | `1`, `1`, `1`. The model folder is read-only, and Ollama runs the chat model only. |
+| tutor-api | `PACKAGED` | `true` |
+| | `AITUTOR_PROFILE` | `<app>\profiles\reference-8gb.toml` |
+| | `AITUTOR_MODELS_DIR`, `AITUTOR_EMBEDDING_MODEL_PATH`, `AI_TUTOR_TTS_MODEL_DIR` | `<app>\models`, its `embeddings\e5-small` and its `tts` |
+| | `AITUTOR_DB_PATH`, `AITUTOR_TUTOR_DB_PATH` | `<data>\data\user-library.db`, `<data>\data\tutor.db` |
+| | `AITUTOR_LOG_DIR` | `<data>\logs` |
+| | `WEB_DIR` | `<app>\web` |
+| | `BIND_HOST`, `BIND_PORT` | `127.0.0.1`, `8756` |
+| | `AITUTOR_CONTROL_TOKEN` | 32 random bytes, new at each start |
+| | `AITUTOR_BUILD_ID` | The commit in `config\build.json`, such as `fb490d8` |
+| | `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_HOME` | `1`, `1`, `<data>\cache\huggingface` |
+| | `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`, `PYTHONNOUSERSITE` | `1`: the app folder is read-only, and its `.pyc` files ship prebuilt |
+
+#### 9.8 What tutor-api does for a packaged build
+
+| Behaviour | Where | Why |
+|---|---|---|
+| Entry point `python -m ai_tutor.api.serve`: one uvicorn worker on `BIND_HOST`:`BIND_PORT`, no access log | `api/serve.py` | The turn gate, the STT stream and the ingestion queue live in one process (02 §6). |
+| Refuses a non-loopback `BIND_HOST` when `PACKAGED` | `api/serve.py` | Loopback only (09 §3). |
+| `GET /health` answers `{status, version}` as soon as the process serves requests | `api/routes/health.py` | The launcher polls it before opening the window (03 §1). |
+| Serves the built UI from `WEB_DIR` at `/`, after every API route; a `WEB_DIR` without `index.html` stops the start | `api/web.py` | The window and the API share one origin. |
+| `/docs`, `/redoc` and `/openapi.json` are off when `PACKAGED` | `api/main.py` | No API browser on a student's laptop (03 §1). |
+| `POST /internal/shutdown`: 404 without the launcher's token; otherwise logs `app.stopping` and tells uvicorn to exit, which gives open requests 5 s, then the lifespan closes the databases | `api/routes/internal.py`, `api/serve.py` | Windows has no polite signal for a process without a console (12 §4, §7). |
+| Empties the WAL after every write to the library and the job table | `rag/providers/sqlite_vec`, `storage/providers/sqlite/jobs.py` | §9.6. |
+| Logs `library.opened` at start | `api/main.py` | An empty or misplaced library otherwise shows only as retrievals that find nothing (15 §3.3). |
+| `app_version` adds `AITUTOR_BUILD_ID`, such as `0.1.0+fb490d8`; `GET /api/v1/system/info` returns it, and the welcome screen and chat sidebar show it | `api/telemetry/run.py`, `api/routes/v1/system.py`, `frontend/src/shared/components/AppVersion.tsx` | A tester can say which build they used. |
+| `tutor.db` from `AITUTOR_TUTOR_DB_PATH`; the STT latency log in `AITUTOR_LOG_DIR` | `composition/build.py`, `speech/latency_log.py` | Profiles and chats survive restarts, and nothing writes beside the read-only code. |
+
+`api/tests/test_packaged.py` covers the health route, the UI mount, the hidden docs, the control
+token and the shutdown route, and the build id in the version.
+
+#### 9.9 How test builds differ from the target
+
+| Area | Target (§1–§8, 12) | Test build today |
+|---|---|---|
+| Installer | WiX MSI and Burn bundle | Inno Setup: a small `.exe` and one `.bin` beside it, one screen, unsigned |
+| Launcher | `AITutor.exe`, Go, signed, tray icon (12) | `aitutor_launcher.py` on the bundled `pythonw.exe`, standard library only, no tray |
+| Folders | `Program Files\AITutor` holds the runtime; `ProgramData\AITutor` holds versioned `app\` and `content\`, and `state\` | `Program Files\AITutor-Test` holds runtime and app; `ProgramData\AITutor-Test` holds `data\`, `logs\` and `cache\` |
+| Updates | Signed packages from the inbox, with rollback (§5) | None: a new build is installed over the old one, which replaces the app and keeps the data |
+| Manifest | Signed `runtime\payload.json`, checked at every start | Unsigned `config\manifest.json` and `build.json`; Setup's `--check` checks that the expected files exist |
+| Curated library | `content\current\library.db`, read-only | None yet; the NCERT library ships as the student library (§9.6) |
+| State database | `state.db`: sessions, turns, jobs | `tutor.db` (profiles, chats); ingestion jobs are in `user-library.db` |
+| Embeddings | Ollama runs the embedding model (01 §6) | E5 runs inside tutor-api (sentence-transformers on torch), so Ollama loads one model |
+| Closing the window | The backend keeps running; idle shutdown after 30 minutes (§4) | Stops everything and frees the memory: the window's lifetime is the app's |
+| Single instance | Mutex and a named-pipe hand-off; a message for another Windows account | Mutex; a second start opens another window |
+| Crash | Restart once; a second crash within 5 minutes stops the stack and shows it in the tray | Restart each child once; a second crash is logged and left |
+| Control channel | `/internal/activity` and `/internal/shutdown` (12 §7) | `/internal/shutdown` only |
+| Logs | JSON lines, rotated 5 × 5 MB, children read through pipes | Plain-text `launcher.log` rotated 1 MB × 3; each child's output file keeps one previous copy |
+| Support bundle | "Collect logs for support" in the tray | By hand: zip `logs\` and Setup's log from `%TEMP%`. The Logs shortcut opens the log viewer. |
+| Site settings | `config\site.json`, allow-listed overrides | Only a site ID in `device.json`, not yet read |
+
+#### 9.10 Known limits
+
+- **Unsigned.** SmartScreen warns about an unknown publisher, and a school image with AppLocker
+  publisher rules may block it (D-8, R-10).
+- **Licences are not cleared** (D-3). The Piper voice, espeak-ng (GPL-3.0) and the NCERT text ship
+  inside the build. Test builds are for internal testing only, not for schools.
+- **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
+  runner about 2.3 GB, including the 671 MB vision projector the chat does not need (G10), and
+  tutor-api about 1.35 GB (torch, E5 and the speech models). This is the number to watch on an
+  8 GB laptop (R-1).
+- **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of
+  this backend used 0.40.0. If lite misbehaves, the full variant is the comparison. Moving or
+  uninstalling that Ollama breaks a lite install until lite is installed again.
 
 ## 09 · Security and privacy
 
@@ -2926,6 +3262,14 @@ or 3 GB of orphaned processes. The POC's `packaging/windows/launch.ps1` was writ
 get the POC onto laptops. This document specifies its production replacement: **`AITutor.exe`, a
 small signed native program that supervises the stack and lives in the system tray.**
 
+> **Today.** `AITutor.exe` is not built yet. Test builds run an interim launcher,
+> `packaging/installer/launcher/aitutor_launcher.py`, on the bundled `pythonw.exe` (08 §9.7). It
+> covers the core of responsibilities 1, 4, 5, 6, 8 and 9 below: a machine-wide mutex, Ollama and
+> tutor-api in a Job Object (Ollama started by its own code, not from `payload.json`), readiness
+> with backoff, a per-start control token, one restart per child, and a graceful stop through
+> `POST /internal/shutdown`. It has no updates, tray, idle shutdown or support bundle, and closing
+> the window stops everything.
+
 ### 1. Responsibilities
 
 | # | Responsibility | Today (`launch.ps1`) | Production (`AITutor.exe`) |
@@ -3040,6 +3384,12 @@ sequenceDiagram
   L->>L: remove state\launcher.json, flush logs
 ```
 
+As built (`api/routes/internal.py`, `api/serve.py`), `POST /internal/shutdown` logs
+`app.stopping`, answers 202 and tells uvicorn to exit. uvicorn gives open requests 5 s, then the
+lifespan closes the speech service and the databases. A running turn is not cancelled first, and
+ingestion is not paused, yet. The library and job stores empty their WAL after every write anyway,
+so a backend killed after the 10 s leaves no `-wal` file behind (08 §9.6).
+
 ### 5. Configuration
 
 The launcher reads three files and passes everything to the children as environment variables,
@@ -3078,8 +3428,8 @@ the public API and never appear in the UI.
 
 | Route | Purpose |
 |---|---|
-| `GET /internal/activity` | `{window_open, last_request_at, turn_active, job_active}` for idle shutdown and the tray status |
-| `POST /internal/shutdown` | Graceful stop (§4) |
+| `GET /internal/activity` | `{window_open, last_request_at, turn_active, job_active}` for idle shutdown and the tray status. Not built yet. |
+| `POST /internal/shutdown` | Graceful stop (§4). Built, and used by the interim launcher. |
 
 - Every call carries `Authorization: Bearer <AITUTOR_CONTROL_TOKEN>`, a random 256-bit token the
   launcher generates at each start and passes only through the backend's environment. Without
@@ -4844,6 +5194,13 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **08 §9 · Test builds as built, new.** Describes the Windows test installer as implemented, with
+  diagrams: the payload build and its pins, the CI workflow, the full and lite variants, Setup's
+  screens and steps, the installed folders beside the POC, the shipped textbook library and the
+  guards against a stale `-wal` file, the interim launcher's start and stop and the environment it
+  sets, what tutor-api does for a packaged build, and a table of where test builds differ from
+  the target in 08 §1–§8 and 12. 01 §6, 02 §8, 07 §2, 08 §6, 12 (intro, §4, §7) and the glossary
+  now point to it or say what is built today.
 - **07 · Windows test installer.** `packaging/installer/` now holds an Inno Setup installer
   (one screen, then install) instead of the WiX MSI, for test builds on the reference laptop. An
   interim Python launcher stands in for `AITutor.exe` (12) until it exists. The payload comes

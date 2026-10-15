@@ -14,10 +14,16 @@ import threading
 from pathlib import Path
 from typing import Mapping
 
-LOG_PATH = Path(__file__).resolve().parents[3] / "logs" / "stt_latency.jsonl"
+DEFAULT_LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 _WRITE_LOCK = threading.Lock()
 MAX_LOG_BYTES = 5 * 1024 * 1024
 BACKUP_COUNT = 3
+
+
+def default_log_path() -> Path:
+    """Beside tutor-api's other logs: AITUTOR_LOG_DIR (02 §8), else backend/logs in a checkout.
+    The installed app is read-only to students, so it must never fall back to its own folder."""
+    return Path(os.environ.get("AITUTOR_LOG_DIR") or DEFAULT_LOG_DIR) / "stt_latency.jsonl"
 
 
 def _rotate(target: Path) -> None:
@@ -34,7 +40,7 @@ def _rotate(target: Path) -> None:
 
 def append_latency_record(record: Mapping[str, object], path: Path | None = None) -> None:
     """Append one complete JSON object, rotating old records within a bounded retention."""
-    target = path or LOG_PATH
+    target = path or default_log_path()
     line = (json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _WRITE_LOCK:

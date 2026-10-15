@@ -1,6 +1,7 @@
 """build(): a profile becomes running services, and a failed build leaves nothing open."""
 
 import importlib
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -57,3 +58,4 @@ async def test_a_failed_local_build_closes_the_index_jobs_and_chat_model(
     rag.ingestion.close.assert_awaited_once()
     rag.jobs.close.assert_called_once()
     rag.knowledge_base.close.assert_called_once()
+

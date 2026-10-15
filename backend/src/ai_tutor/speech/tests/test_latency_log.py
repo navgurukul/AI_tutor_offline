@@ -20,6 +20,14 @@ def test_append_latency_record_creates_directory_and_writes_jsonl(tmp_path: Path
     }
 
 
+def test_records_go_to_the_log_dir_the_launcher_names(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AITUTOR_LOG_DIR", str(tmp_path / "logs"))
+
+    append_latency_record({"session_id": "packaged"})
+
+    assert (tmp_path / "logs" / "stt_latency.jsonl").is_file()
+
+
 def test_concurrent_latency_records_remain_separate_json_objects(tmp_path: Path) -> None:
     log_path = tmp_path / "logs" / "stt_latency.jsonl"
     records = [{"session_id": f"session-{index}", "audio_duration_ms": 20} for index in range(32)]

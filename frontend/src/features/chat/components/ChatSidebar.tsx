@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
 import { Avatar } from '../../profiles/components/Avatar';
 import type { Animal } from '../../../shared/utils/animals';
+import AppVersion from '../../../shared/components/AppVersion';
 import Button from '../../../shared/components/Button';
 import IconButton from '../../../shared/components/IconButton';
 import ChatHistoryList from './ChatHistoryList';
@@ -90,6 +91,7 @@ export function ChatSidebar({
           Switch
         </Button>
       </div>
+      <AppVersion className={styles.version} />
     </aside>
   );
 }

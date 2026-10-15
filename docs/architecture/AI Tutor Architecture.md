@@ -4855,7 +4855,9 @@ Add a line here in every pull request that changes the pack: the document, what 
   hides `/docs` when `PACKAGED`, and keeps profiles and chats in the writable data folder by
   setting `AITUTOR_TUTOR_DB_PATH` (02 §8, 03 §1). `GET /api/v1/system/info` now answers, and the
   welcome screen and the chat sidebar show its `app_version`, which a test build gives with the
-  commit it was built from.
+  commit it was built from. Until the curated library exists, test builds also carry a textbook
+  library, a release file pinned in `packaging/pins/content.json`, which Setup installs as the
+  student library on a laptop that has none, or when the tester chooses to replace it.
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
   numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
   (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV

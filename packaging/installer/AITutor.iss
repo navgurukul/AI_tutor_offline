@@ -48,6 +48,12 @@
     #error The payload has no E5 model to check a tester's copy against. Build the payload first.
   #endif
 #endif
+; The textbook library (packaging/pins/content.json), when the payload has one.
+#if FileExists(Payload + "\library\user-library.db")
+  #define Library
+  #define LibraryBooks ReadIni(Payload + "\library\library.ini", "library", "books", "")
+  #define LibraryGrades ReadIni(Payload + "\library\library.ini", "library", "grades", "")
+#endif
 
 #define InstallName "AITutor-Test"
 #define ShortcutName "AI Tutor (test build)"
@@ -122,16 +128,26 @@ Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\profiles"
 Type: filesandordirs; Name: "{app}\launcher"
+#ifdef Library
+; A new library must not meet the old one's -wal file: SQLite would replay it over the new file
+; and read the library as empty.
+Type: files; Name: "{commonappdata}\{#InstallName}\data\user-library.db-wal"; Check: InstallLibrary
+Type: files; Name: "{commonappdata}\{#InstallName}\data\user-library.db-shm"; Check: InstallLibrary
+#endif
 
 [Files]
 #ifdef Lite
-Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\ollama\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\ollama\*,\library\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\models\*"; Excludes: "\ollama\*,\embeddings\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs nocompression
 #else
-Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\library\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs nocompression
 #endif
 Source: "{#Payload}\redist\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: ignoreversion; Check: VCRedistNeeded
+#ifdef Library
+; Where students' own books live, and kept on uninstall like them.
+Source: "{#Payload}\library\user-library.db"; DestDir: "{commonappdata}\{#InstallName}\data"; Flags: ignoreversion uninsneveruninstall; Check: InstallLibrary
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
@@ -168,6 +184,10 @@ var
   SiteIdEdit: TNewEdit;
   RamMB, FreeMB, NeededMB: Int64;
   CheckPassed: Boolean;
+#ifdef Library
+  LibraryFound: Boolean;
+  ReplaceLibraryCheck: TNewCheckBox;
+#endif
 #ifdef Lite
   PathsPage: TWizardPage;
   OllamaExeEdit, OllamaModelsEdit, E5DirEdit: TNewEdit;
@@ -455,6 +475,42 @@ begin
 end;
 #endif
 
+#ifdef Library
+{ A laptop without a library gets this build's. One that has a library keeps it, with any books
+  students added, unless the tester ticks Replace, or a silent install passes /LIBRARY=replace. }
+function InstallLibrary: Boolean;
+begin
+  if LibraryFound then
+    Result := ReplaceLibraryCheck.Checked
+  else
+    Result := True;
+end;
+
+{ The library line on the first screen: what this build brings, or the choice to replace. }
+function AddLibraryChoice(Top: Integer): Integer;
+var
+  Note: TNewStaticText;
+begin
+  LibraryFound := FileExists(ExpandConstant('{commonappdata}\{#InstallName}\data\user-library.db'));
+  if not LibraryFound then
+  begin
+    Result := AddCheck(Top, True, 'Textbook library: {#LibraryBooks} books for classes {#LibraryGrades}');
+    Exit;
+  end;
+  ReplaceLibraryCheck := TNewCheckBox.Create(StartPage);
+  ReplaceLibraryCheck.Parent := StartPage.Surface;
+  ReplaceLibraryCheck.Top := Top;
+  ReplaceLibraryCheck.Width := StartPage.SurfaceWidth;
+  ReplaceLibraryCheck.Caption := 'Replace the textbook library on this laptop with this build''s';
+  ReplaceLibraryCheck.Checked := CompareText(ExpandConstant('{param:LIBRARY|keep}'), 'replace') = 0;
+  Note := AddLabel(StartPage, ReplaceLibraryCheck.Top + ReplaceLibraryCheck.Height + ScaleY(2),
+    '{#LibraryBooks} books for classes {#LibraryGrades}. Books added on this laptop are lost.');
+  Note.Left := ScaleX(20);
+  Note.Width := StartPage.SurfaceWidth - ScaleX(20);
+  Result := Note.Top + Note.Height + ScaleY(6);
+end;
+#endif
+
 procedure InitializeWizard;
 var
   Top, AfterID: Integer;
@@ -481,6 +537,9 @@ begin
   Top := AddCheck(Top, (FreeMB < 0) or (FreeMB >= NeededMB),
     'Free space on ' + ExtractFileDrive(ExpandConstant('{autopf}')) + ' ' + GB(FreeMB) +
     ' (' + GB(NeededMB) + ' needed)');
+#ifdef Library
+  Top := AddLibraryChoice(Top);
+#endif
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
   SiteIdEdit := TNewEdit.Create(StartPage);

@@ -2,7 +2,8 @@
 
 Builds `AITutor-Setup-<version>-<commit>.exe` and the `.bin` file beside it. Together they
 install the whole AI Tutor on a Windows 10 or 11 laptop that has no internet. The installer
-carries Python, Ollama, the chat model, E5, the speech models and the built UI.
+carries Python, Ollama, the chat model, E5, the speech models, the built UI and a textbook
+library.
 
 This is a **test build** for internal testing on the reference laptop. It is unsigned, and the
 start-up is handled by an interim launcher until `AITutor.exe` (architecture 12) exists.
@@ -56,6 +57,17 @@ ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPay
 `ollama\` and `models\ollama\`. Every download is checked against `packaging/pins/` and
 `backend/uv.lock`, and the build stops on any mismatch.
 
+**The textbook library** is too big for git, so it is a release file of this repository,
+pinned in `packaging/pins/content.json`. The build downloads it with `gh`, so a build by hand
+needs `gh auth login` first. To ship a new library:
+
+1. Build it with the development app, which keeps it in `backend/data/user-library.db`, and stop
+   the backend.
+2. Copy it with SQLite's backup, then on the copy run `VACUUM` and `PRAGMA journal_mode=DELETE`,
+   so the `.db` file is the whole library.
+3. Zip the copy, upload the zip as a new release (`gh release create library-<date> <zip>
+   --prerelease`), and update the size, SHA-256 and counts in `content.json`.
+
 ## Test it on the laptop
 
 1. Copy **both** files, the `.exe` and the `.bin`, into one folder on the laptop.
@@ -75,8 +87,10 @@ ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPay
    older one's folder, and fails on a read-only one. Setup remembers the Ollama paths for the next
    install. It copies E5 into the test build's folder, so a copy on a USB stick can be removed
    afterwards, and it checks that the copy is the same E5 model the build uses.
-5. The next screen shows the laptop's memory and free disk. Enter a school or site ID if you have
-   one, then choose **Install**.
+5. The next screen shows the laptop's memory and free disk, and the textbook library. A laptop
+   with no library gets this build's. One that has a library keeps it, unless you tick
+   **Replace the textbook library on this laptop**, which also replaces any books added there.
+   Enter a school or site ID if you have one, then choose **Install**.
 6. Setup copies the files (about 3.8 GB for full, 1.9 GB for lite), installs the Microsoft
    Visual C++ runtime if the laptop needs it, and checks that Python and Ollama run. This takes a
    few minutes.
@@ -98,12 +112,13 @@ AITutor-Setup-0.1.0-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /SITEID=MH-PUNE-0
 ```
 
 A silent lite install takes the paths as `/OLLAMAEXE=`, `/OLLAMAMODELS=` and `/E5DIR=`, and stops
-if any is missing; Setup's log in `%TEMP%` says which.
+if any is missing; Setup's log in `%TEMP%` says which. `/LIBRARY=replace` replaces a library the
+laptop already has.
 
-### Putting a textbook library on the laptop
+### Putting another textbook library on the laptop
 
-The test build ships no textbooks. Until one is added, every answer comes from the model alone.
-To use a library built on another machine:
+Setup installs the library the build carries (step 5). To use a different one, built on another
+machine:
 
 1. Close the AI Tutor window, and wait until `python.exe` and `ollama.exe` are gone from Task
    Manager.

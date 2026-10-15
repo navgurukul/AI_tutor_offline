@@ -17,9 +17,11 @@ The payload, which the installer copies to C:\\Program Files\\AITutor\\ unchange
     launcher\\        aitutor_launcher.py and the icon
     config\\          build.json (what went in) and expected-files.json (for --check)
     redist\\          vc_redist.x64.exe, run by the installer and not copied to the app folder
+    library\\         user-library.db, the textbook library the installer puts in ProgramData
+                     rather than the app folder, and library.ini, which names it for Setup
 
 Steps, in order (--only and --skip take these names):
-    python ollama packages web models app manifest
+    python ollama packages web models library app manifest
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -43,7 +46,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 BACKEND = REPO / "backend"
 PINS = REPO / "packaging" / "pins"
-STEPS = ("python", "ollama", "packages", "web", "models", "app", "manifest")
+STEPS = ("python", "ollama", "packages", "web", "models", "library", "app", "manifest")
 WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.12"]
 
 # Build-time only, never imported by the app: C headers, link libraries, the IDE.
@@ -111,6 +114,10 @@ def fetch(url: str, dest: Path, size: int, digest: str) -> Path:
 
 def pins() -> dict:
     return json.loads((PINS / "runtime.json").read_text(encoding="utf-8"))
+
+
+def content_pins() -> dict:
+    return json.loads((PINS / "content.json").read_text(encoding="utf-8"))
 
 
 def fresh(path: Path) -> Path:
@@ -350,6 +357,40 @@ def settle_store_with_ollama(payload: Path, store: Path, tag: str) -> None:
         raise SystemExit("ollama did not create manifests-v2; the store would fail read-only.")
 
 
+def step_library(payload: Path, cache: Path) -> None:
+    """The textbook library. It is too big for git, so it is a release file of this repository,
+    which gh downloads (with GH_TOKEN in CI) and the pin checks."""
+    pin = content_pins()["textbook_library"]
+    archive = cache / "downloads" / pin["asset"]
+    if not (archive.is_file() and archive.stat().st_size == pin["size"]
+            and sha256(archive) == pin["sha256"]):
+        archive.unlink(missing_ok=True)
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        run([need("gh"), "release", "download", pin["release"], "--repo", pin["repo"],
+             "--pattern", pin["asset"], "--dir", archive.parent])
+        if archive.stat().st_size != pin["size"] or sha256(archive) != pin["sha256"]:
+            archive.unlink()
+            raise SystemExit(f"{pin['asset']}: size or SHA-256 does not match the pin.")
+    library = fresh(payload / "library")
+    with zipfile.ZipFile(archive) as zipped:
+        zipped.extract("user-library.db", library)
+    db = library / "user-library.db"
+    if db.stat().st_size != pin["db_size"] or sha256(db) != pin["db_sha256"]:
+        raise SystemExit(f"user-library.db in {pin['asset']} does not match the pin.")
+    # Read-only, and the file uses a rollback journal, so this leaves it byte for byte the same.
+    conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+    try:
+        embedded_with = dict(conn.execute("SELECT key, value FROM meta")).get("embedding_model")
+    finally:
+        conn.close()
+    if embedded_with != pins()["embedding_model"]["model_id"]:
+        raise SystemExit(f"The library was embedded with {embedded_with}, not the E5 the build "
+                         "ships; the tutor would refuse it.")
+    (library / "library.ini").write_text(
+        f"[library]\nrelease={pin['release']}\nbooks={pin['books']}\ngrades={pin['grades']}\n",
+        encoding="utf-8")
+
+
 def step_app(payload: Path, cache: Path) -> None:
     """The profile, the launcher, the redistributable and what the build put in."""
     (payload / "profiles").mkdir(parents=True, exist_ok=True)
@@ -359,6 +400,7 @@ def step_app(payload: Path, cache: Path) -> None:
     shutil.copy2(installer / "aitutor.ico", payload / "launcher" / "aitutor.ico")
 
     redist = pins()["vc_redist"]
+    library = content_pins()["textbook_library"]
     cached = fetch(redist["url"], cache / "downloads" / f"vc_redist-{redist['version']}.x64.exe",
                    redist["size"], redist["sha256"])
     (payload / "redist").mkdir(exist_ok=True)
@@ -390,6 +432,8 @@ def step_app(payload: Path, cache: Path) -> None:
         "ollama": pins()["ollama"]["version"],
         "chat_model": pins()["chat_model"]["tag"],
         "embedding_model": f"{pins()['embedding_model']['model_id']}@{pins()['embedding_model']['revision'][:12]}",
+        "textbook_library": (f"{library['release']}: {library['books']} books"
+                             if (payload / "library" / "user-library.db").is_file() else None),
     }, indent=2) + "\n", encoding="utf-8")
 
 

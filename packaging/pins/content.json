@@ -1,0 +1,17 @@
+{
+  "_comment": "Content the Windows installers carry, pinned like packaging/pins/runtime.json. backend/tools/payload/build_payload.py fetches each file with gh, checks it against these sizes and digests, and stops on any mismatch.",
+  "textbook_library": {
+    "repo": "navgurukul/AI_tutor_offline",
+    "release": "library-2026-10-15",
+    "asset": "user-library-2026-10-15.zip",
+    "size": 48860410,
+    "sha256": "8a6c9c60ce386b5ba2694fdaf0024445e27bf81ff2cd5796d11f194474a67e3b",
+    "db_size": 75300864,
+    "db_sha256": "8b665ee3c8f0b340cd86add96234f3959531f107749c508f7e6d4d308086fa95",
+    "books": 354,
+    "passages": 31125,
+    "grades": "8 to 12",
+    "embedding_model": "intfloat/multilingual-e5-small",
+    "_note": "NCERT textbooks, ingested on a development machine with E5 at the revision in runtime.json, compacted (VACUUM) and switched to a rollback journal so the .db is the whole library. Setup puts it in ProgramData\\AITutor-Test\\data as user-library.db. NCERT content: internal testing only, like the rest of the test build (D-3)."
+  }
+}

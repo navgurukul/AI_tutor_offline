@@ -52,6 +52,8 @@ jobs:
           key: payload-${{ hashFiles('packaging/pins/*.json') }}
 
       - name: Build the payload
+        env:
+          GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
         run: python backend/tools/payload/build_payload.py --out build/payload
 
       # Saved before the compile, so a failing compile keeps the 5 GB of downloads.

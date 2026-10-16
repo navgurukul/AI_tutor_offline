@@ -11,8 +11,11 @@ from ai_tutor.api.main import create_app
 from ai_tutor.api.schemas.system import SystemInfo
 from ai_tutor.api.telemetry.run import app_version
 from ai_tutor.common.profile import Profile
+from ai_tutor.speech.testing.tts_fakes import FakeTextToSpeech
+from ai_tutor.speech.tts import SpeechUnavailable, TtsService
 
 CONTRACT = Path(__file__).resolve().parents[5] / "docs" / "architecture" / "openapi.yaml"
+TEST_PROFILE = Path(__file__).resolve().parents[4] / "profiles" / "test.toml"
 
 
 def test_health_says_the_process_is_up(client: TestClient) -> None:
@@ -91,6 +94,31 @@ def test_system_info_tells_the_ui_which_version_this_is(client: TestClient) -> N
     assert (info["api_version"], info["packaged"]) == ("v1", False)
     assert info["models"]["llm"] == "fake:scripted"
     assert "embedder" not in info["models"]  # the sample library embeds nothing
+
+
+@pytest.mark.parametrize(
+    ("tts", "voice"),
+    [
+        (FakeTextToSpeech(), "en-IN-test"),
+        (FakeTextToSpeech(failure=SpeechUnavailable("voice model missing")), None),
+    ],
+)
+def test_system_info_names_the_voice_answers_are_read_in(
+    tts: FakeTextToSpeech, voice: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The test profile has no speech recognition, so no STT model is loaded for this.
+    monkeypatch.setenv("AITUTOR_PROFILE", str(TEST_PROFILE))
+    profile = Profile(
+        "test",
+        {
+            "chat_model": {"provider": "fake", "reply": "An answer."},
+            "knowledge_base": {"provider": "sample"},
+        },
+    )
+    with TestClient(create_app(profile, tts_service=TtsService(tts))) as client:
+        models = client.get("/api/v1/system/info").json()["models"]
+
+    assert models.get("tts_voice") == voice
 
 
 def test_system_info_has_the_contracts_fields() -> None:

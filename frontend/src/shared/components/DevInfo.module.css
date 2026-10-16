@@ -1,0 +1,113 @@
+/* Development builds only. A tab hanging from the top edge, short enough to fit the band above
+   the chat screen's voice control, which starts var(--space-3) down. */
+.root {
+  position: fixed;
+  top: 0;
+  right: var(--space-5);
+  /* Above the drawer (10). */
+  z-index: 20;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 0 0 var(--radius-8) var(--radius-8);
+  background: var(--ink);
+  color: var(--white);
+}
+
+/* Green while the browser is online. */
+.dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-circle);
+  background: var(--gray-400);
+}
+
+.online {
+  background: var(--green);
+}
+
+/* As wide as the longest model name, so names stay on one line, within the window. */
+.panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  width: max-content;
+  min-width: var(--sidebar-width);
+  max-width: calc(100vw - 2 * var(--space-5));
+  padding: var(--space-1) var(--space-3) var(--space-3);
+  border: var(--border-1) solid var(--gray-200);
+  border-radius: var(--radius-16);
+  background: var(--white);
+  box-shadow: var(--elevation-4);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-right: calc(-1 * var(--space-2));
+}
+
+.title {
+  flex: 1;
+  color: var(--gray-500);
+}
+
+.section + .section {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: var(--border-1) solid var(--gray-200);
+}
+
+.sectionTitle {
+  margin-bottom: var(--space-2);
+  color: var(--gray-500);
+}
+
+.rows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* Name on the left, value on the right. */
+.row {
+  display: grid;
+  grid-template-columns: var(--size-112) 1fr;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+/* Model names are identifiers: monospaced, and broken anywhere rather than overflowing. */
+.value {
+  font-family: var(--font-label);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  overflow-wrap: anywhere;
+}
+
+.ok {
+  color: var(--success-text);
+}
+
+.note,
+.off,
+.version {
+  color: var(--gray-500);
+}
+
+.version {
+  margin: var(--space-3) 0 0;
+  overflow-wrap: anywhere;
+}

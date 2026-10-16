@@ -166,15 +166,28 @@ export default function CreateProfilePage() {
             {step === 3 && (
               <>
                 <div className={styles.classes} role="group" aria-label="Class">
-                  {classNums.map((number) => (
-                    <ClassChip
-                      key={number}
-                      selected={number === classNum}
-                      onClick={() => setClassNum(number)}
-                    >
-                      Class {number}
-                    </ClassChip>
-                  ))}
+                  <div className={styles.classRow}>
+                    {classNums.slice(0, 3).map((number) => (
+                      <ClassChip
+                        key={number}
+                        selected={number === classNum}
+                        onClick={() => setClassNum(number)}
+                      >
+                        Class {number}
+                      </ClassChip>
+                    ))}
+                  </div>
+                  <div className={styles.classRow}>
+                    {classNums.slice(3).map((number) => (
+                      <ClassChip
+                        key={number}
+                        selected={number === classNum}
+                        onClick={() => setClassNum(number)}
+                      >
+                        Class {number}
+                      </ClassChip>
+                    ))}
+                  </div>
                 </div>
                 <p className={`caption ${styles.helper}`}>
                   Your teacher can change this later.

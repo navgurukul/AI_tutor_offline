@@ -26,11 +26,16 @@ export function MessageComposer({
   draftRef.current = draft;
 
   const isVoiceTranscript = useRef(false);
+  // Text that was already in the box when the current mic session started.
+  // New transcript chunks are appended after this prefix so previous phrases are never lost.
+  const draftBeforeMic = useRef('');
 
   // Offline Sherpa recognition on the backend: partial and final transcripts fill the draft.
   const transcriber = useTranscriber((text) => {
-    draftRef.current = text;
-    setDraft(text);
+    const prefix = draftBeforeMic.current.trim();
+    const next = prefix ? `${prefix} ${text}` : text;
+    draftRef.current = next;
+    setDraft(next);
   });
   const listening = transcriber.status !== 'idle';
 
@@ -69,14 +74,15 @@ export function MessageComposer({
     onSend(text, isVoiceTranscript.current ? 'voice' : 'text');
     setDraft('');
     draftRef.current = '';
+    draftBeforeMic.current = '';
     isVoiceTranscript.current = false;
   };
 
   const handleToggleMic = () => {
     if (busy) return;
     if (transcriber.status === 'idle') {
-      setDraft('');
-      draftRef.current = '';
+      // Snapshot whatever is already in the box so the callback can append after it.
+      draftBeforeMic.current = draftRef.current;
       isVoiceTranscript.current = true;
       void transcriber.start();
     } else {
@@ -89,6 +95,7 @@ export function MessageComposer({
     transcriber.cancel();
     setDraft('');
     draftRef.current = '';
+    draftBeforeMic.current = '';
     isVoiceTranscript.current = false;
   };
 

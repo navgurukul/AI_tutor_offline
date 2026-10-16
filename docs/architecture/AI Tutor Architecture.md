@@ -34,6 +34,7 @@ The architecture of the production offline AI Tutor in one file: the overview an
   - [ADR-0009 · A native launcher and supervisor replaces launch.ps1](#adr-0009--a-native-launcher-and-supervisor-replaces-launchps1)
   - [ADR-0010 · Engines are providers behind ports, chosen by a profile](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile)
   - [ADR-0011 · A new repository: backend and frontend at the root, the backend split by component](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component)
+  - [ADR-0012 · Chrome's on-device recognizer first, Sherpa as the fallback](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback)
 - [Architecture pack changelog](#architecture-pack-changelog)
 - [API contract (openapi.yaml)](#api-contract-openapiyaml)
 
@@ -101,6 +102,7 @@ POC and from the decisions taken on 5–6 Oct 2026:
 | [0009](#adr-0009--a-native-launcher-and-supervisor-replaces-launchps1) | A native, signed launcher and supervisor (`AITutor.exe`, Go) replaces `launch.ps1` | Proposed |
 | [0010](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile) | Engines are providers behind ports, chosen by a profile | Proposed |
 | [0011](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component) | A new repository: `backend/` and `frontend/` at the root, the backend split by component | Proposed |
+| [0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) | Dictate with Chrome's on-device recognizer when its language pack is ready, with Sherpa otherwise | Proposed |
 
 ### Working on this pack
 
@@ -390,7 +392,7 @@ See the [decision records](#decision-records-adrs). In one line each:
 
 | Area | POC today | Production v1 |
 |---|---|---|
-| Speech in | Chrome's on-device recognizer (needs Chrome 138+ and its language pack) | Sherpa STT in the backend over a WebSocket. Any Chromium browser works. |
+| Speech in | Chrome's on-device recognizer (needs Chrome 138+ and its language pack) | Chrome's on-device recognizer when its language pack is ready, which the app installs itself; otherwise Sherpa STT in the backend over a WebSocket (ADR-0012). Any Chromium browser works. |
 | Speech out | Piper running in the browser (onnxruntime-web, `react-sts-hooks`) | Piper in the backend via sherpa-onnx. The browser only plays WAV clips. |
 | Library | One `library.db` for everything | Curated and student libraries split. Content updates cannot delete a student's books. |
 | Sessions and jobs | In memory, lost on restart | Persisted in `state.db` |
@@ -1044,14 +1046,17 @@ Visible changes from the POC: errors now have a `code`. The turn stream's events
 - Speech never makes the tutor unusable. If a speech model is missing, the tutor works by text and
   says why.
 - The same pipeline works in any Chromium window (Chrome or Edge), and later in Electron if that
-  is ever needed, because all speech processing is in the backend.
+  is ever needed: speech input uses Chrome's on-device recognizer where its language pack is
+  ready, and Sherpa in the backend everywhere else (ADR-0012). Speech output is in the backend.
 
 ### 2. Components
 
 | Where | Component | Job |
 |---|---|---|
 | UI | `micCapture` + `pcm16-worklet` | Opens the mic, resamples to 16 kHz mono, sends 20 ms PCM16 frames |
-| UI | `useTranscriber` | Owns the STT WebSocket for one utterance |
+| UI | `useTranscriber` | Owns one utterance: Chrome's recognizer when its pack is ready, otherwise the STT WebSocket to Sherpa; hands over to Sherpa if the recognizer fails (§5.4) |
+| UI | `onDeviceSpeech` | Checks Chrome's on-device language pack, installs it on the first click, and picks the engine for each utterance (§5.4) |
+| UI | `webSpeechCapture` | One utterance through Chrome's on-device recognizer (`processLocally`) |
 | UI | `useTurn` + `turnMachine` | The turn state machine (§4); starts the answer stream |
 | UI | `sentences.ts` | Splits the streaming answer into speakable sentences (the POC's `drainSentences`) |
 | UI | `useTts` + `usePlayer` | Requests one WAV per sentence, prefetches the next, plays them back to back with Web Audio |
@@ -1180,6 +1185,35 @@ Zipformer (English). Each is a value of `speech_to_text.model` in the profile, s
 no code; an engine outside sherpa-onnx would be a new provider (14 §9). The recorded test set is a project asset: it lives in `content/eval/stt/`
 with consent records, and is reused for every future model change.
 
+#### 5.4 Chrome's on-device recognizer first (UI, ADR-0012)
+
+Before Sherpa, the UI tries Chrome's own recognizer, held to the laptop with `processLocally`, so
+the audio never leaves it. A browser without `processLocally` is never used for speech: without
+it, Chrome sends the audio to Google's servers. The recognizer needs a language pack. Chrome has
+none for Indian English and matches packs by language, so the UI asks for `en-US`.
+
+| The pack, as Chrome reports it | What happens |
+|---|---|
+| `available` | Chrome's recognizer takes the utterance |
+| `downloadable`: on first use, and again after every Chrome restart | The student's first click or key press calls `install()`, which Chrome allows only from a gesture. A pack already on the laptop is back within milliseconds, offline too; a missing one downloads in the background (about 220 MB on disk), and fails offline |
+| `downloading` | Sherpa, until the download ends |
+| `unavailable`, or no `processLocally` (older Chrome, Firefox, Safari) | Sherpa |
+
+Nothing waits for a download. A tap on the mic waits at most 1 s for an install it started itself,
+which is enough for a pack already on the laptop. After a failed install, the mic tries again
+after 2 minutes at the earliest, and on the first click once the laptop is back online.
+
+When Chrome's recognizer will not start, Sherpa takes the same tap. When it fails mid-utterance,
+Sherpa carries on after the words already heard, and every later utterance on that page uses
+Sherpa. A missing pack or a refused microphone does not count as a failure of the recognizer.
+
+Chrome's recognizer does not end the utterance at a pause: it ends on the student's second tap,
+after 10 s without new words, or at 30 s, the length Sherpa takes at most. Each engine ends with
+one `final`, after which the UI returns to `idle` with the words in the question box.
+
+The backend never sees these utterances, so they are not in `stt_latency.jsonl`. In development
+builds the console logs `[STT] engine` with the engine chosen and why.
+
 ### 6. Text to speech
 
 #### 6.1 Sentence splitting (UI)
@@ -1238,6 +1272,8 @@ The on-screen answer is never changed; only the spoken copy is.
 | STT model missing or failed to load | Mic button disabled with a tooltip | `/ready` shows `stt: unavailable` with a hint |
 | Empty transcript | "I didn't catch that. Try again, a little closer to the laptop." | Back to `idle`, nothing sent |
 | STT socket drops mid-utterance | Same message as an empty transcript | No retry; the student taps again |
+| Chrome's language pack missing or still downloading | Nothing: Sherpa takes the utterance | The first click installs the pack; the next utterance after it is in uses Chrome's recognizer (§5.4) |
+| Chrome's recognizer fails mid-utterance | Nothing: the words so far stay in the box | Sherpa carries on; Chrome's recognizer is not used again until the app is reopened |
 | TTS model missing | Answers are shown, not spoken. Voice toggle disabled. | `/ready` shows `tts: unavailable` |
 | One clip fails to synthesize | That sentence is skipped silently and logged | Playback continues with the next clip |
 | Student closes the window mid-answer | – | Stream aborts, generation stops, the turn is stored as `cancelled` |
@@ -4341,7 +4377,8 @@ pin ourselves.
 
 ### ADR-0002 · Speech runs in the backend: sherpa-onnx STT, Piper TTS
 
-**Status:** Accepted (team decision) · **Date:** 6 Oct 2026
+**Status:** Accepted (team decision) · **Date:** 6 Oct 2026 · Speech input amended by
+[ADR-0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) (proposed)
 
 #### Context
 
@@ -4831,6 +4868,69 @@ use case in the core's services, and its engine in `providers/`.
   every cross-cutting change becomes several coordinated pull requests and releases. Rejected for
   the same reason.
 
+### ADR-0012 · Chrome's on-device recognizer first, Sherpa as the fallback
+
+**Status:** Proposed · **Date:** 16 Oct 2026 · Amends ADR-0002 for speech input
+
+#### Context
+
+ADR-0002 moved speech input to Sherpa in the backend. One reason was that Chrome's on-device
+recognizer needs a language pack that school laptops may not have, and testers have since found
+it missing on some machines. The team now wants Chrome's recognizer as the first engine, still
+fully offline, with Sherpa where Chrome's cannot run. Chrome can now install the pack from the
+page (`SpeechRecognition.available()` and `install()`) and hold recognition to the device
+(`processLocally`).
+
+Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
+
+- With `processLocally`, Chrome never falls back to its cloud recognizer: a missing pack is an
+  error (`language-not-supported`), not a request to Google's servers.
+- Chrome has no Indian English pack. It picks packs by language alone, so `en-IN` gets `en-US`.
+- `install()` needs a click or key press while the pack is `downloadable`. It resolves when the
+  download ends: 44 s here for 25 MB of engine and 194 MB of pack on disk. It fails offline.
+- Chrome reports the pack as `downloadable` to a site until that site calls `install()`, and again
+  after every Chrome restart, because Chrome reloads the pack at startup only for Live Caption.
+  For a pack already on disk, `install()` returns in about 30 ms, with or without a network.
+
+#### Decision
+
+- The UI dictates with Chrome's on-device recognizer (`processLocally`, `lang` `en-US`) when its
+  pack is ready, and with Sherpa otherwise. A browser without `processLocally` always uses Sherpa,
+  so no audio goes to a cloud recognizer.
+- When the app opens it checks the pack. If the pack needs installing, the student's first click or
+  key press installs it: at once for a pack on disk, as a background download when online.
+- No dictation waits for a download. A tap on the mic waits at most 1 s for an install it started.
+- If Chrome's recognizer will not start, Sherpa takes the same tap. If it fails mid-dictation,
+  Sherpa carries on after the words already heard, and Sherpa takes the rest of that page's
+  dictations.
+- Both engines give `useTranscriber` the same messages (`partial`, then one `final`), so the
+  composer does not know which engine ran (04 §5.4).
+
+#### Consequences
+
+- Speech input stays offline with either engine. Chrome's recognizer needs its pack downloaded
+  once, while the laptop is online, into the Chrome profile the app runs in. A laptop that is
+  never online keeps Sherpa.
+- Sherpa stays required. It is the fallback in other browsers, on laptops without the pack, during
+  the download, and after a recognizer failure.
+- There are two engines to test and to measure. Chrome's recognizer runs in the browser, so its
+  utterances are not in the backend's `stt_latency.jsonl`.
+- The engines end an utterance differently: Sherpa at a pause, Chrome's recognizer on the second
+  tap, after 10 s without new words, or at 30 s.
+- The pack is US English. Its word error rate on Indian-accented questions has not been measured;
+  run the D-2 test set (04 §5.3) on it before it ships to schools.
+- The API is recent and Chrome is not pinned (ADR-0001), so a Chrome update could change it.
+  Sherpa keeps speech working if it does.
+
+#### Alternatives considered
+
+- **Sherpa only (ADR-0002).** One engine, the same everywhere. Not chosen: the team wants Chrome's
+  recognizer first where it can run offline.
+- **Chrome's cloud recognizer when online** (the `fix/stt-whisper` experiment). Rejected: the audio
+  goes to Google's servers, and it does not work offline.
+- **A button or settings page to install the pack.** Rejected: one more step for students, and the
+  pack would still be `downloadable` after every Chrome restart until someone pressed it.
+
 ## Architecture pack changelog
 
 Versions follow the rules in [README § Working on this pack](#working-on-this-pack): 0.x
@@ -4840,6 +4940,10 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **ADR-0012, new: Chrome's on-device recognizer first, Sherpa as the fallback.** Speech input
+  uses Chrome's recognizer when its language pack is ready, installs the pack on the student's
+  first click, and falls back to Sherpa. 04 has a new §5.4 and two new failure rows, and its goals
+  and components table changed. The POC table in 01 §9 changed, and ADR-0002 points to ADR-0012.
 - **15 · Logging and measurement, new.** Designs logging for investigation and for evaluation
   numbers: the JSON event log with context ids and an event catalogue, one turn record per turn
   (cancelled and failed included) written to both the log and `turns-backend.csv`, the new CSV

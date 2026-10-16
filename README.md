@@ -3,7 +3,7 @@
 A voice-first AI tutor for CBSE students that runs entirely on a Windows laptop, with no internet
 connection. Students ask questions by voice or text and get answers grounded in their textbooks,
 using a local LLM (Ollama), on-device retrieval (SQLite + sqlite-vec) and on-device speech
-(sherpa-onnx STT, Piper TTS).
+(Chrome's on-device recognizer or sherpa-onnx STT, Piper TTS).
 
 > **Status:** early scaffolding. Code is being ported from the POC component by component.
 
@@ -169,8 +169,10 @@ offline API test. These tests require the bundled model snapshot; missing assets
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
 answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
-now; upload matching Class 9 Science books for the development profile. Offline speech input is
-available through Sherpa ONNX; choosing other grades and subjects remains future work. With the
+now; upload matching Class 9 Science books for the development profile. Offline speech input uses
+Chrome's on-device recognizer when its language pack is installed and Sherpa ONNX otherwise (see
+[On-device Web Speech first](#on-device-web-speech-first)); choosing other grades and subjects
+remains future work. With the
 backend running on port 8000:
 
 ```bash
@@ -256,6 +258,33 @@ original punctuation, spacing, and the raw Sherpa transcript are retained. Case 
 contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
 The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
 asset hashes before reporting the speech setup ready.
+
+### On-device Web Speech first
+
+In Chrome, the app dictates with Chrome's own speech recognizer, held to the laptop with the Web
+Speech API's `processLocally`, so the audio never leaves it. Sherpa above is the fallback. The
+choice is made in `frontend/src/features/voice/` (`onDeviceSpeech.ts`, `webSpeechCapture.ts` and
+`useTranscriber.ts`), and the architecture doc explains it in 04 §5.4 and ADR-0012.
+
+- Chrome's recognizer needs its language pack. Chrome has none for Indian English, so the app uses
+  the `en-US` pack. The pack goes into the Chrome profile the app runs in: 25 MB of engine and
+  194 MB of pack on disk. With `pnpm dev:borderless` that is the profile under `Offline AI Tutor`.
+- When the pack is missing, the app installs it on the student's first click or key press, as
+  Chrome only allows that from a gesture. The download needs the internet once; on a laptop that
+  stays offline, the app keeps using Sherpa.
+- After every Chrome restart, Chrome reports the pack as not installed again. The first click
+  reinstates it from disk in milliseconds, with or without a network.
+- Sherpa takes a dictation whenever Chrome's recognizer is not ready: while the pack downloads,
+  in a browser without `processLocally`, or when the recognizer fails to start. If the recognizer
+  fails partway through, Sherpa carries on after the words already heard, and every dictation
+  until the app is reopened uses Sherpa.
+- Chrome's recognizer does not stop at a pause. It stops at the second tap, after 10 s without new
+  words, or at 30 s.
+
+In development builds the browser console shows `[STT] engine` with the engine chosen for each
+dictation and why. The backend never sees Chrome's dictations, so they are not in
+`backend/logs/stt_latency.jsonl`. To try the Sherpa path in Chrome, start it with a fresh profile
+while offline: the install fails and Sherpa takes over.
 
 ### Offline Piper text-to-speech
 

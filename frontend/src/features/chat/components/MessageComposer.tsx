@@ -27,7 +27,8 @@ export function MessageComposer({
 
   const isVoiceTranscript = useRef(false);
 
-  // Offline Sherpa recognition on the backend: partial and final transcripts fill the draft.
+  // Offline recognition, by Chrome's on-device Web Speech or else the backend's Sherpa: partial and
+  // final transcripts fill the draft.
   const transcriber = useTranscriber((text) => {
     draftRef.current = text;
     setDraft(text);
@@ -50,8 +51,9 @@ export function MessageComposer({
     }, 50);
   };
 
-  // Sherpa ends the capture on a pause, on a second tap or on an error. Whatever it heard goes
-  // into the box so the student can check it before sending.
+  // The capture ends on a second tap, on an error, or when the engine hears the student stop: a
+  // pause for Sherpa, 10 s of silence for Web Speech. Whatever it heard goes into the box so the
+  // student can check it before sending.
   const wasListening = useRef(false);
   useEffect(() => {
     if (wasListening.current && !listening) {

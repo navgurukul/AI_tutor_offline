@@ -1065,7 +1065,7 @@ Visible changes from the POC: errors now have a `code`. The turn stream's events
 | UI | `sentences.ts` | Splits the streaming answer into speakable sentences (the POC's `drainSentences`) |
 | UI | `useTts` + `usePlayer` | Requests one WAV per sentence, prefetches the next, plays them back to back with Web Audio |
 | Backend (`speech/providers/sherpa`) | Silero VAD | Detects speech start and end in the incoming audio |
-| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx offline recognizer, Whisper base.en int8 by default (D-2) |
+| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx: NeMo Canary-180M-Flash in the development profile, decoded again while the student speaks for live text (§5.3); the streaming Zipformer in the shipped profile (D-2) |
 | Backend (`speech` component) | `speech_text.py` | Rewrites a sentence for speaking: numbers, units, formulas, symbols, markdown (§6) |
 | Backend (`speech/providers/sherpa`) | `TextToSpeech` | sherpa-onnx VITS engine with the Piper voice `en_IN-indian_accent_60` |
 | Backend (`speech` component) | `SpeechService` | Engine lifecycle, thread pool, limits, readiness. Reaches the engines only through the `SpeechToText` and `TextToSpeech` ports (14). |
@@ -1185,9 +1185,36 @@ streaming Zipformer) can send `partial` messages through the same protocol with 
 | Resident memory | ≤ 250 MB | Peak working set with the model loaded |
 
 Candidates, all runnable on sherpa-onnx: Whisper base.en (default), Moonshine base, streaming
-Zipformer (English). Each is a value of `speech_to_text.model` in the profile, so trying one needs
+Zipformer (English), NeMo Canary-180M-Flash. Each is a value of `speech_to_text.model` in the profile, so trying one needs
 no code; an engine outside sherpa-onnx would be a new provider (14 §9). The recorded test set is a project asset: it lives in `content/eval/stt/`
-with consent records, and is reused for every future model change.
+with consent records, and is reused for every future model change. `python -m
+ai_tutor.tools.compare_stt` runs such recordings through each model's live stream and reports
+the word error rates.
+
+**NeMo Canary-180M-Flash, with live text (the development profile).** `speech_to_text.model =
+"canary-180m-flash-int8"` runs NVIDIA's Canary-180M-Flash, int8, on sherpa-onnx's offline
+recognizer; `AITUTOR__SPEECH_TO_TEXT__MODEL=indian-english-zipformer-int8` switches back. Canary
+writes cased, punctuated text, so the case restorer is not loaded with it (`cased_output` on the
+`SpeechToText` port). It decodes clips, not streams, so `speech/providers/sherpa/canary.py` makes
+the live text without an API change:
+
+- From the start of speech, with 500 ms of pre-roll, the audio is decoded again at least every
+  0.6 s, or every three times the last decode's duration if that is longer, so a slow laptop
+  updates less often instead of falling behind. Each result goes out as a `partial`.
+- Silero's 500 ms pause triggers a decode up to the end of speech, so the `final` is ready when
+  `vad_min_silence_ms` of silence ends the dictation. Speech after a shorter pause joins the same
+  decode, so a question with a pause in it is still one sentence.
+- A window over 8 s is cut at its quietest 200 ms; the part before the cut is decoded once and kept.
+- Each decode has 500 ms of silence on both sides. Audio the VAD found no speech in is never
+  decoded: sherpa-onnx makes Canary write a word for any audio that is not digital silence.
+
+First measurements, on 24 synthetic Indian-English questions with room noise, through each
+model's live stream (M1 Pro, two threads): Canary's word error rate was 21 % against the
+Zipformer's 37 %; it wrote 21 of 48 Indian names and subject terms right against 5 (Gandhiji 4 of
+4, Harappan 0 of 4, as "Harapan"), and showed its first words 0.6 s after speech began against
+1.2 s. It holds 0.42–0.59 GB resident, over the gate (the Zipformer holds 0.17 GB, plus 0.48 GB for
+its case restorer), and decodes for about 180 ms per second of speech against 16 ms. The student
+recordings decide D-2.
 
 ### 6. Text to speech
 

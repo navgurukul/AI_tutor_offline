@@ -36,13 +36,17 @@ def main() -> int:
         service = build_speech_service()
         ready, hint = service.health()
         case_restoration_ready = service.case_restoration_available
+        case_restoration_needed = service.case_restoration_needed
         service.close()
-        print(f"STT model: {'ready' if ready else 'unavailable'}")
-        print(f"STT case restoration: {'ready' if case_restoration_ready else 'unavailable'}")
+        print(f"STT model: {service.model_id} {'ready' if ready else 'unavailable'}")
+        if case_restoration_needed:
+            print(f"STT case restoration: {'ready' if case_restoration_ready else 'unavailable'}")
+        else:
+            print("STT case restoration: not needed, the model writes cased text")
         if hint:
             print(f"STT detail: {hint}")
             failed = True
-        if not case_restoration_ready:
+        if case_restoration_needed and not case_restoration_ready:
             print("STT casing detail: run `uv run python -m ai_tutor.tools.fetch_stt_case_model`.")
             failed = True
     except Exception as exc:

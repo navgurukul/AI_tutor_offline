@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -58,9 +59,29 @@ def _verify(path: Path, expected_size: int, expected_sha256: str) -> None:
         raise ValueError(f"Existing asset failed integrity check: {path}")
 
 
-def main() -> int:
+def _pin_path(pins: Path, model_id: str | None) -> Path:
+    """The pin of `model_id` among pins/stt-*.json; without one, stt-model.json, the shipped model."""
+    if model_id is None:
+        return pins / "stt-model.json"
+    for path in sorted(pins.glob("stt-*.json")):
+        lock = json.loads(path.read_text(encoding="utf-8"))
+        if lock.get("model_id") == model_id and lock.get("layout") == (
+            f"backend/models/stt/{model_id}/"
+        ):
+            return path
+    raise ValueError(f"No speech-to-text model pin in {pins} has model_id {model_id!r}.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Download and verify a pinned STT model.")
+    parser.add_argument(
+        "model_id",
+        nargs="?",
+        help="model_id of a pin in packaging/pins/stt-*.json (default: stt-model.json's)",
+    )
+    args = parser.parse_args(argv)
     root = _repo_root()
-    lock_path = root / "packaging" / "pins" / "stt-model.json"
+    lock_path = _pin_path(root / "packaging" / "pins", args.model_id)
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     model_dir = Path(
         os.environ.get(
@@ -71,10 +92,8 @@ def main() -> int:
     repo = lock["upstream"].rstrip("/")
     revision = lock["revision"]
     for filename, asset in lock["files"].items():
-        if filename == "silero_vad.onnx":
-            url = asset["upstream"]
-        else:
-            url = f"{repo}/resolve/{revision}/{filename}"
+        # An asset with its own upstream, such as the Silero VAD, is fetched from there.
+        url = asset.get("upstream") or f"{repo}/resolve/{revision}/{filename}"
         destination = model_dir / filename
         print(f"Verifying/provisioning {destination}")
         _download(url, destination, asset["size"], asset["sha256"])

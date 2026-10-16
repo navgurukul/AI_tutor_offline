@@ -42,6 +42,8 @@ class SpeechToText(Protocol):
     provider_id: str
     model_id: str
     max_utterance_s: int
+    # True when transcripts already have natural casing, so no case restorer runs after them.
+    cased_output: bool
 
     def create_stream(self) -> RecognitionStream: ...
 

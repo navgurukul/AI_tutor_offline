@@ -5,12 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ai_tutor.common.profile import Profile, ProfileError
+from ai_tutor.common.profile import Profile, ProfileError, load_profile
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.registry import load_factory
 from ai_tutor.common.telemetry import TurnLog
@@ -125,29 +124,31 @@ async def build(
 
 
 def build_speech_service() -> SpeechService | None:
-    """Build the optional local speech provider from the selected application profile."""
+    """Build the optional local speech provider from the selected application profile.
+
+    The profile's overrides apply, so AITUTOR__SPEECH_TO_TEXT__MODEL picks another model.
+    """
     default_profile = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
     profile_path = Path(os.environ.get("AITUTOR_PROFILE", str(default_profile))).resolve()
-    with profile_path.open("rb") as profile_file:
-        profile_data = tomllib.load(profile_file)
-    values = profile_data.get("speech_to_text", {})
+    values = load_profile(profile_path).section("speech_to_text", required=False)
     if not values:
         return None
     default_models_dir = Path(__file__).resolve().parents[3] / "models"
     models_dir = Path(os.environ.get("AITUTOR_MODELS_DIR", str(default_models_dir))).resolve()
     provider = create_speech_to_text(values, models_dir)
-    try:
-        case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
-    except FileNotFoundError as exc:
-        logger.warning("stt.case_restoration_unavailable reason=%s", exc)
-        case_restorer = None
-    except Exception as exc:
-        # A casing model failure must not make microphone recognition unavailable.
-        logger.warning(
-            "stt.case_restoration_unavailable error=%s; raw Sherpa transcripts will be used",
-            type(exc).__name__,
-        )
-        case_restorer = None
+    case_restorer = None
+    if not provider.cased_output:
+        # Only for a model that writes upper case: the casing model holds torch, ~0.5 GB.
+        try:
+            case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
+        except FileNotFoundError as exc:
+            logger.warning("stt.case_restoration_unavailable reason=%s", exc)
+        except Exception as exc:
+            # A casing model failure must not make microphone recognition unavailable.
+            logger.warning(
+                "stt.case_restoration_unavailable error=%s; raw Sherpa transcripts will be used",
+                type(exc).__name__,
+            )
     return SpeechService(
         provider,
         threads=int(values.get("threads", 2)),

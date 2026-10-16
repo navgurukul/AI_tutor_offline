@@ -42,8 +42,9 @@ used by textbook uploads and the retrieval API. Upload a book matching the conve
 grade and subject before asking textbook questions. The test profile uses six NCERT Class 9
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
 Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
-real and kept in memory for the life of the backend process. Speech recognition uses Sherpa and
-speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
+real and kept in memory for the life of the backend process. Speech recognition runs on
+sherpa-onnx (NeMo Canary in the development profile, the streaming Zipformer in the shipped one)
+and speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
 STT sample-rate constant used by the speech routes. Every turn stage, retrieval, index search and
 embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
 logging §3.3).
@@ -169,9 +170,10 @@ offline API test. These tests require the bundled model snapshot; missing assets
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
 answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
-now; upload matching Class 9 Science books for the development profile. Offline speech input is
-available through Sherpa ONNX; choosing other grades and subjects remains future work. With the
-backend running on port 8000:
+now; upload matching Class 9 Science books for the development profile. Offline speech input runs
+on sherpa-onnx in the backend, and the words show while the student speaks (see
+[NeMo Canary with live text](#nemo-canary-with-live-text)); choosing other grades and subjects
+remains future work. With the backend running on port 8000:
 
 ```bash
 cd frontend
@@ -252,9 +254,9 @@ its dependencies and model assets have been provisioned. Each WebSocket session 
 audio metrics to `backend/logs/stt_latency.jsonl`; the log does not contain transcript text or
 microphone audio. The configured single Uvicorn worker owns this file.
 
-The pinned `indian-english-zipformer-int8` model is described in
-`packaging/pins/stt-model.json`. From `backend/`, install the project dependencies and provision
-and verify the model:
+The shipped profile's `indian-english-zipformer-int8` model is described in
+`packaging/pins/stt-model.json`; the development profile uses Canary, below. From `backend/`,
+install the project dependencies and provision and verify the model:
 
 ```bash
 uv sync --all-extras --group dev
@@ -272,6 +274,64 @@ original punctuation, spacing, and the raw Sherpa transcript are retained. Case 
 contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
 The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
 asset hashes before reporting the speech setup ready.
+
+### NeMo Canary with live text
+
+The development profile recognizes speech with NVIDIA's NeMo **Canary-180M-Flash** (CC-BY-4.0),
+int8, as exported for sherpa-onnx and pinned in `packaging/pins/stt-canary-model.json`. It writes
+cased, punctuated text, so the case restorer is not loaded with it. From `backend/`, provision it
+(about 210 MB, once) and check it:
+
+```bash
+uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8
+uv run python -m ai_tutor.tools.check_environment
+```
+
+Canary is an offline model: it transcribes a clip, not a stream. To show the words while the
+student speaks, `backend/src/ai_tutor/speech/providers/sherpa/canary.py` decodes the audio since
+speech began again every 0.6 s or more (less often on a slower laptop, so it never falls behind
+the microphone) and sends each result as a `partial`, so the WebSocket protocol and the UI are
+unchanged. At a pause it decodes up to the end of speech, so the final transcript is ready when
+the dictation ends after `vad_min_silence_ms` of silence. Speech after a short pause joins the
+same decode, so a question with a pause in it is still one sentence; a window over 8 s is cut at
+its quietest moment. The idea of decoding pieces while the student speaks comes from
+[navgurukul/ella_tauri](https://github.com/navgurukul/ella_tauri), which runs the same model
+through `transcribe.cpp`; so does padding each piece with half a second of silence.
+
+To go back to the Zipformer, set one variable before starting the backend:
+
+```bash
+AITUTOR__SPEECH_TO_TEXT__MODEL=indian-english-zipformer-int8 uv run uvicorn ai_tutor.api.main:create_app --factory --reload
+```
+
+To compare models on your own recordings (PCM16 WAV at any sample rate; a `.txt` file of the same
+name beside a WAV, holding what was said, gives each model's word error rate):
+
+```bash
+uv run python -m ai_tutor.tools.compare_stt path/to/recordings/*.wav
+```
+
+First measurements, on 24 synthetic Indian-English questions (12 CBSE questions with names such
+as Harappan, Gandhiji, Mohenjo-daro and Jallianwala Bagh, each spoken by macOS's Rishi voice and
+the app's Piper voice, over room noise), through each model's live stream, on an M1 Pro with two
+threads:
+
+| | Canary-180M-Flash int8 | Zipformer |
+|---|---|---|
+| Word error rate | 21.3 % | 37.1 % |
+| Indian names and subject terms written right | 21 of 48 | 5 of 48 |
+| "Gandhiji", said 4 times | 4 | 0 ("GANDHIG", "GANDHI G") |
+| "Harappan", said 4 times | 0 ("Harapan", "Hirapan") | 0 |
+| First words on screen, after speech starts | 0.6 s | 1.2 s |
+| Decoding time per second of audio | 177 ms | 16 ms |
+| Resident memory | 0.42–0.59 GB | 0.17 GB, and 0.48 GB for the case restorer |
+
+These are synthetic voices, not students: they show the direction, and the gate in 04 §5.3 needs
+the recorded student set. Canary writes names it does not know as they sound ("Harapan",
+"Mohendjo Daro", "Java Halda Nero" for Jawaharlal Nehru), sometimes capitalizes a question like a
+title ("What Happened at…"), and in 1 of the 24 dropped the opening words ("How did the"). It uses
+about ten times the processor time of the Zipformer while the student speaks, when the language
+model is idle.
 
 ### Offline Piper text-to-speech
 

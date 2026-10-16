@@ -54,12 +54,14 @@ export function useTranscriber(onTranscript: (text: string) => void) {
       setStatus('stopping');
       capture.current?.stop();
 
-      // Fallback: if backend socket does not return final within 800ms, ensure graceful shutdown
+      // Fallback safety timeout if the backend does not return its final in time. Canary decodes
+      // what was said since its last decode after the tap, which takes seconds on a slow laptop;
+      // giving up sooner would keep the less accurate live text instead.
       stopTimeoutRef.current = window.setTimeout(() => {
         if (mounted.current && capture.current) {
           cleanupSession();
         }
-      }, 800);
+      }, 5000);
     }
   }, [cleanupSession, status]);
 

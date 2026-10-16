@@ -7,10 +7,11 @@
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 #
 # Installs what is missing (uv, Node.js and pnpm, Ollama), then the backend and frontend
-# packages, downloads the speech models (Sherpa speech to text and its capitalisation model,
-# the Piper voice; each checked against its pinned hash) and the tutor's Ollama model, adds the
-# sample chat history, and checks that the E5 embedding weights are in place (they are shared
-# separately; see the README). Safe to re-run: every step that is already done is skipped.
+# packages, downloads the speech models (the Zipformer and Canary speech-to-text models, the
+# Zipformer's capitalisation model, the Piper voice; each checked against its pinned hash) and
+# the tutor's Ollama model, adds the sample chat history, and checks that the E5 embedding
+# weights are in place (they are shared separately; see the README). Safe to re-run: every step
+# that is already done is skipped.
 # Needs the internet once; after that the app runs offline.
 set -euo pipefail
 
@@ -103,6 +104,8 @@ step "Installing backend packages (Python 3.12)"
 # 5. Models. Each speech model is checked against its pinned size and hash.
 step "Downloading the speech-to-text model (about 70 MB, once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model )
+step "Downloading the Canary speech-to-text model the development profile uses (about 210 MB, once)"
+( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8 )
 step "Downloading the transcript capitalisation model (once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_case_model )
 step "Downloading the Piper Indian English voice (once)"

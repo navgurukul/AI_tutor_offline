@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { latestEngine } from './lastEngine';
 import type { MicCapture } from './micCapture';
 import { openDictation, type DictationEngines } from './useTranscriber';
 import { WebSpeechUnavailable } from './webSpeechCapture';
@@ -56,6 +57,20 @@ describe('openDictation', () => {
     await expect(openDictation(onMessage, signal, both)).resolves.toBe(sherpa);
     expect(both.reportFailure).toHaveBeenCalledWith('language-not-supported');
     expect(both.openSherpa).toHaveBeenCalledWith(onMessage, signal);
+  });
+
+  it('records the engine each dictation went to, for the speech models panel', async () => {
+    await openDictation(() => undefined, new AbortController().signal, engines());
+    expect(latestEngine()).toEqual({ engine: 'webspeech', reason: 'test' });
+
+    const failing = engines({
+      openWebSpeech: vi.fn(() => Promise.reject(new WebSpeechUnavailable('start-timeout'))),
+    });
+    await openDictation(() => undefined, new AbortController().signal, failing);
+    expect(latestEngine()).toEqual({
+      engine: 'sherpa',
+      reason: 'On-device Web Speech did not start (start-timeout).',
+    });
   });
 
   it('opens nothing more when the student cancelled the start', async () => {

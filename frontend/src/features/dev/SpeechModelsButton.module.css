@@ -1,0 +1,106 @@
+/* The panel hangs from the button, right edges aligned. */
+.anchor {
+  position: relative;
+}
+
+/* On the app background an icon button needs a fill to read as a control. */
+.button {
+  background: var(--white);
+}
+
+.panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 384px;
+  max-width: calc(100vw - 2 * var(--space-5));
+  padding: var(--space-4);
+  border: var(--border-1) solid var(--gray-200);
+  border-radius: var(--radius-16);
+  background: var(--white);
+  box-shadow: var(--elevation-3);
+  color: var(--gray-900);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--purple-dark);
+}
+
+.refresh {
+  width: var(--size-32);
+  height: var(--size-32);
+}
+
+.refresh svg {
+  width: var(--icon-16);
+  height: var(--icon-16);
+}
+
+.network {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.onlineDot,
+.offlineDot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-circle);
+}
+
+.onlineDot {
+  background: var(--green);
+}
+
+.offlineDot {
+  background: var(--orange);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--border-1) solid var(--gray-200);
+}
+
+.section h2 {
+  margin: 0;
+  color: var(--gray-500);
+}
+
+/* One label width for every section, so their values line up. */
+.rows {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.rows dt {
+  color: var(--gray-700);
+}
+
+.rows dd {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  display: block;
+  color: var(--gray-500);
+}
+
+.warn {
+  color: var(--warning-text);
+}

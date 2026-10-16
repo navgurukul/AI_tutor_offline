@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
 import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
 import { openWebSpeechCapture, WEB_SPEECH_FAILED, WebSpeechUnavailable } from './webSpeechCapture';
@@ -32,7 +33,9 @@ const browserEngines: DictationEngines = {
 };
 
 function logEngine(engine: SpeechEngine, reason: string): void {
-  if (import.meta.env.DEV) console.info('[STT] engine', { engine, reason });
+  if (!import.meta.env.DEV) return;
+  console.info('[STT] engine', { engine, reason });
+  recordEngine(engine, reason);
 }
 
 /**

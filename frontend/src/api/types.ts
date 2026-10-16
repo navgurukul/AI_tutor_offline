@@ -18,3 +18,4 @@ export type TurnStartedEvent = Schemas['TurnStartedEvent'];
 export type RetrievalCompletedEvent = Schemas['RetrievalCompletedEvent'];
 export type AnswerDeltaEvent = Schemas['AnswerDeltaEvent'];
 export type AnswerCompletedEvent = Schemas['AnswerCompletedEvent'];
+export type SystemInfo = Schemas['SystemInfo'];

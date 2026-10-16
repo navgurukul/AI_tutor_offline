@@ -1,0 +1,65 @@
+from collections.abc import Callable
+
+from fastapi.testclient import TestClient
+
+from ai_tutor.speech import SpeechService, SpeechUnavailable, TtsService, Voice
+from ai_tutor.speech.testing.fakes import FakeSpeechToText, FakeTextToSpeech
+
+INFO = "/api/v1/system/info"
+
+
+class UnloadedSpeechToText(FakeSpeechToText):
+    def health(self) -> tuple[bool, str | None]:
+        return False, "STT model files are missing"
+
+
+def _with_speech(
+    client: TestClient, stt: SpeechService | None, tts: TtsService | None
+) -> TestClient:
+    client.app.state.speech_service = stt  # type: ignore[attr-defined]
+    client.app.state.tts_service = tts  # type: ignore[attr-defined]
+    return client
+
+
+def test_info_names_the_loaded_speech_models(client_with: Callable[..., TestClient]) -> None:
+    voices = (
+        Voice("en_US-other", "Other", "en-US", 22050),
+        Voice("en_IN-indian_accent_60", "Indian English", "en-IN", 22050, default=True),
+    )
+    client = _with_speech(
+        client_with(),
+        SpeechService(FakeSpeechToText()),
+        TtsService(FakeTextToSpeech(voices=voices)),
+    )
+
+    info = client.get(INFO).json()
+
+    assert info["api_version"] == "v1"
+    assert info["packaged"] is False
+    assert info["app_version"]
+    assert info["models"] == {
+        "llm": "fake:scripted",
+        "embedder": "e5-small",
+        "stt": "fake",
+        "tts_voice": "en_IN-indian_accent_60",
+    }
+
+
+def test_speech_that_did_not_load_is_null(client_with: Callable[..., TestClient]) -> None:
+    client = _with_speech(
+        client_with(),
+        SpeechService(UnloadedSpeechToText()),
+        TtsService(FakeTextToSpeech(failure=SpeechUnavailable("Piper is not installed"))),
+    )
+
+    models = client.get(INFO).json()["models"]
+
+    assert (models["stt"], models["tts_voice"]) == (None, None)
+
+
+def test_no_speech_services_at_all_is_null(client_with: Callable[..., TestClient]) -> None:
+    client = _with_speech(client_with(), None, None)
+
+    models = client.get(INFO).json()["models"]
+
+    assert (models["stt"], models["tts_voice"]) == (None, None)

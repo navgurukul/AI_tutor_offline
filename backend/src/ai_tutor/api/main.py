@@ -63,6 +63,7 @@ def create_app(
         warming: list[asyncio.Task[None]] = []
         try:
             _log_start(run, log_dir)
+            app.state.run = run
             app.state.settings = ApiSettings.from_env()
             # The profile-driven tutor and library routes share the same local RAG instance.
             services = await build(profile, turn_log, rag_settings=rag_settings)
@@ -111,6 +112,7 @@ def create_app(
                         "rag",
                         "services",
                         "settings",
+                        "run",
                     ):
                         if hasattr(app.state, state_name):
                             delattr(app.state, state_name)

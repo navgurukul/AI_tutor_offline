@@ -12,8 +12,9 @@
   min-height: 0;
 }
 
-/* The voice control sits top right. Below 1024 the button that opens the
-   sidebar sits top left. */
+/* The voice control sits top right, with the speech models button after it
+   in development builds. Below 1024 the button that opens the sidebar sits
+   top left. */
 .top {
   display: flex;
   align-items: center;

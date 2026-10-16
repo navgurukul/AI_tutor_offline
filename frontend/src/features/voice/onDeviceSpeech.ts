@@ -212,6 +212,11 @@ export class OnDeviceSpeech {
     };
   }
 
+  /** The failure that sent the rest of this page's dictations to Sherpa, or null. */
+  get disabledBy(): string | null {
+    return this.brokenBy;
+  }
+
   /**
    * Web Speech failed during a dictation. A missing pack or a refused microphone shows up again in
    * the next check; any other failure sends the rest of this page's dictations to Sherpa.

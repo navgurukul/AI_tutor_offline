@@ -82,3 +82,4 @@ backend/src/ai_tutor/rag/tests/*.pyc
 backend/src/ai_tutor/rag/tests/pdfs/
 backend/src/ai_tutor/rag/tests/result/
 tree.txt
+.claude/

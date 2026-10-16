@@ -60,6 +60,7 @@ export default function ChatPage() {
     profile: {
       name: activeProfile.name,
       animal: animalOf(activeProfile.animalId),
+      classNum: activeProfile.classNum ?? (activeProfile as unknown as { classLevel?: number | string }).classLevel,
     },
     chats,
     activeChatId,

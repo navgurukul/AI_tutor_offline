@@ -12,7 +12,7 @@ import styles from './Sidebar.module.css';
 
 interface ChatSidebarProps {
   variant?: 'full' | 'rail';
-  profile: { name: string; animal: Animal };
+  profile: { name: string; animal: Animal; classNum?: number | string | null };
   chats: { id: string; title: string }[];
   activeChatId?: string | null;
   onNewChat?: () => void;
@@ -58,7 +58,7 @@ export function ChatSidebar({
           type="button"
           className={styles.railSwitch}
           onClick={handleSwitch}
-          aria-label={`Switch profile. You are ${profile.name}`}
+          aria-label={`Switch profile. You are ${profile.name}${profile.classNum ? `, Class ${profile.classNum}` : ''}`}
         >
           <Avatar animal={profile.animal} size="sm" />
           <span className="caption">Switch</span>
@@ -86,7 +86,12 @@ export function ChatSidebar({
 
       <div className={styles.profile}>
         <Avatar animal={profile.animal} size="sm" />
-        <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
+        <div className={styles.profileInfo}>
+          <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
+          {profile.classNum && (
+            <span className={`caption ${styles.classLabel}`}>Class {profile.classNum}</span>
+          )}
+        </div>
         <Button variant="ghost" onClick={handleSwitch}>
           Switch
         </Button>

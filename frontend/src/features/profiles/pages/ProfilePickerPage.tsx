@@ -28,6 +28,7 @@ export default function ProfilePickerPage() {
             <ProfileCard
               name={profile.name}
               animal={animalOf(profile.animalId)}
+              classNum={profile.classNum ?? (profile as unknown as { classLevel?: number | string }).classLevel}
               onClick={() => handleSelectProfile(profile)}
             />
           </li>

@@ -57,14 +57,25 @@
   padding: 0 var(--space-1);
 }
 
-.name {
-  display: -webkit-box;
+.profileInfo {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
+  gap: 2px;
+}
+
+.name {
+  display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.classLabel {
+  color: var(--gray-500);
+  line-height: var(--caption-line);
 }
 
 /* Rail */

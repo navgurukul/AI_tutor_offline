@@ -1,41 +1,51 @@
-"""Which app and models this is (03 §2). The UI shows the version, so a tester can say which
-build they used."""
+"""What this tutor-api runs: its version and the models it loaded."""
+
+from __future__ import annotations
+
+from typing import cast
 
 from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
 
 from ai_tutor.api.schemas.system import SystemInfo, SystemModels
-from ai_tutor.api.telemetry.run import is_packaged
-from ai_tutor.speech.tts import SpeechUnavailable, TtsService
+from ai_tutor.api.telemetry import RunIdentity
+from ai_tutor.composition import Services
+from ai_tutor.rag.config import RagSettings
+from ai_tutor.speech import SpeechService, SpeechUnavailable, TtsService
 
 router = APIRouter(prefix="/system", tags=["system"])
 
 
-@router.get("/info", operation_id="getSystemInfo", response_model_exclude_none=True)
-async def get_system_info(request: Request) -> SystemInfo:
+@router.get("/info", operation_id="getSystemInfo")
+async def system_info(request: Request) -> SystemInfo:
     state = request.app.state
-    services = getattr(state, "services", None)
-    rag = getattr(state, "rag", None)
-    speech = getattr(state, "speech_service", None)
-    embedding = getattr(rag.knowledge_base, "embedding", None) if rag is not None else None
+    run = cast(RunIdentity, state.run)
+    services = cast(Services, state.services)
+    rag_settings = cast(RagSettings, state.rag_settings)
     return SystemInfo(
-        app_version=state.app_version,
-        packaged=is_packaged(),
+        app_version=run.app_version,
+        packaged=run.packaged,
         models=SystemModels(
-            llm=services.chat_model.id if services is not None else None,
-            embedder=getattr(embedding, "model_id", None),
-            stt=speech.model_id if speech is not None else None,
-            tts_voice=_default_voice(getattr(state, "tts_service", None)),
+            llm=services.chat_model.id,
+            embedder=rag_settings.model_path.name,
+            stt=_stt_model(getattr(state, "speech_service", None)),
+            tts_voice=await _tts_voice(getattr(state, "tts_service", None)),
         ),
     )
 
 
-def _default_voice(tts: TtsService | None) -> str | None:
-    """The voice answers are read in, or None when text to speech is not running."""
-    if tts is None:
+def _stt_model(service: SpeechService | None) -> str | None:
+    if service is None or not service.health()[0]:
+        return None
+    return service.model_id
+
+
+async def _tts_voice(service: TtsService | None) -> str | None:
+    if service is None:
         return None
     try:
-        voices = tts.list_voices()
+        voices = await run_in_threadpool(service.list_voices)
     except SpeechUnavailable:
         return None
     voice = next((voice for voice in voices if voice.default), voices[0] if voices else None)
-    return voice.voice_id if voice is not None else None
+    return voice.voice_id if voice else None

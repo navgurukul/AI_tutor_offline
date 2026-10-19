@@ -3,7 +3,7 @@
 A voice-first AI tutor for CBSE students that runs entirely on a Windows laptop, with no internet
 connection. Students ask questions by voice or text and get answers grounded in their textbooks,
 using a local LLM (Ollama), on-device retrieval (SQLite + sqlite-vec) and on-device speech
-(sherpa-onnx STT, Piper TTS).
+(Chrome's on-device recognizer or sherpa-onnx STT, Piper TTS).
 
 > **Status:** early scaffolding. Code is being ported from the POC component by component.
 
@@ -170,8 +170,10 @@ offline API test. These tests require the bundled model snapshot; missing assets
 
 The app opens on the Tutor Conversation screen and works by text: ask a question and watch the
 answer stream in with the textbook pages it came from. Every conversation is Class 9 Science for
-now; upload matching Class 9 Science books for the development profile. Offline speech input runs
-on sherpa-onnx in the backend, and the words show while the student speaks (see
+now; upload matching Class 9 Science books for the development profile. Offline speech input uses
+Chrome's on-device recognizer when its language pack is installed, and otherwise NeMo Canary on
+sherpa-onnx in the backend, which shows the words while the student speaks (see
+[On-device Web Speech first](#on-device-web-speech-first) and
 [NeMo Canary with live text](#nemo-canary-with-live-text)); choosing other grades and subjects
 remains future work. With the backend running on port 8000:
 
@@ -332,6 +334,33 @@ the recorded student set. Canary writes names it does not know as they sound ("H
 title ("What Happened at…"), and in 1 of the 24 dropped the opening words ("How did the"). It uses
 about ten times the processor time of the Zipformer while the student speaks, when the language
 model is idle.
+
+### On-device Web Speech first
+
+In Chrome, the app dictates with Chrome's own speech recognizer, held to the laptop with the Web
+Speech API's `processLocally`, so the audio never leaves it. The backend's recognizer above,
+Canary in the development profile, is the fallback. The choice is made in `frontend/src/features/voice/` (`onDeviceSpeech.ts`, `webSpeechCapture.ts` and
+`useTranscriber.ts`), and the architecture doc explains it in 04 §5.4 and ADR-0012.
+
+- Chrome's recognizer needs its language pack. Chrome has none for Indian English, so the app uses
+  the `en-US` pack. The pack goes into the Chrome profile the app runs in: 25 MB of engine and
+  194 MB of pack on disk. With `pnpm dev:borderless` that is the profile under `Offline AI Tutor`.
+- When the pack is missing, the app installs it on the student's first click or key press, as
+  Chrome only allows that from a gesture. The download needs the internet once; on a laptop that
+  stays offline, the app keeps using Canary.
+- After every Chrome restart, Chrome reports the pack as not installed again. The first click
+  reinstates it from disk in milliseconds, with or without a network.
+- Canary takes a dictation whenever Chrome's recognizer is not ready: while the pack downloads,
+  in a browser without `processLocally`, or when the recognizer fails to start. If the recognizer
+  fails partway through, Canary carries on after the words already heard, and every dictation
+  until the app is reopened uses Canary.
+- Chrome's recognizer does not stop at a pause. It stops at the second tap, after 10 s without new
+  words, or at 30 s.
+
+In development builds the browser console shows `[STT] engine` with the engine chosen for each
+dictation and why. The backend never sees Chrome's dictations, so they are not in
+`backend/logs/stt_latency.jsonl`. To try the Canary path in Chrome, start it with a fresh profile
+while offline: the install fails and Canary takes over.
 
 ### Offline Piper text-to-speech
 

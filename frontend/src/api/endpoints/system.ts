@@ -1,7 +1,7 @@
 import { getJson } from '../httpClient';
 import type { SystemInfo } from '../types';
 
-/** Which app and models this is. The UI shows the version, so a tester can say which build they used. */
+/** The backend's version and the models it loaded; a speech model it could not load is null. */
 export function getSystemInfo(): Promise<SystemInfo> {
   return getJson<SystemInfo>('/api/v1/system/info');
 }

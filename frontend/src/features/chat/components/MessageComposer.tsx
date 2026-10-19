@@ -30,8 +30,8 @@ export function MessageComposer({
   // New transcript chunks are appended after this prefix so previous phrases are never lost.
   const draftBeforeMic = useRef('');
 
-  // Offline recognition on the backend (Canary or the streaming Zipformer): the live text and
-  // the final transcript fill the draft.
+  // Offline recognition, by Chrome's on-device Web Speech or else the backend's Canary: the live
+  // text and the final transcript fill the draft.
   const transcriber = useTranscriber((text) => {
     const prefix = draftBeforeMic.current.trim();
     const next = prefix ? `${prefix} ${text}` : text;
@@ -56,8 +56,9 @@ export function MessageComposer({
     }, 50);
   };
 
-  // The backend ends the capture on a pause, on a second tap or on an error. Whatever it heard
-  // goes into the box so the student can check it before sending.
+  // The capture ends on a second tap, on an error, or when the engine hears the student stop: a
+  // pause for the backend, 10 s of silence for Web Speech. Whatever it heard goes into the box so
+  // the student can check it before sending.
   const wasListening = useRef(false);
   useEffect(() => {
     if (wasListening.current && !listening) {

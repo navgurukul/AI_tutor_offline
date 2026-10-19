@@ -358,7 +358,8 @@ Canary in the development profile, is the fallback. The choice is made in `front
   words, or at 30 s.
 
 In development builds the browser console shows `[STT] engine` with the engine chosen for each
-dictation and why. The backend never sees Chrome's dictations, so they are not in
+dictation and why, and the **Dev** tab at the top right shows it too, with the pack's state and the
+models the backend runs. The backend never sees Chrome's dictations, so they are not in
 `backend/logs/stt_latency.jsonl`. To try the Canary path in Chrome, start it with a fresh profile
 while offline: the install fails and Canary takes over.
 

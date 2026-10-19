@@ -102,7 +102,7 @@ POC and from the decisions taken on 5–6 Oct 2026:
 | [0009](#adr-0009--a-native-launcher-and-supervisor-replaces-launchps1) | A native, signed launcher and supervisor (`AITutor.exe`, Go) replaces `launch.ps1` | Proposed |
 | [0010](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile) | Engines are providers behind ports, chosen by a profile | Proposed |
 | [0011](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component) | A new repository: `backend/` and `frontend/` at the root, the backend split by component | Proposed |
-| [0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) | Dictate with Chrome's on-device recognizer when its language pack is ready, with Sherpa otherwise | Proposed |
+| [0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) | Dictate with Chrome's on-device recognizer when its language pack is ready, with Sherpa (Canary) otherwise | Accepted |
 
 ### Working on this pack
 
@@ -1223,9 +1223,10 @@ recordings decide D-2.
 
 #### 5.4 Chrome's on-device recognizer first (UI, ADR-0012)
 
-Before Sherpa, the UI tries Chrome's own recognizer, held to the laptop with `processLocally`, so
-the audio never leaves it. A browser without `processLocally` is never used for speech: without
-it, Chrome sends the audio to Google's servers. The recognizer needs a language pack. Chrome has
+Before Sherpa (§5.3: Canary-180M-Flash in the development profile), the UI tries Chrome's own
+recognizer, held to the laptop with `processLocally`, so the audio never leaves it. A browser
+without `processLocally` is never used for speech: without it, Chrome sends the audio to Google's
+servers. The recognizer needs a language pack. Chrome has
 none for Indian English and matches packs by language, so the UI asks for `en-US`.
 
 | The pack, as Chrome reports it | What happens |
@@ -1245,7 +1246,9 @@ Sherpa. A missing pack or a refused microphone does not count as a failure of th
 
 Chrome's recognizer does not end the utterance at a pause: it ends on the student's second tap,
 after 10 s without new words, or at 30 s, the length Sherpa takes at most. Each engine ends with
-one `final`, after which the UI returns to `idle` with the words in the question box.
+one `final`, after which the UI returns to `idle` with the words in the question box. After the
+second tap the UI waits up to 5 s for that `final`: Chrome's recognizer sends it within 2 s, and
+Canary decodes the words since its last decode first, which takes seconds on a slow laptop.
 
 The backend never sees these utterances, so they are not in `stt_latency.jsonl`. In development
 builds the console logs `[STT] engine` with the engine chosen and why.
@@ -4759,7 +4762,7 @@ pin ourselves.
 ### ADR-0002 · Speech runs in the backend: sherpa-onnx STT, Piper TTS
 
 **Status:** Accepted (team decision) · **Date:** 6 Oct 2026 · Speech input amended by
-[ADR-0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) (proposed)
+[ADR-0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback)
 
 #### Context
 
@@ -5251,7 +5254,8 @@ use case in the core's services, and its engine in `providers/`.
 
 ### ADR-0012 · Chrome's on-device recognizer first, Sherpa as the fallback
 
-**Status:** Proposed · **Date:** 16 Oct 2026 · Amends ADR-0002 for speech input
+**Status:** Accepted (team decision, 19 Oct 2026) · **Date:** 16 Oct 2026 · Amends ADR-0002 for
+speech input
 
 #### Context
 
@@ -5286,6 +5290,10 @@ Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
   dictations.
 - Both engines give `useTranscriber` the same messages (`partial`, then one `final`), so the
   composer does not know which engine ran (04 §5.4).
+- The fallback is NeMo Canary-180M-Flash on Sherpa, chosen by the team after trying each approach
+  on its own branch: it writes cased, punctuated text and shows the words while the student
+  speaks (04 §5.3). The development profile runs it; the shipped profile still runs the Zipformer
+  until the installer carries Canary. Either is one profile value away.
 
 #### Consequences
 
@@ -5321,6 +5329,11 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **ADR-0012 accepted, with Canary as the fallback; 04 §5.3 Canary, new.** The team chose the
+  hybrid: Chrome's on-device recognizer first, NeMo Canary-180M-Flash in the backend otherwise.
+  04 §5.3 describes Canary and its live text, with first measurements against the Zipformer,
+  and the components table names it. §5.4 says which model Sherpa runs and how long the UI
+  waits for the final after a tap. ADR-0012's status and decision changed.
 - **ADR-0012, new: Chrome's on-device recognizer first, Sherpa as the fallback.** Speech input
   uses Chrome's recognizer when its language pack is ready, installs the pack on the student's
   first click, and falls back to Sherpa. 04 has a new §5.4 and two new failure rows, and its goals

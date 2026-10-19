@@ -4,7 +4,6 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
-import SpeechModelsButton from '../../dev/SpeechModelsButton';
 import { useProfileStore } from '../../profiles/profileStore';
 import ChatSidebar from '../components/ChatSidebar';
 import MessageComposer from '../components/MessageComposer';
@@ -105,7 +104,6 @@ export default function ChatPage() {
             onVoice={(voiceOn) => setVoiceSettings({ voiceOn })}
             onSpeed={(speed) => setVoiceSettings({ speed })}
           />
-          {import.meta.env.DEV && <SpeechModelsButton />}
         </div>
 
         <MessageList

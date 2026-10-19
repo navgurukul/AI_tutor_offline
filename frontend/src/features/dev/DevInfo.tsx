@@ -1,19 +1,24 @@
 import { RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { getSystemInfo } from '../../api/endpoints/system'
 import type { SystemInfo } from '../../api/types'
-import { devInfoSections } from '../utils/devInfo'
-import IconButton from './IconButton'
+import IconButton from '../../shared/components/IconButton'
+import { latestEngine, subscribeEngine } from '../voice/lastEngine'
+import { onDeviceSpeech, type OnDeviceStatus } from '../voice/onDeviceSpeech'
+import { devInfoSections } from './devInfoSections'
 import styles from './DevInfo.module.css'
 
-// For developers testing a build: a tab at the top right that opens which models this run uses
-// and whether the browser is online. Development builds only; ScreenLayout loads it behind
+// For developers testing a build: a tab at the top right that opens which engine took the last
+// dictation, whether Chrome's language pack is ready, which models the backend runs and whether
+// the browser is online. Development builds only; ScreenLayout loads it behind
 // import.meta.env.DEV, so a built app does not contain it.
 export default function DevInfo() {
   const [open, setOpen] = useState(false)
   const [online, setOnline] = useState(() => navigator.onLine)
   const [info, setInfo] = useState<SystemInfo | null>(null)
   const [failure, setFailure] = useState<string>()
+  const [pack, setPack] = useState<OnDeviceStatus | null>(null)
+  const lastDictation = useSyncExternalStore(subscribeEngine, latestEngine)
   const request = useRef(0)
   const root = useRef<HTMLDivElement>(null)
   const tab = useRef<HTMLButtonElement>(null)
@@ -30,11 +35,16 @@ export default function DevInfo() {
     }
   }, [])
 
-  // Asked on every open and on Ask again: a restarted backend may run other models.
+  // Asked on every open and on Ask again: a restarted backend may run other models, and the pack
+  // may have finished downloading.
   const load = useCallback(() => {
     const current = ++request.current
     setInfo(null)
     setFailure(undefined)
+    setPack(null)
+    void onDeviceSpeech.status().then((status) => {
+      if (request.current === current) setPack(status)
+    })
     getSystemInfo().then(
       (value) => {
         if (request.current === current) setInfo(value)
@@ -76,7 +86,7 @@ export default function DevInfo() {
         className={`label ${styles.tab}`}
         aria-expanded={open}
         aria-controls={panelId}
-        title="Models and network (development builds only)"
+        title="Dictation, models and network (development builds only)"
         onClick={() => setOpen((value) => !value)}
       >
         <span className={online ? `${styles.dot} ${styles.online}` : styles.dot} aria-hidden="true" />
@@ -95,7 +105,11 @@ export default function DevInfo() {
               <X aria-hidden="true" />
             </IconButton>
           </header>
-          {devInfoSections(info, online, failure).map((section) => (
+          {devInfoSections(info, online, failure, {
+            last: lastDictation,
+            pack,
+            disabledBy: onDeviceSpeech.disabledBy,
+          }).map((section) => (
             <section key={section.title} className={styles.section}>
               <h3 className={`caption ${styles.sectionTitle}`}>{section.title}</h3>
               <dl className={styles.rows}>

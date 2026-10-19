@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SystemInfo } from '../../api/types'
-import { devInfoSections } from './devInfo'
+import { devInfoSections, type DictationState } from './devInfoSections'
 
 const info: SystemInfo = {
   app_version: '0.1.0+7ce8bd7',
@@ -28,6 +28,35 @@ describe('devInfoSections', () => {
 
   it('says when the browser is offline', () => {
     expect(devInfoSections(info, false)[0]?.rows).toEqual([{ label: 'Internet', value: 'Offline', tone: 'off' }])
+  })
+
+  it('shows which engine took the last dictation and whether the pack is ready', () => {
+    const dictation = devInfoSections(info, true, undefined, {
+      last: { engine: 'webspeech', reason: 'language pack installed' },
+      pack: 'available',
+      disabledBy: null,
+    })[1]
+    expect(dictation).toEqual({
+      title: 'Dictation',
+      rows: [
+        { label: 'Last dictation', value: 'Web Speech (Chrome, on device)', note: 'language pack installed' },
+        { label: 'Chrome pack', value: 'en-US · Installed', tone: 'ok' },
+      ],
+    })
+  })
+
+  it('says when no dictation ran yet, the pack is being checked, or Web Speech is off', () => {
+    const rows = (dictation: DictationState) => devInfoSections(info, true, undefined, dictation)[1]?.rows
+    expect(rows({ last: null, pack: null, disabledBy: null })).toEqual([
+      { label: 'Last dictation', value: 'None yet' },
+      { label: 'Chrome pack', value: 'en-US · Checking…' },
+    ])
+    expect(
+      rows({ last: { engine: 'sherpa', reason: 'Web Speech failed during dictation (network)' }, pack: 'available', disabledBy: 'network' }),
+    ).toEqual([
+      { label: 'Last dictation', value: 'Backend', note: 'Web Speech failed during dictation (network)' },
+      { label: 'Chrome pack', value: 'en-US · Installed', note: 'Web Speech is off for this page (network)', tone: 'off' },
+    ])
   })
 
   it('says whether the backend is still being asked or did not answer', () => {

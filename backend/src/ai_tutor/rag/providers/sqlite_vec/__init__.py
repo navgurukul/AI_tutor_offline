@@ -124,6 +124,7 @@ class SqliteVecKnowledgeBase:
         """)
         conn.executemany("INSERT OR IGNORE INTO meta VALUES (?, ?)", expected.items())
         conn.commit()
+        _flush_wal(conn)
 
     def initialize(self) -> None:
         with self._lock:
@@ -241,6 +242,7 @@ class SqliteVecKnowledgeBase:
                             INSERT INTO chunk_vectors (chunk_id, grade, subject, embedding)
                             VALUES (?, ?, ?, ?)
                         """, (cursor.lastrowid, grade, subject, pack_f32(vector)))
+                _flush_wal(conn)
             logger.info("Indexed book %s with %d passages", book_id, len(chunks))
             return IngestedBook(
                 book_id, title, grade, subject, doc.page_count, len(chunks), doc.warnings,
@@ -258,6 +260,7 @@ class SqliteVecKnowledgeBase:
                         (SELECT id FROM chunks WHERE book_id = ?)
                     """, (book_id,))
                     conn.execute("DELETE FROM books WHERE book_id = ?", (book_id,))
+                _flush_wal(conn)
         except sqlite3.Error as exc:
             raise IndexUnavailable(f"Book deletion failed: {exc}") from exc
 
@@ -268,6 +271,17 @@ class SqliteVecKnowledgeBase:
             return [{**dict(row), "warnings": json.loads(row["warnings"])} for row in rows]
         except sqlite3.Error as exc:
             raise IndexUnavailable(f"Book listing failed: {exc}") from exc
+
+
+def _flush_wal(conn: sqlite3.Connection) -> None:
+    """Moves everything written so far into the .db file and empties the -wal file beside it.
+
+    A packaged backend can be killed without closing its connections, which leaves the -wal file
+    behind. If someone then copies a new user-library.db over the old one, SQLite replays that
+    stale log over the new file and the library reads as empty, with no error. Emptying the log
+    after every write keeps the .db file the whole library whenever nothing is being written.
+    """
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def _ms(start: float, end: float) -> int:

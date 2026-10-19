@@ -3,6 +3,7 @@ import logging
 import shutil
 import socket
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -15,11 +16,13 @@ from ai_tutor.common.errors import (
     TutorError,
     UnreadableDocument,
 )
+from ai_tutor.ingestion.jobs import IngestionJob
 from ai_tutor.ingestion.providers.textbook_ingest import TextbookIngestParser
 from ai_tutor.rag.chunking import chunk_document
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.e5 import E5Embedding
 from ai_tutor.rag.providers.sqlite_vec import SqliteVecKnowledgeBase
+from ai_tutor.storage.providers.sqlite.jobs import SqliteJobRepository
 from conftest import FakeEmbedding, make_pdf, parsed_document
 
 
@@ -166,6 +169,39 @@ def test_search_logs_how_close_the_nearest_came_even_when_cut_off(
     found, cut_off = [r.fields for r in caplog.records if getattr(r, "event", None) == "rag.searched"]
     assert (found["distances"], found["chunks"]) == ([0.0], 1)
     assert (cut_off["distances"], cut_off["chunks"], cut_off["max_distance"]) == ([1.0], 0, 0.1)
+
+
+def test_a_killed_backend_leaves_no_log_to_replay_over_a_copied_library(tmp_path: Path):
+    """The target laptop: a backend that is killed, not stopped, leaves its -wal file behind. A
+    user-library.db copied in by hand was then read through that stale log, as an empty one."""
+    built = tmp_path / "built" / "user-library.db"
+    source = SqliteVecKnowledgeBase(built, FakeEmbedding())
+    source.ingest_document(parsed_document(), "a", "Class 9 Science", 9, "science")
+    source.close()
+    running = tmp_path / "running" / "user-library.db"
+    kb = SqliteVecKnowledgeBase(running, FakeEmbedding())
+    kb.initialize()
+    jobs = SqliteJobRepository(running)
+    try:
+        jobs.add(IngestionJob(
+            "job", "s-" + "b" * 12, "book.pdf", "Other", 9, "science", datetime.now(UTC).isoformat(),
+        ), b"%PDF", "sha")
+        kb.ingest_document(parsed_document("Delhi is the capital."), "b", "Other", 9, "science")
+        kb.delete_book("b")
+        laptop = tmp_path / "laptop"
+        laptop.mkdir()
+        # The killed backend's -wal file as it is now, beside the library copied over its .db.
+        shutil.copy(running.with_name("user-library.db-wal"), laptop)
+        shutil.copy(built, laptop)
+        copied = SqliteVecKnowledgeBase(laptop / "user-library.db", FakeEmbedding())
+        try:
+            assert [book["title"] for book in copied.list_books()] == ["Class 9 Science"]
+            assert len(copied.retrieve("photosynthesis", 9, "science")) == 1
+        finally:
+            copied.close()
+    finally:
+        jobs.close()
+        kb.close()
 
 
 def test_failed_reingestion_is_atomic(tmp_path: Path):

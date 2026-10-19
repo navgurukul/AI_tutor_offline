@@ -1,0 +1,118 @@
+# Builds the Windows test installers from one payload: full, AITutor-Setup-<version>-<commit>.exe
+# and the .bin beside it, and lite, the same names with -lite. Each is its own artifact, so a
+# tester downloads only the one they need.
+#
+# Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
+# the Actions tab once this file is on the default branch. The payload build is portable; only the
+# Inno Setup compile needs Windows, which is why this runs on a Windows runner.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["installer-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # Downloads and models are large, pinned and immutable, so they are cached by their pins.
+      - uses: actions/cache/restore@v4
+        id: payload-cache
+        with:
+          path: |
+            build/cache/downloads
+            build/cache/models
+            build/cache/ollama-blobs
+          key: payload-${{ hashFiles('packaging/pins/*.json') }}
+
+      - name: Build the payload
+        env:
+          GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
+        run: python backend/tools/payload/build_payload.py --out build/payload
+
+      # Saved before the compile, so a failing compile keeps the 5 GB of downloads.
+      - uses: actions/cache/save@v4
+        if: steps.payload-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/cache/downloads
+            build/cache/models
+            build/cache/ollama-blobs
+          key: ${{ steps.payload-cache.outputs.cache-primary-key }}
+
+      - name: Install Inno Setup (pinned)
+        shell: pwsh
+        run: |
+          $pin = (Get-Content packaging/pins/runtime.json -Raw | ConvertFrom-Json).inno_setup
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup.exe"
+          Invoke-WebRequest -Uri $pin.url -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $pin.sha256) { throw "Inno Setup $($pin.version): SHA-256 $hash does not match the pin" }
+          $dir = Join-Path $env:RUNNER_TEMP "inno"
+          Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=`"$dir`"" -Wait
+          if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe was not installed in $dir" }
+          "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Full carries its own Ollama, chat model and E5. Lite leaves them out and uses the ones
+      # already on the laptop, which Setup finds or the tester browses to.
+      - name: Compile the installers
+        shell: pwsh
+        run: |
+          $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
+          $model, $tag = $build.chat_model.Split(":")
+          # Lite's installed size leaves out Ollama and the chat model. E5 still counts: Setup
+          # copies it in from the folder the tester picks.
+          $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
+          foreach ($variant in "full", "lite") {
+            $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
+              "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
+              "/DOutputDir=$PWD\build\installer\$variant")
+            if ($variant -eq "lite") {
+              $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
+            } else {
+              $defines += "/DPayloadMB=$($build.payload_mb)"
+            }
+            & $env:ISCC @defines packaging\installer\AITutor.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $variant with exit code $LASTEXITCODE" }
+            Get-ChildItem build/installer/$variant | ForEach-Object { "{0,-50} {1,8:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-Setup-${{ github.ref_name }}-full
+          path: build/installer/full/*
+          retention-days: 14
+          compression-level: 0  # the .bin is already compressed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-Setup-${{ github.ref_name }}-lite
+          path: build/installer/lite/*
+          retention-days: 14
+          compression-level: 0

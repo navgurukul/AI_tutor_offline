@@ -43,15 +43,17 @@ def profile_hash(profile: Profile) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def app_version(packaged: bool) -> str:
+def app_version(packaged: bool, environ: Mapping[str, str] = os.environ) -> str:
     """The backend's version. In development it adds the commit, and `.dirty` when the backend
-    has changes not yet committed, such as `0.1.0+27fe940.dirty`."""
+    has changes not yet committed, such as `0.1.0+27fe940.dirty`. A packaged test build adds the
+    commit its payload was built from, which the launcher passes as AITUTOR_BUILD_ID."""
     try:
         version = metadata.version("ai-tutor-backend")
     except metadata.PackageNotFoundError:
         version = "0"
     if packaged:
-        return version
+        build = environ.get("AITUTOR_BUILD_ID", "").strip().replace("-", ".")  # e612ab0-dirty
+        return f"{version}+{build}" if build else version
     commit = _git("rev-parse", "--short", "HEAD")
     if not commit:
         return version

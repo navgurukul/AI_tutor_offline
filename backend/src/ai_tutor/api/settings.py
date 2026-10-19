@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 
@@ -24,6 +24,8 @@ class ApiSettings:
     allowed_origins: frozenset[str] = DEFAULT_ALLOWED_ORIGINS
     stt_start_timeout_seconds: float = 10.0
     stt_idle_timeout_seconds: float = 5.0
+    # The launcher's per-start secret for /internal/* (12 §7). Unset in development: no routes.
+    control_token: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> ApiSettings:
@@ -46,6 +48,7 @@ class ApiSettings:
                 values.get("AITUTOR_STT_IDLE_TIMEOUT_SECONDS", "5"),
                 "AITUTOR_STT_IDLE_TIMEOUT_SECONDS",
             ),
+            control_token=values.get("AITUTOR_CONTROL_TOKEN") or None,
         )
 
 

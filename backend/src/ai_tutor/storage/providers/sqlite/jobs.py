@@ -31,15 +31,24 @@ class SqliteJobRepository:
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_ingestion_jobs_sha
                 ON ingestion_jobs(sha256) WHERE status NOT IN ('failed', 'cancelled');
             """)
+            self._flush_wal()
         except (sqlite3.Error, OSError) as exc:
             raise IndexUnavailable(f"Cannot initialize ingestion job storage: {exc}") from exc
+
+    def _flush_wal(self) -> None:
+        # This file is the student library too: leave no -wal file that a killed backend could
+        # replay over a replaced user-library.db (see the sqlite_vec provider's _flush_wal).
+        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     @contextmanager
     def _access(self) -> Generator[sqlite3.Connection]:
         with self._lock:
             try:
+                changes = self._conn.total_changes
                 with self._conn:
                     yield self._conn
+                if self._conn.total_changes != changes:
+                    self._flush_wal()
             except sqlite3.Error as exc:
                 raise IndexUnavailable(f"Ingestion job storage failed: {exc}") from exc
 

@@ -1,0 +1,48 @@
+# The shipped profile: a school laptop with 8 GB, 4 cores and no GPU (14 §5).
+# The launcher points AITUTOR_PROFILE here and fills in where everything is installed. Override one
+# value with an environment variable named after its key path, such as
+# AITUTOR__CHAT_MODEL__NUM_CTX=3072.
+profile = "reference-8gb"
+
+[speech_to_text]
+provider = "sherpa"
+model = "indian-english-zipformer-int8"
+model_dir = "{models}/stt/indian-english-zipformer-int8"
+vad_min_silence_ms = 1200
+threads = 2
+sample_rate = 16000
+feature_dim = 80
+max_utterance_s = 30
+preload = true
+
+[chat_model]
+provider   = "ollama"
+host       = "http://127.0.0.1:11435"   # the bundled Ollama, never a separately installed one
+model      = "qwen3.5:2b-q4_K_M"        # D-1; must match packaging/pins/runtime.json
+num_ctx    = 4096
+keep_alive = -1                         # stay loaded while the app runs; closing it frees the RAM
+think      = false
+
+[generation]
+temperature = 0.3
+max_tokens  = 400
+
+[knowledge_base]
+provider     = "local"
+k            = 2
+max_distance = 0.17
+
+[context]
+passage_max_chars = 600
+budget_chars      = 1000
+
+[prompts]
+template_set = "poc-v1"
+
+[logging]
+level           = "INFO"
+levels          = ""
+console         = "off"        # nobody reads a console on a student's laptop
+file            = true         # backend.log in AITUTOR_LOG_DIR
+turn_csv        = true
+capture_prompts = false        # students' questions stay out of the logs (09 §4)

@@ -1,8 +1,13 @@
 from pathlib import Path
 
+import pytest
+
+from ai_tutor.common.profile import load_profile
 from ai_tutor.speech import create_speech_to_text
 from ai_tutor.speech.providers.sherpa.canary import CanarySpeechToText
 from ai_tutor.speech.providers.sherpa.recognizer import SherpaSpeechToText
+
+SHIPPED_PROFILE = Path(__file__).resolve().parents[6] / "profiles" / "reference-8gb.toml"
 
 
 def test_factory_builds_sherpa_with_profile_values_and_model_paths(tmp_path: Path) -> None:
@@ -82,4 +87,17 @@ def test_factory_finds_a_zipformer_by_its_model_name_when_no_folder_is_given(
     assert isinstance(provider, SherpaSpeechToText)
     assert not provider.cased_output
     assert provider.config.model_dir == tmp_path / "stt" / "indian-english-zipformer-int8"
+    provider.close()
+
+
+@pytest.mark.parametrize("model", ["canary-180m-flash-int8", "indian-english-zipformer-int8"])
+def test_the_shipped_profile_finds_an_overridden_model_in_its_own_folder(
+    tmp_path: Path, model: str
+) -> None:
+    profile = load_profile(SHIPPED_PROFILE, {"AITUTOR__SPEECH_TO_TEXT__MODEL": model})
+
+    provider = create_speech_to_text(profile.section("speech_to_text"), tmp_path)
+
+    assert isinstance(provider, CanarySpeechToText | SherpaSpeechToText)
+    assert provider.config.model_dir == tmp_path / "stt" / model
     provider.close()

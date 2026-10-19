@@ -196,7 +196,7 @@ describe('openWebSpeechCapture', () => {
     expect(messages.at(-1)).toMatchObject({ type: 'final', reason: 'max_length', duration_ms: 30_000 });
   });
 
-  it('still sends the final when Chrome never ends the session after a tap', async () => {
+  it('still sends the final, and lets go of the microphone, when Chrome never ends the session after a tap', async () => {
     const { messages, opening, recognition } = open();
     recognition.started();
     const capture = await opening;
@@ -212,6 +212,22 @@ describe('openWebSpeechCapture', () => {
       duration_ms: 2_000,
       decode_ms: 2_000,
     });
+    expect(recognition.aborts).toBe(1);
+  });
+
+  it('lets go of the microphone when the student taps while Chrome is starting its next session', async () => {
+    const { messages, opening, recognition } = open();
+    recognition.started();
+    const capture = await opening;
+
+    recognition.heard('Why does a compass');
+    recognition.ended();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(recognition.starts).toBe(2); // asked to start, and not started yet
+    capture.stop();
+
+    expect(messages.at(-1)).toMatchObject({ type: 'final', text: 'Why does a compass', reason: 'stop' });
+    expect(recognition.aborts).toBe(1);
   });
 
   it('turns down the tap with the reason when the pack is not ready, so Sherpa can take it', async () => {

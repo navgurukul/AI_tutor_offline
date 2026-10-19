@@ -107,6 +107,9 @@ export function openWebSpeechCapture(
     const finish = (reason: FinalReason) => {
       if (finished) return;
       release();
+      // Chrome may still hold the microphone: a session that never ended after stop(), or a
+      // restart that has not begun yet. Nothing may keep listening once the final is sent.
+      abortRecognition();
       onMessage({
         type: 'final',
         text: text(),

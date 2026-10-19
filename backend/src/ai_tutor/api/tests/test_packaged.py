@@ -93,6 +93,7 @@ def test_system_info_tells_the_ui_which_version_this_is(client: TestClient) -> N
     assert info["app_version"] == client.get("/health").json()["version"]
     assert (info["api_version"], info["packaged"]) == ("v1", False)
     assert info["models"]["llm"] == "fake:scripted"
+    assert "embedder" not in info["models"]  # the sample library embeds nothing
 
 
 @pytest.mark.parametrize(

@@ -6,8 +6,9 @@ profile = "reference-8gb"
 
 [speech_to_text]
 provider = "sherpa"
+# No model_dir: each model's files are in {models}/stt/<model>, so overriding the model with
+# AITUTOR__SPEECH_TO_TEXT__MODEL finds that model's own files.
 model = "indian-english-zipformer-int8"
-model_dir = "{models}/stt/indian-english-zipformer-int8"
 vad_min_silence_ms = 1200
 threads = 2
 sample_rate = 16000

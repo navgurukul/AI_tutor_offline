@@ -31,6 +31,7 @@ def test_info_names_the_loaded_speech_models(client_with: Callable[..., TestClie
         SpeechService(FakeSpeechToText()),
         TtsService(FakeTextToSpeech(voices=voices)),
     )
+    client.app.state.rag = object()  # type: ignore[attr-defined]  # as when the library was built
 
     info = client.get(INFO).json()
 

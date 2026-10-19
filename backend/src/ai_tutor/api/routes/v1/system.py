@@ -27,7 +27,8 @@ async def system_info(request: Request) -> SystemInfo:
         packaged=run.packaged,
         models=SystemModels(
             llm=services.chat_model.id,
-            embedder=rag_settings.model_path.name,
+            # Only a run that built its library embeds; the sample library does not.
+            embedder=rag_settings.model_path.name if getattr(state, "rag", None) else None,
             stt=_stt_model(getattr(state, "speech_service", None)),
             tts_voice=await _tts_voice(getattr(state, "tts_service", None)),
         ),

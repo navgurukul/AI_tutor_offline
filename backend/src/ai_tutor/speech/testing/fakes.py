@@ -24,6 +24,7 @@ class FakeSpeechToText:
     provider_id = "fake"
     model_id = "fake"
     max_utterance_s = 30
+    cased_output = False
 
     def __init__(self) -> None:
         self.stream = FakeRecognitionStream()

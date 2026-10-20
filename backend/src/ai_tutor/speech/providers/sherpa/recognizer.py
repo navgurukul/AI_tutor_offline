@@ -188,6 +188,7 @@ class SherpaRecognitionStream:
 class SherpaSpeechToText:
     blocking = True
     provider_id = "sherpa"
+    cased_output = False
 
     def __init__(self, config: SherpaSttConfig) -> None:
         self.config = config

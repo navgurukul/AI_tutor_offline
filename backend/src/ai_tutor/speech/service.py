@@ -42,6 +42,11 @@ class SpeechService:
         return self._case_restorer is not None
 
     @property
+    def case_restoration_needed(self) -> bool:
+        """False for a model that writes cased text itself."""
+        return not self.stt.cased_output
+
+    @property
     def stt_max_utterance_bytes(self) -> int:
         return self.stt.max_utterance_s * 16000 * 2
 

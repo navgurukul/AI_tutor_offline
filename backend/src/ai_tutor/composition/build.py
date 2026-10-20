@@ -138,7 +138,7 @@ def build_speech_service() -> SpeechService | None:
     provider = create_speech_to_text(values, models_dir)
     case_restorer = None
     if not provider.cased_output:
-        # Only for a model that writes upper case: the casing model holds torch, ~0.5 GB.
+        # Only for a model that writes upper case: loading its ONNX graph adds about 45 MB.
         try:
             case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
         except FileNotFoundError as exc:

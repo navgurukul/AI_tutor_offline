@@ -41,10 +41,10 @@
 #define VCRedistVersion "14.44.35211.0"
 ; The E5 files a lite install copies from the folder the tester picks. Must match embedding_model
 ; in packaging/pins/runtime.json, sorted; the payload build checks.
-#define E5Files "1_Pooling\config.json|config.json|model.safetensors|modules.json|sentence_bert_config.json|sentencepiece.bpe.model|special_tokens_map.json|tokenizer.json|tokenizer_config.json"
+#define E5Files "config.json|model.onnx|tokenizer.json"
 #ifdef Lite
-  #define E5WeightsSize FileSize(Payload + "\models\embeddings\e5-small\model.safetensors")
-  #if E5WeightsSize <= 0
+  #define E5ModelSize FileSize(Payload + "\models\embeddings\e5-small\model.onnx")
+  #if E5ModelSize <= 0
     #error The payload has no E5 model to check a tester's copy against. Build the payload first.
   #endif
 #endif
@@ -304,7 +304,7 @@ begin
     Result := 'Setup replaces this folder. Choose the earlier AI Tutor''s.';
 end;
 
-{ Every pinned E5 file, and weights of exactly the bundled size, so a different model is refused. }
+{ Every pinned E5 file, and model of exactly the bundled size, so a different model is refused. }
 function E5Problem(Dir: String): String;
 var
   Names: TArrayOfString;
@@ -324,7 +324,7 @@ begin
       Result := 'No ' + Names[I] + ' here. Browse to the e5-small folder.';
       Exit;
     end;
-  if not FileSize(Dir + '\model.safetensors', Size) or (Size <> {#E5WeightsSize}) then
+  if not FileSize(Dir + '\model.onnx', Size) or (Size <> {#E5ModelSize}) then
     Result := 'A different E5 model. Browse to multilingual-e5-small.';
 end;
 
@@ -382,7 +382,7 @@ var
   Dir: String;
 begin
   Dir := Clean(E5DirEdit.Text);
-  if BrowseForFolder('Choose the e5-small folder: the one that holds model.safetensors.', Dir,
+  if BrowseForFolder('Choose the e5-small folder: the one that holds model.onnx.', Dir,
        False) then
     E5DirEdit.Text := Dir;
 end;
@@ -634,7 +634,7 @@ begin
 end;
 
 { True when this laptop's Visual C++ runtime is missing or older than the bundled one, which
-  torch, onnxruntime and pymupdf need. }
+  onnxruntime and pymupdf need. }
 function VCRedistNeeded: Boolean;
 var
   Key: String;

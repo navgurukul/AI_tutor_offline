@@ -50,17 +50,16 @@ STEPS = ("python", "ollama", "packages", "web", "models", "library", "app", "man
 WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.12"]
 
 # Build-time only, never imported by the app: C headers, link libraries, the IDE.
-PRUNE_DIRS = ("python/include", "python/libs", "python/Lib/idlelib", "python/Scripts",
-              "python/Lib/site-packages/torch/include", "python/Lib/site-packages/torch/share")
+PRUNE_DIRS = ("python/include", "python/libs", "python/Lib/idlelib", "python/Scripts")
 # Files the installed app's --check looks for: one per thing that must be there. Ollama and the
 # chat model are checked where launcher.json points, since a lite install uses the POC's copies.
 EXPECTED_FILES = (
     "python/python.exe",
     "python/pythonw.exe",
     "python/Lib/site-packages/sqlite_vec/vec0.dll",
-    "models/embeddings/e5-small/model.safetensors",
+    "models/embeddings/e5-small/model.onnx",
     "models/stt/indian-english-zipformer-int8/model-manifest.json",
-    "models/stt/case-restorer/model.safetensors",
+    "models/stt/case-restorer/model.onnx",
     "models/tts/model.onnx",
     "models/tts/model.json",
     "profiles/reference-8gb.toml",
@@ -127,10 +126,13 @@ def fresh(path: Path) -> Path:
     return path
 
 
-def copy_tree(source: Path, dest: Path) -> None:
+def copy_tree(source: Path, dest: Path, *, exclude_safetensors: bool = False) -> None:
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".*.part", "*.part", ".DS_Store"))
+    patterns = [".*.part", "*.part", ".DS_Store"]
+    if exclude_safetensors:
+        patterns.append("*.safetensors")
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(*patterns))
 
 
 def build_python() -> Path:
@@ -205,8 +207,11 @@ def step_packages(payload: Path, cache: Path) -> None:
         raise SystemExit(f"Non-Windows binaries in the payload, such as {foreign[0]}.")
     if not (site / "sqlite_vec" / "vec0.dll").is_file():
         raise SystemExit("sqlite-vec has no vec0.dll: vector search would be dead on device.")
-    if any("cuda" in p.name.lower() for p in (site / "torch" / "lib").iterdir()):
-        raise SystemExit("torch is a CUDA build; the laptops need the CPU one.")
+    forbidden = (
+        "torch", "torchgen", "functorch", "sentence_transformers", "transformers", "safetensors",
+    )
+    if any((site / name).exists() for name in forbidden):
+        raise SystemExit("The runtime payload unexpectedly contains a PyTorch model dependency.")
     log(f"packages installed: {sum(1 for _ in site.rglob('*.pyd'))} .pyd files")
 
 
@@ -248,19 +253,32 @@ def step_models(payload: Path, cache: Path, ollama_store: Path | None) -> None:
     for tool in ("fetch_stt_model", "fetch_stt_case_model", "fetch_tts_model"):
         run(["uv", "run", "--project", BACKEND, "--frozen", "--no-dev", "python", "-m",
              f"ai_tutor.tools.{tool}"], env=env)
-    copy_tree(store / "stt", models / "stt")
+    case_model_dir = store / "stt" / "case-restorer"
+    run([
+        "uv", "run", "--project", BACKEND, "--frozen", "--no-dev", "--group", "model-export",
+        "python", REPO / "backend" / "tools" / "export_case_restorer_onnx.py",
+        "--model-dir", case_model_dir,
+    ])
+    case_pin = json.loads((PINS / "stt-case-restorer.json").read_text(encoding="utf-8"))
+    for name, asset in case_pin["runtime_files"].items():
+        target = case_model_dir / name
+        if not target.is_file() or target.stat().st_size != asset["size"] or sha256(target) != asset["sha256"]:
+            raise SystemExit(f"Exported case-restoration model {name} does not match its pin.")
+
+    copy_tree(store / "stt", models / "stt", exclude_safetensors=True)
     copy_tree(store / "tts", models / "tts")
 
     # Embeddings: intfloat/multilingual-e5-small at a pinned revision, only the files E5 needs.
     e5 = pins()["embedding_model"]
     e5_dir = store / "embeddings" / "e5-small"
     for name, asset in e5["files"].items():
-        fetch(f"{e5['upstream']}/resolve/{e5['revision']}/{name}", e5_dir / name,
+        source_name = asset.get("source_path", name)
+        fetch(f"{e5['upstream']}/resolve/{e5['revision']}/{source_name}", e5_dir / name,
               asset["size"], asset["sha256"])
     (e5_dir / ".download_complete").write_text(json.dumps(
         {"repo": e5["model_id"], "revision": e5["revision"], "files": len(e5["files"])},
         indent=2) + "\n", encoding="utf-8")
-    copy_tree(e5_dir, models / "embeddings" / "e5-small")
+    copy_tree(e5_dir, models / "embeddings" / "e5-small", exclude_safetensors=True)
 
     stage_chat_model(payload, cache, ollama_store)
 
@@ -456,8 +474,7 @@ def step_manifest(payload: Path, cache: Path) -> None:
         shutil.rmtree(junk) if junk.is_dir() else junk.unlink()
 
     # The app folder is read-only to students, so Python can never write .pyc files there;
-    # without these every start recompiles torch and transformers in memory. Hash-based .pyc
-    # files stay valid however the installer sets file times.
+    # Hash-based .pyc files stay valid however the installer sets file times.
     compiled = subprocess.run(
         [str(build_python()), "-m", "compileall", "-q", "-j", "0",
          "--invalidation-mode", "unchecked-hash", str(payload / "python" / "Lib")],

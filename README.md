@@ -87,37 +87,38 @@ uv run pytest                                                    # no Ollama nee
    pip install src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl
    pip install -e ".[ollama]"            # pytest pytest-asyncio as well, to run the tests
    ```
-4. **E5 embedding weights**: the repository contains the config and tokenizer files of
-   `backend/src/ai_tutor/rag/models/embeddings/e5-small/`, but not the 470 MB
-   `model.safetensors`, which is too large for Git and is shared separately. Copy it to:
+4. **E5 ONNX embedding model**: the repository contains the config and tokenizer files of
+   `backend/src/ai_tutor/rag/models/embeddings/e5-small/`, but not the 470 MB `model.onnx`,
+   which is too large for Git and is shared separately. Copy it to:
 
    ```text
-   backend/src/ai_tutor/rag/models/embeddings/e5-small/model.safetensors
+   backend/src/ai_tutor/rag/models/embeddings/e5-small/model.onnx
    ```
 
    It must be the `intfloat/multilingual-e5-small` revision
-   `614241f622f53c4eeff9890bdc4f31cfecc418b3` (470,641,600 bytes, SHA-256
-   `1A55775F53449DAC10A2BCBC312469FAC40B96D53198C407081A831F81C98477`). On Windows, verify with
-   `Get-FileHash model.safetensors -Algorithm SHA256`; on Linux/macOS, `sha256sum model.safetensors`.
-   The same file can also be downloaded from that Hugging Face revision.
+   `614241f622f53c4eeff9890bdc4f31cfecc418b3` ONNX export (470,268,510 bytes, SHA-256
+   `CA456C06B3A9505DDFD9131408916DD79290368331E7D76BB621F1CBA6BC8665`). On Windows, verify with
+   `Get-FileHash model.onnx -Algorithm SHA256`; on Linux/macOS, `sha256sum model.onnx`. The
+   published ONNX file is at
+   `https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model.onnx`.
 5. **Run** `uv run uvicorn ai_tutor.api.main:create_app --factory --reload`. Startup logs
-   `embedding.warmed` once E5 has loaded. A missing or incomplete model fails with
-   `Incomplete E5 model at ...`, naming the missing file.
+   `embedding.warmed` once E5 has loaded. Install the runtime with ONNX Runtime and tokenizers;
+   PyTorch is not a backend runtime dependency. A missing or incomplete model fails with
+   `Incomplete E5 ONNX model at ...`, naming the missing file.
 
 ### Local RAG and textbook ingestion
 
 `uv sync` installs the bundled `textbook-ingest` wheel as a declared local dependency, alongside
-Sentence-Transformers and sqlite-vec. Keep the wheel in
+ONNX Runtime, tokenizers and sqlite-vec. Keep the wheel in
 `backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`.
 
-The backend loads **intfloat/multilingual-e5-small** from
-`backend/src/ai_tutor/rag/models/embeddings/e5-small`, on CPU, once per application. It checks the
-tokenizer, weights, Sentence-Transformers modules and E5 configuration before loading with
-`local_files_only=True` and `trust_remote_code=False`. Query and document embeddings use `query: `
-and `passage: ` prefixes, 512-token maximum input and normalized 384-dimensional vectors.
-There is no runtime model download or substitute model. Restore the complete snapshot if model
-validation fails. The small snapshot files are committed; only `model.safetensors` is supplied
-separately (see step 4 above).
+The The backend loads the pinned **intfloat/multilingual-e5-small ONNX model** from
+`backend/src/ai_tutor/rag/models/embeddings/e5-small`, on CPU, once per application. It validates
+the tokenizer and E5 configuration before loading the local ONNX graph. Query and document
+embeddings use `query: ` and `passage: ` prefixes, 512-token maximum input, mean pooling and
+normalized 384-dimensional vectors. There is no runtime model download or substitute model.
+Restore the complete ONNX snapshot if model validation fails. The small snapshot files are
+committed; only `model.onnx` is supplied separately (see step 4 above).
 
 Optional environment settings:
 
@@ -264,6 +265,7 @@ install the project dependencies and provision and verify the model:
 uv sync --all-extras --group dev
 uv run python -m ai_tutor.tools.fetch_stt_model
 uv run python -m ai_tutor.tools.fetch_stt_case_model
+uv run --group model-export python tools/export_case_restorer_onnx.py
 uv run python -m ai_tutor.tools.check_environment
 ```
 
@@ -271,9 +273,11 @@ The model is stored under `backend/models/stt/indian-english-zipformer-int8/` an
 to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
 setup tool's generated `model-manifest.json`. The initial model download needs network access;
 normal transcription and case restoration are local. The case-model setup command installs a
-pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. It restores casing only;
-original punctuation, spacing, and the raw Sherpa transcript are retained. Case restoration is
-contextual and can still miscase unfamiliar names or acronyms, so review names in dictated text.
+pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. The one-time export
+uses the optional `model-export` dependency group; the resulting ONNX graph runs with ONNX Runtime
+and no PyTorch at runtime. It restores casing only; original punctuation, spacing, and the raw Sherpa
+transcript are retained. Case restoration is contextual and can still miscase unfamiliar names or
+acronyms, so review names in dictated text.
 The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
 asset hashes before reporting the speech setup ready.
 

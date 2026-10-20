@@ -102,3 +102,7 @@ def test_checked_in_pin_matches_the_downloaded_model_assets() -> None:
         "sha256": "bc54dd3bf4c63116a94084d78dc3c7d1827910c46dd4ef5c22f1854de38853fe",
         "size": 1_957_837,
     }
+    assert pin["runtime_files"]["model.onnx"] == {
+        "sha256": "1e37869102287ab10d24f451cfd51f654e4394f9151200cbadad0d860c2e5b7a",
+        "size": 44_667_801,
+    }

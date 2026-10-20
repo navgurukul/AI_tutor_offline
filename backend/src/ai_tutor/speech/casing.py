@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 import re
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
+
+import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
 
 CasingLabel = Literal["O", "CAP", "UPPER"]
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*", re.UNICODE)
@@ -67,80 +71,73 @@ class TranscriptCaseRestorer:
 
 
 class ReCasePunctPredictor:
-    """CPU inference adapter for the pinned ReCasePunct ALBERT casing head."""
+    """CPU ONNX inference adapter for the pinned ReCasePunct ALBERT casing head."""
 
     def __init__(
-        self, tokenizer: object, model: object, torch_module: object, max_length: int
+        self, tokenizer: Tokenizer, model: ort.InferenceSession, max_length: int,
     ) -> None:
         self._tokenizer = tokenizer
         self._model = model
-        self._torch = torch_module
         self._max_length = max_length
 
     @classmethod
     def from_local(cls, model_dir: Path) -> ReCasePunctPredictor:
-        required = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
+        required = ("config.json", "model.onnx", "tokenizer.json")
         missing = [name for name in required if not (model_dir / name).is_file()]
         if missing:
             raise FileNotFoundError(
-                f"Case-restoration assets missing from {model_dir}: {', '.join(missing)}. "
-                "Run `uv run python -m ai_tutor.tools.fetch_stt_case_model` during setup."
+                f"Case-restoration ONNX assets missing from {model_dir}: {', '.join(missing)}. "
+                "Fetch the pinned model and export it with "
+                "`backend/tools/export_case_restorer_onnx.py` during setup."
             )
+        import json
 
-        import torch
-        from safetensors.torch import load_file
-        from transformers import AlbertConfig, AlbertModel, AutoTokenizer
-
-        class ReCaseModel(torch.nn.Module):
-            def __init__(self, config: Any) -> None:
-                super().__init__()
-                self.albert = AlbertModel(config)
-                self.dropout = torch.nn.Dropout(config.classifier_dropout_prob)
-                self.punctuation_classifier = torch.nn.Linear(config.hidden_size, 11)
-                self.casing_classifier = torch.nn.Linear(config.hidden_size, 3)
-
-            def forward(
-                self,
-                input_ids: Any,
-                attention_mask: Any,
-                token_type_ids: Any | None = None,
-            ) -> Any:
-                outputs = self.albert(
-                    input_ids,
-                    attention_mask=attention_mask,
-                    token_type_ids=token_type_ids,
-                )
-                hidden = self.dropout(outputs.last_hidden_state)
-                return self.casing_classifier(hidden)
-
-        tokenizer = AutoTokenizer.from_pretrained(
-            str(model_dir), local_files_only=True, use_fast=True
-        )
-        config = AlbertConfig.from_pretrained(str(model_dir), local_files_only=True)
-        model = ReCaseModel(config)
-        model.load_state_dict(load_file(str(model_dir / "model.safetensors"), device="cpu"))
-        model.eval()
-        return cls(tokenizer, model, torch, config.max_position_embeddings)
+        try:
+            config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+            tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+            tokenizer.enable_truncation(max_length=config["max_position_embeddings"])
+            model = ort.InferenceSession(
+                str(model_dir / "model.onnx"),
+                providers=["CPUExecutionProvider"],
+            )
+            input_names = {value.name for value in model.get_inputs()}
+            if not {"input_ids", "attention_mask", "token_type_ids"} <= input_names:
+                raise ValueError("ONNX graph is missing a required ALBERT input")
+            if not any(value.name == "casing_logits" for value in model.get_outputs()):
+                raise ValueError("ONNX graph is missing casing_logits output")
+        except (
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            ort.capi.onnxruntime_pybind11_state.Fail,
+            ort.capi.onnxruntime_pybind11_state.InvalidArgument,
+            ort.capi.onnxruntime_pybind11_state.InvalidGraph,
+            ort.capi.onnxruntime_pybind11_state.InvalidProtobuf,
+            ort.capi.onnxruntime_pybind11_state.NoSuchFile,
+            ort.capi.onnxruntime_pybind11_state.RuntimeException,
+        ) as exc:
+            raise ValueError(
+                f"Cannot load local case-restoration ONNX model at {model_dir}: {exc}"
+            ) from exc
+        return cls(tokenizer, model, int(config["max_position_embeddings"]))
 
     def predict(self, words: Sequence[str]) -> Sequence[CasingLabel]:
         if not words:
             return []
         sentence = " ".join(words)
-        encoded = self._tokenizer(
-            sentence,
-            return_tensors="pt",
-            truncation=True,
-            max_length=self._max_length,
-        )
-        with self._torch.inference_mode():
-            logits = self._model(
-                input_ids=encoded["input_ids"],
-                attention_mask=encoded["attention_mask"],
-                token_type_ids=encoded.get("token_type_ids"),
-            )
-        predictions = logits.argmax(dim=-1)[0].tolist()
+        encoded = self._tokenizer.encode(sentence)
+        logits = self._model.run(
+            ["casing_logits"],
+            {
+                "input_ids": np.asarray([encoded.ids], dtype=np.int64),
+                "attention_mask": np.asarray([encoded.attention_mask], dtype=np.int64),
+                "token_type_ids": np.asarray([encoded.type_ids], dtype=np.int64),
+            },
+        )[0]
+        predictions = logits.argmax(axis=-1)[0].tolist()
         labels: list[CasingLabel] = ["O"] * len(words)
-        word_ids = encoded.word_ids(batch_index=0)
+        word_ids = encoded.word_ids
         seen: set[int] = set()
         label_names: tuple[CasingLabel, ...] = ("O", "CAP", "UPPER")
         for word_id, prediction in zip(word_ids, predictions, strict=False):

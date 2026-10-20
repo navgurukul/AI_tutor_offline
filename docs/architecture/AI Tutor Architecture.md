@@ -2681,12 +2681,12 @@ The payload build runs these steps in order; `--only` and `--skip` take their na
 |---|---|---|
 | `python` | `python\`: CPython 3.12.15 for Windows from python-build-standalone (`install_only_stripped`) | Pinned digest. Not PyInstaller: nothing unpacks itself into a temp folder, which school antivirus watches. |
 | `ollama` | `ollama\`: Ollama 0.40.0 for Windows, CPU runners only | Pinned digest. The CUDA and Vulkan runners are dropped (1.8 GB), so a GPU runner can never be picked. `llama-server.exe` and the ggml DLLs must stay. |
-| `packages` | Every wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; torch is the CPU build. |
+| `packages` | Every runtime wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; no PyTorch packages in the runtime. |
 | `web` | `web\`: `pnpm build` of `frontend/` | `index.html` exists. |
-| `models` | `models\stt\` (Indian-English Zipformer int8, case restorer), `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
+| `models` | `models\stt\` (Indian-English Zipformer int8, case restorer), `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins; the case model is exported to ONNX at build time. E5 and case-restorer run on ONNX Runtime. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
 | `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the build ships, or the tutor would refuse it. |
 | `app` | `profiles\reference-8gb.toml`, `launcher\`, `redist\vc_redist.x64.exe`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned VC++ runtime and the pinned E5 files. |
-| `manifest` | Prunes build-only files (headers, link libraries, IDLE, `torch\include`), compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`, writes `config\manifest.json` (SHA-256 of every file) and the installed size into `build.json` | Every expected file is present. Students cannot write to Program Files, so without shipped `.pyc` files every start would recompile torch and transformers in memory. |
+| `manifest` | Prunes build-only files (headers, link libraries and IDLE), compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`, writes `config\manifest.json` (SHA-256 of every file) and the installed size into `build.json` | Every expected file is present. Students cannot write to Program Files, so the app ships precompiled `.pyc` files. |
 
 The CI cache is keyed by the hash of `packaging/pins/*.json` and is saved before the compile, so
 a failed compile keeps the ~5 GB of downloads. Both variants are compiled from the one payload:
@@ -2739,9 +2739,9 @@ flowchart TD
 | Laptop check | Under 7,400 MB of memory (an "8 GB" laptop shows Windows about 7.7 GB), Setup asks "Install anyway?". Less free disk than the installed size plus 1 GB, and it refuses. |
 | Site ID | Optional, letters, digits, `-` and `_`, up to 40 characters, remembered for the next install. Written to `config\device.json`; nothing reads it yet. |
 | Upgrade | `python\`, `ollama\`, `models\`, `web\`, `profiles\` and `launcher\` are deleted before the copy, so no file of an older build lingers. Lite keeps an E5 that is already in place. `ProgramData` is never touched. |
-| VC++ runtime | 14.44 runs only when the registry shows an older one. torch, onnxruntime and pymupdf need `msvcp140.dll`, which a fresh Windows lacks and python-build-standalone does not ship. |
+| VC++ runtime | 14.44 runs only when the registry shows an older one. ONNX Runtime and pymupdf need `msvcp140.dll`, which a fresh Windows lacks and python-build-standalone does not ship. |
 | `launcher.json` | The install's name, the data folder, and which `ollama.exe` and model folder to use: the bundled ones, or lite's choices. |
-| Install check | `aitutor_launcher.py --check`: every file in `expected-files.json` exists; the bundled Python loads sqlite-vec and imports torch, sentence-transformers, sherpa-onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn and the app; `ollama.exe --version` runs; the profile's chat model is in the model folder (either manifest layout). |
+| Install check | `aitutor_launcher.py --check`: every file in `expected-files.json` exists; the bundled Python loads sqlite-vec and imports tokenizers, sherpa-onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn and the app; `ollama.exe --version` runs; the profile's chat model is in the model folder (either manifest layout). |
 | First start | After a passing check, Setup starts the launcher with `ExecAsOriginalUser`, so the app runs as the student who started Setup, never as the administrator. A silent install does not start it. |
 | Uninstall | Removes `Program Files\AITutor-Test` and `ProgramData\AITutor-Test\cache`. It asks whether to delete the students' books, profiles, history and logs too, and keeps them by default. |
 
@@ -2880,7 +2880,7 @@ sequenceDiagram
 |---|---|
 | Single instance | Mutex `Global\AITutor-Test.Launcher`, named after `launcher.json`. A second start, or any start while `/health` answers, only opens another window. |
 | Pre-flight | Port 11435 or 8756 in use stops the start with a message. There is no manifest check at start; Setup's `--check` covers the install. |
-| Readiness | Ollama gets 60 s; tutor-api gets 300 s, because the first start on a slow laptop loads torch, E5 and the speech models. A small Tk "Starting…" window shows meanwhile. |
+| Readiness | Ollama gets 60 s; tutor-api gets 300 s, because the first start on a slow laptop loads E5 and the speech models. A small Tk "Starting…" window shows meanwhile. |
 | Job Object | Ollama and tutor-api join a job with `KILL_ON_JOB_CLOSE`, and Ollama's runners inherit it, so nothing outlives the launcher, however it ends. The browser stays outside the job. |
 | Window | Chrome, then Edge; otherwise the default browser, which cannot be watched. `--app=http://127.0.0.1:8756/`, `--user-data-dir` in `%LOCALAPPDATA%\AITutor-Test\Browser`, `--disable-extensions`, `--no-first-run`, `--no-default-browser-check`. |
 | Window closed | The browser can hand the window to a process it already runs for that profile and exit at once, so the launcher watches the profile's `lockfile` (Windows) or `SingletonLock` (macOS) rather than its child. |
@@ -2939,7 +2939,7 @@ token and the shutdown route, and the build id in the version.
 | Manifest | Signed `runtime\payload.json`, checked at every start | Unsigned `config\manifest.json` and `build.json`; Setup's `--check` checks that the expected files exist |
 | Curated library | `content\current\library.db`, read-only | None yet; the NCERT library ships as the student library (§9.6) |
 | State database | `state.db`: sessions, turns, jobs | `tutor.db` (profiles, chats); ingestion jobs are in `user-library.db` |
-| Embeddings | Ollama runs the embedding model (01 §6) | E5 runs inside tutor-api (sentence-transformers on torch), so Ollama loads one model |
+| Embeddings | Ollama runs the embedding model (01 §6) | E5 runs inside tutor-api on ONNX Runtime, so Ollama loads one model |
 | Closing the window | The backend keeps running; idle shutdown after 30 minutes (§4) | Stops everything and frees the memory: the window's lifetime is the app's |
 | Single instance | Mutex and a named-pipe hand-off; a message for another Windows account | Mutex; a second start opens another window |
 | Crash | Restart once; a second crash within 5 minutes stops the stack and shows it in the tray | Restart each child once; a second crash is logged and left |
@@ -2954,10 +2954,9 @@ token and the shutdown route, and the build id in the version.
   publisher rules may block it (D-8, R-10).
 - **Licences are not cleared** (D-3). The Piper voice, espeak-ng (GPL-3.0) and the NCERT text ship
   inside the build. Test builds are for internal testing only, not for schools.
-- **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
-  runner about 2.3 GB, including the 671 MB vision projector the chat does not need (G10), and
-  tutor-api about 1.35 GB (torch, E5 and the speech models). This is the number to watch on an
-  8 GB laptop (R-1).
+- **Memory.** The previous Mac measurement (about 3.7 GB after a few questions) predates the
+  ONNX migration and included the PyTorch runtime. Re-measure tutor-api and the full stack on the
+  reference 8 GB laptop before revising the memory budget (R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of
   this backend used 0.40.0. If lite misbehaves, the full variant is the comparison. Moving or
   uninstalling that Ollama breaks a lite install until lite is installed again.

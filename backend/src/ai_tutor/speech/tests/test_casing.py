@@ -56,7 +56,7 @@ def test_local_recase_model_restores_requested_phrases() -> None:
         / "stt"
         / "case-restorer"
     )
-    required = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
+    required = ("config.json", "model.onnx", "tokenizer.json")
     if not all((model_dir / name).is_file() for name in required):
         pytest.skip("Pinned local case-restoration model is not installed")
 

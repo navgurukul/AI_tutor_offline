@@ -28,5 +28,11 @@
       "sha256": "70d0bf4d6179cc532e8660b8032624c2afea4eade98adef2dd632b3efb9623c2",
       "size": 483
     }
+  },
+  "runtime_files": {
+    "model.onnx": {
+      "sha256": "1e37869102287ab10d24f451cfd51f654e4394f9151200cbadad0d860c2e5b7a",
+      "size": 44667801
+    }
   }
 }

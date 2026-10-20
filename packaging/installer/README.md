@@ -36,7 +36,9 @@ downloads. Once the workflow is on the default branch, you can also start it fro
 To download an installer, open the run's page, choose **Summary** in the left sidebar, and click
 the variant you need under **Artifacts**. GitHub serves artifacts slowly, so expect a long download.
 
-**By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows.
+**By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows. Its optional
+`model-export` dependency group is used to turn the pinned speech case-restoration weights into
+ONNX; PyTorch is not included in the bundled runtime.
 
 ```bash
 # needs uv, pnpm and the network
@@ -191,7 +193,7 @@ touches the POC.
   in place yet.
 - **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
   runner about 2.3 GB (including the 671 MB vision projector the chat does not need) and the
-  backend about 1.35 GB (torch, E5 and the speech models). On an 8 GB laptop this is the number
+  backend about 1.35 GB (E5 and the speech models). On an 8 GB laptop this is the number
   to watch (risk R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test
   of this backend used 0.40.0. If it misbehaves, the full variant is the comparison. Uninstalling

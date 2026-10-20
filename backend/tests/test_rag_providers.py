@@ -61,31 +61,21 @@ def test_missing_model_is_actionable(tmp_path: Path):
 
 def test_invalid_model_metadata(tmp_path: Path):
     source = RagSettings.from_env().model_path
-    for name in (
-        "config.json", "modules.json", "sentence_bert_config.json", "tokenizer_config.json",
-        "special_tokens_map.json", "tokenizer.json", "sentencepiece.bpe.model", "1_Pooling/config.json",
-    ):
-        destination = tmp_path / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        # Only configuration is needed; the load must fail before reading these placeholders.
-        destination.write_bytes((source / name).read_bytes() if name.endswith("config.json") else b"[]")
-    (tmp_path / "model.safetensors").write_bytes(b"invalid")
-    (tmp_path / ".download_complete").write_text(json.dumps({"repo": "different/model"}))
-    with pytest.raises(EmbeddingModelUnavailable, match="original intfloat"):
+    for name in ("tokenizer.json", "model.onnx"):
+        shutil.copyfile(source / name, tmp_path / name)
+    config = json.loads((source / "config.json").read_text(encoding="utf-8"))
+    config["hidden_size"] = 768
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(EmbeddingModelUnavailable, match="Invalid E5 ONNX model configuration"):
         E5Embedding(tmp_path).embed_queries(["hello"])
 
 
 def test_corrupt_model_weights_are_actionable(tmp_path: Path):
     source = RagSettings.from_env().model_path
-    for file in source.rglob("*"):
-        if file.is_file() and (
-            file.parent == source or file.parent.name == "1_Pooling"
-        ) and file.name != "model.safetensors":
-            target = tmp_path / file.relative_to(source)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(file, target)
-    (tmp_path / "model.safetensors").write_bytes(b"not-valid-safetensors")
-    with pytest.raises(EmbeddingModelUnavailable, match="Restore the model weights"):
+    for name in ("config.json", "tokenizer.json"):
+        shutil.copyfile(source / name, tmp_path / name)
+    (tmp_path / "model.onnx").write_bytes(b"not-valid-onnx")
+    with pytest.raises(EmbeddingModelUnavailable, match="Restore the"):
         E5Embedding(tmp_path).embed_queries(["test"])
 
 

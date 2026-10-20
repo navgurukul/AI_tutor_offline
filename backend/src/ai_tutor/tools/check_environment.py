@@ -47,7 +47,10 @@ def main() -> int:
             print(f"STT detail: {hint}")
             failed = True
         if case_restoration_needed and not case_restoration_ready:
-            print("STT casing detail: run `uv run python -m ai_tutor.tools.fetch_stt_case_model`.")
+            print(
+                "STT casing detail: fetch the pinned weights, then run "
+                "`uv run --group model-export python tools/export_case_restorer_onnx.py`."
+            )
             failed = True
     except Exception as exc:
         print(f"STT configuration: ERROR ({exc})")

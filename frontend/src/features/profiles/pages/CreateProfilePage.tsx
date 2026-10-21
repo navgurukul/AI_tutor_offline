@@ -136,15 +136,21 @@ export default function CreateProfilePage() {
     say(`Class ${number}, I’m ready!`);
   }
 
+  const [isLeaving, setIsLeaving] = useState(false);
+
   function back() {
     cancel('bubble');
     setBubble(null);
     if (step === 1) {
-      if (fromPicker) {
-        navigate('/profiles');
-      } else {
-        navigate('/');
-      }
+      if (isLeaving) return;
+      setIsLeaving(true);
+      window.setTimeout(() => {
+        if (fromPicker) {
+          navigate('/profiles', { state: { from: 'wizard' } });
+        } else {
+          navigate('/');
+        }
+      }, 250);
     } else {
       if (step === 3) setBooks(0);
       setStep(step - 1);
@@ -153,7 +159,7 @@ export default function CreateProfilePage() {
 
   async function next(event: FormEvent) {
     event.preventDefault();
-    if (!canGoOn || saving) return;
+    if (!canGoOn || saving || isLeaving) return;
 
     if (step < 3) {
       setStep(step + 1);
@@ -165,21 +171,25 @@ export default function CreateProfilePage() {
     setSaving(true);
     cancel('bubble');
     setBubble(null);
+    setIsLeaving(true);
     try {
       await addProfile({
         name: cleanName(name),
         animalId,
         classNum,
       });
-      navigate('/chat', { state: { arrive: 'onboarding' } });
+      window.setTimeout(() => {
+        navigate('/chat', { state: { arrive: 'onboarding' } });
+      }, 250);
     } catch {
       setSaving(false);
+      setIsLeaving(false);
     }
   }
 
   return (
     <main
-      className={styles.onboarding}
+      className={[styles.onboarding, isLeaving && styles.leaving].filter(Boolean).join(' ')}
       style={{ '--stage-fit': fit } as CSSProperties}
       data-inspect="Onboarding"
     >

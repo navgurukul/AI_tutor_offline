@@ -207,21 +207,87 @@
 }
 
 /* ---------- Picking ---------- */
+.pickedSlot .figure {
+  visibility: hidden !important;
+}
+
 /* Leaving: the hill falls, the others sink and everything fades. */
 .leaving .hill {
   transform: translateY(100%);
+  transition: transform 520ms var(--fall, cubic-bezier(0.5, 0, 0.8, 0.2));
 }
 
-.leaving .title,
-.leaving .figure,
-.leaving .label {
+.leaving .title {
   opacity: 0;
   transition: opacity 220ms var(--ease-ui), transform 260ms var(--ease-ui);
 }
 
-.leaving .figure,
-.leaving .label {
+.leaving .slot:not(.pickedSlot) .figure,
+.leaving .slot .label {
+  opacity: 0;
   transform: translateY(calc(70px * var(--stage-fit, 1)));
+  transition: opacity 220ms var(--ease-ui), transform 260ms var(--ease-ui);
+}
+
+/* Fly to bottom-left sidebar avatar */
+.flightStage {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100;
+  perspective: 800px;
+}
+
+.flightX {
+  width: 100%;
+  height: 100%;
+  transform: translateX(0);
+  transition: transform var(--t-flight, 720ms) var(--flight-x, cubic-bezier(0.25, 0.8, 0.3, 1));
+}
+
+.flyingX {
+  transform: translateX(var(--flight-target-x));
+}
+
+.flightY {
+  width: 100%;
+  height: 100%;
+  transform: translateY(0);
+  transition: transform var(--t-flight, 720ms) var(--flight-y, cubic-bezier(0.45, -0.55, 0.6, 1.12));
+}
+
+.flyingY {
+  transform: translateY(var(--flight-target-y));
+}
+
+.flightFlip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform: scale(1) rotateY(0deg);
+  transform-style: preserve-3d;
+  transition: transform var(--t-flight, 720ms) var(--ease-ui, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.flyingFlip {
+  transform: scale(var(--flight-scale, 0.4)) rotateY(180deg);
+}
+
+.flipFront,
+.flipBack {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flipFront {
+  transform: rotateY(0deg);
+}
+
+.flipBack {
+  transform: rotateY(180deg);
 }
 
 /* Back from the chat: the hill rises with a little overshoot, then the

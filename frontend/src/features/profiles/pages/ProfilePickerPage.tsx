@@ -6,7 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Mascot from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { animalOf } from '../../../shared/utils/animals';
@@ -144,13 +144,23 @@ function useSize<T extends HTMLElement>() {
 
 type Spot = { x: number; y: number; size: number; row: 'back' | 'front' };
 
+type FlightState = {
+  profile: UserProfile;
+  from: { x: number; y: number; size: number };
+  inFlight: boolean;
+};
+
 export default function ProfilePickerPage() {
   const { profiles, setActiveProfile } = useProfileStore();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isReturning = (location.state as { from?: string } | null)?.from === 'chat';
+
   const [main, size] = useSize<HTMLElement>();
   const [hovered, setHovered] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [acts, setActs] = useState<Record<string, AvatarAct>>({});
+  const [flight, setFlight] = useState<FlightState | null>(null);
   const count = useRef(0);
   const speak = useSay();
 
@@ -208,28 +218,50 @@ export default function ProfilePickerPage() {
 
   const [leaving, setLeaving] = useState<'chat' | 'new' | null>(null);
 
-  const handlePick = (profile: UserProfile) => {
+  const handlePick = (profile: UserProfile, e: React.MouseEvent<HTMLButtonElement>) => {
     if (leaving || picked) return;
     setPicked(profile.id);
     setActs((old) => ({
       ...old,
       [profile.id]: { kind: 'hop', n: ++count.current },
     }));
-    setTimeout(() => {
+
+    const btn = e.currentTarget;
+    const fig = (btn.querySelector(`.${styles.figure}`) as HTMLElement) || btn;
+    const rect = fig.getBoundingClientRect();
+    const origin = {
+      x: rect.left,
+      y: rect.top,
+      size: rect.width || rect.height || 100,
+    };
+
+    window.setTimeout(() => {
+      setFlight({
+        profile,
+        from: origin,
+        inFlight: false,
+      });
       setLeaving('chat');
-      setTimeout(() => {
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setFlight((curr) => (curr ? { ...curr, inFlight: true } : null));
+        });
+      });
+
+      window.setTimeout(() => {
         setActiveProfile(profile);
         navigate('/chat', { state: { arrive: 'picker' } });
-      }, 300);
+      }, 720);
     }, 560);
   };
 
   const handleNewProfile = () => {
-    if (leaving) return;
+    if (leaving || picked) return;
     setLeaving('new');
     setTimeout(() => {
       navigate('/new-profile', { state: { arrive: 'picker' } });
-    }, 300);
+    }, 450);
   };
 
   const slotStyle = ({ x, y, size: avatar }: Spot) =>
@@ -239,14 +271,20 @@ export default function ProfilePickerPage() {
       '--avatar': `${avatar}px`,
     }) as CSSProperties;
 
-  const slotClass = (item: Spot) =>
-    `${styles.slot} ${item.row === 'front' ? styles.front : styles.back}`;
+  const slotClass = (item: Spot, isFlyingItem: boolean = false) =>
+    `${styles.slot} ${item.row === 'front' ? styles.front : styles.back} ${isFlyingItem ? styles.pickedSlot : ''}`;
   const last = slots.length - 1;
 
   return (
     <main
       ref={main}
-      className={[styles.picker, leaving && styles.leaving].filter(Boolean).join(' ')}
+      className={[
+        styles.picker,
+        leaving && styles.leaving,
+        isReturning && styles.returning,
+      ]
+        .filter(Boolean)
+        .join(' ')}
       style={{ '--slot': `${gap}px`, '--stage-fit': fit } as CSSProperties}
       data-inspect="ProfilePicker"
     >
@@ -272,10 +310,11 @@ export default function ProfilePickerPage() {
         {profiles.map((profile, index) => {
           const animal = animalOf(profile.animalId);
           const spot = spots[index] ?? { x: 0, y: 0, size: 100, row: 'back' };
+          const isFlyingItem = flight !== null && flight.profile.id === profile.id;
           return (
             <li
               key={profile.id}
-              className={slotClass(spot)}
+              className={slotClass(spot, isFlyingItem)}
               style={slotStyle(spot)}
             >
               <button
@@ -286,7 +325,7 @@ export default function ProfilePickerPage() {
                 ]
                   .filter(Boolean)
                   .join(' ')}
-                onClick={() => handlePick(profile)}
+                onClick={(e) => handlePick(profile, e)}
                 onPointerEnter={() => setHovered(profile.id)}
                 onPointerLeave={() => setHovered(null)}
                 aria-label={`${profile.name}, Class ${profile.classNum}`}
@@ -344,6 +383,55 @@ export default function ProfilePickerPage() {
           </button>
         </li>
       </ul>
+
+      {flight && (
+        <div
+          className={styles.flightStage}
+          style={{
+            left: flight.from.x,
+            top: flight.from.y,
+            width: flight.from.size,
+            height: flight.from.size,
+          }}
+          aria-hidden="true"
+        >
+          <div
+            className={[styles.flightX, flight.inFlight && styles.flyingX].filter(Boolean).join(' ')}
+            style={{
+              '--flight-target-x': `${24 - flight.from.x}px`,
+            } as CSSProperties}
+          >
+            <div
+              className={[styles.flightY, flight.inFlight && styles.flyingY].filter(Boolean).join(' ')}
+              style={{
+                '--flight-target-y': `${(typeof window !== 'undefined' ? window.innerHeight - 76 : 692) - flight.from.y}px`,
+              } as CSSProperties}
+            >
+              <div
+                className={[styles.flightFlip, flight.inFlight && styles.flyingFlip].filter(Boolean).join(' ')}
+                style={{
+                  '--flight-scale': `${40 / flight.from.size}`,
+                } as CSSProperties}
+              >
+                <div className={styles.flipFront}>
+                  <Figure
+                    animal={animalOf(flight.profile.animalId)}
+                    badge={false}
+                    mood="happy"
+                  />
+                </div>
+                <div className={styles.flipBack}>
+                  <Figure
+                    animal={animalOf(flight.profile.animalId)}
+                    badge={true}
+                    mood="happy"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

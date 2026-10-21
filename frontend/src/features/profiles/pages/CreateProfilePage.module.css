@@ -16,6 +16,13 @@
   background: var(--bg);
   box-sizing: border-box;
   overflow: hidden;
+  transition: opacity 250ms var(--ease-ui), transform 250ms var(--ease-ui);
+}
+
+.onboarding.leaving {
+  opacity: 0;
+  transform: translateY(var(--space-m));
+  pointer-events: none;
 }
 
 /* ---------- Furniture: back, progress, heading ---------- */

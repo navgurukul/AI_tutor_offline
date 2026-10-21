@@ -13,6 +13,7 @@ export default function WelcomePage() {
   const { hasProfiles } = useProfileStore();
   const [hop, setHop] = useState(0);
   const [phase, setPhase] = useState<'rest' | 'leaving'>('rest');
+  const [isExiting, setIsExiting] = useState(false);
 
   useEffect(() => {
     let timer = 0;
@@ -36,8 +37,13 @@ export default function WelcomePage() {
     };
   }, []);
 
-  const handleStartAsking = () => {
-    if (phase !== 'rest') return;
+  const handleStartAsking = (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (phase !== 'rest' || isExiting) return;
+    setIsExiting(true);
     setPhase('leaving');
     window.setTimeout(() => {
       if (hasProfiles) {
@@ -101,7 +107,8 @@ export default function WelcomePage() {
         styles.welcome,
         styles.centred,
         styles.bold,
-        phase === 'leaving' && styles.leaving,
+        (phase === 'leaving' || isExiting) && styles.leaving,
+        isExiting && styles.isExiting,
       ]
         .filter(Boolean)
         .join(' ')}

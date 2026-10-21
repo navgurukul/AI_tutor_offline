@@ -53,7 +53,7 @@ export default function ChatPage() {
 
   const handleSwitch = () => {
     setActiveProfile(null);
-    navigate('/profiles');
+    navigate('/profiles', { state: { from: 'chat' } });
   };
 
   const sidebarProps = {

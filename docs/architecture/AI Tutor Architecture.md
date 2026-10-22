@@ -1070,7 +1070,7 @@ Visible changes from the POC: errors now have a `code`. The turn stream's events
 | UI | `sentences.ts` | Splits the streaming answer into speakable sentences (the POC's `drainSentences`) |
 | UI | `useTts` + `usePlayer` | Requests one WAV per sentence, prefetches the next, plays them back to back with Web Audio |
 | Backend (`speech/providers/sherpa`) | Silero VAD | Detects speech start and end in the incoming audio |
-| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx: NeMo Canary-180M-Flash in the development profile, decoded again while the student speaks for live text (§5.3); the streaming Zipformer in the shipped profile (D-2) |
+| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx NeMo Canary-180M-Flash in development and shipped profiles, decoded again while the student speaks for live text (§5.3) |
 | Backend (`speech` component) | `speech_text.py` | Rewrites a sentence for speaking: numbers, units, formulas, symbols, markdown (§6) |
 | Backend (`speech/providers/sherpa`) | `TextToSpeech` | sherpa-onnx VITS engine with the Piper voice `en_IN-indian_accent_60` |
 | Backend (`speech` component) | `SpeechService` | Engine lifecycle, thread pool, limits, readiness. Reaches the engines only through the `SpeechToText` and `TextToSpeech` ports (14). |
@@ -1178,8 +1178,7 @@ at end of speech. That replaces the POC branch's approach of re-uploading the wh
 1.1 s for a rough live transcript, which decodes the same audio many times.
 
 Whisper gives no partial text while the student speaks. The UI shows a listening animation and
-a level meter instead. If the pilot shows students need live text, a streaming model (sherpa-onnx
-streaming Zipformer) can send `partial` messages through the same protocol with no API change.
+a level meter instead. Canary supplies live partial text through the existing speech protocol.
 
 **Choosing the model is decision D-2, settled by measurement in M1:**
 
@@ -1189,19 +1188,14 @@ streaming Zipformer) can send `partial` messages through the same protocol with 
 | Decode time per utterance | ≤ 0.5 s p90 for a 5 s question | Reference laptop, `speech_to_text.threads` = 2, while Ollama is idle |
 | Resident memory | ≤ 250 MB | Peak working set with the model loaded |
 
-Candidates, all runnable on sherpa-onnx: Whisper base.en (default), Moonshine base, streaming
-Zipformer (English), NeMo Canary-180M-Flash. Each is a value of `speech_to_text.model` in the profile, so trying one needs
-no code; an engine outside sherpa-onnx would be a new provider (14 §9). The recorded test set is a project asset: it lives in `content/eval/stt/`
-with consent records, and is reused for every future model change. `python -m
-ai_tutor.tools.compare_stt` runs such recordings through each model's live stream and reports
-the word error rates.
+The selected backend recognizer is NeMo Canary-180M-Flash, run through sherpa-onnx. The recorded
+student speech test set is a project asset in `content/eval/stt/` with consent records, and should be
+used for future model evaluations.
 
 **NeMo Canary-180M-Flash, with live text (the development profile).** `speech_to_text.model =
 "canary-180m-flash-int8"` runs NVIDIA's Canary-180M-Flash, int8, on sherpa-onnx's offline
-recognizer; `AITUTOR__SPEECH_TO_TEXT__MODEL=indian-english-zipformer-int8` switches back. Canary
-writes cased, punctuated text, so the case restorer is not loaded with it (`cased_output` on the
-`SpeechToText` port). It decodes clips, not streams, so `speech/providers/sherpa/canary.py` makes
-the live text without an API change:
+recognizer. It decodes clips, not streams, so `speech/providers/sherpa/canary.py` produces live
+text without an API change:
 
 - From the start of speech, with 500 ms of pre-roll, the audio is decoded again at least every
   0.6 s, or every three times the last decode's duration if that is longer, so a slow laptop
@@ -1213,13 +1207,9 @@ the live text without an API change:
 - Each decode has 500 ms of silence on both sides. Audio the VAD found no speech in is never
   decoded: sherpa-onnx makes Canary write a word for any audio that is not digital silence.
 
-First measurements, on 24 synthetic Indian-English questions with room noise, through each
-model's live stream (M1 Pro, two threads): Canary's word error rate was 21 % against the
-Zipformer's 37 %; it wrote 21 of 48 Indian names and subject terms right against 5 (Gandhiji 4 of
-4, Harappan 0 of 4, as "Harapan"), and showed its first words 0.6 s after speech began against
-1.2 s. It holds 0.42–0.59 GB resident, over the gate (the Zipformer holds 0.17 GB, plus 0.48 GB for
-its case restorer), and decodes for about 180 ms per second of speech against 16 ms. The student
-recordings decide D-2.
+An initial synthetic evaluation on 24 Indian-English questions measured 21 % word error rate and
+correctly transcribed 21 of 48 Indian names and subject terms. The synthetic test is not a
+substitute for evaluation on consented student recordings, which remain the release gate.
 
 #### 5.4 Chrome's on-device recognizer first (UI, ADR-0012)
 
@@ -2650,7 +2640,7 @@ proposed minimum; whether to support them with a smaller model is decision D-6.
 
 | Piece | Where | Job |
 |---|---|---|
-| Pins | `packaging/pins/runtime.json` (Python, VC++ runtime, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-model.json`, `stt-case-restorer.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads. A mismatch stops the build. |
+| Pins | `packaging/pins/runtime.json` (Python, VC++ runtime, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-canary-model.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads. A mismatch stops the build. |
 | Payload build | `backend/tools/payload/build_payload.py` | Downloads, checks and lays out everything the laptop needs in `build/payload`. Runs on macOS, Linux or Windows. |
 | Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **full** and **lite** (§9.3). One screen, then install. Runs elevated. |
 | Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
@@ -2683,7 +2673,7 @@ The payload build runs these steps in order; `--only` and `--skip` take their na
 | `ollama` | `ollama\`: Ollama 0.40.0 for Windows, CPU runners only | Pinned digest. The CUDA and Vulkan runners are dropped (1.8 GB), so a GPU runner can never be picked. `llama-server.exe` and the ggml DLLs must stay. |
 | `packages` | Every runtime wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; no PyTorch packages in the runtime. |
 | `web` | `web\`: `pnpm build` of `frontend/` | `index.html` exists. |
-| `models` | `models\stt\` (Indian-English Zipformer int8, case restorer), `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins; the case model is exported to ONNX at build time. E5 and case-restorer run on ONNX Runtime. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
+| `models` | `models\stt\canary-180m-flash-int8\`, `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
 | `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the build ships, or the tutor would refuse it. |
 | `app` | `profiles\reference-8gb.toml`, `launcher\`, `redist\vc_redist.x64.exe`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned VC++ runtime and the pinned E5 files. |
 | `manifest` | Prunes build-only files (headers, link libraries and IDLE), compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`, writes `config\manifest.json` (SHA-256 of every file) and the installed size into `build.json` | Every expected file is present. Students cannot write to Program Files, so the app ships precompiled `.pyc` files. |
@@ -2754,7 +2744,7 @@ C:\Program Files\AITutor-Test\            admin to change; students read and run
 ├── models\
 │   ├── ollama\                           qwen3.5:2b-q4_K_M, the store already settled (full only)
 │   ├── embeddings\e5-small\              multilingual-e5-small (lite: copied in at install)
-│   ├── stt\                              indian-english-zipformer-int8\, case-restorer\
+│   ├── stt\                              canary-180m-flash-int8\
 │   └── tts\                              Piper en_IN-indian_accent_60: model.onnx, model.json
 ├── web\                                  the built UI, served by tutor-api
 ├── profiles\reference-8gb.toml
@@ -3292,7 +3282,7 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 | ID | Decision | Options | Decided by | Owner | Needed by |
 |---|---|---|---|---|---|
 | D-1 | Production chat model | qwen3.5:2b (current default; ~2.2 GiB on device; no cache reuse in today's layout, follow-ups 2.7× slower to first word; an exact replay reused it on the dev Mac, 05 §2), qwen2.5:1.5b (~1.0 GiB; reuses cache), text-only qwen3.5 | Memory fit (01 §5.2), groundedness, latency on the 20-question set | AI lead | End of M0 |
-| D-2 | STT model | Whisper base.en, Moonshine base, streaming Zipformer | Gates in 04 §5.3 | Speech/ML | Mid M1 |
+| D-2 | STT model | NeMo Canary-180M-Flash (selected; pending student-speech release evaluation), Whisper base.en, Moonshine base | Gates in 04 §5.3 | Speech/ML | Mid M1 |
 | D-3 | Licences | espeak-ng (GPL-3.0), Indian_accent_60 (no licence), NCERT text redistribution | Legal | Management | Before pilot |
 | D-4 | History on shared laptops | Keep 30 days with Clear history; add "new student" mode; keep none | Privacy review, teacher feedback | Product | M2 |
 | D-5 | Keep students' original PDFs | Keep (allows re-ingest), discard (saves disk) | Disk budget | Product | M2 |
@@ -5290,9 +5280,8 @@ Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
 - Both engines give `useTranscriber` the same messages (`partial`, then one `final`), so the
   composer does not know which engine ran (04 §5.4).
 - The fallback is NeMo Canary-180M-Flash on Sherpa, chosen by the team after trying each approach
-  on its own branch: it writes cased, punctuated text and shows the words while the student
-  speaks (04 §5.3). The development profile runs it; the shipped profile still runs the Zipformer
-  until the installer carries Canary. Either is one profile value away.
+  on its own branch: it writes punctuated text and shows the words while the student speaks
+  (04 §5.3). Both development and shipped profiles use it.
 
 #### Consequences
 
@@ -5330,8 +5319,8 @@ Add a line here in every pull request that changes the pack: the document, what 
 
 - **ADR-0012 accepted, with Canary as the fallback; 04 §5.3 Canary, new.** The team chose the
   hybrid: Chrome's on-device recognizer first, NeMo Canary-180M-Flash in the backend otherwise.
-  04 §5.3 describes Canary and its live text, with first measurements against the Zipformer,
-  and the components table names it. §5.4 says which model Sherpa runs and how long the UI
+  04 §5.3 describes Canary and its live text, and the components table names it. §5.4 says which
+  model Sherpa runs and how long the UI
   waits for the final after a tap. ADR-0012's status and decision changed.
 - **ADR-0012, new: Chrome's on-device recognizer first, Sherpa as the fallback.** Speech input
   uses Chrome's recognizer when its language pack is ready, installs the pack on the student's

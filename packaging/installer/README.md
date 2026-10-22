@@ -36,9 +36,7 @@ downloads. Once the workflow is on the default branch, you can also start it fro
 To download an installer, open the run's page, choose **Summary** in the left sidebar, and click
 the variant you need under **Artifacts**. GitHub serves artifacts slowly, so expect a long download.
 
-**By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows. Its optional
-`model-export` dependency group is used to turn the pinned speech case-restoration weights into
-ONNX; PyTorch is not included in the bundled runtime.
+**By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows.
 
 ```bash
 # needs uv, pnpm and the network

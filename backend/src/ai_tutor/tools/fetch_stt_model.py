@@ -60,9 +60,9 @@ def _verify(path: Path, expected_size: int, expected_sha256: str) -> None:
 
 
 def _pin_path(pins: Path, model_id: str | None) -> Path:
-    """The pin of `model_id` among pins/stt-*.json; without one, stt-model.json, the shipped model."""
+    """The pin of the supported Canary model."""
     if model_id is None:
-        return pins / "stt-model.json"
+        return pins / "stt-canary-model.json"
     for path in sorted(pins.glob("stt-*.json")):
         lock = json.loads(path.read_text(encoding="utf-8"))
         if lock.get("model_id") == model_id and lock.get("layout") == (
@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "model_id",
         nargs="?",
-        help="model_id of a pin in packaging/pins/stt-*.json (default: stt-model.json's)",
+        help="model_id of the supported pinned STT model (default: canary-180m-flash-int8)",
     )
     args = parser.parse_args(argv)
     root = _repo_root()

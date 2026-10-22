@@ -32,13 +32,6 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]
-model-export = [
-    "onnx==1.23.2",
-    "safetensors==0.8.0",
-    "torch==2.14.1",
-    "transformers==5.19.0",
-]
-
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13"]
 build-backend = "uv_build"
@@ -47,7 +40,7 @@ build-backend = "uv_build"
 module-name = "ai_tutor"
 
 [tool.uv.sources]
-textbook-ingest = { path = "src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl" }
+textbook-ingest = { path = "libs/textbook-ingest/textbook_ingest-1.0.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["src", "tests"]

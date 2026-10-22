@@ -7,10 +7,9 @@
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 #
 # Installs what is missing (uv, Node.js and pnpm, Ollama), then the backend and frontend
-# packages, downloads the speech models (the Zipformer and Canary speech-to-text models, the
-# Zipformer's capitalisation model, the Piper voice; each checked against its pinned hash) and
-# the tutor's Ollama model, adds the sample chat history, and checks that the E5 embedding
-# weights are in place (they are shared separately; see the README). Safe to re-run: every step
+# packages, downloads the Canary speech-to-text model and Piper voice (each checked against its
+# pinned hash) and the tutor's Ollama model, adds the sample chat history, and checks that the E5
+# embedding model is in place (it is shared separately; see the README). Safe to re-run: every step
 # that is already done is skipped.
 # Needs the internet once; after that the app runs offline.
 set -euo pipefail
@@ -102,21 +101,16 @@ step "Installing backend packages (Python 3.12)"
 ( cd "$backend" && uv sync --python 3.12 --all-extras --group dev )
 
 # 5. Models. Each speech model is checked against its pinned size and hash.
-step "Downloading the speech-to-text model (about 70 MB, once)"
-( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model )
-step "Downloading the Canary speech-to-text model the development profile uses (about 210 MB, once)"
+step "Downloading the Canary speech-to-text model (about 210 MB, once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8 )
-step "Downloading the transcript capitalisation model (once)"
-( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_case_model )
 step "Downloading the Piper Indian English voice (once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_tts_model )
 step "Checking the E5 embedding weights"
-e5="$backend/src/ai_tutor/rag/models/embeddings/e5-small/model.safetensors"
-if [[ -f "$e5" ]]; then
-  note "model.safetensors is in place."
+e5="$backend/models/rag/embeddings/e5-small"
+if [[ -f "$e5/model.onnx" && -f "$e5/tokenizer.json" && -f "$e5/config.json" ]]; then
+  note "The E5 ONNX model and tokenizer are in place."
 else
-  fail "the E5 weights are missing. Copy model.safetensors (about 470 MB, shared separately;
-    see the README) to $e5, then re-run."
+  fail "the E5 ONNX model or tokenizer files are missing; restore the complete model directory at $e5."
 fi
 
 # 6. Ollama's server and the model the development profile asks for.

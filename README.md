@@ -43,7 +43,7 @@ grade and subject before asking textbook questions. The test profile uses six NC
 Science sample passages and a fake chat model, so UI tests need neither model assets nor Ollama.
 Sessions (create, list, read, update, delete, clear) and their turns (answer, list, read) are
 real and kept in memory for the life of the backend process. Speech recognition runs on
-sherpa-onnx (NeMo Canary in the development profile, the streaming Zipformer in the shipped one)
+sherpa-onnx with NeMo Canary in both development and shipped profiles
 and speech synthesis uses the local Piper voice; the API stubs module retains legacy fixtures and the
 STT sample-rate constant used by the speech routes. Every turn stage, retrieval, index search and
 embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
@@ -77,22 +77,21 @@ uv run pytest                                                    # no Ollama nee
    ```
 
    The ingestion library is not on PyPI. It ships in this repository as
-   `backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`, and
+   `backend/libs/textbook-ingest/textbook_ingest-1.0.0-py3-none-any.whl`, and
    `backend/pyproject.toml` points `textbook-ingest` at that file through `[tool.uv.sources]`.
-   `uv sync` therefore installs it automatically; do not move or rename the wheel. Check with
+   `uv sync` therefore installs it automatically. Check with
    `uv run python -c "import textbook_ingest; print('ok')"`. Without uv, use a Python 3.12 venv:
 
    ```bash
    cd backend
-   pip install src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl
+   pip install libs/textbook-ingest/textbook_ingest-1.0.0-py3-none-any.whl
    pip install -e ".[ollama]"            # pytest pytest-asyncio as well, to run the tests
    ```
-4. **E5 ONNX embedding model**: the repository contains the config and tokenizer files of
-   `backend/src/ai_tutor/rag/models/embeddings/e5-small/`, but not the 470 MB `model.onnx`,
-   which is too large for Git and is shared separately. Copy it to:
+4. **E5 ONNX embedding model**: the complete local model directory is
+   `backend/models/rag/embeddings/e5-small/`:
 
    ```text
-   backend/src/ai_tutor/rag/models/embeddings/e5-small/model.onnx
+   backend/models/rag/embeddings/e5-small/model.onnx
    ```
 
    It must be the `intfloat/multilingual-e5-small` revision
@@ -109,11 +108,11 @@ uv run pytest                                                    # no Ollama nee
 ### Local RAG and textbook ingestion
 
 `uv sync` installs the bundled `textbook-ingest` wheel as a declared local dependency, alongside
-ONNX Runtime, tokenizers and sqlite-vec. Keep the wheel in
-`backend/src/ai_tutor/rag/providers/textbook_ingest-1.0.0-py3-none-any.whl`.
+ONNX Runtime, tokenizers and sqlite-vec. The wheel is at
+`backend/libs/textbook-ingest/textbook_ingest-1.0.0-py3-none-any.whl`.
 
-The The backend loads the pinned **intfloat/multilingual-e5-small ONNX model** from
-`backend/src/ai_tutor/rag/models/embeddings/e5-small`, on CPU, once per application. It validates
+The backend loads the pinned **intfloat/multilingual-e5-small ONNX model** from
+`backend/models/rag/embeddings/e5-small`, on CPU, once per application. It validates
 the tokenizer and E5 configuration before loading the local ONNX graph. Query and document
 embeddings use `query: ` and `passage: ` prefixes, 512-token maximum input, mean pooling and
 normalized 384-dimensional vectors. There is no runtime model download or substitute model.
@@ -124,7 +123,7 @@ Optional environment settings:
 
 | Variable | Default |
 |---|---|
-| `AITUTOR_EMBEDDING_MODEL_PATH` | Bundled E5 directory above |
+| `AITUTOR_EMBEDDING_MODEL_PATH` | `backend/models/rag/embeddings/e5-small` |
 | `AITUTOR_DB_PATH` | `backend/data/user-library.db` |
 
 Relative override paths are resolved against `backend`, not the shell working directory.
@@ -257,36 +256,25 @@ its dependencies and model assets have been provisioned. Each WebSocket session 
 audio metrics to `backend/logs/stt_latency.jsonl`; the log does not contain transcript text or
 microphone audio. The configured single Uvicorn worker owns this file.
 
-The shipped profile's `indian-english-zipformer-int8` model is described in
-`packaging/pins/stt-model.json`; the development profile uses Canary, below. From `backend/`,
-install the project dependencies and provision and verify the model:
+Both profiles use NeMo Canary-180M-Flash. From `backend/`, install the project dependencies and
+provision and verify the model:
 
 ```bash
 uv sync --all-extras --group dev
 uv run python -m ai_tutor.tools.fetch_stt_model
-uv run python -m ai_tutor.tools.fetch_stt_case_model
-uv run --group model-export python tools/export_case_restorer_onnx.py
 uv run python -m ai_tutor.tools.check_environment
 ```
 
-The model is stored under `backend/models/stt/indian-english-zipformer-int8/` and is not committed
-to Git. It includes the pinned encoder, decoder, joiner, `tokens.txt`, `silero_vad.onnx`, and the
-setup tool's generated `model-manifest.json`. The initial model download needs network access;
-normal transcription and case restoration are local. The case-model setup command installs a
-pinned 46.8 MB English casing model under `backend/models/stt/case-restorer/`. The one-time export
-uses the optional `model-export` dependency group; the resulting ONNX graph runs with ONNX Runtime
-and no PyTorch at runtime. It restores casing only; original punctuation, spacing, and the raw Sherpa
-transcript are retained. Case restoration is contextual and can still miscase unfamiliar names or
-acronyms, so review names in dictated text.
-The environment checker verifies Python, dependencies, configuration, manifest, and pinned STT
-asset hashes before reporting the speech setup ready.
+The model is stored under `backend/models/stt/canary-180m-flash-int8/`. Its pinned encoder,
+decoder, `tokens.txt`, VAD model and generated manifest are verified on startup. The initial model
+download needs network access; transcription runs locally. The environment checker verifies Python,
+dependencies, configuration, manifest and pinned STT asset hashes before reporting speech readiness.
 
 ### NeMo Canary with live text
 
-The development profile recognizes speech with NVIDIA's NeMo **Canary-180M-Flash** (CC-BY-4.0),
-int8, as exported for sherpa-onnx and pinned in `packaging/pins/stt-canary-model.json`. It writes
-cased, punctuated text, so the case restorer is not loaded with it. From `backend/`, provision it
-(about 210 MB, once) and check it:
+The application recognizes speech with NVIDIA's NeMo **Canary-180M-Flash** (CC-BY-4.0), int8,
+as exported for sherpa-onnx and pinned in `packaging/pins/stt-canary-model.json`. From `backend/`,
+provision it (about 210 MB, once) and check it:
 
 ```bash
 uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8
@@ -304,40 +292,11 @@ its quietest moment. The idea of decoding pieces while the student speaks comes 
 [navgurukul/ella_tauri](https://github.com/navgurukul/ella_tauri), which runs the same model
 through `transcribe.cpp`; so does padding each piece with half a second of silence.
 
-To go back to the Zipformer, set one variable before starting the backend:
-
-```bash
-AITUTOR__SPEECH_TO_TEXT__MODEL=indian-english-zipformer-int8 uv run uvicorn ai_tutor.api.main:create_app --factory --reload
-```
-
-To compare models on your own recordings (PCM16 WAV at any sample rate; a `.txt` file of the same
-name beside a WAV, holding what was said, gives each model's word error rate):
-
-```bash
-uv run python -m ai_tutor.tools.compare_stt path/to/recordings/*.wav
-```
-
-First measurements, on 24 synthetic Indian-English questions (12 CBSE questions with names such
-as Harappan, Gandhiji, Mohenjo-daro and Jallianwala Bagh, each spoken by macOS's Rishi voice and
-the app's Piper voice, over room noise), through each model's live stream, on an M1 Pro with two
-threads:
-
-| | Canary-180M-Flash int8 | Zipformer |
-|---|---|---|
-| Word error rate | 21.3 % | 37.1 % |
-| Indian names and subject terms written right | 21 of 48 | 5 of 48 |
-| "Gandhiji", said 4 times | 4 | 0 ("GANDHIG", "GANDHI G") |
-| "Harappan", said 4 times | 0 ("Harapan", "Hirapan") | 0 |
-| First words on screen, after speech starts | 0.6 s | 1.2 s |
-| Decoding time per second of audio | 177 ms | 16 ms |
-| Resident memory | 0.42–0.59 GB | 0.17 GB, and 0.48 GB for the case restorer |
-
-These are synthetic voices, not students: they show the direction, and the gate in 04 §5.3 needs
-the recorded student set. Canary writes names it does not know as they sound ("Harapan",
+Canary writes names it does not know as they sound ("Harapan",
 "Mohendjo Daro", "Java Halda Nero" for Jawaharlal Nehru), sometimes capitalizes a question like a
-title ("What Happened at…"), and in 1 of the 24 dropped the opening words ("How did the"). It uses
-about ten times the processor time of the Zipformer while the student speaks, when the language
-model is idle.
+title ("What Happened at…"), and in 1 of 24 synthetic tests dropped the opening words
+("How did the"). Validate against consented student recordings before relying on synthetic voice
+results.
 
 ### On-device Web Speech first
 

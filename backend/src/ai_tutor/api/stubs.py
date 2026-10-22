@@ -6,7 +6,7 @@ from this module; the remaining fixture helpers are retained for tests and legac
 
 from ai_tutor.api.schemas.speech import FinalReason, SttFinal, SttReady, Transcript
 
-STT_MODEL = "indian-english-zipformer-int8"
+STT_MODEL = "canary-180m-flash-int8"
 STT_SAMPLE_RATE = 16000
 
 # The microphone stub ends the utterance after this much audio, as if the student went quiet.

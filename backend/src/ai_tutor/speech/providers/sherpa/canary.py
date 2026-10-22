@@ -9,9 +9,8 @@ window, so a question with a pause in it is still decoded, and punctuated, as on
 window that grows past _WINDOW_S is cut at its quietest moment; the part before the cut is decoded
 once and kept.
 
-Canary writes cased, punctuated text, so no case restorer runs after it. Audio the VAD found no
-speech in is never decoded: sherpa-onnx makes Canary write at least one word for any audio that is
-not digital silence (issue 3919), room noise included.
+Audio the VAD found no speech in is never decoded: sherpa-onnx makes Canary write at least one word
+for any audio that is not digital silence (issue 3919), room noise included.
 """
 
 from __future__ import annotations
@@ -323,7 +322,6 @@ class CanaryRecognitionStream:
 class CanarySpeechToText:
     blocking = True
     provider_id = "sherpa"
-    cased_output = True
 
     def __init__(self, config: CanarySttConfig) -> None:
         self.config = config

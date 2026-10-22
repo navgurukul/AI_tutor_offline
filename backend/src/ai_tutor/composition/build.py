@@ -19,7 +19,6 @@ from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
 from ai_tutor.speech import SpeechService, create_speech_to_text
-from ai_tutor.speech.casing import make_transcript_case_restorer
 from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor import (
     ContextSettings,
@@ -136,23 +135,10 @@ def build_speech_service() -> SpeechService | None:
     default_models_dir = Path(__file__).resolve().parents[3] / "models"
     models_dir = Path(os.environ.get("AITUTOR_MODELS_DIR", str(default_models_dir))).resolve()
     provider = create_speech_to_text(values, models_dir)
-    case_restorer = None
-    if not provider.cased_output:
-        # Only for a model that writes upper case: loading its ONNX graph adds about 45 MB.
-        try:
-            case_restorer = make_transcript_case_restorer(models_dir / "stt" / "case-restorer")
-        except FileNotFoundError as exc:
-            logger.warning("stt.case_restoration_unavailable reason=%s", exc)
-        except Exception as exc:
-            # A casing model failure must not make microphone recognition unavailable.
-            logger.warning(
-                "stt.case_restoration_unavailable error=%s; raw Sherpa transcripts will be used",
-                type(exc).__name__,
-            )
+    logger.info("Speech service built with provider=%s", provider.provider_id)
     return SpeechService(
         provider,
         threads=int(values.get("threads", 2)),
-        case_restorer=case_restorer,
     )
 
 

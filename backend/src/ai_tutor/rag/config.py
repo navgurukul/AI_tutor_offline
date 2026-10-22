@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parents[3]
-_MODEL = Path(__file__).resolve().parent / "models" / "embeddings" / "e5-small"
+_MODEL = _BACKEND / "models" / "rag" / "embeddings" / "e5-small"
 
 
 def _path(name: str, default: Path) -> Path:

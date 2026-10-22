@@ -58,8 +58,7 @@ EXPECTED_FILES = (
     "python/pythonw.exe",
     "python/Lib/site-packages/sqlite_vec/vec0.dll",
     "models/embeddings/e5-small/model.onnx",
-    "models/stt/indian-english-zipformer-int8/model-manifest.json",
-    "models/stt/case-restorer/model.onnx",
+    "models/stt/canary-180m-flash-int8/model-manifest.json",
     "models/tts/model.onnx",
     "models/tts/model.json",
     "profiles/reference-8gb.toml",
@@ -250,20 +249,9 @@ def step_models(payload: Path, cache: Path, ollama_store: Path | None) -> None:
     # Speech: the repository's own provisioning commands, which check every pinned hash and
     # write the model-manifest.json files the providers verify at start.
     env = {**os.environ, "AITUTOR_MODELS_DIR": str(store), "AI_TUTOR_TTS_MODEL_DIR": str(store / "tts")}
-    for tool in ("fetch_stt_model", "fetch_stt_case_model", "fetch_tts_model"):
+    for tool in ("fetch_stt_model", "fetch_tts_model"):
         run(["uv", "run", "--project", BACKEND, "--frozen", "--no-dev", "python", "-m",
              f"ai_tutor.tools.{tool}"], env=env)
-    case_model_dir = store / "stt" / "case-restorer"
-    run([
-        "uv", "run", "--project", BACKEND, "--frozen", "--no-dev", "--group", "model-export",
-        "python", REPO / "backend" / "tools" / "export_case_restorer_onnx.py",
-        "--model-dir", case_model_dir,
-    ])
-    case_pin = json.loads((PINS / "stt-case-restorer.json").read_text(encoding="utf-8"))
-    for name, asset in case_pin["runtime_files"].items():
-        target = case_model_dir / name
-        if not target.is_file() or target.stat().st_size != asset["size"] or sha256(target) != asset["sha256"]:
-            raise SystemExit(f"Exported case-restoration model {name} does not match its pin.")
 
     copy_tree(store / "stt", models / "stt", exclude_safetensors=True)
     copy_tree(store / "tts", models / "tts")

@@ -182,15 +182,16 @@
   transform: rotate(-8deg);
 }
 
-.speaking .smile {
-  opacity: 0;
+:is(.mascot.speaking, .speaking) .smile,
+:is(.mascot.speaking, .speaking) .grin {
+  opacity: 0 !important;
 }
 
-.speaking .talk {
-  opacity: 1;
+:is(.mascot.speaking, .speaking) .talk {
+  opacity: 1 !important;
   transform-box: fill-box;
   transform-origin: 50% 0;
-  animation: talk 280ms ease-in-out infinite alternate;
+  animation: talk 260ms ease-in-out infinite alternate;
 }
 
 /* Landing: a squash when the avatar lands on its head. Two names, so each
@@ -247,11 +248,11 @@
 
 @keyframes talk {
   from {
-    transform: scaleY(0.3);
+    transform: scale(0.92, 0.25);
   }
 
   to {
-    transform: scaleY(1);
+    transform: scale(1.08, 1.05);
   }
 }
 

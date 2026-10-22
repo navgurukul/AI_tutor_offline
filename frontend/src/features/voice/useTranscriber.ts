@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { cancelSpeech } from '../../shared/utils/ttsHelper';
 import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
 import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
@@ -158,6 +159,22 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
+    cancelSpeech();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+    }
+    if (typeof document !== 'undefined') {
+      const audios = document.querySelectorAll('audio');
+      audios.forEach((audio) => {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      });
+    }
+
     userRequestedStop.current = false;
     setError('');
     setStatus('starting');

@@ -13,6 +13,8 @@ type Props = {
   face?: boolean
   mood?: MascotMood
   pose?: MascotPose
+  isSpeaking?: boolean
+  speaking?: boolean
   // Counts landings: each new number plays the squash once.
   land?: number
   // Eyes that follow the pointer or look at a point. Leave out or pass true
@@ -32,7 +34,17 @@ const DEFAULT_GAZE: Omit<GazeOptions, 'area'> = {
 // The tutor: one wide purple mound with a tuft of three strands, drawn from
 // MOTION.md 3.1. The body runs past the bottom of its box on purpose, so
 // whatever holds it can cut it off and it always rises from an edge.
-export default function Mascot({ tone = 'purple', face = true, mood = 'idle', pose = 'none', land = 0, gaze, className }: Props) {
+export default function Mascot({
+  tone = 'purple',
+  face = true,
+  mood = 'idle',
+  pose = 'none',
+  isSpeaking = false,
+  speaking = false,
+  land = 0,
+  gaze,
+  className,
+}: Props) {
   const eyes = useRef<SVGGElement>(null)
   const gazeOptions = gaze === false ? undefined : typeof gaze === 'object' ? gaze : DEFAULT_GAZE
   useGaze(eyes, {
@@ -43,12 +55,16 @@ export default function Mascot({ tone = 'purple', face = true, mood = 'idle', po
     active: Boolean(gazeOptions) && face && gazeOptions?.active !== false,
   })
 
+  const speakingActive = Boolean(isSpeaking || speaking || pose === 'speaking')
+  const effectivePose = speakingActive ? 'speaking' : pose
+
   const classes = [
     styles.mascot,
     tone === 'white' && styles.white,
     face && styles.faceOn,
     mood !== 'idle' && styles[mood],
-    pose !== 'none' && styles[pose],
+    effectivePose !== 'none' && styles[effectivePose],
+    speakingActive && styles.speaking,
     className,
   ]
     .filter(Boolean)

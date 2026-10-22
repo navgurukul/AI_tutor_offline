@@ -102,30 +102,29 @@ export default function WelcomePage() {
   );
 
   return (
-    <main
-      className={[
-        styles.welcome,
-        styles.centred,
-        styles.bold,
-        (phase === 'leaving' || isExiting) && styles.leaving,
-        isExiting && styles.isExiting,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      <div className={styles.backdrop} aria-hidden="true">
-        <div className={styles.purpleMountain}>
-          <Mascot tone="purple" face={false} />
+    <main className={styles.welcome}>
+      <div
+        className={[
+          styles.stage,
+          (phase === 'leaving' || isExiting) && styles.isExiting,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <div className={styles.backdrop} aria-hidden="true">
+          <div className={styles.purpleMountain}>
+            <Mascot tone="purple" face={false} />
+          </div>
         </div>
+        {brand}
+        <div className={styles.words}>
+          <h1 className={styles.heading}>Ask Anything From Your Books</h1>
+          {tagline}
+          {start}
+        </div>
+        <WelcomeShelf className={styles.shelf} />
+        <div className={styles.shelfBase} aria-hidden="true" />
       </div>
-      {brand}
-      <div className={styles.words}>
-        <h1 className={styles.heading}>Ask Anything From Your Books</h1>
-        {tagline}
-        {start}
-      </div>
-      <WelcomeShelf className={styles.shelf} />
-      <div className={styles.shelfBase} aria-hidden="true" />
     </main>
   );
 }

@@ -2,6 +2,7 @@ import { ArrowUp, Keyboard, Mic, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Button from '../../../shared/components/Button';
 import Mascot from '../../../shared/components/Mascot';
+import { cancelSpeech } from '../../../shared/utils/ttsHelper';
 import { useTranscriber } from '../../voice/useTranscriber';
 import Composer from './Composer';
 import EditField from './EditField';
@@ -13,6 +14,8 @@ interface MessageComposerProps {
   busy?: boolean;
   isEmpty?: boolean;
   profileName?: string;
+  isSpeaking?: boolean;
+  onStopSpeaking?: () => void;
 }
 
 export function MessageComposer({
@@ -20,6 +23,8 @@ export function MessageComposer({
   busy = false,
   isEmpty = false,
   profileName = 'Learner',
+  isSpeaking = false,
+  onStopSpeaking,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -36,7 +41,7 @@ export function MessageComposer({
 
   // Offline recognition, by Chrome's on-device Web Speech or else the backend's Canary: the live
   // text and the final transcript fill the draft.
-  const transcriber = useTranscriber((text) => {
+  const transcriber = useTranscriber((chunkText) => {
     const prefix = draftBeforeMic.current.trim();
     const next = prefix ? `${prefix} ${chunkText.trim()}` : chunkText.trim();
     draftRef.current = next;
@@ -104,6 +109,25 @@ export function MessageComposer({
     e?.stopPropagation();
     e?.preventDefault();
     if (busy || transcriber.status !== 'idle') return;
+
+    // Immediately stop/cancel any active or pending TTS speech so mic doesn't pick up speaker output
+    onStopSpeaking?.();
+    cancelSpeech();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (typeof document !== 'undefined') {
+      const audios = document.querySelectorAll('audio');
+      audios.forEach((audio) => {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      });
+    }
+
     // Snapshot existing text so new transcript chunks concatenate without overwriting
     draftBeforeMic.current = draftRef.current.trim();
     isVoiceTranscript.current = true;
@@ -162,8 +186,9 @@ export function MessageComposer({
           <Mascot
             tone="purple"
             face={true}
-            mood="idle"
-            pose={listening ? 'listening' : busy ? 'thinking' : 'none'}
+            mood={isSpeaking ? 'happy' : 'idle'}
+            pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+            isSpeaking={isSpeaking}
             className={styles.mascotImg}
           />
         </div>
@@ -321,8 +346,9 @@ export function MessageComposer({
             <Mascot
               tone="purple"
               face={true}
-              mood="idle"
-              pose={listening ? 'listening' : busy ? 'thinking' : 'none'}
+              mood={isSpeaking ? 'happy' : 'idle'}
+              pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+              isSpeaking={isSpeaking}
               className={styles.mascotImg}
             />
           </div>
@@ -386,8 +412,9 @@ export function MessageComposer({
             <Mascot
               tone="purple"
               face={true}
-              mood="idle"
-              pose={listening ? 'listening' : busy ? 'thinking' : 'none'}
+              mood={isSpeaking ? 'happy' : 'idle'}
+              pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+              isSpeaking={isSpeaking}
               className={styles.mascotImg}
             />
           </div>

@@ -51,12 +51,6 @@
   border-top: var(--border-1) solid var(--gray-200);
 }
 
-/* Under the profile, where a tester finds it to report which build they used. */
-.version {
-  margin-top: calc(var(--space-2) * -1);
-  padding: 0 var(--space-1);
-}
-
 .profileInfo {
   display: flex;
   flex-direction: column;

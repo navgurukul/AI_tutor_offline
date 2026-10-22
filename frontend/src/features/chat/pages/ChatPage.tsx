@@ -135,6 +135,8 @@ export default function ChatPage() {
           busy={phase !== 'idle'}
           isEmpty={isEmpty}
           profileName={activeProfile.name}
+          isSpeaking={Boolean(speakingId)}
+          onStopSpeaking={stopSpeaking}
         />
       </main>
 

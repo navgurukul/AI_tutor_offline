@@ -1,22 +1,44 @@
 /* Welcome screen (style-tokens 11, MOTION.md 5.1) */
 .welcome {
   position: relative;
+  width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--paper);
+  box-sizing: border-box;
+}
+
+/* Master parent container locking all welcome elements together (Tasks 1 & 2) */
+.stage {
+  position: relative;
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
+  width: 100%;
+  height: 100%;
   min-height: 100vh;
   padding: var(--space-3xl) 0 0;
   text-align: center;
   overflow: hidden;
   box-sizing: border-box;
-}
-
-.centred.bold {
-  background: none;
+  background: var(--purple);
   color: var(--white);
   --spark: var(--white);
+  transform: translateY(0);
+  will-change: transform;
+}
+
+/* Slide-down exit animation applied exclusively to this master container */
+.stage.isExiting,
+.stage.leaving,
+.isExiting .stage,
+.leaving .stage {
+  transform: translate3d(0, 100%, 0);
+  transition: transform 620ms cubic-bezier(0.6, 0, 0.35, 1) 180ms;
+  pointer-events: none;
 }
 
 /* Backdrop & Purple Mountain - sits behind shelf illustrations at z-index: 1 */
@@ -27,13 +49,6 @@
   background: var(--purple);
   overflow: hidden;
   pointer-events: none;
-  transform: translateY(0);
-}
-
-.leaving .backdrop,
-.isExiting .backdrop {
-  transform: translateY(100%);
-  transition: transform 620ms cubic-bezier(0.6, 0, 0.35, 1) 180ms;
 }
 
 .purpleMountain {
@@ -41,16 +56,25 @@
   bottom: 0;
   left: 10%;
   width: 80%;
-  transform: scale(4.5);
+  transform: translate3d(0, 0, 0) scale(4.5);
   transform-origin: 50% 100%;
   pointer-events: none;
+  will-change: transform;
 }
 
+:is(.stage.isExiting, .stage.leaving, .isExiting .stage, .leaving .stage) .purpleMountain,
 .leaving .purpleMountain,
 .isExiting .purpleMountain {
-  transform: scale(4.5) translateY(120px);
-  opacity: 0;
-  transition: transform 620ms cubic-bezier(0.6, 0, 0.35, 1) 180ms, opacity 400ms ease-in 200ms;
+  animation: mountainZoomDrop 620ms cubic-bezier(0.6, 0, 0.35, 1) 180ms forwards;
+}
+
+@keyframes mountainZoomDrop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(4.5);
+  }
+  100% {
+    transform: translate3d(0, 48%, 0) scale(7.2);
+  }
 }
 
 .brand {
@@ -176,7 +200,7 @@
   transition: transform var(--t-pop) cubic-bezier(0.34, 1.6, 0.5, 1);
 }
 
-.welcome:has(.cta:hover, .cta:focus-visible):not(.leaving) .lift {
+:is(.welcome, .stage):has(.cta:hover, .cta:focus-visible):not(.leaving):not(.isExiting) .lift {
   transform: scale(0.96, 1.12);
 }
 
@@ -248,15 +272,15 @@
   transform-origin: 50% 100%;
 }
 
-.welcome:has(.cta:hover, .cta:focus-visible):not(.leaving) .jig {
+:is(.welcome, .stage):has(.cta:hover, .cta:focus-visible):not(.leaving):not(.isExiting) .jig {
   animation: jig 520ms ease-in-out;
 }
 
-.welcome:has(.cta:hover, .cta:focus-visible):not(.leaving) .jig2 {
+:is(.welcome, .stage):has(.cta:hover, .cta:focus-visible):not(.leaving):not(.isExiting) .jig2 {
   animation-delay: 70ms;
 }
 
-.welcome:has(.cta:hover, .cta:focus-visible):not(.leaving) .jig3 {
+:is(.welcome, .stage):has(.cta:hover, .cta:focus-visible):not(.leaving):not(.isExiting) .jig3 {
   animation-delay: 140ms;
 }
 
@@ -296,48 +320,15 @@
 }
 
 /* ---------- Pressing Start Asking (Exit animation) ---------- */
-.leaving .brand,
-.isExiting .brand,
-.leaving .heading,
-.isExiting .heading,
-.leaving .tagline,
-.isExiting .tagline,
-.leaving .cta,
-.isExiting .cta,
-.leaving .offline,
-.isExiting .offline {
-  opacity: 0;
-  transform: translateY(calc(var(--space-l) * -1));
-  transition: opacity 240ms ease-in 120ms, transform 240ms ease-in 120ms;
-  pointer-events: none;
-}
-
-/* The shelf falls in three groups, left to right */
-.group {
-  transition: transform 420ms var(--fall);
-}
-
-.leaving .group,
-.isExiting .group {
-  transform: translateY(560px);
-}
-
-.leaving .group2,
-.isExiting .group2 {
-  transition-delay: 60ms;
-}
-
-.leaving .group3,
-.isExiting .group3 {
-  transition-delay: 120ms;
-}
-
-.shelfBase {
-  transition: transform 300ms ease-in 120ms;
-}
-
-.leaving .shelfBase,
-.isExiting .shelfBase {
-  transform: translateY(calc(var(--space-5xl) - var(--space-xs)));
+/* Handled exclusively on .stage so every child element drops together as one locked, cohesive unit */
+@media (prefers-reduced-motion: reduce) {
+  .stage.isExiting,
+  .stage.leaving,
+  .isExiting .stage,
+  .leaving .stage {
+    transform: none;
+    opacity: 0;
+    transition: opacity var(--t-fade, 200ms) var(--ease-ui);
+  }
 }
 

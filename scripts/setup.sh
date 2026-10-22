@@ -8,8 +8,8 @@
 #
 # Installs what is missing (uv, Node.js and pnpm, Ollama), then the backend and frontend
 # packages, downloads the Canary speech-to-text model and Piper voice (each checked against its
-# pinned hash) and the tutor's Ollama model, adds the sample chat history, and checks that the E5
-# embedding model is in place (it is shared separately; see the README). Safe to re-run: every step
+# pinned hash), the E5 ONNX embedding model and the tutor's Ollama model, and adds the sample chat
+# history. Safe to re-run: every step
 # that is already done is skipped.
 # Needs the internet once; after that the app runs offline.
 set -euo pipefail
@@ -100,18 +100,13 @@ note "$(ollama --version 2>/dev/null | tail -1)"
 step "Installing backend packages (Python 3.12)"
 ( cd "$backend" && uv sync --python 3.12 --all-extras --group dev )
 
-# 5. Models. Each speech model is checked against its pinned size and hash.
+# 5. Models. Each downloaded asset is checked against its pinned size and hash.
 step "Downloading the Canary speech-to-text model (about 210 MB, once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8 )
 step "Downloading the Piper Indian English voice (once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_tts_model )
-step "Checking the E5 embedding weights"
-e5="$backend/models/rag/embeddings/e5-small"
-if [[ -f "$e5/model.onnx" && -f "$e5/tokenizer.json" && -f "$e5/config.json" ]]; then
-  note "The E5 ONNX model and tokenizer are in place."
-else
-  fail "the E5 ONNX model or tokenizer files are missing; restore the complete model directory at $e5."
-fi
+step "Downloading and verifying the E5 ONNX embedding model (about 465 MiB, once)"
+( cd "$backend" && uv run python -m ai_tutor.tools.fetch_rag_model )
 
 # 6. Ollama's server and the model the development profile asks for.
 step "Starting Ollama and pulling the tutor's model"

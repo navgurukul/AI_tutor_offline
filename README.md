@@ -87,19 +87,28 @@ uv run pytest                                                    # no Ollama nee
    pip install libs/textbook-ingest/textbook_ingest-1.0.0-py3-none-any.whl
    pip install -e ".[ollama]"            # pytest pytest-asyncio as well, to run the tests
    ```
-4. **E5 ONNX embedding model**: the complete local model directory is
-   `backend/models/rag/embeddings/e5-small/`:
+4. **E5 ONNX embedding model**: from `backend`, run:
 
-   ```text
-   backend/models/rag/embeddings/e5-small/model.onnx
+   ```bash
+   uv run python -m ai_tutor.tools.fetch_rag_model
    ```
 
-   It must be the `intfloat/multilingual-e5-small` revision
-   `614241f622f53c4eeff9890bdc4f31cfecc418b3` ONNX export (470,268,510 bytes, SHA-256
-   `CA456C06B3A9505DDFD9131408916DD79290368331E7D76BB621F1CBA6BC8665`). On Windows, verify with
-   `Get-FileHash model.onnx -Algorithm SHA256`; on Linux/macOS, `sha256sum model.onnx`. The
-   published ONNX file is at
-   `https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model.onnx`.
+   This works in PowerShell, Git Bash, macOS and Linux. It downloads `model.onnx`,
+   `tokenizer.json` and `config.json` into `backend/models/rag/embeddings/e5-small/`
+   (about 465 MiB total), checks each file's size and SHA-256 against
+   [`packaging/pins/rag-e5-model.json`](packaging/pins/rag-e5-model.json), and runs local
+   ONNX CPU inference before reporting success. It uses the pinned
+   `intfloat/multilingual-e5-small` revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`,
+   not PyTorch weights or a locally converted graph. The final graph is at
+   `backend/models/rag/embeddings/e5-small/model.onnx`.
+
+   Valid existing files are reused without downloading. Failed or interrupted downloads
+   remove temporary files and can be retried with the same command. Existing files with a
+   different size or hash are not overwritten: move only the file named in the error aside,
+   then rerun. This includes older/reformatted tokenizer or configuration files.
+   `AITUTOR_EMBEDDING_MODEL_PATH` overrides the destination using the same path rules as
+   the backend (relative paths are anchored to `backend`). The full `scripts/setup.sh`
+   setup also runs this command. Internet is needed only for missing assets; runtime stays offline.
 5. **Run** `uv run uvicorn ai_tutor.api.main:create_app --factory --reload`. Startup logs
    `embedding.warmed` once E5 has loaded. Install the runtime with ONNX Runtime and tokenizers;
    PyTorch is not a backend runtime dependency. A missing or incomplete model fails with
@@ -116,8 +125,9 @@ The backend loads the pinned **intfloat/multilingual-e5-small ONNX model** from
 the tokenizer and E5 configuration before loading the local ONNX graph. Query and document
 embeddings use `query: ` and `passage: ` prefixes, 512-token maximum input, mean pooling and
 normalized 384-dimensional vectors. There is no runtime model download or substitute model.
-Restore the complete ONNX snapshot if model validation fails. The small snapshot files are
-committed; only `model.onnx` is supplied separately (see step 4 above).
+Provision the complete ONNX snapshot with `uv run python -m ai_tutor.tools.fetch_rag_model`
+from `backend` if model validation fails (see step 4 above). All downloaded model files are
+ignored by Git; only the downloader and its size/hash pins are committed.
 
 Optional environment settings:
 

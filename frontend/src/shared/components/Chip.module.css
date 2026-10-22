@@ -40,38 +40,90 @@
   color: var(--gray-400);
 }
 
-/* Class chip */
+/* Class chip: standing book shape in illustration colors */
 .classChip {
-  height: var(--size-48);
-  padding: 0 var(--space-4);
-  border: var(--border-1) solid var(--gray-300);
-  border-radius: var(--radius-pill);
-  background: var(--white);
-  color: var(--gray-900);
-  font-family: var(--font-text);
-  font-size: var(--text-size);
-  line-height: var(--text-line);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-  transition: transform var(--motion), opacity var(--motion);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-96);
+  height: var(--size-128);
+  padding: 0 var(--space-m) 0 var(--space-2xl);
+  border: 0;
+  border-radius: var(--radius-m) var(--radius-l) var(--radius-l) var(--radius-m);
+  background: var(--book);
+  color: var(--ink);
+  transition: transform 300ms var(--spring-pop), opacity var(--t-fade) var(--ease-ui);
 }
 
+.classChip::before,
+.classChip::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.classChip::before {
+  top: 0;
+  bottom: 0;
+  left: var(--space-m);
+  width: var(--space-s);
+  background: var(--book-deep);
+}
+
+.classChip::after {
+  top: var(--space-m);
+  right: var(--space-xs);
+  bottom: var(--space-m);
+  width: var(--space-xs);
+  border-radius: var(--radius-pill);
+  background: var(--book-edge);
+}
+
+.plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: var(--space-xs) 0 var(--space-2xs);
+  border-radius: var(--radius-s);
+  background: var(--white);
+}
+
+.plateWord {
+  font-family: var(--font-text);
+  font-size: var(--caption-size);
+  line-height: var(--caption-line);
+  font-weight: var(--weight-bold);
+  color: var(--ink);
+}
+
+.plateNumber {
+  font-family: var(--font-heading);
+  font-size: var(--display-l-size, 36px);
+  line-height: 1.1;
+  font-weight: var(--weight-heavy);
+  color: var(--ink);
+}
+
+/* Pointed at, the book lifts off the shelf. */
 .classChip:hover:not(:disabled) {
-  background: var(--gray-100);
+  transform: translateY(calc(var(--space-xs) * -1));
 }
 
 .classChip:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
+/* Picked: it pops up, tilts and gets a purple ring. */
 .selected,
 .selected:hover:not(:disabled) {
-  border-color: var(--purple);
-  background: var(--purple);
-  color: var(--white);
+  outline: var(--border-3) solid var(--purple);
+  outline-offset: var(--space-xs);
+  transform: translateY(calc(var(--space-m) * -1)) rotate(-4deg);
 }
 
 .classChip:disabled {
-  border-color: var(--gray-200);
-  color: var(--gray-400);
+  opacity: 0.4;
+  filter: grayscale(1);
 }

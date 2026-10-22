@@ -1,10 +1,9 @@
 import { PanelLeftOpen, Plus } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
 import { Avatar } from '../../profiles/components/Avatar';
 import type { Animal } from '../../../shared/utils/animals';
-import AppVersion from '../../../shared/components/AppVersion';
 import Button from '../../../shared/components/Button';
 import IconButton from '../../../shared/components/IconButton';
 import ChatHistoryList from './ChatHistoryList';
@@ -12,7 +11,7 @@ import styles from './Sidebar.module.css';
 
 interface ChatSidebarProps {
   variant?: 'full' | 'rail';
-  profile: { name: string; animal: Animal };
+  profile: { name: string; animal: Animal; classNum?: number | string | null };
   chats: { id: string; title: string }[];
   activeChatId?: string | null;
   onNewChat?: () => void;
@@ -34,10 +33,16 @@ export function ChatSidebar({
   const labelId = useId();
   const navigate = useNavigate();
   const { setActiveProfile } = useProfileStore();
+  const [spins, setSpins] = useState(0);
+
+  const handleNewChat = () => {
+    setSpins((s) => s + 1);
+    onNewChat?.();
+  };
 
   const handleSwitch = () => {
     setActiveProfile(null);
-    navigate('/profiles');
+    navigate('/profiles', { state: { from: 'chat' } });
     onSwitch?.();
   };
 
@@ -51,14 +56,19 @@ export function ChatSidebar({
         <IconButton label="Show Recent Chats" onClick={onExpand}>
           <PanelLeftOpen aria-hidden="true" />
         </IconButton>
-        <IconButton label="New Chat" onClick={onNewChat}>
-          <Plus aria-hidden="true" />
+        <IconButton label="New Chat" onClick={handleNewChat}>
+          <span className={styles.plusTurn}>
+            <Plus
+              className={spins > 0 ? (spins % 2 ? styles.spinA : styles.spinB) : undefined}
+              aria-hidden="true"
+            />
+          </span>
         </IconButton>
         <button
           type="button"
           className={styles.railSwitch}
           onClick={handleSwitch}
-          aria-label={`Switch profile. You are ${profile.name}`}
+          aria-label={`Switch profile. You are ${profile.name}${profile.classNum ? `, Class ${profile.classNum}` : ''}`}
         >
           <Avatar animal={profile.animal} size="sm" />
           <span className="caption">Switch</span>
@@ -67,9 +77,24 @@ export function ChatSidebar({
     );
   }
 
+  const plusIcon = (
+    <span className={styles.plusTurn}>
+      <Plus
+        className={spins > 0 ? (spins % 2 ? styles.spinA : styles.spinB) : undefined}
+        aria-hidden="true"
+      />
+    </span>
+  );
+
   return (
     <aside className={styles.sidebar} aria-label="Chats and profile" data-inspect="Sidebar">
-      <Button variant="outline" block icon={<Plus aria-hidden="true" />} onClick={onNewChat}>
+      <Button
+        variant="outline"
+        block
+        className={styles.newChat}
+        icon={plusIcon}
+        onClick={handleNewChat}
+      >
         New Chat
       </Button>
 
@@ -86,12 +111,16 @@ export function ChatSidebar({
 
       <div className={styles.profile}>
         <Avatar animal={profile.animal} size="sm" />
-        <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
+        <div className={styles.profileInfo}>
+          <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
+          {profile.classNum && (
+            <span className={`caption ${styles.classLabel}`}>Class {profile.classNum}</span>
+          )}
+        </div>
         <Button variant="ghost" onClick={handleSwitch}>
           Switch
         </Button>
       </div>
-      <AppVersion className={styles.version} />
     </aside>
   );
 }

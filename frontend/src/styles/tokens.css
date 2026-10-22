@@ -138,6 +138,74 @@
   --motion: 200ms ease-out;
   --motion-pulse: 1600ms;
 
+  /* Motion · easings (MOTION.md 2) */
+  --ease-ui: ease-out;
+  --spring-pop: cubic-bezier(0.34, 1.56, 0.5, 1);
+  --spring-soft: cubic-bezier(0.34, 1.5, 0.5, 1);
+  --settle: cubic-bezier(0.3, 1.12, 0.45, 1);
+  --flight-x: cubic-bezier(0.25, 0.8, 0.3, 1);
+  --flight-y: cubic-bezier(0.45, -0.55, 0.6, 1.12);
+  --anticipate: cubic-bezier(0.5, -0.3, 0.35, 1.2);
+  --fall: cubic-bezier(0.5, 0, 0.8, 0.2);
+  --drain: cubic-bezier(0.6, 0, 0.35, 1);
+  --flow: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Motion · durations (MOTION.md 2) */
+  --t-swap: 120ms;
+  --t-fade: 200ms;
+  --t-gaze: 220ms;
+  --t-lift: 260ms;
+  --t-pop: 300ms;
+  --t-hop: 680ms;
+  --t-flight: 720ms;
+  --t-move: 800ms;
+  --t-reveal: 950ms;
+  --t-pulse: 1600ms;
+
+  /* Aliases & extra tokens from prototype */
+  --paper: #F3F9EB;
+  --text-secondary: #646561;
+  --purple-deep: #7E3CBE;
+  --coral-deep: #D94436;
+  --on-dark-strong: rgba(255, 255, 255, 0.75);
+  --on-dark-faint: rgba(255, 255, 255, 0.35);
+  --fill-subtle: #EEEEEE;
+  --border: #D8D8D8;
+  --glyph-muted: #9D9D9D;
+  --display-l-size: 36px;
+  --display-l-line: 44px;
+  --display-s-size: 20px;
+  --display-s-line: 28px;
+  --body-size: 16px;
+  --body-line: 24px;
+  --body-s-size: 14px;
+  --body-s-line: 20px;
+  --body-strong-size: 16px;
+  --body-strong-line: 24px;
+
+  --space-2xs: 2px;
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 20px;
+  --space-2xl: 24px;
+  --space-3xl: 32px;
+  --space-4xl: 40px;
+  --space-5xl: 48px;
+  --space-6xl: 64px;
+
+  --shadow-1: 0 8px 20px rgba(38, 38, 38, 0.06);
+  --shadow-2: 0 12px 28px rgba(38, 38, 38, 0.10);
+  --shadow-3: 0 14px 30px rgba(38, 38, 38, 0.18);
+
+  --radius-xs: 4px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+
   /*
    * Sizes and layout. Not named in the tokens file: these are the fixed
    * dimensions from its sections 11 and 12, named here so component CSS

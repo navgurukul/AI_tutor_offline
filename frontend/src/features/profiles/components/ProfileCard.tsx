@@ -4,15 +4,24 @@ import type { Animal } from '../../../shared/utils/animals';
 import { Avatar } from './Avatar';
 import styles from './ProfileCard.module.css'
 
-type ProfileCardProps = ButtonHTMLAttributes<HTMLButtonElement> & { name: string; animal: Animal }
+type ProfileCardProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  name: string;
+  animal: Animal;
+  classNum?: number | string | null;
+};
 
-export function ProfileCard({ name, animal, className, type = 'button', ...rest }: ProfileCardProps) {
+export function ProfileCard({ name, animal, classNum, className, type = 'button', ...rest }: ProfileCardProps) {
   return (
     <button type={type} className={[styles.card, styles.profile, className].filter(Boolean).join(' ')} data-inspect="ProfileCard" {...rest}>
       <Avatar animal={animal} />
-      <span className={`h5 ${styles.name}`}>{name}</span>
+      <div className={styles.info}>
+        <span className={`h5 ${styles.name}`}>{name}</span>
+        {classNum && (
+          <span className={`caption ${styles.classLabel}`}>Class {classNum}</span>
+        )}
+      </div>
     </button>
-  )
+  );
 }
 
 export function AddProfileCard({ className, type = 'button', ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {

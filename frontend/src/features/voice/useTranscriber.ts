@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { cancelSpeech } from '../../shared/utils/ttsHelper';
 import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
 import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
@@ -72,6 +73,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   const startupAbort = useRef<AbortController | null>(null);
   const mounted = useRef(false);
   const generation = useRef(0);
+  const userRequestedStop = useRef(false);
   const transcriptCallback = useRef(onTranscript);
   transcriptCallback.current = onTranscript;
 
@@ -113,6 +115,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   }, []);
 
   const stop = useCallback(() => {
+    userRequestedStop.current = true;
     if (status === 'starting') {
       generation.current += 1;
       startupAbort.current?.abort();
@@ -139,6 +142,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
   // Drops the capture without waiting for its final transcript, which would otherwise land late.
   const cancel = useCallback(() => {
+    userRequestedStop.current = true;
     generation.current += 1;
     startupAbort.current?.abort();
     startupAbort.current = null;
@@ -155,6 +159,23 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
+    cancelSpeech();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+    }
+    if (typeof document !== 'undefined') {
+      const audios = document.querySelectorAll('audio');
+      audios.forEach((audio) => {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    userRequestedStop.current = false;
     setError('');
     setStatus('starting');
     accumulatedTranscript.current = '';

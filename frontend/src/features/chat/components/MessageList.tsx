@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
+import type { Animal } from '../../../shared/utils/animals';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
@@ -14,8 +15,10 @@ interface MessageListProps {
   speakingId: string | null;
   spokenWord: number;
   busy?: boolean;
+  animal?: Animal;
   onSpeak?: (message: ChatMessage) => void;
   onStopSpeaking?: () => void;
+  onExplainSimpler?: (about: string) => void;
   onRetry?: () => void;
   hearing?: boolean;
   transcript?: string;
@@ -28,13 +31,18 @@ export function MessageList({
   speakingId,
   spokenWord,
   busy = false,
+  animal,
   onSpeak,
   onStopSpeaking,
+  onExplainSimpler,
   onRetry,
   hearing = false,
   transcript = '',
 }: MessageListProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  // Messages already there when this chat opened don't animate in.
+  const [known] = useState(() => new Set(messages.map((message) => message.id)));
+  const perchOn = messages.findLast((message) => message.role === 'student')?.id;
 
   useEffect(() => {
     if (scrollerRef.current) {
@@ -51,7 +59,13 @@ export function MessageList({
       <div className={styles.column} role="log" aria-label="Conversation">
         {messages.map((message) =>
           message.role === 'student' ? (
-            <MessageStudent key={message.id} small={message.small}>
+            <MessageStudent
+              key={message.id}
+              small={message.small}
+              fresh={!known.has(message.id)}
+              perch={message.id === perchOn ? animal : undefined}
+              perchKey={message.id}
+            >
               {message.text}
             </MessageStudent>
           ) : (
@@ -59,10 +73,12 @@ export function MessageList({
               key={message.id}
               text={message.text}
               source={message.source}
+              fresh={!known.has(message.id)}
               speaking={message.id === speakingId}
               spokenWord={spokenWord}
               onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
               onStop={onStopSpeaking}
+              onExplainSimpler={onExplainSimpler ? () => onExplainSimpler(message.text) : undefined}
               busy={busy}
             />
           ),

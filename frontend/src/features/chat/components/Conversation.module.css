@@ -1,10 +1,16 @@
 /* Empty chat */
 .empty {
+  position: relative;
   display: flex;
   flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
   min-height: 0;
-  padding: var(--space-4) var(--space-5);
-  overflow-y: auto;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--space-3xl);
+  overflow: hidden;
 }
 
 /* Centred, and still reachable by scrolling when the window is short. */
@@ -12,10 +18,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-5);
   width: 100%;
   max-width: var(--column-max);
-  margin: auto;
+  height: 100%;
 }
 
 /* Layers that share one space: only one shows at a time, and swapping them
@@ -40,46 +45,301 @@
   pointer-events: none;
 }
 
-.greeting .layer {
+.greeting {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: var(--space-2);
   text-align: center;
+  width: 100%;
+  max-width: calc(var(--column-max) + var(--space-6xl) * 2);
+  margin: var(--space-4xl) auto 0;
+  z-index: 2;
 }
 
-.greetingName {
-  margin: 0;
+.greeting .layer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-xs);
+  width: 100%;
+}
+
+.hello {
+  margin: 0 0 var(--space-xs) 0;
   font-family: var(--font-text);
-  font-size: var(--text-lg-size);
-  line-height: var(--text-lg-line);
-  font-weight: var(--weight-regular);
-  color: var(--gray-700);
+  font-size: var(--display-s-size, 20px);
+  line-height: var(--display-s-line, 28px);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  text-align: center;
 }
 
 .greetingPrompt {
   margin: 0;
   font-family: var(--font-heading);
-  font-size: var(--h2-size);
-  line-height: var(--h2-line);
+  font-size: var(--display-l-size, 36px);
+  line-height: var(--display-l-line, 44px);
   font-weight: var(--weight-heavy);
-  color: var(--gray-900);
+  color: var(--ink);
+  text-align: center;
   text-wrap: balance;
 }
 
-/* The text box sits in the middle of the room the big mic leaves. */
-.ask .layer {
+/* ---------- Empty Mascot Stage at bottom ---------- */
+.mascotStage {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(1086px * var(--mascot-scale, 1));
+  height: calc(428px * var(--mascot-scale, 1));
+  pointer-events: none;
+  overflow: visible;
+  z-index: 1;
+  animation: mascotSlideIn 800ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1)) both;
+}
+
+@keyframes mascotSlideIn {
+  from {
+    transform: translateX(-50%) translateY(60px);
+    opacity: 0.9;
+  }
+  to {
+    transform: translateX(-50%) translateY(0);
+    opacity: 1;
+  }
+}
+
+.mascotImg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ---------- On the mascot's body ---------- */
+.onBody {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: calc(var(--size-112) * 4);
+  height: calc(250px * var(--mascot-scale, 1));
+  translate: -50% 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.micOnBody {
+  position: absolute;
+  top: calc(42px * var(--mascot-scale, 1));
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-l);
+  width: 100%;
+  transform-origin: 50% 0;
+  scale: min(1, var(--mascot-scale, 1));
+  transition: opacity var(--t-fade) var(--ease-ui), transform 300ms var(--spring-pop);
+}
+
+/* The field takes the mic's place: the mic shrinks and fades as the field
+   pops in. */
+.reviewing .micOnBody {
+  opacity: 0;
+  transform: scale(0.85);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--t-fade) var(--ease-ui), transform 300ms var(--spring-pop), visibility 0s linear 300ms;
+}
+
+.review {
+  position: absolute;
+  bottom: calc(20px * var(--mascot-scale, 1));
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  transform-origin: 50% 100%;
+  scale: min(1, var(--mascot-scale, 1));
+  animation: popUp 360ms var(--spring-pop) both;
+}
+
+.reviewHint {
+  margin: 0 0 var(--space-s) 0;
+  color: var(--white);
+  font-family: var(--font-text);
+  font-size: var(--body-s-size, 14px);
+  line-height: var(--body-s-line, 20px);
+  text-align: center;
+}
+
+.reviewActions {
+  display: flex;
   justify-content: center;
+  gap: var(--space-l);
+  margin-top: var(--space-l);
+}
+
+/* Listening again: the tick where the buttons were, its cross beside it. */
+.reviewListening {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-l);
+  animation: popUp 300ms var(--spring-pop) both;
+}
+
+.onBodyOutline,
+.onBodySend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  height: var(--size-48);
+  padding: 0 var(--space-2xl);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-text);
+  font-size: var(--body-strong-size, 16px);
+  line-height: var(--body-strong-line, 24px);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-ui), color 150ms var(--ease-ui), transform 300ms var(--spring-pop), box-shadow 150ms var(--ease-ui);
+}
+
+.onBodyOutline svg,
+.onBodySend svg {
+  width: var(--icon-20);
+  height: var(--icon-20);
+}
+
+.onBodyOutline {
+  border: var(--border-2) solid var(--on-dark-strong);
+  background: none;
+  color: var(--white);
+}
+
+.onBodyOutline:hover {
+  background: var(--on-dark-faint);
+}
+
+/* Send, like Next on the profile steps: faint until there is something to
+   send, then white with purple words. */
+.onBodySend {
+  border: 0;
+  background: var(--on-dark-faint);
+  color: var(--on-dark-strong);
+}
+
+.canSend {
+  background: var(--white);
+  color: var(--purple-deep);
+  box-shadow: var(--shadow-3);
+}
+
+.canSend:hover {
+  background: var(--purple-tint);
+}
+
+.canSend:active,
+.onBodyOutline:active {
+  transform: scale(0.94);
+}
+
+.onBody .micCaption {
+  color: var(--white);
+  font-family: var(--font-text);
+  font-size: var(--body-s-size, 14px);
+  line-height: var(--body-s-line, 20px);
+  font-weight: var(--weight-bold);
+  min-height: var(--body-s-line, 20px);
+  text-align: center;
+}
+
+.onBody .otherWay,
+.onBody .otherWay button {
+  color: var(--white);
+}
+
+.onBody .otherWay button:hover,
+.onBody .otherWay button:active {
+  background: var(--on-dark-faint);
+}
+
+.onBody :focus-visible {
+  outline-color: var(--white);
+}
+
+/* The cross sits beside the listening tick, which stays where the mic was. */
+.withCancel {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.cancelX {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + var(--space-3xl));
+  display: grid;
+  place-items: center;
+  width: var(--size-48);
+  height: var(--size-48);
+  padding: 0;
+  border: var(--border-2) solid var(--on-dark-strong);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--white);
+  translate: 0 -50%;
+  animation: popIn 300ms var(--spring-pop) both;
+  transition: background-color 150ms var(--ease-ui), transform 300ms var(--spring-pop);
+  cursor: pointer;
+}
+
+.cancelX svg {
+  width: var(--icon-24);
+  height: var(--icon-24);
+}
+
+.cancelX:hover {
+  background: var(--on-dark-faint);
+}
+
+.cancelX:active {
+  transform: scale(0.94);
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
 }
 
 /* What the mic has heard, on the lilac of the message it will become. As
    wide as its words, never stretched. */
 .heard {
   max-width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-16);
-  background: var(--lilac);
-  color: var(--gray-900);
+  padding: var(--space-l) var(--space-2xl);
+  border-radius: var(--radius-l);
+  background: var(--purple-tint);
+  color: var(--ink);
   text-align: center;
   overflow-wrap: anywhere;
+  animation: popUp 300ms var(--spring-pop) both;
+}
+
+@keyframes popUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
 }
 
 /* Two lines at most. Once a long transcript fills both, the newest words
@@ -87,7 +347,7 @@
 .heardWords {
   display: flex;
   flex-direction: column-reverse;
-  max-height: calc(var(--text-lg-line) * 2);
+  max-height: calc(var(--lead-size, 20px) * var(--lead-line, 28px) * 2);
   overflow: hidden;
 }
 
@@ -95,13 +355,13 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-m);
 }
 
 /* Keeps its line when it has nothing to say. */
 .micCaption {
   min-height: var(--caption-line);
-  color: var(--gray-700);
+  color: var(--text-secondary);
 }
 
 .otherWay {
@@ -109,16 +369,10 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  color: var(--gray-500);
+  gap: var(--space-xs);
+  color: var(--text-secondary);
 }
 
-.typeBox {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-  max-width: var(--column-max);
-}
 
 /* Messages. Positioned so hidden screen reader text stays inside the
    scroller instead of stretching the page, and a scroll that reaches either
@@ -141,34 +395,184 @@
   margin: 0 auto;
 }
 
-/* Docked under the messages: the mic with the way into typing, or the text
-   box. The space above the mic is room for its ripple. */
+/* ---------- Under the messages: the smaller mascot ---------- */
+.dockBody {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: calc(410px * var(--mascot-scale, 0.7));
+  margin-top: auto;
+  overflow: visible;
+}
+
+.dockMascot {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(1086px * var(--mascot-scale, 0.7));
+  height: calc(428px * var(--mascot-scale, 0.7));
+  pointer-events: none;
+  overflow: visible;
+  z-index: 1;
+}
+
+.dockControls {
+  position: absolute;
+  top: calc(190px * var(--mascot-scale, 0.7));
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  z-index: 2;
+}
+
+.dockControls .micBlock {
+  gap: var(--space-xs);
+}
+
+.dockBody .micCaption {
+  color: var(--white);
+  font-weight: var(--weight-bold);
+  font-size: var(--body-s-size, 14px);
+  line-height: var(--body-s-line, 20px);
+  text-align: center;
+}
+
+.dockBody .otherWay,
+.dockBody .otherWay button {
+  color: var(--white);
+}
+
+.dockBody .otherWay button:hover,
+.dockBody .otherWay button:active {
+  background: var(--on-dark-faint);
+}
+
+.dockBody :focus-visible {
+  outline-color: var(--white);
+}
+
+.dockBodyLeaving {
+  pointer-events: none;
+}
+
+.dockMascotLeaving {
+  transform: translateX(-50%) translateY(80px);
+  opacity: 0;
+  transition: transform 380ms var(--fall, cubic-bezier(0.5, 0, 0.8, 0.2)), opacity 260ms var(--ease-ui, ease-out);
+}
+
+.dockControlsLeaving {
+  transform: translateY(60px);
+  opacity: 0;
+  transition: transform 320ms var(--fall, cubic-bezier(0.5, 0, 0.8, 0.2)), opacity 220ms var(--ease-ui, ease-out);
+}
+
+/* Docked text box under the messages. The mascot peeks over its top-left corner. */
 .dock {
+  position: relative;
   display: flex;
   flex: none;
   justify-content: center;
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-6xl) var(--space-3xl) var(--space-l);
+  width: 100%;
   margin-top: auto;
 }
 
-.typeDock {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  max-width: var(--column-max);
-}
-
 .voice {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-s);
   width: 100%;
   max-width: var(--column-max);
 }
 
-.voice .micBlock {
-  gap: var(--space-2);
+.typeBox {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: var(--column-max);
+  animation: appear var(--t-fade, 200ms) var(--ease-ui, ease-out) both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.perchMascot {
+  position: absolute;
+  bottom: calc(100% - 60px);
+  left: -66px;
+  width: calc(1086px * 0.28);
+  height: calc(428px * 0.28);
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+  clip-path: inset(-200px -200px 60px -200px);
+  animation: perchSlideIn var(--t-move, 800ms) var(--settle, cubic-bezier(0.3, 1.12, 0.45, 1)) both;
+}
+
+@keyframes perchSlideIn {
+  0% {
+    transform: translateX(min(340px, 45vw));
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Modal scrim while listening: blurs the background above the docked mascot */
+.scrim {
+  position: fixed;
+  inset: 0 0 calc(410px * var(--mascot-scale, 0.7));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: var(--space-2xl) var(--space-3xl) var(--space-2xl);
+  background: color-mix(in srgb, var(--paper, #f7f9f3) 70%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+  animation: appear var(--t-fade, 160ms) var(--ease-ui) both;
+}
+
+.heardCard {
+  width: fit-content;
+  max-width: var(--column-max);
+  max-height: 66%;
+  padding: var(--space-2xl) var(--space-3xl);
+  overflow-y: auto;
+  border-radius: var(--radius-2xl);
+  background: var(--white);
+  box-shadow: var(--shadow-3);
+  color: var(--ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: popUp 300ms var(--spring-pop) both;
+}
+
+.heardCard p {
+  margin: 0;
+  font-family: var(--font-text);
+  font-size: var(--lead-size, 20px);
+  line-height: var(--lead-line, 28px);
+  font-weight: var(--weight-medium, 500);
 }

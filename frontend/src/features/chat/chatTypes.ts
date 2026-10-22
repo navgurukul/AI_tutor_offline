@@ -31,9 +31,12 @@ export interface ChatItem {
   updatedAt: number;
 }
 
+export type StepKind = 'ready' | 'search' | 'write';
+
 export interface ThinkingStep {
   label: string;
   state: 'current' | 'done';
+  kind?: StepKind;
   icon?: LucideIcon;
   doneIcon?: LucideIcon;
 }

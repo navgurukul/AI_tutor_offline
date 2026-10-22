@@ -1,49 +1,48 @@
-import { ArrowUp, Check, Mic } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useRef } from 'react';
+import { ArrowUp, X } from 'lucide-react';
+import { useEffect, useImperativeHandle, useRef, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import IconButton from '../../../shared/components/IconButton';
+import MicButton from './MicButton';
 import styles from './Composer.module.css';
 
 type Props = {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
-  // Goes back to the mic. Left out where the way back is under the box.
-  onSpeak?: () => void;
+  // The mic in the box was tapped: start listening, or stop.
+  onMic?: (e?: React.SyntheticEvent) => void;
+  // The cross beside the listening tick: drop what was heard.
+  onCancel?: (e?: React.SyntheticEvent) => void;
   listening?: boolean;
   hint?: string;
-  // True while an answer is being worked on: the student can still type.
   busy?: boolean;
-  // The text field, so a screen can move focus to it.
   inputRef?: Ref<HTMLTextAreaElement>;
+  boxRef?: Ref<HTMLFormElement>;
 };
 
-// The box for typing a question. Speaking comes first, so this only shows
-// once the student asks to type.
+// The box a question waits in until the student sends it.
+// A filled field a shade deeper than the page (green-tint), with one underline that
+// turns pink in use. When listening is true, the input is hidden and an animated wave
+// with status text takes over.
 export default function Composer({
   value,
   onChange,
   onSend,
-  onSpeak,
+  onMic,
+  onCancel,
   listening = false,
   hint = '',
   busy = false,
   inputRef,
+  boxRef,
 }: Props) {
   const canSend = !busy && !listening && value.trim() !== '';
-  const localRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const setRef = (node: HTMLTextAreaElement | null) => {
-    localRef.current = node;
-    if (typeof inputRef === 'function') {
-      inputRef(node);
-    } else if (inputRef) {
-      (inputRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = node;
-    }
-  };
+  const field = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(inputRef, () => field.current as HTMLTextAreaElement, []);
 
   useEffect(() => {
-    if (listening && localRef.current) {
-      localRef.current.scrollTop = localRef.current.scrollHeight;
+    if (listening && field.current) {
+      field.current.scrollTop = field.current.scrollHeight;
     }
   }, [listening, value]);
 
@@ -52,7 +51,6 @@ export default function Composer({
     if (canSend) onSend();
   }
 
-  // Enter sends, Shift+Enter adds a line.
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -62,13 +60,14 @@ export default function Composer({
 
   return (
     <form
-      className={`${styles.composer} ${listening ? styles.listeningComposer : ''}`}
+      ref={boxRef}
+      className={[styles.box, listening && styles.inUse].filter(Boolean).join(' ')}
       onSubmit={submit}
       data-inspect="Composer"
     >
       <textarea
         className={styles.input}
-        ref={setRef}
+        ref={field}
         rows={1}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -78,8 +77,10 @@ export default function Composer({
         aria-label="Type your question"
       />
 
+      {/* Under the text, so the words have the full width of the box. */}
       <div className={styles.row}>
         <p className={`caption ${styles.hint}`} role="status">
+          {/* Only for show: the bars don't follow the voice. */}
           {listening && (
             <span className={styles.wave} aria-hidden="true">
               <span />
@@ -91,25 +92,39 @@ export default function Composer({
           {hint}
         </p>
 
-        {onSpeak && (
-          <IconButton
-            label={listening ? 'Stop Listening' : 'Speak Instead'}
-            className={listening ? `${styles.speak} ${styles.listening}` : styles.speak}
-            aria-pressed={listening}
-            disabled={busy}
-            onClick={onSpeak}
-          >
-            {listening ? <Check aria-hidden="true" /> : <Mic aria-hidden="true" />}
-          </IconButton>
+        {/* Listening: the mic is the tick, with a cross beside it. Nothing
+            can be sent meanwhile, so Send makes way for the cross. */}
+        {onMic && (
+          <MicButton
+            size="inline"
+            listening={listening}
+            busy={busy}
+            onClick={(e) => {
+              e?.stopPropagation();
+              onMic(e);
+            }}
+          />
         )}
-
-        {!listening && (
+        {listening ? (
+          <button
+            type="button"
+            className={styles.cancel}
+            aria-label="Cancel"
+            onClick={(e) => {
+              e?.stopPropagation();
+              e?.preventDefault();
+              onCancel?.(e);
+            }}
+          >
+            <X aria-hidden="true" />
+          </button>
+        ) : (
           <IconButton
             type="submit"
             variant="filled"
+            className={styles.send}
             label="Send"
             disabled={!canSend}
-            className={styles.sendButton}
           >
             <ArrowUp aria-hidden="true" />
           </IconButton>

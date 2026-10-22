@@ -27,6 +27,14 @@
   transform: translateY(calc(var(--space-1) * -1));
 }
 
+.info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
 /* Names can run to 20 characters: two lines, then cut. */
 .name {
   display: -webkit-box;
@@ -36,6 +44,12 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.classLabel {
+  color: var(--gray-500);
+  line-height: var(--caption-line);
+  text-align: center;
 }
 
 .add {

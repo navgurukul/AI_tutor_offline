@@ -1,25 +1,260 @@
-.title {
-  text-align: center;
+/* The picker (MOTION.md 5.7). Hill look:
+   - A two-tone hill along the bottom. The students peek out from
+     behind it, names and classes on the hill under them, the mascot
+     peeking over it on the right. Six or more make two rows: the back row
+     behind the light band, the front row behind the darker one.
+   Slots are placed from the script. Layers, back to front: light band,
+   back row, darker band, front row, every name. */
+.picker {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--paper);
+  box-sizing: border-box;
 }
 
-.cards {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-4);
+.title {
+  position: absolute;
+  top: calc(168px * var(--stage-fit, 1));
+  right: 0;
+  left: 0;
+  z-index: 4;
+  text-align: center;
+  font-family: var(--font-heading);
+  font-size: var(--display-l-size, 36px);
+  line-height: var(--display-l-line, 44px);
+  font-weight: var(--weight-heavy);
+  color: var(--ink);
+  margin: 0;
+  animation: rise 300ms var(--ease-ui) backwards;
+}
+
+/* ---------- The hill ---------- */
+.hill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: calc(var(--hill) * 1px * var(--stage-fit, 1));
+  pointer-events: none;
+  transition: transform 520ms var(--fall);
+}
+
+.hillBack {
+  z-index: 1;
+}
+
+.hillFront {
+  z-index: 3;
+}
+
+.slots {
+  position: absolute;
+  inset: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+  pointer-events: none;
 }
 
-.cards li {
+/* A slot's top left is the point its avatar peeks out at */
+.slot {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.profile {
+  position: absolute;
+  top: calc(var(--avatar) * -0.842);
+  left: calc(var(--slot) / -2);
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: var(--slot);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-l);
+  background: none;
+  color: var(--ink);
+  pointer-events: auto;
+  cursor: pointer;
 }
 
-/* Five students and "New profile" don't fit in one row on a narrow window:
-   split them three and three rather than five and one. */
-@container app (max-width: 1143px) {
-  .cards:has(li:nth-child(6)) {
-    max-width: calc(var(--profile-card-width) * 3 + var(--space-4) * 2);
+.profile:focus-visible {
+  outline-offset: var(--space-xs);
+}
+
+.figure {
+  position: relative;
+  display: block;
+  width: var(--avatar);
+  height: var(--avatar);
+}
+
+.back .figure {
+  z-index: 0;
+}
+
+.front .figure {
+  z-index: 2;
+}
+
+.figure svg {
+  overflow: visible;
+}
+
+/* Pointed at: the avatar peeks up 8, the name turns purple and rises 3. */
+.profile:hover .figure svg > g {
+  transform: translateY(-8px);
+}
+
+/* Name and class, on the hill just under where the avatar meets it. */
+.label {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  margin-top: calc(var(--space-m) - var(--avatar) * 0.158);
+  padding: 0 var(--space-xs);
+  text-align: center;
+  transition: transform 260ms var(--spring-soft);
+}
+
+.name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-family: var(--font-heading);
+  font-size: var(--h5-size, 20px);
+  font-weight: var(--weight-bold);
+  color: var(--ink);
+  transition: color 150ms var(--ease-ui);
+}
+
+.class {
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  font-size: var(--body-s-size, 14px);
+  margin-top: 2px;
+}
+
+.profile:hover .label,
+.watched .label {
+  transform: translateY(-3px);
+}
+
+.profile:hover .name,
+.watched .name {
+  color: var(--purple-deep);
+}
+
+/* New Profile: an empty outline with a plus. */
+.mound {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.dash {
+  fill: rgba(255, 255, 255, 0.6);
+  stroke: var(--glyph-muted);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 10 7;
+  transition: stroke 150ms var(--ease-ui);
+}
+
+.add {
+  color: var(--text-secondary);
+}
+
+.add:hover .dash {
+  stroke: var(--purple);
+  animation: march 1s linear infinite;
+}
+
+.plus {
+  color: var(--text-secondary);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition: transform 350ms var(--spring-pop);
+}
+
+.add:hover .plus {
+  transform: rotate(90deg) scale(1.15);
+}
+
+.add:hover .name {
+  color: var(--purple-deep);
+}
+
+.mascotSpot {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ---------- Picking ---------- */
+/* Leaving: the hill falls, the others sink and everything fades. */
+.leaving .hill {
+  transform: translateY(100%);
+}
+
+.leaving .title,
+.leaving .figure,
+.leaving .label {
+  opacity: 0;
+  transition: opacity 220ms var(--ease-ui), transform 260ms var(--ease-ui);
+}
+
+.leaving .figure,
+.leaving .label {
+  transform: translateY(calc(70px * var(--stage-fit, 1)));
+}
+
+/* Back from the chat: the hill rises with a little overshoot, then the
+   others and the words come in. */
+.returning .hill {
+  animation: hillUp 700ms cubic-bezier(0.3, 1.2, 0.5, 1) 120ms backwards;
+}
+
+.returning .title {
+  animation-delay: 260ms;
+}
+
+.returning .figure,
+.returning .label {
+  animation: rise 300ms var(--ease-ui) 400ms backwards;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
 }
+
+@keyframes hillUp {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes march {
+  to {
+    stroke-dashoffset: -34;
+  }
+}
+

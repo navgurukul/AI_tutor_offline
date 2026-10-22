@@ -2,6 +2,9 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-text);
 }
 
 .main {
@@ -10,6 +13,9 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-text);
 }
 
 /* The voice control sits top right. Below 1024 the button that opens the
@@ -27,3 +33,28 @@
   margin-right: auto;
   background: var(--white);
 }
+
+/* Arriving from the profile steps or the picker (MOTION.md 5.6): the
+   sidebar slides in, then the top controls and the chat fade up. */
+.arriving > aside,
+.arriving > :global(aside) {
+  animation: slideIn 460ms var(--flow, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+}
+
+.arriving .main {
+  animation: fadeUp 300ms var(--ease-ui, cubic-bezier(0.2, 0, 0, 1)) 450ms both;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-s, 8px));
+  }
+}
+

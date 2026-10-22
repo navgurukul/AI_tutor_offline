@@ -110,3 +110,95 @@
     opacity: 0;
   }
 }
+
+/* On the mascot's body (MOTION.md 5.8): ink, 96, so it stands out on the
+   purple. No ripple at rest; listening it turns purple deep with a tick and
+   two white rings pulse out from its edge. */
+.body {
+  width: var(--size-96);
+  height: var(--size-96);
+  background: var(--ink);
+}
+
+.body::before {
+  animation: none;
+}
+
+.body svg {
+  width: var(--icon-32);
+  height: var(--icon-32);
+}
+
+.body.listening {
+  background: var(--purple-deep);
+}
+
+.body .ring {
+  inset: 0;
+  border-width: var(--border-3);
+  animation-name: rings;
+}
+
+.body .ring + .ring {
+  transform: none;
+}
+
+/* On the smaller mascot under the messages: the same, at 64. */
+.body.dock {
+  width: var(--size-64);
+  height: var(--size-64);
+}
+
+.dock svg {
+  width: var(--icon-24);
+  height: var(--icon-24);
+}
+
+/* In the text box beside Send (MOTION.md 5.8): 48, an outline so Send
+   stays the strongest thing in the box. Listening it fills purple deep
+   with a white tick. */
+.inline {
+  width: var(--size-48);
+  height: var(--size-48);
+  border: var(--border-2) solid var(--purple);
+  background: none;
+  color: var(--purple);
+  box-shadow: none;
+}
+
+.inline::before {
+  animation: none;
+}
+
+.inline svg {
+  width: var(--icon-20);
+  height: var(--icon-20);
+}
+
+.inline.listening {
+  border-color: var(--purple-deep);
+  background: var(--purple-deep);
+  color: var(--white);
+}
+
+.inline .ring {
+  inset: calc(var(--border-2) * -1);
+  border-color: var(--purple);
+  animation-name: rings;
+}
+
+.inline .ring + .ring {
+  transform: none;
+}
+
+@keyframes rings {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}

@@ -57,14 +57,25 @@
   padding: 0 var(--space-1);
 }
 
-.name {
-  display: -webkit-box;
+.profileInfo {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
+  gap: 2px;
+}
+
+.name {
+  display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.classLabel {
+  color: var(--gray-500);
+  line-height: var(--caption-line);
 }
 
 /* Rail */
@@ -92,3 +103,39 @@
 .railSwitch:hover {
   background: var(--gray-100);
 }
+
+/* New Chat (MOTION.md 5.11): the plus turns a quarter on hover, spins
+   round three quarters when pressed, and the button presses in. */
+.plusTurn {
+  display: inline-flex;
+  transition: transform 350ms var(--spring-pop);
+}
+
+.newChat:hover .plusTurn {
+  transform: rotate(90deg);
+}
+
+.newChat:active {
+  transform: scale(0.96);
+}
+
+.spinA {
+  animation: spinA 500ms var(--spring-pop);
+}
+
+.spinB {
+  animation: spinB 500ms var(--spring-pop);
+}
+
+@keyframes spinA {
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@keyframes spinB {
+  to {
+    transform: rotate(270deg);
+  }
+}
+

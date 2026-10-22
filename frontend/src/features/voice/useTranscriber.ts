@@ -72,6 +72,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   const startupAbort = useRef<AbortController | null>(null);
   const mounted = useRef(false);
   const generation = useRef(0);
+  const userRequestedStop = useRef(false);
   const transcriptCallback = useRef(onTranscript);
   transcriptCallback.current = onTranscript;
 
@@ -113,6 +114,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   }, []);
 
   const stop = useCallback(() => {
+    userRequestedStop.current = true;
     if (status === 'starting') {
       generation.current += 1;
       startupAbort.current?.abort();
@@ -139,6 +141,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
   // Drops the capture without waiting for its final transcript, which would otherwise land late.
   const cancel = useCallback(() => {
+    userRequestedStop.current = true;
     generation.current += 1;
     startupAbort.current?.abort();
     startupAbort.current = null;
@@ -155,6 +158,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
+    userRequestedStop.current = false;
     setError('');
     setStatus('starting');
     accumulatedTranscript.current = '';

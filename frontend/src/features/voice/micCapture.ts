@@ -179,39 +179,49 @@ export async function openMicCapture(
     devLog('[STT][WS] connecting');
     const websocketConnectStartedAt = performance.now();
     const readyWaitStartedAt = websocketConnectStartedAt;
-    connection = await connectSttStream((message: SttMessage) => {
-      if (message.type === 'ready') return;
-      if (message.type === 'speech_started') {
-        clientSpeechStarted = performance.now();
-        devLog('[STT][WS] speech_started', message);
-      } else if (message.type === 'partial') {
-        clientFirstPartial ??= performance.now();
-        devLog('[STT][WS] partial received');
-      } else if (message.type === 'final') {
-        clientFinal = performance.now();
-        stopSourceHint = 'final_received';
-        devLog('[STT][WS] final received', {
-          reason: message.reason,
-          durationMs: message.duration_ms,
-          decodeMs: message.decode_ms,
-        });
-        devLog('[STT][LATENCY]', {
-          captureStartToFirstAudioMs: elapsed(clientListeningStart, clientFirstAudio),
-          firstAudioToSpeechStartMs: elapsed(clientFirstAudio, clientSpeechStarted),
-          firstAudioToFirstPartialMs: elapsed(clientFirstAudio, clientFirstPartial),
-          firstAudioToFinalMs: elapsed(clientFirstAudio, clientFinal),
-          speechStartToFirstPartialMs: elapsed(clientSpeechStarted, clientFirstPartial),
-          speechStartToFinalMs: elapsed(clientSpeechStarted, clientFinal),
-          totalSessionMs: elapsed(clientListeningStart, clientFinal),
-        });
-      } else if (message.type === 'error') {
-        transportFailed = true;
-        stopSourceHint = 'error';
-        devError('[STT][WS] error', { code: message.code });
-        stopCapture('error');
+    const connectStream = async () => {
+      if (stopped || signal?.aborted) return;
+      try {
+        const conn = await connectSttStream((message: SttMessage) => {
+          if (message.type === 'ready') return;
+          if (message.type === 'speech_started') {
+            clientSpeechStarted = performance.now();
+            devLog('[STT][WS] speech_started', message);
+          } else if (message.type === 'partial') {
+            clientFirstPartial ??= performance.now();
+            devLog('[STT][WS] partial received');
+          } else if (message.type === 'final') {
+            clientFinal = performance.now();
+            stopSourceHint = 'final_received';
+            stopCapture('final_received');
+            devLog('[STT][WS] final received', {
+              reason: message.reason,
+              durationMs: message.duration_ms,
+              decodeMs: message.decode_ms,
+            });
+            devLog('[STT][LATENCY]', {
+              captureStartToFirstAudioMs: elapsed(clientListeningStart, clientFirstAudio),
+              firstAudioToSpeechStartMs: elapsed(clientFirstAudio, clientSpeechStarted),
+              firstAudioToFirstPartialMs: elapsed(clientFirstAudio, clientFirstPartial),
+              firstAudioToFinalMs: elapsed(clientFirstAudio, clientFinal),
+              speechStartToFirstPartialMs: elapsed(clientSpeechStarted, clientFirstPartial),
+              speechStartToFinalMs: elapsed(clientSpeechStarted, clientFinal),
+              totalSessionMs: elapsed(clientListeningStart, clientFinal),
+            });
+          } else if (message.type === 'error') {
+            transportFailed = true;
+            stopSourceHint = 'error';
+            stopCapture('error');
+            devError('[STT][WS] error', { code: message.code });
+          }
+          onMessage(message);
+        }, signal);
+        connection = conn;
+      } catch (err) {
+        devError('[STT][WS] connect error', err);
       }
-      onMessage(message);
-    }, signal);
+    };
+    await connectStream();
     logStartup('websocket_connected', websocketConnectStartedAt);
     logStartup('stt_ready', readyWaitStartedAt);
 
@@ -284,10 +294,14 @@ export async function openMicCapture(
 
     return {
       stop: () => {
+        stopped = true;
         connection?.stop();
         stopCapture('ui_click', true);
       },
-      close,
+      close: () => {
+        stopped = true;
+        close();
+      },
     };
   } catch (error) {
     devError('[STT][MIC] capture setup failed', error);

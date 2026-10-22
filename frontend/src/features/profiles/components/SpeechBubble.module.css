@@ -1,0 +1,42 @@
+/* Mascot speech bubble (style-tokens 8): white, radius-l, shadow-2, body 700,
+   with a small tail on its lower left pointing at the mascot. */
+.bubble {
+  position: absolute;
+  width: max-content;
+  max-width: calc(100vw - var(--space-4xl));
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-s) var(--space-l);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: var(--body-size, 16px);
+  line-height: var(--body-line, 24px);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: var(--space-m) 100%;
+  animation: pop 320ms var(--spring-pop) both;
+}
+
+.bubble::before {
+  content: '';
+  position: absolute;
+  bottom: calc(var(--space-s) * -0.75);
+  left: var(--space-m);
+  width: var(--space-m);
+  height: var(--space-m);
+  border-radius: var(--radius-xs);
+  background: var(--white);
+  transform: rotate(45deg);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5) translateY(var(--space-s));
+  }
+}

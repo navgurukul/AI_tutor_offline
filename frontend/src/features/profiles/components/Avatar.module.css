@@ -1,40 +1,303 @@
 .avatar {
-  display: grid;
-  place-items: center;
+  display: block;
   flex: none;
-  border-radius: var(--radius-circle);
-  line-height: 1;
+  border-radius: var(--radius-pill);
 }
 
 .lg {
   width: var(--size-96);
   height: var(--size-96);
-  font-size: var(--size-48);
 }
 
 .sm {
   width: var(--size-40);
   height: var(--size-40);
-  font-size: var(--icon-24);
 }
 
+.figure {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The body lifts and moves from its bottom; the eyes from their middle. */
+.lift,
+.body {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.lift {
+  transition: transform var(--t-lift) var(--spring-soft);
+}
+
+.eyesOpen {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: blink 4600ms ease-in-out infinite;
+  transition: opacity var(--t-swap);
+}
+
+.gaze {
+  transition: transform 180ms var(--ease-ui);
+}
+
+/* Moods (MOTION.md 4.4). Happy: happy eyes and a grin. Worried: the eyes
+   squash from the bottom. Sleepy: closed eyes and a slow doze. */
+.eyesHappy,
+.eyesSleepy,
+.grin {
+  opacity: 0;
+  transition: opacity var(--t-swap);
+}
+
+.smile {
+  transition: opacity var(--t-swap);
+}
+
+.happy .eyesOpen,
+.happy .smile,
+.sleepy .eyesOpen {
+  opacity: 0;
+}
+
+.happy .eyesHappy,
+.happy .grin,
+.sleepy .eyesSleepy {
+  opacity: 1;
+}
+
+.worry {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: transform var(--t-fade) var(--ease-ui);
+}
+
+.worried .worry {
+  transform: translateY(2px) scaleY(0.7);
+}
+
+.sleepy .body {
+  animation: doze 3200ms ease-in-out infinite;
+}
+
+/* One-shot movements. Each has two names, so the next one always plays. */
+.hopA {
+  animation: hopA var(--t-hop) cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+.hopB {
+  animation: hopB var(--t-hop) cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+.tapA {
+  animation: tapA 220ms ease-out;
+}
+
+.tapB {
+  animation: tapB 220ms ease-out;
+}
+
+.nodA {
+  animation: nodA 560ms ease-in-out;
+}
+
+.nodB {
+  animation: nodB 560ms ease-in-out;
+}
+
+.wiggleA {
+  animation: wiggleA 520ms ease-in-out;
+}
+
+.wiggleB {
+  animation: wiggleB 520ms ease-in-out;
+}
+
+@keyframes hopA {
+  18% {
+    transform: scale(1.1, 0.86);
+  }
+
+  45% {
+    transform: translateY(-22px) scale(0.94, 1.08);
+  }
+
+  70% {
+    transform: scale(1.07, 0.93);
+  }
+
+  85% {
+    transform: scale(0.98, 1.02);
+  }
+}
+
+@keyframes hopB {
+  18% {
+    transform: scale(1.1, 0.86);
+  }
+
+  45% {
+    transform: translateY(-22px) scale(0.94, 1.08);
+  }
+
+  70% {
+    transform: scale(1.07, 0.93);
+  }
+
+  85% {
+    transform: scale(0.98, 1.02);
+  }
+}
+
+@keyframes tapA {
+  40% {
+    transform: translateY(-6px) scale(0.98, 1.03);
+  }
+}
+
+@keyframes tapB {
+  40% {
+    transform: translateY(-6px) scale(0.98, 1.03);
+  }
+}
+
+@keyframes nodA {
+  30% {
+    transform: rotate(-7deg);
+  }
+
+  65% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes nodB {
+  30% {
+    transform: rotate(-7deg);
+  }
+
+  65% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes wiggleA {
+  25% {
+    transform: rotate(-6deg);
+  }
+
+  55% {
+    transform: rotate(5deg);
+  }
+
+  80% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes wiggleB {
+  25% {
+    transform: rotate(-6deg);
+  }
+
+  55% {
+    transform: rotate(5deg);
+  }
+
+  80% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes doze {
+  50% {
+    transform: scale(1.02, 0.97);
+  }
+}
+
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: none;
+  }
+
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* The grid's buttons (MOTION.md 4.4): the body lifts and wiggles on hover,
+   rises further and gets a purple ring when picked. */
 .option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-s);
   padding: 0;
-  border: var(--border-2) solid transparent;
-  transition: transform var(--motion), opacity var(--motion);
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  transition: opacity var(--t-fade) var(--ease-ui);
 }
 
-.option:hover:not(:disabled) {
-  border-color: var(--gray-300);
-  transform: scale(1.04);
+.option:focus-visible {
+  outline: none;
 }
 
-.option:active:not(:disabled) {
-  transform: scale(0.96);
+.optionFigure {
+  display: block;
+  width: calc(var(--size-96) + var(--space-s));
+  height: calc(var(--size-96) + var(--space-s));
+  border-radius: var(--radius-pill);
 }
 
-.selected,
-.selected:hover:not(:disabled) {
-  border-color: var(--purple);
-  background: var(--lilac);
+.option:focus-visible .optionFigure {
+  outline: var(--border-3) solid var(--purple);
+  outline-offset: var(--focus-offset);
+}
+
+.option:hover:not(:disabled) .lift {
+  transform: translateY(-7px);
+}
+
+.option:hover:not(:disabled, .selected) .body {
+  animation: wiggleA 520ms ease-in-out;
+}
+
+.selected .lift,
+.selected:hover .lift {
+  transform: translateY(-10px);
+}
+
+.ring {
+  position: absolute;
+  top: calc(var(--space-s) * -1);
+  left: 50%;
+  width: calc(var(--size-96) + var(--space-s) * 3);
+  height: calc(var(--size-96) + var(--space-s) * 3);
+  margin-left: calc((var(--size-96) + var(--space-s) * 3) / -2);
+  border: var(--space-xs) solid var(--purple);
+  border-radius: var(--radius-pill);
+  opacity: 0;
+  transform: scale(0.8);
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-ui), transform 320ms var(--spring-pop);
+}
+
+.selected .ring {
+  opacity: 1;
+  transform: none;
+}
+
+.name {
+  transition: color var(--t-fade) var(--ease-ui);
+}
+
+.selected .name {
+  color: var(--purple-deep);
+  font-weight: var(--weight-bold);
 }

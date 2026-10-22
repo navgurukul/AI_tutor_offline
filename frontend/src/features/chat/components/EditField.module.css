@@ -1,0 +1,57 @@
+/* The edit field on the mascot (MOTION.md 5.8). Rows are 32 high. Its own
+   bottom edge is the underline: white at rest, pink in use. Past one row
+   the field fills purple deep and rounds its corners, and the underline
+   follows the curve, with no gap at the sides or below. */
+.field {
+  --row: var(--space-3xl);
+  --line: var(--white);
+  width: 100%;
+  padding: var(--space-s) var(--space-l);
+  border-bottom: var(--border-2) solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  transition:
+    background-color var(--t-fade) var(--ease-ui),
+    border-radius 250ms var(--ease-ui),
+    border-color var(--t-fade) var(--ease-ui);
+}
+
+.field:focus-within {
+  --line: var(--pink);
+  border-bottom-color: var(--pink);
+}
+
+.multi {
+  border-radius: var(--radius-l, 16px);
+  background: var(--purple-deep, #7e3cbe);
+}
+
+.input {
+  display: block;
+  width: 100%;
+  max-height: calc(var(--row) * 3);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--white);
+  caret-color: var(--white);
+  line-height: var(--row);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 500;
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+}
+
+.input:focus,
+.input:focus-visible {
+  outline: none;
+  border: 0;
+}
+
+.input::placeholder {
+  color: var(--on-dark-strong, rgba(255, 255, 255, 0.75));
+  opacity: 1;
+}

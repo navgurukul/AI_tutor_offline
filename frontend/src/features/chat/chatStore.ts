@@ -1,4 +1,3 @@
-import { BookOpenCheck, PenLine, Search } from 'lucide-react';
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion } from '../../api/endpoints/turns';
@@ -7,6 +6,7 @@ import type { Problem, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords } from '../../shared/utils/answerText';
+import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
 
 // Messages of the chat being started: it has no id until its first question makes it.
@@ -258,6 +258,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const stopSpeaking = () => {
     speechRef.current?.cancel();
     speechRef.current = null;
+    cancelSpeech();
     stopTicker();
     setSpeakingId(null);
     setSpokenWord(-1);
@@ -321,12 +322,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stopSpeaking();
       return;
     }
+    const rate = voiceSettings.speed === 'slow' ? 0.85 : 1.0;
     const pipeline = startSpeech(message.id);
     pipeline.beginTurn(message.id);
     void pipeline
       .push(message.text)
       .then(() => pipeline.finishResponse())
-      .catch(() => undefined);
+      .catch(() => {
+        // Fallback to standardized Web Speech synthesis with Indian English voice
+        void speakText(message.text, {
+          rate,
+          onStart: () => setSpeakingId(message.id),
+          onEnd: () => {
+            setSpeakingId(null);
+            setSpokenWord(-1);
+          },
+        });
+      });
   };
 
   const stop = () => {
@@ -363,17 +375,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
     updateMessages(chatKey, (list) => [...list, studentMsg]);
 
+    const isSimpler = text.toLowerCase().includes('simpler');
     setPhase('thinking');
     setThinking({
       steps: [
         {
-          label: `Searching your Class ${activeProfile.classNum} books`,
+          label: isSimpler
+            ? 'Putting it into simpler words'
+            : `Searching your Class ${activeProfile.classNum} books`,
           state: 'current',
-          icon: Search,
+          kind: isSimpler ? 'write' : 'search',
         },
       ],
       slow: false,
     });
+    const slowTimer = setTimeout(() => {
+      setThinking((prev) => (prev ? { ...prev, slow: true } : null));
+    }, 10_000);
 
     const tutorMsgId = generateId();
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
@@ -451,35 +469,37 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             const chapterPart = cleanChapter ? `, Chapter ${cleanChapter}` : '';
             const pagePart = first.page_start ? `, page ${first.page_start}` : '';
             const foundText = `Found it in ${subject}${chapterPart}${pagePart}`;
-            setThinking({
+            setThinking((prev) => ({
               steps: [
                 {
                   label: foundText,
                   state: 'done',
-                  doneIcon: BookOpenCheck,
+                  kind: 'search',
                 },
                 {
                   label: 'Putting it into simple words',
                   state: 'current',
-                  icon: PenLine,
+                  kind: 'write',
                 },
               ],
-            });
+              slow: prev?.slow ?? false,
+            }));
           } else {
-            setThinking({
+            setThinking((prev) => ({
               steps: [
                 {
                   label: `Searching your Class ${activeProfile.classNum} books`,
                   state: 'done',
-                  doneIcon: BookOpenCheck,
+                  kind: 'search',
                 },
                 {
                   label: 'Putting it into simple words',
                   state: 'current',
-                  icon: PenLine,
+                  kind: 'write',
                 },
               ],
-            });
+              slow: prev?.slow ?? false,
+            }));
           }
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
@@ -520,6 +540,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setError(prob);
       }
     } finally {
+      clearTimeout(slowTimer);
       // Speech is optional and drains independently after the response UI becomes idle.
       if (speech) {
         if (controller.signal.aborted) {

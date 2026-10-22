@@ -1,8 +1,11 @@
-import { Keyboard, Mic } from 'lucide-react';
+import { ArrowUp, Keyboard, Mic, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Button from '../../../shared/components/Button';
+import Mascot from '../../../shared/components/Mascot';
+import { cancelSpeech } from '../../../shared/utils/ttsHelper';
 import { useTranscriber } from '../../voice/useTranscriber';
 import Composer from './Composer';
+import EditField from './EditField';
 import MicButton from './MicButton';
 import styles from './Conversation.module.css';
 
@@ -11,6 +14,8 @@ interface MessageComposerProps {
   busy?: boolean;
   isEmpty?: boolean;
   profileName?: string;
+  isSpeaking?: boolean;
+  onStopSpeaking?: () => void;
 }
 
 export function MessageComposer({
@@ -18,9 +23,13 @@ export function MessageComposer({
   busy = false,
   isEmpty = false,
   profileName = 'Learner',
+  isSpeaking = false,
+  onStopSpeaking,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
+  const [isTypingMode, setIsTypingMode] = useState(false);
+  const [isExitingDock, setIsExitingDock] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -32,19 +41,13 @@ export function MessageComposer({
 
   // Offline recognition, by Chrome's on-device Web Speech or else the backend's Canary: the live
   // text and the final transcript fill the draft.
-  const transcriber = useTranscriber((text) => {
+  const transcriber = useTranscriber((chunkText) => {
     const prefix = draftBeforeMic.current.trim();
-    const next = prefix ? `${prefix} ${text}` : text;
+    const next = prefix ? `${prefix} ${chunkText.trim()}` : chunkText.trim();
     draftRef.current = next;
     setDraft(next);
   });
   const listening = transcriber.status !== 'idle';
-
-  useEffect(() => {
-    if (isEmpty) {
-      setTyping(false);
-    }
-  }, [isEmpty]);
 
   const focusFieldEnd = () => {
     setTimeout(() => {
@@ -63,12 +66,18 @@ export function MessageComposer({
   useEffect(() => {
     if (wasListening.current && !listening) {
       if (draftRef.current.trim()) {
-        setTyping(true);
+        if (isEmpty) {
+          setTyping(true);
+        } else {
+          setIsTypingMode(true);
+        }
         focusFieldEnd();
       }
     }
     wasListening.current = listening;
-  }, [listening]);
+  }, [listening, isEmpty]);
+
+  const canSend = !busy && !listening && draft.trim() !== '';
 
   const handleSend = () => {
     const text = draft.trim();
@@ -77,155 +86,354 @@ export function MessageComposer({
     setDraft('');
     draftRef.current = '';
     draftBeforeMic.current = '';
+    if (isVoiceTranscript.current) {
+      setIsTypingMode(false);
+    }
     isVoiceTranscript.current = false;
+    setTyping(false);
   };
 
-  const handleToggleMic = () => {
-    if (busy) return;
-    if (transcriber.status === 'idle') {
-      // Snapshot whatever is already in the box so the callback can append after it.
-      draftBeforeMic.current = draftRef.current;
-      isVoiceTranscript.current = true;
-      void transcriber.start();
-    } else {
-      // Stops listening; the final transcript then lands in the box without being sent.
+  const handleStartTyping = (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    e?.preventDefault();
+    isVoiceTranscript.current = false;
+    setIsExitingDock(true);
+    setTimeout(() => {
+      setIsTypingMode(true);
+      setIsExitingDock(false);
+      focusFieldEnd();
+    }, 320);
+  };
+
+  const handleStartMic = (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (busy || transcriber.status !== 'idle') return;
+
+    // Immediately stop/cancel any active or pending TTS speech so mic doesn't pick up speaker output
+    onStopSpeaking?.();
+    cancelSpeech();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (typeof document !== 'undefined') {
+      const audios = document.querySelectorAll('audio');
+      audios.forEach((audio) => {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    // Snapshot existing text so new transcript chunks concatenate without overwriting
+    draftBeforeMic.current = draftRef.current.trim();
+    isVoiceTranscript.current = true;
+    void transcriber.start();
+  };
+
+  const handleStopMic = (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (transcriber.status === 'listening') {
       transcriber.stop();
     }
   };
 
-  const handleCancel = () => {
+  const handleCancelMic = (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    e?.preventDefault();
     transcriber.cancel();
-    setDraft('');
-    draftRef.current = '';
-    draftBeforeMic.current = '';
-    isVoiceTranscript.current = false;
+    setDraft(draftBeforeMic.current);
+    draftRef.current = draftBeforeMic.current;
   };
 
   const micCaption =
     transcriber.status === 'starting'
       ? 'Getting the mic ready…'
       : transcriber.status === 'listening'
-        ? 'Listening. Tap again when you are done.'
+        ? 'Listening. Tap the tick when you are done.'
         : transcriber.status === 'stopping'
           ? 'Finishing what you said…'
           : busy
             ? ''
             : transcriber.error || 'Tap to speak';
 
-  const switchLine = (
-    <div className={styles.below}>
-      <div className={styles.layer}>
-        {typing ? (
-          <div className={`text-sm ${styles.otherWay}`}>
-            <span>Ready to speak?</span>
-            <Button
-              variant="text"
-              icon={<Mic aria-hidden="true" />}
-              onClick={() => {
-                setTyping(false);
-                setDraft('');
-                draftRef.current = '';
-              }}
-            >
-              Speak Your Question
-            </Button>
-          </div>
-        ) : (
-          <div className={`text-sm ${styles.otherWay}`}>
-            <span>Can’t speak right now?</span>
-            <Button
-              variant="text"
-              icon={<Keyboard aria-hidden="true" />}
-              onClick={() => {
-                setTyping(true);
-                setTimeout(() => fieldRef.current?.focus(), 50);
-              }}
-            >
-              Type Your Question
-            </Button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
   if (isEmpty) {
     return (
       <div className={styles.empty}>
-        <div className={styles.emptyColumn}>
-          <div className={styles.greeting}>
-            <div className={styles.layer}>
-              {listening && draft.trim() ? (
-                <div className={styles.heard}>
-                  <div className={styles.heardWords}>{draft}</div>
-                </div>
-              ) : (
-                <>
-                  <p className={styles.greetingName}>Hi, {profileName}</p>
-                  <h1 className={styles.greetingPrompt}>
-                    What do you want to understand today?
-                  </h1>
-                </>
-              )}
-            </div>
+        {/* Centered Empty Chat Header */}
+        <div className={styles.greeting}>
+          <div className={styles.layer}>
+            <p className={styles.hello}>Hi, {profileName}</p>
+            <h1 className={styles.greetingPrompt}>
+              What Do You Want to Understand Today?
+            </h1>
           </div>
+          {listening && draft.trim() && (
+            <div className={`lead weight-medium ${styles.heard}`}>
+              <div className={styles.heardWords}>
+                <p>{draft}</p>
+              </div>
+            </div>
+          )}
+        </div>
 
-          <div className={styles.ask}>
-            <div className={`${styles.layer} ${typing ? styles.away : ''}`}>
-              <div className={styles.micBlock}>
+        {/* Mascot at bottom */}
+        <div className={styles.mascotStage}>
+          <Mascot
+            tone="purple"
+            face={true}
+            mood={isSpeaking ? 'happy' : 'idle'}
+            pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+            isSpeaking={isSpeaking}
+            className={styles.mascotImg}
+          />
+        </div>
+
+        {/* On the mascot's body: Voice or Review Form */}
+        <div className={[styles.onBody, typing && styles.reviewing].filter(Boolean).join(' ')}>
+          <div className={styles.micOnBody}>
+            <div className={styles.micBlock}>
+              <div className={styles.withCancel}>
                 <MicButton
-                  size="empty"
+                  size="body"
                   listening={listening}
                   busy={busy}
-                  onClick={handleToggleMic}
+                  onClick={listening ? handleStopMic : handleStartMic}
                 />
-                <p className={`caption ${styles.micCaption}`} role="status">
-                  {micCaption}
-                </p>
+                {listening && (
+                  <button
+                    type="button"
+                    className={styles.cancelX}
+                    onClick={handleCancelMic}
+                    aria-label="Cancel"
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                )}
               </div>
+              <p className={`caption ${styles.micCaption}`} role="status">
+                {micCaption}
+              </p>
             </div>
-            <div className={`${styles.layer} ${!typing ? styles.away : ''}`}>
-              <div className={styles.typeBox}>
-                <Composer
-                  value={draft}
-                  onChange={setDraft}
-                  onSend={handleSend}
-                  busy={busy}
-                  inputRef={fieldRef}
-                />
+            {!listening && (
+              <div className={styles.below}>
+                <div className={styles.layer}>
+                  <div className={`text-sm ${styles.otherWay}`}>
+                    <span>Can’t speak right now?</span>
+                    <Button
+                      variant="text"
+                      icon={<Keyboard aria-hidden="true" />}
+                      onClick={(e) => {
+                        e?.stopPropagation();
+                        e?.preventDefault();
+                        isVoiceTranscript.current = false;
+                        setTyping(true);
+                        focusFieldEnd();
+                      }}
+                    >
+                      Type Your Question
+                    </Button>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {listening ? (
-            <div className={styles.below}>
-              <div className={styles.layer}>
-                <Button variant="outline" onClick={handleCancel}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            switchLine
+          {typing && (
+            <form
+              className={styles.review}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canSend) handleSend();
+              }}
+            >
+              <p className={`body-s ${styles.reviewHint}`} role="status">
+                {listening
+                  ? 'Listening. Tap the tick when you are done.'
+                  : isVoiceTranscript.current
+                    ? 'Fix anything I got wrong, then send.'
+                    : 'Type your question, then send.'}
+              </p>
+              <EditField
+                value={draft}
+                onChange={(val) => {
+                  setDraft(val);
+                  draftRef.current = val;
+                  draftBeforeMic.current = val.trim();
+                }}
+                onEnter={() => {
+                  if (canSend) handleSend();
+                }}
+                readOnly={listening}
+                inputRef={fieldRef}
+                label="Your question"
+              />
+              {listening ? (
+                <div className={styles.reviewListening}>
+                  <div className={styles.withCancel}>
+                    <MicButton
+                      size="dock"
+                      listening={true}
+                      onClick={handleStopMic}
+                    />
+                    <button
+                      type="button"
+                      className={styles.cancelX}
+                      onClick={handleCancelMic}
+                      aria-label="Cancel"
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className={styles.reviewActions}>
+                  <button
+                    type="button"
+                    className={styles.onBodyOutline}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleStartMic(e);
+                    }}
+                  >
+                    <Mic aria-hidden="true" />
+                    Speak Again
+                  </button>
+                  <button
+                    type="submit"
+                    className={[styles.onBodySend, canSend && styles.canSend].filter(Boolean).join(' ')}
+                    disabled={!canSend}
+                  >
+                    Send
+                    <ArrowUp aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </form>
           )}
         </div>
       </div>
     );
   }
 
+  // Continuing Chat:
+  // State 1: Docked mascot with mic button and "Can't speak right now? Type Your Question"
+  if (!isTypingMode || isExitingDock) {
+    return (
+      <>
+        {listening && draft.trim() && (
+          <div className={styles.scrim} aria-hidden={!listening}>
+            <div className={styles.heardCard}>
+              <p>{draft}</p>
+            </div>
+          </div>
+        )}
+        <div
+          className={[styles.dockBody, isExitingDock && styles.dockBodyLeaving]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          <div
+            className={[styles.dockMascot, isExitingDock && styles.dockMascotLeaving]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <Mascot
+              tone="purple"
+              face={true}
+              mood={isSpeaking ? 'happy' : 'idle'}
+              pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+              isSpeaking={isSpeaking}
+              className={styles.mascotImg}
+            />
+          </div>
+          <div
+            className={[styles.dockControls, isExitingDock && styles.dockControlsLeaving]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <div className={styles.micBlock}>
+              <div className={styles.withCancel}>
+                <MicButton
+                  size="dock"
+                  listening={listening}
+                  busy={busy}
+                  onClick={listening ? handleStopMic : handleStartMic}
+                />
+                {listening && (
+                  <button
+                    type="button"
+                    className={styles.cancelX}
+                    onClick={handleCancelMic}
+                    aria-label="Cancel"
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <p className={`caption ${styles.micCaption}`} role="status">
+                {micCaption}
+              </p>
+            </div>
+            {!listening && (
+              <div className={styles.below}>
+                <div className={styles.layer}>
+                  <div className={`text-sm ${styles.otherWay}`}>
+                    <span>Can’t speak right now?</span>
+                    <Button
+                      variant="text"
+                      icon={<Keyboard aria-hidden="true" />}
+                      onClick={handleStartTyping}
+                    >
+                      Type Your Question
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // State 2: Green composer box with small mascot sliding in and peeking over top-left corner.
+  // Space below the green container is completely empty.
   return (
     <div className={styles.dock}>
-      <div className={styles.typeDock}>
-        <Composer
-          value={draft}
-          onChange={setDraft}
-          onSend={handleSend}
-          onSpeak={handleToggleMic}
-          listening={listening}
-          hint={listening ? 'Listening. Tap the tick when you are done.' : ''}
-          busy={busy}
-          inputRef={fieldRef}
-        />
+      <div className={styles.voice}>
+        <div className={styles.typeBox}>
+          <div className={styles.perchMascot}>
+            <Mascot
+              tone="purple"
+              face={true}
+              mood={isSpeaking ? 'happy' : 'idle'}
+              pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
+              isSpeaking={isSpeaking}
+              className={styles.mascotImg}
+            />
+          </div>
+          <Composer
+            value={draft}
+            onChange={(val) => {
+              setDraft(val);
+              draftRef.current = val;
+              draftBeforeMic.current = val.trim();
+            }}
+            onSend={handleSend}
+            onMic={listening ? handleStopMic : handleStartMic}
+            onCancel={handleCancelMic}
+            listening={listening}
+            hint={listening ? 'Listening. Tap the tick when you are done.' : ''}
+            busy={busy}
+            inputRef={fieldRef}
+          />
+        </div>
       </div>
     </div>
   );

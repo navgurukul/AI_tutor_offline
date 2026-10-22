@@ -1,6 +1,6 @@
 import { PanelLeftOpen } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
@@ -53,13 +53,14 @@ export default function ChatPage() {
 
   const handleSwitch = () => {
     setActiveProfile(null);
-    navigate('/profiles');
+    navigate('/profiles', { state: { from: 'chat' } });
   };
 
   const sidebarProps = {
     profile: {
       name: activeProfile.name,
       animal: animalOf(activeProfile.animalId),
+      classNum: activeProfile.classNum,
     },
     chats,
     activeChatId,
@@ -77,8 +78,11 @@ export default function ChatPage() {
   const messages = activeChat?.messages ?? [];
   const isEmpty = messages.length === 0;
 
+  const location = useLocation();
+  const arrive = (location.state as { arrive?: string } | null)?.arrive;
+
   return (
-    <div className={styles.chat}>
+    <div className={[styles.chat, arrive && styles.arriving].filter(Boolean).join(' ')}>
       {mode !== 'drawer' && (
         <ChatSidebar
           {...sidebarProps}
@@ -113,8 +117,10 @@ export default function ChatPage() {
           speakingId={speakingId}
           spokenWord={spokenWord}
           busy={phase !== 'idle'}
+          animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
+          onExplainSimpler={() => void ask('Can you explain this simpler?')}
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
@@ -129,6 +135,8 @@ export default function ChatPage() {
           busy={phase !== 'idle'}
           isEmpty={isEmpty}
           profileName={activeProfile.name}
+          isSpeaking={Boolean(speakingId)}
+          onStopSpeaking={stopSpeaking}
         />
       </main>
 

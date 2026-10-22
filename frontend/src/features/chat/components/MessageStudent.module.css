@@ -1,17 +1,19 @@
 .row {
   display: flex;
   justify-content: flex-end;
+  margin-top: var(--space-4xl);
 }
 
 /* The small corner points at the student. */
 .bubble {
+  position: relative;
   max-width: 80%;
-  padding: var(--space-3);
-  border-radius: var(--radius-16) var(--radius-16) var(--radius-8) var(--radius-16);
-  background: var(--lilac);
-  color: var(--gray-900);
-  font-size: var(--text-size);
-  line-height: var(--text-line);
+  padding: var(--space-l);
+  border-radius: var(--radius-l) var(--radius-l) var(--radius-s) var(--radius-l);
+  background: var(--purple-tint);
+  color: var(--ink);
+  font-size: var(--body-size);
+  line-height: var(--body-line);
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
   /* Keeps the lines of a question typed with Shift+Enter. */
@@ -19,8 +21,56 @@
 }
 
 .small {
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--text-sm-size);
-  line-height: var(--text-sm-line);
+  padding: var(--space-s) var(--space-l);
+  font-size: var(--body-s-size);
+  line-height: var(--body-s-line);
   font-weight: var(--weight-medium);
+}
+
+/* Just sent: it rises a little and grows from the corner nearest the
+   student (MOTION.md 5.8). */
+.fresh {
+  transform-origin: 100% 100%;
+  animation: rise 320ms cubic-bezier(0.34, 1.4, 0.5, 1) both;
+}
+
+/* The student's avatar, 48 and standing, on the top edge of the bubble,
+   20 from its right end. It drops on, squashes and settles. */
+.perch {
+  position: absolute;
+  right: var(--space-xl, 20px);
+  /* Its flat base is 6 below its box, so the box ends 6 above the edge. */
+  bottom: calc(100% + var(--space-s, 8px) * 0.75);
+  width: var(--size-48, 48px);
+  height: var(--size-48, 48px);
+  pointer-events: none;
+  z-index: 2;
+  animation: drop 560ms cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+
+.small .perch {
+  right: var(--space-xs);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-m)) scale(0.96);
+  }
+}
+
+@keyframes drop {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(var(--space-4xl) * -1));
+  }
+
+  45% {
+    opacity: 1;
+    transform: scale(1.12, 0.86);
+  }
+
+  70% {
+    transform: translateY(-6px) scale(0.96, 1.04);
+  }
 }

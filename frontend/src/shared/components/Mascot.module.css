@@ -1,0 +1,275 @@
+/* The mascot (MOTION.md 3). Its colours are drawing colours: purple base
+   for the body and purple deep for the speckles, or white with a pale
+   lilac on the purple Welcome. */
+.mascot {
+  --mascot-body: var(--purple);
+  /* Drawing colour from MOTION.md 5.1, not a UI token. */
+  --mascot-specks: var(--purple-deep);
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.white {
+  --mascot-body: var(--white);
+  --mascot-specks: #E4D4F7;
+}
+
+/* Every animated part scales from its own box. The body, the poses and the
+   breathing grow from the bottom; the eyes from their middle. */
+.breathe,
+.pose,
+.strand,
+.face,
+.eyesOpen {
+  transform-box: fill-box;
+}
+
+.breathe,
+.pose,
+.strand {
+  transform-origin: 50% 100%;
+}
+
+.face,
+.eyesOpen {
+  transform-origin: 50% 50%;
+}
+
+/* The one paint the spec allows: white to purple on the Welcome hand-off. */
+.body {
+  fill: var(--mascot-body);
+  transition: fill 320ms ease var(--tone-delay, 0s);
+}
+
+.strands {
+  stroke: var(--mascot-body);
+  transition: stroke 320ms ease var(--tone-delay, 0s);
+}
+
+.specks {
+  fill: var(--mascot-specks);
+  opacity: 0;
+  transition: fill 320ms ease, opacity 400ms ease;
+}
+
+/* Hidden while the mascot is the Welcome background, so it reads as a
+   plain purple field. */
+.face {
+  opacity: 0;
+  transform: scaleY(0.1);
+  transition: opacity 160ms var(--ease-ui), transform 320ms var(--spring-pop);
+}
+
+.strand {
+  transform: scaleY(0);
+  transition: transform 420ms cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+
+.faceOn .face {
+  opacity: 1;
+  transform: none;
+}
+
+.faceOn .specks {
+  opacity: 1;
+  transition-delay: 0s, 200ms;
+}
+
+.faceOn .strand {
+  transform: none;
+  transition: transform 420ms cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+
+.faceOn .s1 {
+  transition-delay: 140ms;
+}
+
+.faceOn .s2 {
+  transition-delay: 200ms;
+}
+
+.faceOn .s3 {
+  transition-delay: 260ms;
+}
+
+/* Idle: it breathes and blinks, always. */
+.faceOn .breathe {
+  animation: breathe 4200ms ease-in-out infinite;
+}
+
+.faceOn .eyesOpen {
+  animation: blink 5400ms ease-in-out infinite;
+}
+
+.gaze {
+  transition: transform var(--t-gaze) var(--ease-ui);
+}
+
+/* Happy: the open eyes and the smile give way to happy eyes and a grin. */
+.eyesHappy,
+.grin,
+.talk {
+  opacity: 0;
+  transition: opacity var(--t-swap);
+}
+
+.eyesOpen,
+.smile {
+  transition: opacity var(--t-swap);
+}
+
+.happy .eyesOpen,
+.happy .smile {
+  opacity: 0;
+}
+
+.happy .eyesHappy,
+.happy .grin {
+  opacity: 1;
+}
+
+/* Worried: the eyes squash a little from the bottom. */
+.worry {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: transform var(--t-fade) var(--ease-ui);
+}
+
+.worried .worry {
+  transform: scaleY(0.7);
+}
+
+/* Poses (MOTION.md 3.5). The strands move with the pose. */
+.strand {
+  transition: transform 300ms ease-out;
+}
+
+.faceOn.seated .s1 {
+  transform: rotate(-42deg);
+}
+
+.faceOn.seated .s2 {
+  transform: scaleY(0.42);
+}
+
+.faceOn.seated .s3 {
+  transform: rotate(42deg);
+}
+
+.listening .pose {
+  animation: lean 2400ms ease-in-out infinite;
+}
+
+.faceOn.listening .s1 {
+  transform: rotate(-14deg);
+}
+
+.faceOn.listening .s2 {
+  transform: scaleY(1.18);
+}
+
+.faceOn.listening .s3 {
+  transform: rotate(14deg);
+}
+
+.thinking .pose {
+  animation: sway 2200ms ease-in-out infinite;
+}
+
+.faceOn.thinking .s2 {
+  transform: rotate(-8deg);
+}
+
+:is(.mascot.speaking, .speaking) .smile,
+:is(.mascot.speaking, .speaking) .grin {
+  opacity: 0 !important;
+}
+
+:is(.mascot.speaking, .speaking) .talk {
+  opacity: 1 !important;
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: talk 260ms ease-in-out infinite alternate;
+}
+
+/* Landing: a squash when the avatar lands on its head. Two names, so each
+   landing plays. */
+.landA {
+  animation: landA 460ms ease-out;
+}
+
+.landB {
+  animation: landB 460ms ease-out;
+}
+
+@keyframes landA {
+  30% {
+    transform: scale(1.025, 0.95);
+  }
+
+  65% {
+    transform: scale(0.995, 1.02);
+  }
+}
+
+@keyframes landB {
+  30% {
+    transform: scale(1.025, 0.95);
+  }
+
+  65% {
+    transform: scale(0.995, 1.02);
+  }
+}
+
+@keyframes lean {
+  0%,
+  100% {
+    transform: translateY(-4px) rotate(-0.6deg);
+  }
+
+  50% {
+    transform: translateY(-8px) rotate(0.6deg);
+  }
+}
+
+@keyframes sway {
+  0%,
+  100% {
+    transform: rotate(-0.5deg);
+  }
+
+  50% {
+    transform: rotate(0.5deg);
+  }
+}
+
+@keyframes talk {
+  from {
+    transform: scale(0.92, 0.25);
+  }
+
+  to {
+    transform: scale(1.08, 1.05);
+  }
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.006, 1.014);
+  }
+}
+
+@keyframes blink {
+  0%,
+  93%,
+  100% {
+    transform: none;
+  }
+
+  96% {
+    transform: scaleY(0.08);
+  }
+}

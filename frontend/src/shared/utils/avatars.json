@@ -1,0 +1,378 @@
+{
+  "viewBox": "0 0 120 120",
+  "bodyPath": "M8 136 C10 78 32 36 60 36 C88 36 110 78 112 136 Z",
+  "eyes": {
+    "left": {
+      "x": 44,
+      "y": 58,
+      "w": 9,
+      "h": 16,
+      "rx": 4.5
+    },
+    "right": {
+      "x": 67,
+      "y": 58,
+      "w": 9,
+      "h": 16,
+      "rx": 4.5
+    },
+    "glints": [
+      {
+        "cx": 47,
+        "cy": 62,
+        "r": 1.8
+      },
+      {
+        "cx": 70,
+        "cy": 62,
+        "r": 1.8
+      }
+    ],
+    "happy": "M42 69 Q48.5 60 55 69 M65 69 Q71.5 60 78 69",
+    "sleepy": "M42 66 Q48.5 73 55 66 M65 66 Q71.5 73 78 66"
+  },
+  "drawOrder": [
+    "behindBody",
+    "body",
+    "underEyes",
+    "eyes (gaze group)",
+    "overEyes",
+    "mouth",
+    "grin (hidden unless happy)"
+  ],
+  "animals": [
+    {
+      "id": "lion",
+      "name": "Lion",
+      "body": "#FFB627",
+      "tint": "#FFE9D4",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "M54 88 Q60 93 66 88",
+      "grin": "M53 87 Q60 98 67 87 Z",
+      "behindBody": [
+        {
+          "d": "M60 20Q72.7 12.5 80.4 25Q95.1 24.3 96.2 39Q109.6 45.2 103.7 58.7Q112.6 70.4 101.1 79.6Q103.6 94.1 89.2 96.9Q84.6 110.9 70.5 106.7Q60 117 49.5 106.7Q35.4 110.9 30.8 96.9Q16.4 94.1 18.9 79.6Q7.4 70.4 16.3 58.7Q10.4 45.2 23.8 39Q24.9 24.3 39.6 25Q47.3 12.5 60 20Z",
+          "fill": "#E8850C"
+        },
+        {
+          "d": "M27 40a9 9 0 1 0 18 0a9 9 0 1 0 -18 0ZM75 40a9 9 0 1 0 18 0a9 9 0 1 0 -18 0Z",
+          "fill": "#FFB627"
+        },
+        {
+          "d": "M31.5 40a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0ZM79.5 40a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z",
+          "fill": "#E8850C"
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M46 85a14 9.5 0 1 0 28 0a14 9.5 0 1 0 -28 0Z",
+          "fill": "#FFE3A3"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M55 77 Q60 74 65 77 Q62 82 60 82 Q58 82 55 77Z",
+          "fill": "#262626"
+        }
+      ]
+    },
+    {
+      "id": "elephant",
+      "name": "Elephant",
+      "body": "#9AA7CC",
+      "tint": "#E4ECFB",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "",
+      "grin": "",
+      "behindBody": [
+        {
+          "d": "M1 76a19 25 0 1 0 38 0a19 25 0 1 0 -38 0Z",
+          "fill": "#8190BC"
+        },
+        {
+          "d": "M81 76a19 25 0 1 0 38 0a19 25 0 1 0 -38 0Z",
+          "fill": "#8190BC"
+        },
+        {
+          "d": "M12 78a10 15 0 1 0 20 0a10 15 0 1 0 -20 0ZM88 78a10 15 0 1 0 20 0a10 15 0 1 0 -20 0Z",
+          "fill": "#F4BFCB"
+        }
+      ],
+      "underEyes": [],
+      "overEyes": [
+        {
+          "d": "M53 72 C53 90 51 100 45 106 C43 110 49 114 53 110 C62 101 67 90 67 72 Z",
+          "fill": "#8593BF"
+        }
+      ]
+    },
+    {
+      "id": "tiger",
+      "name": "Tiger",
+      "body": "#FF7A00",
+      "tint": "#FFE2DA",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "M54 90 Q60 95 66 90",
+      "grin": "M53 89 Q60 100 67 89 Z",
+      "behindBody": [
+        {
+          "d": "M23 44a10 10 0 1 0 20 0a10 10 0 1 0 -20 0ZM77 44a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z",
+          "fill": "#FF7A00"
+        },
+        {
+          "d": "M28 44a5 5 0 1 0 10 0a5 5 0 1 0 -10 0ZM82 44a5 5 0 1 0 10 0a5 5 0 1 0 -10 0Z",
+          "fill": "#262626"
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M45 87a15 10 0 1 0 30 0a15 10 0 1 0 -30 0Z",
+          "fill": "#FFFFFF"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M60 39 L60 48 M49 42 L51.5 50 M71 42 L68.5 50 M17 98 L29 95 M15 109 L28 107 M103 98 L91 95 M105 109 L92 107",
+          "fill": "none",
+          "stroke": "#262626",
+          "strokeWidth": 4
+        },
+        {
+          "d": "M56 80 L64 80 L60 85 Z",
+          "fill": "#262626",
+          "stroke": "#262626",
+          "strokeWidth": 2.5
+        }
+      ]
+    },
+    {
+      "id": "panda",
+      "name": "Panda",
+      "body": "#FFFFFF",
+      "tint": "#E7F4D6",
+      "eye": "#FFFFFF",
+      "glint": "#262626",
+      "mouthColor": "#262626",
+      "mouth": "M54 88 Q60 93 66 88",
+      "grin": "M53 87 Q60 98 67 87 Z",
+      "behindBody": [
+        {
+          "d": "M23 42a11 11 0 1 0 22 0a11 11 0 1 0 -22 0ZM75 42a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z",
+          "fill": "#262626"
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M38.5 67a10 12.5 0 1 0 20 0a10 12.5 0 1 0 -20 0ZM61.5 67a10 12.5 0 1 0 20 0a10 12.5 0 1 0 -20 0Z",
+          "fill": "#262626"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M55 81a5 3.5 0 1 0 10 0a5 3.5 0 1 0 -10 0Z",
+          "fill": "#262626"
+        }
+      ]
+    },
+    {
+      "id": "owl",
+      "name": "Owl",
+      "body": "#FF685B",
+      "tint": "#FFE9D4",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "",
+      "grin": "",
+      "behindBody": [
+        {
+          "d": "M30 56 L22 28 L48 46 Z M90 56 L98 28 L72 46 Z",
+          "fill": "#D94B3F",
+          "stroke": "#D94B3F",
+          "strokeWidth": 5
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M35.5 66a13 13 0 1 0 26 0a13 13 0 1 0 -26 0ZM58.5 66a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z",
+          "fill": "#FFF1E6"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M55 79 L65 79 L60 87 Z",
+          "fill": "#FFB627",
+          "stroke": "#FFB627",
+          "strokeWidth": 3
+        }
+      ]
+    },
+    {
+      "id": "parrot",
+      "name": "Parrot",
+      "body": "#68B506",
+      "tint": "#FFE3EE",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "",
+      "grin": "",
+      "behindBody": [
+        {
+          "d": "M58 40 C54 26 58 16 68 11 M64 40 C66 28 74 21 84 21",
+          "fill": "none",
+          "stroke": "#4C8A00",
+          "strokeWidth": 7
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M33 66a27 14 0 1 0 54 0a27 14 0 1 0 -54 0Z",
+          "fill": "#B5E07A"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M53 76 C53 71 67 71 67 77 C67 84 61 90 57 93 C59 86 53 82 53 76 Z",
+          "fill": "#FF685B"
+        }
+      ]
+    },
+    {
+      "id": "penguin",
+      "name": "Penguin",
+      "body": "#2E3446",
+      "tint": "#E4ECFB",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "",
+      "grin": "",
+      "behindBody": [],
+      "underEyes": [
+        {
+          "d": "M60 56 C54 47 36 47 34 66 C32 86 46 100 60 106 C74 100 88 86 86 66 C84 47 66 47 60 56 Z",
+          "fill": "#FFFFFF"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M54 79 L66 79 L60 87 Z",
+          "fill": "#FF7A00",
+          "stroke": "#FF7A00",
+          "strokeWidth": 3
+        },
+        {
+          "d": "M36 85a5 3 0 1 0 10 0a5 3 0 1 0 -10 0ZM74 85a5 3 0 1 0 10 0a5 3 0 1 0 -10 0Z",
+          "fill": "#FFB3C7"
+        }
+      ]
+    },
+    {
+      "id": "bunny",
+      "name": "Bunny",
+      "body": "#FF8FB1",
+      "tint": "#E7F4D6",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "M54 87 Q57 90 60 87 Q63 90 66 87",
+      "grin": "M53 86 Q60 97 67 86 Z",
+      "behindBody": [
+        {
+          "d": "M35 26a9 22 0 1 0 18 0a9 22 0 1 0 -18 0Z",
+          "fill": "#FF8FB1"
+        },
+        {
+          "d": "M67 26a9 22 0 1 0 18 0a9 22 0 1 0 -18 0Z",
+          "fill": "#FF8FB1"
+        },
+        {
+          "d": "M39.5 28a4.5 15 0 1 0 9 0a4.5 15 0 1 0 -9 0ZM71.5 28a4.5 15 0 1 0 9 0a4.5 15 0 1 0 -9 0Z",
+          "fill": "#FFD3E0"
+        }
+      ],
+      "underEyes": [],
+      "overEyes": [
+        {
+          "d": "M57 81 Q60 79 63 81 Q60 85 57 81Z",
+          "fill": "#D6286A"
+        },
+        {
+          "d": "M34 83a5 3 0 1 0 10 0a5 3 0 1 0 -10 0ZM76 83a5 3 0 1 0 10 0a5 3 0 1 0 -10 0Z",
+          "fill": "#FF6F9C"
+        }
+      ]
+    },
+    {
+      "id": "dolphin",
+      "name": "Dolphin",
+      "body": "#5B7DEF",
+      "tint": "#FFE9D4",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "M47 84 Q60 95 73 84",
+      "grin": "M53 84 Q60 95 67 84 Z",
+      "behindBody": [
+        {
+          "d": "M64 40 C72 24 86 18 95 20 C87 28 85 38 87 50 Z",
+          "fill": "#4766D6"
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M24 112a36 22 0 1 0 72 0a36 22 0 1 0 -72 0Z",
+          "fill": "#A9BCFA"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M55 45 Q60 42 65 45",
+          "fill": "none",
+          "stroke": "#4766D6",
+          "strokeWidth": 3
+        }
+      ]
+    },
+    {
+      "id": "monkey",
+      "name": "Monkey",
+      "body": "#A86B3C",
+      "tint": "#E6E8E0",
+      "eye": "#262626",
+      "glint": "#FFFFFF",
+      "mouthColor": "#262626",
+      "mouth": "M54 89 Q60 94 66 89",
+      "grin": "M53 88 Q60 99 67 88 Z",
+      "behindBody": [
+        {
+          "d": "M1 72a13 13 0 1 0 26 0a13 13 0 1 0 -26 0ZM93 72a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z",
+          "fill": "#A86B3C"
+        },
+        {
+          "d": "M7 72a7 7 0 1 0 14 0a7 7 0 1 0 -14 0ZM99 72a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z",
+          "fill": "#EBC096"
+        }
+      ],
+      "underEyes": [
+        {
+          "d": "M36 66a13 13 0 1 0 26 0a13 13 0 1 0 -26 0ZM58 66a13 13 0 1 0 26 0a13 13 0 1 0 -26 0ZM38 82a22 15 0 1 0 44 0a22 15 0 1 0 -44 0Z",
+          "fill": "#EBC096"
+        }
+      ],
+      "overEyes": [
+        {
+          "d": "M55.3 80a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0ZM61.3 80a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0Z",
+          "fill": "#262626"
+        }
+      ]
+    }
+  ]
+}

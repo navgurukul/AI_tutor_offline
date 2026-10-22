@@ -38,3 +38,33 @@
   color: var(--purple-dark);
   font-weight: var(--weight-bold);
 }
+
+/* A new chat's row slides in at the top of the list. */
+.fresh {
+  animation: slideIn 420ms cubic-bezier(0.34, 1.4, 0.5, 1) both;
+}
+
+/* The caret while the title is retyped. */
+.caret {
+  display: inline-block;
+  width: var(--space-2xs);
+  height: var(--icon-16);
+  margin-left: 1px;
+  vertical-align: -3px;
+  background: var(--purple);
+  animation: caret 700ms steps(1) infinite;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--space-2xl) * -1));
+  }
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+

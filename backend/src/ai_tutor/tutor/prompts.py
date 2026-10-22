@@ -6,13 +6,13 @@ the reference laptop:
 
     [system]  persona and style rule      the same every turn, so the engine's prompt cache
               how to use the excerpts     covers it
-              the excerpts                here, never beside the question: next to it they
-                                          drowned out follow-ups (11 of 12 answered from the
-                                          conversation here, 5 of 12 there)
+              the excerpts
+              the previous question       one completed exchange from this session
+              and answer
+              the latest question
     [user]    the question
 
-There is never an assistant turn. Sending the previous answer back cost about 3.9 s of
-prefill per turn, and a small model copies the shape of its own last reply.
+History is included in the context template, not as additional chat messages.
 """
 
 import re
@@ -29,7 +29,7 @@ TEMPLATES = Path(__file__).parent / "templates"
 class TemplateSet:
     name: str
     system: str  # {grade}, {subject} (its sentence is dropped when there is no subject)
-    context: str  # {excerpts}
+    context: str  # {excerpts}, {history}, {user_message}
 
     @classmethod
     def load(cls, name: str) -> "TemplateSet":
@@ -51,14 +51,17 @@ def build_messages(
     subject: str | None,
     question: str,
     excerpts: str,
+    history: str = "",
 ) -> list[ChatMessage]:
     """With no subject, the template's sentence that names it is left out."""
     system = templates.system
     if subject is None:
         system = _SUBJECT_SENTENCE.sub("", system, count=1).lstrip()
     system = system.format(grade=grade, subject=subject_name(subject) if subject else "")
-    if excerpts:
-        system = f"{system}\n\n{templates.context.format(excerpts=excerpts)}"
+    context = templates.context.format(
+        excerpts=excerpts, history=history, user_message=question
+    )
+    system = f"{system}\n\n{context}"
     return [ChatMessage("system", system), ChatMessage("user", question)]
 
 

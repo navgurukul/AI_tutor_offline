@@ -9,6 +9,11 @@ This covers everything a chat frontend needs. All paths are under `/api/v2`. The
 3. **Ask the next questions in that chat** with `POST /profiles/{profile_id}/sessions/{session_id}/turns`.
 4. Each question and its answer make one **turn**, which has its own `turn_id`.
 
+For follow-ups in an existing chat, the prompt includes the immediately preceding turn's
+question and answer, even after a backend restart. History is empty for a new chat or if the
+previous turn failed, was cancelled, or has no answer. Older turns are not included, and
+textbook retrieval still searches only the latest question. No client-supplied history is needed.
+
 `subject` is optional everywhere. Leaving it out, sending `null`, or sending `""` all mean any subject: the tutor searches every book for the student's class.
 
 When you do send a subject, the backend stores it in the library's format: lowercase, words joined by `-`. For example, `"Social Science"`, `"social_science"` and `"social-science"` all become `social-science`. Only letters, digits, spaces, `_` and `-` are allowed, up to 80 characters; anything else returns 422 `VALIDATION_FAILED`. If no passage in that subject is close enough to the question (for example, no books in that subject yet), the search is repeated across all subjects for the class.

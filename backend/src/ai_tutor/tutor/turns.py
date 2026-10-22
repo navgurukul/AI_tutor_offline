@@ -308,12 +308,23 @@ class TurnService:
                 yield SourcesFound(tuple(sent), len(excerpts), found.retrieval_ms)
 
                 building = time.perf_counter()
+                history = ""
+                if turn.seq > 1:
+                    previous = self._sessions.turns(
+                        session.profile_id, session.session_id, limit=1, offset=turn.seq - 2
+                    ).items
+                    if previous and previous[0].status == "completed" and previous[0].answer:
+                        history = (
+                            f"Student: {previous[0].question}\n"
+                            f"Assistant: {previous[0].answer}"
+                        )
                 messages = build_messages(
                     self._templates,
                     grade=past.class_level,
                     subject=past.subject,
                     question=turn.question,
                     excerpts=excerpts,
+                    history=history,
                 )
                 request = ChatRequest(
                     messages,
@@ -321,6 +332,7 @@ class TurnService:
                     max_tokens=self._policy.generation.max_tokens,
                 )
                 meter.prompt(messages, building)
+                meter.history_msgs = 1 if history else 0
                 completed: Completed | None = None
                 async with aclosing(self._chat.stream(request)) as stream:
                     async for event in stream:
@@ -396,6 +408,7 @@ class _TurnMeter:
         self._passages_read: int | None = None
         self._context_chars: int | None = None
         self._prompt_chars: int | None = None
+        self.history_msgs = 0
         self._first_token: float | None = None
         self._last_token: float | None = None
         self._max_gap_ms: int | None = None
@@ -521,7 +534,7 @@ class _TurnMeter:
             status=self.status,
             last_stage=self._stage,
             question_chars=len(self._turn.question),
-            history_msgs=0,
+            history_msgs=self.history_msgs,
             accept_ms=self._turn.accept_ms,
             retrieval_ms=found.retrieval_ms if found else None,
             sources=len(found.passages) if found else None,

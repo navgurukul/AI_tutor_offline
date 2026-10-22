@@ -145,15 +145,17 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     await tutor.ask("What is inertia?")
 
     system, user = tutor.sent()
-    assert system.startswith("Patient tutor for a Class 9 student. Subject: Science.")
+    assert system.startswith(
+        "You are a patient, friendly, conversational teacher for a Class 9 student. "
+        "Subject: Science."
+    )
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
     assert user == "What is inertia?"
     request = tutor.chat.requests[0]
     assert (request.temperature, request.max_tokens) == (0.3, 400)
 
 
-async def test_every_question_is_searched_and_asked_on_its_own() -> None:
-    """Nothing from the last turn is carried: not its question, and never its answer."""
+async def test_follow_up_includes_the_previous_exchange_but_searches_only_the_latest_question() -> None:
     tutor = Tutor()
     await tutor.ask("What is inertia?")
 
@@ -162,7 +164,79 @@ async def test_every_question_is_searched_and_asked_on_its_own() -> None:
     assert tutor.knowledge.queries[-1].text == "How is it related to mass?"
     system, user = tutor.sent()
     assert user == "How is it related to mass?"
-    assert REPLY not in system + user
+    assert (
+        f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n"
+        "</conversation_history>"
+    ) in system
+    assert "Latest student message: How is it related to mass?" in system
+    assert tutor.log.records[-1].history_msgs == 1
+
+
+async def test_only_the_immediately_preceding_exchange_is_included() -> None:
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
+    await tutor.ask("How is it related to mass?")
+
+    await tutor.ask("Give me an example.")
+
+    system, _ = tutor.sent()
+    assert "Student: How is it related to mass?" in system
+    assert "What is inertia?" not in system
+    assert system.count(f"Assistant: {REPLY}") == 1
+
+
+async def test_a_new_session_does_not_include_another_sessions_history() -> None:
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
+
+    turn = await tutor.start("Hello", session_id=None)
+    [event async for event in tutor.service.run(turn)]
+
+    system, _ = tutor.sent()
+    assert "<conversation_history>\n\n</conversation_history>" in system
+    assert "What is inertia?" not in system
+    assert REPLY not in system
+    assert tutor.log.records[-1].history_msgs == 0
+
+
+async def test_history_is_loaded_from_storage_after_recreating_the_services() -> None:
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, SessionService(tutor.store), TurnPolicy(), tutor.log
+    )
+
+    await tutor.ask("Why?")
+
+    system, _ = tutor.sent()
+    assert f"Student: What is inertia?\nAssistant: {REPLY}" in system
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
+async def test_an_incomplete_previous_turn_is_not_included(status: str) -> None:
+    tutor = Tutor()
+    await tutor.ask("Hello")
+    if status == "failed":
+        tutor.chat.fail_after_words = 2
+    turn = await tutor.start("What is inertia?")
+    events = tutor.service.run(turn)
+    if status == "failed":
+        with pytest.raises(ModelTimeout):
+            [event async for event in events]
+        tutor.chat.fail_after_words = None
+    else:
+        async for event in events:
+            if isinstance(event, AnswerDelta):
+                break
+        await events.aclose()
+
+    await tutor.ask("What is mass?")
+
+    system, _ = tutor.sent()
+    assert "<conversation_history>\n\n</conversation_history>" in system
+    assert "Student: What is inertia?" not in system
+    assert "Student: Hello" not in system
+    assert tutor.log.records[-1].history_msgs == 0
 
 
 async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
@@ -184,7 +258,18 @@ async def test_a_question_with_no_passages_reaches_the_model_without_excerpts() 
 
     assert isinstance(found, SourcesFound)
     assert (found.sources, found.context_chars) == ((), 0)
-    assert "textbook excerpts" not in tutor.sent()[0]
+    assert "<textbook_excerpts>\n\n</textbook_excerpts>" in tutor.sent()[0]
+
+
+async def test_history_is_included_even_when_no_passages_are_retrieved() -> None:
+    tutor = Tutor(passages=())
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("Explain that again.")
+
+    system, user = tutor.sent()
+    assert f"Student: What is inertia?\nAssistant: {REPLY}" in system
+    assert user == "Explain that again."
 
 
 async def test_only_one_turn_runs_at_a_time() -> None:
@@ -377,7 +462,9 @@ async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narr
     await tutor.ask("What is inertia?")
 
     system, _ = tutor.sent()
-    assert system.startswith("Patient tutor for a Class 9 student.")
+    assert system.startswith(
+        "You are a patient, friendly, conversational teacher for a Class 9 student."
+    )
     assert "Subject:" not in system
     assert tutor.knowledge.queries[-1].subject is None
 

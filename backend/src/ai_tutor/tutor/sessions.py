@@ -3,9 +3,9 @@
 Sessions and their turns are stored durably (TutorStore). The session's class is the profile's
 class when it began, so its answers stay pitched the same way even if the profile changes.
 
-A session never sends the previous answer to the model: sending it back cost about 3.9 s of
-prefill per turn in the POC. Each question is searched and asked on its own. For the next turn a
-session keeps one thing, in memory only:
+Each question is searched on its own. The prompt also includes the immediately preceding
+turn's question and answer from durable storage, provided that turn completed with an answer.
+For the next turn a session keeps one thing in memory only:
 
   excerpts  what each passage was sent as, by chunk id, so a later question that retrieves the
             same passage sends the same text and the engine reuses its prompt cache.

@@ -155,88 +155,33 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     assert (request.temperature, request.max_tokens) == (0.3, 400)
 
 
-async def test_follow_up_includes_the_previous_exchange_but_searches_only_the_latest_question() -> None:
+async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
+    """Nothing from the last turn is carried: not its question, and never its answer."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
 
-    await tutor.ask("How is it related to mass?")
+    found = (await tutor.ask("What is the second law of motion?"))[1]
 
-    assert tutor.knowledge.queries[-1].text == "How is it related to mass?"
+    assert isinstance(found, SourcesFound) and not found.follow_up
+    assert tutor.knowledge.queries[-1].text == "What is the second law of motion?"
     system, user = tutor.sent()
-    assert user == "How is it related to mass?"
-    assert (
-        f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n"
-        "</conversation_history>"
-    ) in system
-    assert "Latest student message: How is it related to mass?" in system
-    assert tutor.log.records[-1].history_msgs == 1
+    assert user == "What is the second law of motion?"
+    assert REPLY not in system + user
 
 
-async def test_only_the_immediately_preceding_exchange_is_included() -> None:
+async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() -> None:
+    """"Explain this simpler" searched alone matches any book; the last answer is never sent."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
     await tutor.ask("How is it related to mass?")
 
-    await tutor.ask("Give me an example.")
+    found = (await tutor.ask("Can you explain this simpler?"))[1]
 
-    system, _ = tutor.sent()
-    assert "Student: How is it related to mass?" in system
-    assert "What is inertia?" not in system
-    assert system.count(f"Assistant: {REPLY}") == 1
-
-
-async def test_a_new_session_does_not_include_another_sessions_history() -> None:
-    tutor = Tutor()
-    await tutor.ask("What is inertia?")
-
-    turn = await tutor.start("Hello", session_id=None)
-    [event async for event in tutor.service.run(turn)]
-
-    system, _ = tutor.sent()
-    assert "<conversation_history>\n\n</conversation_history>" in system
-    assert "What is inertia?" not in system
-    assert REPLY not in system
-    assert tutor.log.records[-1].history_msgs == 0
-
-
-async def test_history_is_loaded_from_storage_after_recreating_the_services() -> None:
-    tutor = Tutor()
-    await tutor.ask("What is inertia?")
-    tutor.service = TurnService(
-        tutor.chat, tutor.knowledge, SessionService(tutor.store), TurnPolicy(), tutor.log
-    )
-
-    await tutor.ask("Why?")
-
-    system, _ = tutor.sent()
-    assert f"Student: What is inertia?\nAssistant: {REPLY}" in system
-
-
-@pytest.mark.parametrize("status", ["cancelled", "failed"])
-async def test_an_incomplete_previous_turn_is_not_included(status: str) -> None:
-    tutor = Tutor()
-    await tutor.ask("Hello")
-    if status == "failed":
-        tutor.chat.fail_after_words = 2
-    turn = await tutor.start("What is inertia?")
-    events = tutor.service.run(turn)
-    if status == "failed":
-        with pytest.raises(ModelTimeout):
-            [event async for event in events]
-        tutor.chat.fail_after_words = None
-    else:
-        async for event in events:
-            if isinstance(event, AnswerDelta):
-                break
-        await events.aclose()
-
-    await tutor.ask("What is mass?")
-
-    system, _ = tutor.sent()
-    assert "<conversation_history>\n\n</conversation_history>" in system
-    assert "Student: What is inertia?" not in system
-    assert "Student: Hello" not in system
-    assert tutor.log.records[-1].history_msgs == 0
+    assert isinstance(found, SourcesFound) and found.follow_up
+    assert tutor.knowledge.queries[-1].text == "What is inertia? Can you explain this simpler?"
+    system, user = tutor.sent()
+    assert user == "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"
+    assert REPLY not in system + user
 
 
 async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
@@ -251,25 +196,51 @@ async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
     assert second.sources[0].text == first.sources[0].text
 
 
-async def test_a_question_with_no_passages_reaches_the_model_without_excerpts() -> None:
+async def test_a_question_not_in_the_books_is_answered_without_the_model() -> None:
+    """Asked without excerpts, a small model answers from its own knowledge, often wrongly."""
     tutor = Tutor(passages=())
 
-    found = (await tutor.ask("Explain photosynthesis"))[1]
+    _, found, word, finished = await tutor.ask("Explain photosynthesis")
 
     assert isinstance(found, SourcesFound)
     assert (found.sources, found.context_chars) == ((), 0)
-    assert "<textbook_excerpts>\n\n</textbook_excerpts>" in tutor.sent()[0]
+    said = (
+        "I couldn’t find this in your Class 9 books. "
+        "Try asking it another way, or ask your teacher."
+    )
+    assert isinstance(word, AnswerDelta) and word.text == said
+    assert isinstance(finished, AnswerFinished) and finished.answer == said
+    assert tutor.chat.requests == []
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert (stored.status, stored.answer) == ("completed", said)
 
 
-async def test_history_is_included_even_when_no_passages_are_retrieved() -> None:
+async def test_a_follow_up_of_a_question_not_in_the_books_is_not_in_the_books_either() -> None:
+    """Searched again, "explain this simpler" would find some page that says "simple"."""
     tutor = Tutor(passages=())
-    await tutor.ask("What is inertia?")
+    await tutor.ask("hgfhgfh")
+    tutor.knowledge.passages = (INERTIA,)
 
-    await tutor.ask("Explain that again.")
+    _, found, word, finished = await tutor.ask("Can you explain this simpler?")
 
-    system, user = tutor.sent()
-    assert f"Student: What is inertia?\nAssistant: {REPLY}" in system
-    assert user == "Explain that again."
+    assert isinstance(found, SourcesFound) and found.follow_up and found.sources == ()
+    assert isinstance(word, AnswerDelta) and word.text.startswith("I couldn’t find this")
+    assert isinstance(finished, AnswerFinished) and finished.answer == word.text
+    assert len(tutor.knowledge.queries) == 1  # only the first question was searched
+    assert tutor.chat.requests == []
+
+
+async def test_a_follow_up_with_nothing_before_it_is_not_searched() -> None:
+    tutor = Tutor()
+
+    _, found, word, _ = await tutor.ask("Can you explain this simpler?")
+
+    assert isinstance(found, SourcesFound) and found.sources == ()
+    assert isinstance(word, AnswerDelta) and word.text.startswith("I couldn’t find this")
+    assert tutor.knowledge.queries == []
+    assert tutor.chat.requests == []
 
 
 async def test_only_one_turn_runs_at_a_time() -> None:

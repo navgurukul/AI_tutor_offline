@@ -156,16 +156,16 @@ def test_accept_json_returns_the_finished_turn(client: TestClient, reply: str) -
     assert stored == turn
 
 
-def test_no_turn_is_marked_as_a_follow_up(client: TestClient) -> None:
-    """The field stays in the contract while follow-up handling is redesigned."""
+def test_a_follow_up_is_marked_as_one(client: TestClient) -> None:
     profile_id = new_profile(client)
     session_id = start_session(client, profile_id)
-    ask(client, profile_id, session_id, "What is inertia?")
+    first = parse_events(ask(client, profile_id, session_id, "What is inertia?").text)
 
     events = parse_events(ask(client, profile_id, session_id, "How is it related to mass?").text)
 
+    assert first[1][2]["follow_up"] is False
     assert events[1][1] == "retrieval.completed"
-    assert events[1][2]["follow_up"] is False
+    assert events[1][2]["follow_up"] is True
 
 
 def test_an_unknown_profile_or_session_is_a_404_problem_before_anything_streams(

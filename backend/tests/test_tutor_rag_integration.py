@@ -122,8 +122,11 @@ def test_uploaded_book_feeds_prompt_json_and_sse_then_disappears_when_deleted(cl
     fallback = ask(client, new_session(client, subject="math")).json()["sources"]
     assert [s["book_id"] for s in fallback] == [job["book_id"]]
     assert client.delete(f"/api/v1/library/books/{job['book_id']}").status_code == 204
-    assert ask(client, session_id).json()["sources"] == []
-    assert "photosynthesis" not in chat.requests[-1].messages[0].content.lower()
+    asked = len(chat.requests)
+    gone = ask(client, session_id).json()
+    assert gone["sources"] == []
+    assert gone["answer"].startswith("I couldn’t find this in your Class 10 books.")
+    assert len(chat.requests) == asked  # not in the books: the model is not asked
 
 
 def test_embedding_and_llm_failures_keep_distinct_codes_and_request_ids(client: TestClient):

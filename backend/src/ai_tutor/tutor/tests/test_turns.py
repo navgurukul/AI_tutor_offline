@@ -152,16 +152,32 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     assert (request.temperature, request.max_tokens) == (0.3, 400)
 
 
-async def test_every_question_is_searched_and_asked_on_its_own() -> None:
+async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
     """Nothing from the last turn is carried: not its question, and never its answer."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
 
+    found = (await tutor.ask("What is the second law of motion?"))[1]
+
+    assert isinstance(found, SourcesFound) and not found.follow_up
+    assert tutor.knowledge.queries[-1].text == "What is the second law of motion?"
+    system, user = tutor.sent()
+    assert user == "What is the second law of motion?"
+    assert REPLY not in system + user
+
+
+async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() -> None:
+    """"Explain this simpler" searched alone matches any book; the last answer is never sent."""
+    tutor = Tutor()
+    await tutor.ask("What is inertia?")
     await tutor.ask("How is it related to mass?")
 
-    assert tutor.knowledge.queries[-1].text == "How is it related to mass?"
+    found = (await tutor.ask("Can you explain this simpler?"))[1]
+
+    assert isinstance(found, SourcesFound) and found.follow_up
+    assert tutor.knowledge.queries[-1].text == "What is inertia? Can you explain this simpler?"
     system, user = tutor.sent()
-    assert user == "How is it related to mass?"
+    assert user == "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"
     assert REPLY not in system + user
 
 
@@ -177,14 +193,25 @@ async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
     assert second.sources[0].text == first.sources[0].text
 
 
-async def test_a_question_with_no_passages_reaches_the_model_without_excerpts() -> None:
+async def test_a_question_not_in_the_books_is_answered_without_the_model() -> None:
+    """Asked without excerpts, a small model answers from its own knowledge, often wrongly."""
     tutor = Tutor(passages=())
 
-    found = (await tutor.ask("Explain photosynthesis"))[1]
+    _, found, word, finished = await tutor.ask("Explain photosynthesis")
 
     assert isinstance(found, SourcesFound)
     assert (found.sources, found.context_chars) == ((), 0)
-    assert "textbook excerpts" not in tutor.sent()[0]
+    said = (
+        "I couldn’t find this in your Class 9 books. "
+        "Try asking it another way, or ask your teacher."
+    )
+    assert isinstance(word, AnswerDelta) and word.text == said
+    assert isinstance(finished, AnswerFinished) and finished.answer == said
+    assert tutor.chat.requests == []
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert (stored.status, stored.answer) == ("completed", said)
 
 
 async def test_only_one_turn_runs_at_a_time() -> None:

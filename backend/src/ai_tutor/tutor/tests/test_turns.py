@@ -214,6 +214,32 @@ async def test_a_question_not_in_the_books_is_answered_without_the_model() -> No
     assert (stored.status, stored.answer) == ("completed", said)
 
 
+async def test_a_follow_up_of_a_question_not_in_the_books_is_not_in_the_books_either() -> None:
+    """Searched again, "explain this simpler" would find some page that says "simple"."""
+    tutor = Tutor(passages=())
+    await tutor.ask("hgfhgfh")
+    tutor.knowledge.passages = (INERTIA,)
+
+    _, found, word, finished = await tutor.ask("Can you explain this simpler?")
+
+    assert isinstance(found, SourcesFound) and found.follow_up and found.sources == ()
+    assert isinstance(word, AnswerDelta) and word.text.startswith("I couldn’t find this")
+    assert isinstance(finished, AnswerFinished) and finished.answer == word.text
+    assert len(tutor.knowledge.queries) == 1  # only the first question was searched
+    assert tutor.chat.requests == []
+
+
+async def test_a_follow_up_with_nothing_before_it_is_not_searched() -> None:
+    tutor = Tutor()
+
+    _, found, word, _ = await tutor.ask("Can you explain this simpler?")
+
+    assert isinstance(found, SourcesFound) and found.sources == ()
+    assert isinstance(word, AnswerDelta) and word.text.startswith("I couldn’t find this")
+    assert tutor.knowledge.queries == []
+    assert tutor.chat.requests == []
+
+
 async def test_only_one_turn_runs_at_a_time() -> None:
     tutor = Tutor()
     turn = await tutor.start("What is inertia?")

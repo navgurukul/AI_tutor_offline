@@ -36,6 +36,12 @@ def is_follow_up(question: str) -> bool:
     return len(topic) <= _MAX_POINTING_WORDS and bool(_POINTING.search(question))
 
 
-def topic_question(earlier: Sequence[str]) -> str | None:
-    """The latest of the earlier questions, newest last, that is not a follow-up itself."""
-    return next((question for question in reversed(earlier) if not is_follow_up(question)), None)
+def names_no_topic(question: str) -> bool:
+    """True when every word only asks for more ("Explain this simpler"). Searched with nothing
+    before it, such a question matches whatever page says "simple"."""
+    return not _stems(question) - _ASKING
+
+
+def topic_question(earlier: Sequence[str]) -> int | None:
+    """The index of the latest earlier question, newest last, that is not a follow-up itself."""
+    return next((i for i in reversed(range(len(earlier))) if not is_follow_up(earlier[i])), None)

@@ -40,7 +40,7 @@ from ai_tutor.common.telemetry import (
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
-from ai_tutor.tutor.followups import is_follow_up, topic_question
+from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
 from ai_tutor.tutor.prompts import TemplateSet, build_messages
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
@@ -300,9 +300,13 @@ class TurnService:
 
                 asked = time.perf_counter()
                 topic = self._topic(turn)
-                search = f"{topic} {turn.question}" if topic else turn.question
-                found = await self._knowledge.retrieve(
-                    RetrievalQuery(search, past.class_level, past.subject)
+                search = f"{topic.question} {turn.question}" if topic else turn.question
+                found = (
+                    RetrievalResult((), 0)
+                    if _nothing_to_follow(turn.question, topic)
+                    else await self._knowledge.retrieve(
+                        RetrievalQuery(search, past.class_level, past.subject)
+                    )
                 )
                 answered = time.perf_counter()
                 sent = prompt_passages(
@@ -339,7 +343,7 @@ class TurnService:
                     grade=past.class_level,
                     subject=past.subject,
                     question=(
-                        f"Earlier question: {topic}\nFollow-up: {turn.question}"
+                        f"Earlier question: {topic.question}\nFollow-up: {turn.question}"
                         if topic
                         else turn.question
                     ),
@@ -385,8 +389,8 @@ class TurnService:
                 if self._turn_log.captures_prompts and request is not None:
                     self._turn_log.capture(meter.capture(request, "".join(parts)))
 
-    def _topic(self, turn: AcceptedTurn) -> str | None:
-        """For a follow-up, the earlier question it is about; None for a question of its own."""
+    def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
+        """For a follow-up, the earlier turn it is about; None for a question of its own."""
         if turn.seq <= 1 or not is_follow_up(turn.question):
             return None
         offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
@@ -396,7 +400,8 @@ class TurnService:
             ).items
         except TutorError:
             return None  # searched as asked: worse excerpts, but still an answer
-        return topic_question([past.question for past in earlier])
+        index = topic_question([past.question for past in earlier])
+        return None if index is None else earlier[index]
 
     def _busy(self) -> bool:
         if self._gate.locked():
@@ -612,6 +617,14 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:
+    """A follow-up of a question the books had nothing on, or one that only asks for more with
+    nothing before it. Searched anyway, "explain this simpler" finds some page that is simple."""
+    if topic is None:
+        return names_no_topic(question)
+    return topic.status == "completed" and not topic.sources
 
 
 def _ms_since(start: float, end: float) -> int:

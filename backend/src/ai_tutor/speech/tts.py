@@ -61,7 +61,7 @@ class TtsService:
     ) -> SynthesisResult:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
-        normalized = " ".join(text.split())
+        normalized = normalize_speech_text(text)
         if not normalized:
             raise ValueError("text must not be empty")
         if voice_id is not None and (not isinstance(voice_id, str) or not voice_id.strip()):
@@ -91,6 +91,27 @@ class TtsService:
             raise
         except Exception as exc:
             raise SpeechUnavailable("voice listing failed") from exc
+
+
+def normalize_speech_text(text: str) -> str:
+    """Remove Markdown presentation syntax while keeping answer content speakable."""
+    # Links keep their label, while code spans and fences keep the enclosed text.
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"```[^\n]*\n?", "", text)
+    text = text.replace("```", "")
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+
+    # Markdown block markers are syntax only. Preserve the words/numbers that follow.
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text)
+    text = re.sub(r"(?m)^\s*(?:[-+*]|\d+[.)])\s+", "", text)
+    text = re.sub(r"(?<!\S)#{1,6}(?=\s|$)", "", text)
+    # Paired emphasis/strike delimiters, then any orphaned Markdown markers.
+    text = re.sub(r"(?<!\w)(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
+    text = text.replace("**", "").replace("~~", "")
+    # Dollar signs used as math delimiters are omitted. Currency keeps its value and unit.
+    text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", r"\1 dollars", text)
+    text = text.replace("$", "")
+    return " ".join(text.split())
 
 
 class TextChunker:

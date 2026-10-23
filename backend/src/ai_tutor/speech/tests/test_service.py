@@ -1,11 +1,9 @@
 import asyncio
 import time
-from typing import Sequence
 
 import pytest
 
 from ai_tutor.speech import SpeechService, SpeechStreamBusy
-from ai_tutor.speech.casing import CasingLabel, TranscriptCaseRestorer
 from ai_tutor.speech.ports import TranscriptUpdate
 from ai_tutor.speech.testing import FakeSpeechToText
 
@@ -60,7 +58,7 @@ def test_async_shutdown_does_not_block_event_loop() -> None:
     asyncio.run(exercise_shutdown())
 
 
-def test_speech_service_keeps_raw_transcript_when_returning_restored_text() -> None:
+def test_speech_service_forwards_transcript_without_modification() -> None:
     class TextStream:
         closed = False
 
@@ -78,18 +76,13 @@ def test_speech_service_keeps_raw_transcript_when_returning_restored_text() -> N
         def __init__(self) -> None:
             self.stream = TextStream()
 
-    class Predictor:
-        def predict(self, words: Sequence[str]) -> Sequence[CasingLabel]:
-            return ["CAP", "O", "O", "O"]
-
-    service = SpeechService(TextProvider(), case_restorer=TranscriptCaseRestorer(Predictor()))
+    service = SpeechService(TextProvider())
 
     async def exercise() -> None:
         stream = await service.create_stream()
         update = await service.accept_audio(stream, memoryview(b"pcm"))
         assert update is not None
-        assert update.raw_text == "WHAT IS CLOUD COMPUTING?"
-        assert update.text == "What is cloud computing?"
+        assert update.text == "WHAT IS CLOUD COMPUTING?"
 
     try:
         asyncio.run(exercise())

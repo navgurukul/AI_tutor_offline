@@ -61,37 +61,24 @@ async def test_a_failed_local_build_closes_the_index_jobs_and_chat_model(
 
 
 
-@pytest.mark.parametrize(
-    ("model", "restorer_loaded"),
-    [("canary-180m-flash-int8", False), ("indian-english-zipformer-int8", True)],
-)
-def test_speech_takes_its_model_from_the_profile_overrides_and_cases_only_upper_case_models(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, restorer_loaded: bool
+def test_speech_takes_its_model_from_the_profile_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     profile = tmp_path / "speech.toml"
     profile.write_text(
-        '[speech_to_text]\nprovider = "sherpa"\nmodel = "indian-english-zipformer-int8"\n',
+        '[speech_to_text]\nprovider = "sherpa"\nmodel = "canary-180m-flash-int8"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("AITUTOR_PROFILE", str(profile))
     monkeypatch.setenv("AITUTOR_MODELS_DIR", str(tmp_path / "models"))
-    monkeypatch.setenv("AITUTOR__SPEECH_TO_TEXT__MODEL", model)
-    loaded: list[Path] = []
-
-    def restorer(model_dir: Path) -> Mock:
-        loaded.append(model_dir)
-        return Mock()
+    monkeypatch.setenv("AITUTOR__SPEECH_TO_TEXT__MODEL", "canary-180m-flash-int8")
 
     build_module = importlib.import_module("ai_tutor.composition.build")
-    monkeypatch.setattr(build_module, "make_transcript_case_restorer", restorer)
 
     service = build_module.build_speech_service()
 
     assert service is not None
     try:
-        assert service.model_id == model
-        assert service.case_restoration_needed is restorer_loaded
-        assert service.case_restoration_available is restorer_loaded
-        assert loaded == ([tmp_path / "models" / "stt" / "case-restorer"] if restorer_loaded else [])
+        assert service.model_id == "canary-180m-flash-int8"
     finally:
         service.close()

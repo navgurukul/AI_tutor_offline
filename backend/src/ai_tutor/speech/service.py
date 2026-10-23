@@ -4,13 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
-import logging
 
-from ai_tutor.speech.casing import TranscriptCaseRestorer
 from ai_tutor.speech.ports import RecognitionStream, SpeechToText, TranscriptUpdate
-
-logger = logging.getLogger(__name__)
 
 
 class SpeechStreamBusy(RuntimeError):
@@ -22,10 +17,8 @@ class SpeechService:
         self,
         stt: SpeechToText,
         threads: int = 2,
-        case_restorer: TranscriptCaseRestorer | None = None,
     ) -> None:
         self.stt = stt
-        self._case_restorer = case_restorer
         self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="speech")
         self._stream_active = False
 
@@ -36,15 +29,6 @@ class SpeechService:
     @property
     def provider_id(self) -> str:
         return self.stt.provider_id
-
-    @property
-    def case_restoration_available(self) -> bool:
-        return self._case_restorer is not None
-
-    @property
-    def case_restoration_needed(self) -> bool:
-        """False for a model that writes cased text itself."""
-        return not self.stt.cased_output
 
     @property
     def stt_max_utterance_bytes(self) -> int:
@@ -77,26 +61,10 @@ class SpeechService:
     def _accept_audio(
         self, stream: RecognitionStream, samples: memoryview
     ) -> TranscriptUpdate | None:
-        return self._restore_update(stream.accept_audio(samples))
+        return stream.accept_audio(samples)
 
     def _finish(self, stream: RecognitionStream, reason: str) -> TranscriptUpdate:
-        return self._restore_update(stream.finish(reason))
-
-    def _restore_update(self, update: TranscriptUpdate | None) -> TranscriptUpdate | None:
-        if update is None or not update.text:
-            return update
-        raw_text = update.text if update.raw_text is None else update.raw_text
-        if self._case_restorer is None:
-            return replace(update, raw_text=raw_text)
-        try:
-            text = self._case_restorer.restore(raw_text)
-        except Exception as exc:
-            logger.warning(
-                "stt.case_restoration_failed error=%s; forwarding raw Sherpa transcript",
-                type(exc).__name__,
-            )
-            text = raw_text
-        return replace(update, text=text, raw_text=raw_text)
+        return stream.finish(reason)
 
     async def close_stream(self, stream: RecognitionStream) -> None:
         try:

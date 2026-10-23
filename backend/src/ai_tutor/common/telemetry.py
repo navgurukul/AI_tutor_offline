@@ -27,7 +27,7 @@ class TurnRecord:
     status: TurnStatus
     last_stage: TurnStage
     question_chars: int
-    history_msgs: int  # earlier questions carried into the prompt; the tutor carries none
+    history_msgs: int  # earlier questions carried into the prompt (0 or 1)
     accept_ms: int  # start() called → accepted: session lookup and model health check
     retrieval_ms: int | None = None
     sources: int | None = None  # passages retrieved, including any the budget cut

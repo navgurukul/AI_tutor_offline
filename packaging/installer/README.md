@@ -191,7 +191,7 @@ touches the POC.
   in place yet.
 - **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
   runner about 2.3 GB (including the 671 MB vision projector the chat does not need) and the
-  backend about 1.35 GB (torch, E5 and the speech models). On an 8 GB laptop this is the number
+  backend about 1.35 GB (E5 and the speech models). On an 8 GB laptop this is the number
   to watch (risk R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test
   of this backend used 0.40.0. If it misbehaves, the full variant is the comparison. Uninstalling

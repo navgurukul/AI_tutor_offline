@@ -1,5 +1,5 @@
 {
-  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins) and the speech models (stt-model.json, stt-case-restorer.json, tts-model.json). backend/tools/payload/build_payload.py downloads each one, checks its size and SHA-256, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
+  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins) and the speech models (stt-canary-model.json, tts-model.json). backend/tools/payload/build_payload.py downloads each one, checks its size and SHA-256, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
   "python": {
     "version": "3.12.15",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
@@ -12,7 +12,7 @@
     "url": "https://download.visualstudio.microsoft.com/download/pr/bd1c8d9d-ba95-4eee-bc6e-df1fcc876373/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
     "size": 25635768,
     "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
-    "_note": "torch, onnxruntime and pymupdf import msvcp140.dll, msvcp140_1.dll and msvcp140_atomic_wait.dll, which a fresh Windows does not have. The installer runs this only when the installed runtime is older."
+    "_note": "onnxruntime and pymupdf import msvcp140.dll and msvcp140_1.dll, which a fresh Windows does not have. The installer runs this only when the installed runtime is older."
   },
   "ollama": {
     "version": "0.40.0",
@@ -41,15 +41,9 @@
     "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
     "license": "MIT",
     "files": {
-      "1_Pooling/config.json": {"size": 200, "sha256": "987f7a67a38fa564c849bb5d277c52ab9088a84368fc0be31a354125aebb12a0"},
       "config.json": {"size": 655, "sha256": "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959"},
-      "model.safetensors": {"size": 470641600, "sha256": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477"},
-      "modules.json": {"size": 387, "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"},
-      "sentence_bert_config.json": {"size": 57, "sha256": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529"},
-      "sentencepiece.bpe.model": {"size": 5069051, "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"},
-      "special_tokens_map.json": {"size": 167, "sha256": "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7"},
-      "tokenizer.json": {"size": 17082730, "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"},
-      "tokenizer_config.json": {"size": 443, "sha256": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b"}
+      "model.onnx": {"source_path": "onnx/model.onnx", "size": 470268510, "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"},
+      "tokenizer.json": {"size": 17082730, "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"}
     }
   },
   "inno_setup": {

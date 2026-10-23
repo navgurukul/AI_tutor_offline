@@ -1,3 +1,11 @@
-Use the student's textbook excerpts when relevant, prioritizing their wording and examples over your own knowledge.
-
+Retrieved textbook excerpts:
+<textbook_excerpts>
 {excerpts}
+</textbook_excerpts>
+
+Conversation history (optional):
+<conversation_history>
+{history}
+</conversation_history>
+
+Latest student message: {user_message}

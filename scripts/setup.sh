@@ -7,10 +7,9 @@
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 #
 # Installs what is missing (uv, Node.js and pnpm, Ollama), then the backend and frontend
-# packages, downloads the speech models (the Zipformer and Canary speech-to-text models, the
-# Zipformer's capitalisation model, the Piper voice; each checked against its pinned hash) and
-# the tutor's Ollama model, adds the sample chat history, and checks that the E5 embedding
-# weights are in place (they are shared separately; see the README). Safe to re-run: every step
+# packages, downloads the Canary speech-to-text model and Piper voice (each checked against its
+# pinned hash), the E5 ONNX embedding model and the tutor's Ollama model, and adds the sample chat
+# history. Safe to re-run: every step
 # that is already done is skipped.
 # Needs the internet once; after that the app runs offline.
 set -euo pipefail
@@ -101,23 +100,13 @@ note "$(ollama --version 2>/dev/null | tail -1)"
 step "Installing backend packages (Python 3.12)"
 ( cd "$backend" && uv sync --python 3.12 --all-extras --group dev )
 
-# 5. Models. Each speech model is checked against its pinned size and hash.
-step "Downloading the speech-to-text model (about 70 MB, once)"
-( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model )
-step "Downloading the Canary speech-to-text model the development profile uses (about 210 MB, once)"
+# 5. Models. Each downloaded asset is checked against its pinned size and hash.
+step "Downloading the Canary speech-to-text model (about 210 MB, once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model canary-180m-flash-int8 )
-step "Downloading the transcript capitalisation model (once)"
-( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_case_model )
 step "Downloading the Piper Indian English voice (once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_tts_model )
-step "Checking the E5 embedding weights"
-e5="$backend/src/ai_tutor/rag/models/embeddings/e5-small/model.safetensors"
-if [[ -f "$e5" ]]; then
-  note "model.safetensors is in place."
-else
-  fail "the E5 weights are missing. Copy model.safetensors (about 470 MB, shared separately;
-    see the README) to $e5, then re-run."
-fi
+step "Downloading and verifying the E5 ONNX embedding model (about 465 MiB, once)"
+( cd "$backend" && uv run python -m ai_tutor.tools.fetch_rag_model )
 
 # 6. Ollama's server and the model the development profile asks for.
 step "Starting Ollama and pulling the tutor's model"

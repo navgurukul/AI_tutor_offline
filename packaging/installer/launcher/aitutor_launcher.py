@@ -68,7 +68,7 @@ API_PORT = 8756  # 08 §3; not 8000, which development uses
 OLLAMA_PORT = 11435  # not 11434, so a separately installed Ollama never collides
 APP_URL = f"http://127.0.0.1:{API_PORT}/"
 OLLAMA_READY_S = 60
-BACKEND_READY_S = 300  # the first start on a slow laptop loads torch, E5 and the speech models
+BACKEND_READY_S = 300  # the first start on a slow laptop loads E5 and the speech models
 BACKEND_STOP_S = 10  # 12 §4: how long a graceful stop may take before the backend is killed
 MUTEX_NAME = f"Global\\{NAME}.Launcher"
 CREATE_NO_WINDOW = 0x08000000
@@ -581,8 +581,8 @@ connection = sqlite3.connect(":memory:")
 connection.enable_load_extension(True)
 sqlite_vec.load(connection)
 print("sqlite-vec", connection.execute("select vec_version()").fetchone()[0])
-import torch, sentence_transformers, sherpa_onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn
-print("torch", torch.__version__, "onnxruntime", onnxruntime.__version__)
+import tokenizers, sherpa_onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn
+print("tokenizers", tokenizers.__version__, "onnxruntime", onnxruntime.__version__)
 import ai_tutor.api.main, ai_tutor.api.serve
 print("ai_tutor imports")
 """

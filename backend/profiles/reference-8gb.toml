@@ -15,7 +15,23 @@ sample_rate = 16000
 max_utterance_s = 30
 preload = true
 
+# DeepSeek through NavGurukul's gateway (supabase/functions) when the laptop is online, the
+# bundled Ollama when it is not (llm/providers/hybrid). The gateway holds the DeepSeek key; the
+# laptop holds only its own token, from enrolling with its school's code. The launcher passes the
+# gateway's tutor-llm URL and that token on as AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL and
+# AITUTOR_LLM_API_KEY. Without them every answer comes from Ollama, as before.
 [chat_model]
+provider              = "hybrid"
+first_token_timeout_s = 4.0     # the online model's first word, or Ollama answers
+cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it
+
+[chat_model.primary]
+provider    = "openai_compat"
+base_url    = ""                # the gateway's, from config\launcher.json
+model       = "deepseek-flash"
+api_key_env = "AITUTOR_LLM_API_KEY"
+
+[chat_model.fallback]
 provider   = "ollama"
 host       = "http://127.0.0.1:11435"   # the bundled Ollama, never a separately installed one
 model      = "qwen3.5:2b-q4_K_M"        # D-1; must match packaging/pins/runtime.json

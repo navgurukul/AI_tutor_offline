@@ -187,6 +187,7 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                     ttft_ms=event.timings.ttft_ms,
                     total_ms=event.timings.total_ms,
                 ),
+                model=event.model,
             )
         case _:
             assert_never(event)

@@ -123,7 +123,7 @@ if ! ollama_up; then
   ollama_up || fail "Ollama did not start. See backend/logs/ollama.log."
 fi
 model="$(cd "$backend" && uv run python -c \
-  'import tomllib; print(tomllib.load(open("profiles/dev.toml", "rb"))["chat_model"]["model"])' \
+  'import tomllib; c = tomllib.load(open("profiles/dev.toml", "rb"))["chat_model"]; print(c.get("fallback", c)["model"])' \
   | tr -d '\r')"
 # Windows programs end lines with \r\n.
 if ollama list | tr -d '\r' | awk 'NR > 1 {print $1}' | grep -qx "$model"; then

@@ -1,6 +1,8 @@
+import { Cpu } from 'lucide-react';
 import { useMemo, type CSSProperties } from 'react';
 import Button from '../../../shared/components/Button';
 import { parseAnswer, type Block, type Piece } from '../../../shared/utils/answerText';
+import { answeredBy } from '../answeredBy';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -9,6 +11,9 @@ type Props = {
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
   source?: { label: string; detail: string }
+  // The model that wrote it. Shown to developers only: which model answers, online or on the
+  // laptop, is not yet decided for students.
+  model?: string
   speaking?: boolean
   // While speaking: the word the voice is on, counted through the whole
   // answer from 0. Before the first word it is -1.
@@ -81,6 +86,7 @@ function block({ kind, lines }: Block, index: number, spokenWord: number | undef
 export default function TutorAnswer({
   text,
   source,
+  model,
   speaking = false,
   spokenWord = -1,
   onHearAgain,
@@ -90,6 +96,7 @@ export default function TutorAnswer({
   fresh = false,
 }: Props) {
   const blocks = useMemo(() => parseAnswer(text), [text])
+  const writer = import.meta.env.DEV ? answeredBy(model) : null
   const hasActions = onHearAgain || onExplainSimpler
   const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking}` : `text weight-medium ${styles.body}`
   return (
@@ -102,6 +109,13 @@ export default function TutorAnswer({
       <div className={body}>{blocks.map((item, index) => block(item, index, speaking ? spokenWord : undefined))}</div>
 
       {source && <SourceLine label={source.label} detail={source.detail} />}
+
+      {writer && (
+        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy">
+          <Cpu aria-hidden="true" />
+          Answered by {writer}
+        </p>
+      )}
 
       {hasActions && (
         <div className={styles.actions}>

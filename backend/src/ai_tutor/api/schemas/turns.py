@@ -125,3 +125,4 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
     finish_reason: Literal["stop", "length"]
     usage: Usage
     timings: TurnTimings
+    model: str = Field(description="The model that wrote the answer.")

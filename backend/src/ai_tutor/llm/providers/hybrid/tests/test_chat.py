@@ -1,0 +1,185 @@
+"""The hybrid model on two fake models: when the online one answers, and when the local one does."""
+
+from contextlib import aclosing
+
+import pytest
+
+from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.profile import ProfileError
+from ai_tutor.common.providers import ProviderContext
+from ai_tutor.llm import ChatEvent, ChatMessage, ChatRequest, Completed, TextDelta
+from ai_tutor.llm.providers.hybrid import HybridChatModel, HybridSettings, create_chat_model
+from ai_tutor.llm.testing import FakeChatModel
+
+REQUEST = ChatRequest([ChatMessage("user", "What is inertia?")], temperature=0.3, max_tokens=400)
+ONLINE_REPLY = "Inertia is resistance to a change in motion."
+LOCAL_REPLY = "Inertia keeps things as they are."
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def online(**fake: object) -> FakeChatModel:
+    model = FakeChatModel(ONLINE_REPLY, **fake)  # type: ignore[arg-type]
+    model.id = "openai_compat:deepseek-flash"
+    return model
+
+
+def local(**fake: object) -> FakeChatModel:
+    model = FakeChatModel(LOCAL_REPLY, **fake)  # type: ignore[arg-type]
+    model.id = "ollama:qwen3.5:2b-q4_K_M"
+    return model
+
+
+def hybrid(
+    primary: FakeChatModel,
+    fallback: FakeChatModel,
+    clock: Clock | None = None,
+    first_token_timeout_s: float = 1.0,
+) -> HybridChatModel:
+    settings = HybridSettings(first_token_timeout_s=first_token_timeout_s, cooldown_s=60.0)
+    return HybridChatModel(primary, fallback, settings, clock=clock or Clock())
+
+
+async def answer(model: HybridChatModel) -> tuple[str, str | None]:
+    events: list[ChatEvent] = [event async for event in model.stream(REQUEST)]
+    text = "".join(event.text for event in events if isinstance(event, TextDelta))
+    completed = events[-1]
+    assert isinstance(completed, Completed)
+    return text, completed.model
+
+
+async def test_online_the_online_model_answers() -> None:
+    primary, fallback = online(), local()
+
+    assert await answer(hybrid(primary, fallback)) == (ONLINE_REPLY, primary.id)
+    assert fallback.requests == []
+
+
+async def test_offline_the_local_model_answers_the_same_question() -> None:
+    primary, fallback = online(fail_after_words=0), local()
+
+    assert await answer(hybrid(primary, fallback)) == (LOCAL_REPLY, fallback.id)
+    assert fallback.requests == [REQUEST]
+
+
+async def test_an_online_model_slow_to_start_gives_way_to_the_local_one() -> None:
+    primary, fallback = online(delay_s=1.0), local()
+    model = hybrid(primary, fallback, first_token_timeout_s=0.05)
+
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    assert primary.streams_closed == 1
+
+
+async def test_after_a_failure_the_online_model_is_skipped_until_the_cooldown_ends() -> None:
+    clock = Clock()
+    primary, fallback = online(fail_after_words=0), local()
+    model = hybrid(primary, fallback, clock)
+    await answer(model)
+
+    clock.now = 59.0
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    assert len(primary.requests) == 1  # not tried again
+
+    primary.fail_after_words = None  # back online
+    clock.now = 61.0
+    assert await answer(model) == (ONLINE_REPLY, primary.id)
+
+
+async def test_an_online_model_with_no_token_is_skipped_without_trying() -> None:
+    primary, fallback = online(available=False), local()
+
+    assert await answer(hybrid(primary, fallback)) == (LOCAL_REPLY, fallback.id)
+    assert primary.requests == []
+
+
+async def test_a_failure_after_the_first_word_ends_the_answer_and_starts_the_cooldown() -> None:
+    clock = Clock()
+    primary, fallback = online(fail_after_words=2), local()
+    model = hybrid(primary, fallback, clock)
+
+    words: list[str] = []
+    with pytest.raises(ModelTimeout):
+        async for event in model.stream(REQUEST):
+            if isinstance(event, TextDelta):
+                words.append(event.text)
+
+    assert "".join(words) == "Inertia is"
+    assert fallback.requests == []
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+
+
+async def test_stopping_an_online_answer_closes_its_stream() -> None:
+    primary = online(delay_s=0.01)
+    model = hybrid(primary, local())
+
+    async with aclosing(model.stream(REQUEST)) as stream:
+        async for _ in stream:
+            break
+
+    assert primary.streams_closed == 1
+
+
+async def test_it_is_ready_while_either_model_is() -> None:
+    assert (await hybrid(online(), local()).health()).status == "ready"
+    assert (await hybrid(online(available=False), local()).health()).status == "ready"
+    assert (await hybrid(online(), local(available=False)).health()).status == "ready"
+    both_down = hybrid(online(available=False), local(available=False))
+    assert (await both_down.health()).status == "unavailable"
+
+
+async def test_warming_loads_the_local_model() -> None:
+    with pytest.raises(ModelUnavailable):
+        await hybrid(online(), local(available=False)).warm()
+    await hybrid(online(available=False), local()).warm()
+
+
+def test_the_factory_builds_both_models_from_their_sections() -> None:
+    settings = {
+        "provider": "hybrid",
+        "first_token_timeout_s": 3.0,
+        "primary": {"provider": "fake", "reply": ONLINE_REPLY},
+        "fallback": {"provider": "fake", "reply": LOCAL_REPLY},
+    }
+
+    model = create_chat_model(settings, ProviderContext("chat_model"))
+
+    assert model.id == "hybrid:fake:scripted|fake:scripted"
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"primary": {"provider": "fake", "reply": "x"}}, "chat_model.fallback"),
+        (
+            {
+                "primary": {"provider": "hybrid"},
+                "fallback": {"provider": "fake", "reply": "x"},
+            },
+            "chat_model.primary.provider",
+        ),
+        (
+            {
+                "primary": {"provider": "fake", "reply": "x"},
+                "fallback": {"provider": "fake", "reply": "x"},
+                "cooldown": 5,
+            },
+            "chat_model.cooldown",
+        ),
+        (
+            {
+                "primary": {"provider": "fake", "reply": "x", "nope": 1},
+                "fallback": {"provider": "fake", "reply": "x"},
+            },
+            "chat_model.primary.nope",
+        ),
+    ],
+)
+def test_the_factory_names_the_setting_at_fault(settings: dict[str, object], message: str) -> None:
+    with pytest.raises(ProfileError, match=message):
+        create_chat_model({"provider": "hybrid", **settings}, ProviderContext("chat_model"))

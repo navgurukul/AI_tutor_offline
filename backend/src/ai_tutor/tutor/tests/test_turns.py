@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 
 import pytest
 
@@ -383,6 +384,28 @@ class EndsEarly(FakeChatModel):
 async def test_an_answer_the_engine_cut_short_is_a_timeout() -> None:
     with pytest.raises(ModelTimeout):
         await Tutor(chat=EndsEarly(REPLY)).ask("What is inertia?")
+
+
+class AnsweredByLocal(FakeChatModel):
+    """A hybrid model whose local model wrote the answer."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        async for event in super().stream(request):
+            if isinstance(event, Completed):
+                event = replace(event, model="ollama:qwen3.5:2b-q4_K_M")
+            yield event
+
+
+async def test_the_turn_records_the_model_that_wrote_the_answer() -> None:
+    tutor = Tutor(chat=AnsweredByLocal(REPLY))
+
+    *_, finished = await tutor.ask("What is inertia?")
+
+    assert isinstance(finished, AnswerFinished)
+    assert tutor.log.records[-1].chat_model == "ollama:qwen3.5:2b-q4_K_M"
+    profile_id, session_id = tutor.profile.profile_id, tutor.session.session_id
+    stored = tutor.sessions.turn(profile_id, session_id, finished.turn_id)
+    assert stored.model == "ollama:qwen3.5:2b-q4_K_M"
 
 
 async def test_an_unknown_session_is_refused() -> None:

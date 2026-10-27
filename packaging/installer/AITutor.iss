@@ -37,6 +37,13 @@
 #ifndef ChatModelTag
   #define ChatModelTag "2b-q4_K_M"
 #endif
+; The online model's gateway (supabase/functions, which holds the DeepSeek key), such as
+; https://<project-ref>.supabase.co/functions/v1. Public: no token is built in. Each laptop
+; registers under the name typed into Setup and gets its own token. Left empty, Setup asks for
+; no name and the tutor answers with Ollama only.
+#ifndef LlmGateway
+  #define LlmGateway ""
+#endif
 ; Must match vc_redist in packaging/pins/runtime.json; the payload build checks.
 #define VCRedistVersion "14.44.35211.0"
 ; The E5 files a lite install copies from the folder the tester picks. Must match embedding_model
@@ -107,6 +114,8 @@ ShowLanguageDialog=no
 Name: "{commonappdata}\{#InstallName}"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{commonappdata}\{#InstallName}\data"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{commonappdata}\{#InstallName}\logs"; Permissions: users-modify; Flags: uninsneveruninstall
+; online.json: the laptop's token for the online model, which the launcher may finish getting.
+Name: "{commonappdata}\{#InstallName}\config"; Permissions: users-modify; Flags: uninsneveruninstall
 #ifndef Lite
 ; Ollama 0.40 needs this folder to exist; it cannot create it in a read-only Program Files.
 Name: "{app}\models\ollama\manifests-v2"
@@ -181,7 +190,7 @@ function GlobalMemoryStatusEx(var Buffer: TMemoryStatusEx): Integer;
 
 var
   StartPage: TWizardPage;
-  SiteIdEdit: TNewEdit;
+  SiteIdEdit, LaptopNameEdit: TNewEdit;
   RamMB, FreeMB, NeededMB: Int64;
   CheckPassed: Boolean;
 #ifdef Library
@@ -514,7 +523,7 @@ end;
 procedure InitializeWizard;
 var
   Top, AfterID: Integer;
-  Heading, SiteLabel, Note: TNewStaticText;
+  Heading, SiteLabel, NameLabel, Note: TNewStaticText;
 begin
   RamMB := GetRamMB;
   FreeMB := GetFreeMB;
@@ -548,8 +557,22 @@ begin
   SiteIdEdit.Width := ScaleX(220);
   SiteIdEdit.MaxLength := 40;
   SiteIdEdit.Text := ExpandConstant('{param:SITEID|' + GetPreviousData('SiteId', '') + '}');
+  Top := SiteIdEdit.Top + SiteIdEdit.Height;
 
-  Note := AddLabel(StartPage, SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
+  { The name the laptop registers under for online answers, and shows under in usage reports. }
+  LaptopNameEdit := TNewEdit.Create(StartPage);
+#if LlmGateway != ""
+  NameLabel := AddLabel(StartPage, Top + ScaleY(10), 'Laptop name (for online answers)');
+  LaptopNameEdit.Parent := StartPage.Surface;
+  LaptopNameEdit.Top := NameLabel.Top + NameLabel.Height + ScaleY(4);
+  LaptopNameEdit.Width := ScaleX(220);
+  LaptopNameEdit.MaxLength := 100;
+  LaptopNameEdit.Text := ExpandConstant('{param:LAPTOPNAME|' +
+    GetPreviousData('LaptopName', GetComputerNameString) + '}');
+  Top := LaptopNameEdit.Top + LaptopNameEdit.Height;
+#endif
+
+  Note := AddLabel(StartPage, Top + ScaleY(18),
     'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs beside the earlier ' +
     'AI Tutor and leaves it unchanged. When Setup finishes, the AI Tutor opens by itself.');
 end;
@@ -627,6 +650,7 @@ end;
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
   SetPreviousData(PreviousDataKey, 'SiteId', SiteIdEdit.Text);
+  SetPreviousData(PreviousDataKey, 'LaptopName', Trim(LaptopNameEdit.Text));
 #ifdef Lite
   SetPreviousData(PreviousDataKey, 'OllamaExe', Clean(OllamaExeEdit.Text));
   SetPreviousData(PreviousDataKey, 'OllamaModels', Clean(OllamaModelsEdit.Text));
@@ -659,8 +683,9 @@ begin
   Result := '"' + Value + '"';
 end;
 
-{ config\launcher.json tells the launcher this install's name, data folder, and which Ollama
-  and model folder to use: its own, or, for a lite install, the ones on the first page. }
+{ config\launcher.json tells the launcher this install's name, data folder, which Ollama and
+  model folder to use (its own, or, for a lite install, the ones on the first page), and the
+  online model's gateway and token. }
 procedure WriteLauncherConfig(App: String);
 var
   OllamaExe, OllamaModels: String;
@@ -676,7 +701,17 @@ begin
     '  "name": "{#InstallName}",' + #13#10 +
     '  "data_dir": ' + JsonString(ExpandConstant('{commonappdata}\{#InstallName}')) + ',' + #13#10 +
     '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
-    '  "ollama_models": ' + JsonString(OllamaModels) + #13#10 + '}' + #13#10, False);
+    '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
+    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
+end;
+
+{ The name this laptop registers under for online answers: what was typed, or the computer's. }
+function LaptopName: String;
+begin
+  Result := Trim(LaptopNameEdit.Text);
+  StringChangeEx(Result, '"', '', True);
+  if Result = '' then
+    Result := GetComputerNameString;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -701,6 +736,12 @@ begin
     SaveStringToFile(App + '\config\device.json',
       '{"site_id": "' + SiteIdEdit.Text + '"}' + #13#10, False);
     WriteLauncherConfig(App);
+#if LlmGateway != ""
+    WizardForm.StatusLabel.Caption := 'Setting up online answers...';
+    Exec(App + '\python\python.exe', AddQuotes(App + '\launcher\aitutor_launcher.py') +
+      ' --enroll ' + AddQuotes(LaptopName), App, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('register exit code ' + IntToStr(ResultCode));
+#endif
 
     WizardForm.StatusLabel.Caption := 'Checking that the AI Tutor runs. This can take a minute...';
     CheckPassed := Exec(App + '\python\python.exe',

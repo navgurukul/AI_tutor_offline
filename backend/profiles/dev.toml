@@ -13,9 +13,25 @@ preload = true
 
 # A developer's machine: Ollama on its default port and the local SQLite/E5 textbook index.
 # Override one value with an
-# environment variable named after its key path, such as AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b.
+# environment variable named after its key path, such as
+# AITUTOR__CHAT_MODEL__FALLBACK__MODEL=qwen2.5:1.5b.
 
+# DeepSeek when the laptop is online, Ollama when it is not (llm/providers/hybrid). Without a
+# key in AITUTOR_LLM_API_KEY every answer comes from Ollama, as before.
 [chat_model]
+provider              = "hybrid"
+first_token_timeout_s = 4.0     # the online model's first word, or Ollama answers
+cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it
+
+[chat_model.primary]
+provider = "openai_compat"
+# DeepSeek itself, with a developer's own key. Students' laptops will use NavGurukul's gateway,
+# which holds the key: docs/architecture/LLM Online Gateway Options.md.
+base_url    = "https://api.deepseek.com"
+model       = "deepseek-flash"
+api_key_env = "AITUTOR_LLM_API_KEY"
+
+[chat_model.fallback]
 provider   = "ollama"
 host       = "http://127.0.0.1:11434"
 model      = "qwen3.5:2b-q4_K_M"   # D-1 for development

@@ -75,6 +75,15 @@ CREATE_NO_WINDOW = 0x08000000
 
 log = logging.getLogger("launcher")
 
+# The online model's gateway (supabase/functions), such as
+# https://<project-ref>.supabase.co/functions/v1. Public: what a laptop may do there depends on
+# the token it gets for itself by registering.
+GATEWAY = str(SETTINGS.get("llm_gateway", "")).rstrip("/")
+# This laptop's id, name and token for the gateway. In the data folder, not the install: Setup
+# may run without internet, so the launcher can finish registering on a later start.
+ONLINE = DATA / "config" / "online.json"
+ENROLL_TIMEOUT_S = 5
+
 
 class LaunchError(Exception):
     """A problem the student is shown, in one sentence."""
@@ -119,9 +128,13 @@ def ollama_env() -> dict[str, str]:
 def backend_env(control_token: str | None = None) -> dict[str, str]:
     """The process settings of 02 §8, and the token for its /internal/ routes (12 §7)."""
     models = APP / "models"
+    # The online model, once this laptop is enrolled; until then Ollama answers everything.
+    token = read_online().get("token")
     return {
         **os.environ,
         **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
+        **({"AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL": f"{GATEWAY}/tutor-llm",
+            "AITUTOR_LLM_API_KEY": token} if GATEWAY and token else {}),
         **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
@@ -144,6 +157,48 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- logging
+
+
+def read_online() -> dict[str, str]:
+    try:
+        return json.loads(ONLINE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def enroll(laptop_name: str | None = None) -> bool:
+    """Registers this laptop for the online model (supabase/functions/tutor-enroll) and keeps
+    the token it gets. True when the laptop has one.
+
+    Setup passes the name typed for the laptop, which replaces any earlier token; the computer's
+    name stands in for it. Without internet nothing is lost: every start tries again until the
+    laptop is registered.
+    """
+    online = read_online()
+    if laptop_name:
+        online = {**online, "label": laptop_name}
+        online.pop("token", None)
+    if online.get("token") or not GATEWAY:
+        return bool(online.get("token"))
+    online.setdefault("install_id", secrets.token_hex(16))
+    online.setdefault("label", socket.gethostname()[:100])
+    request = urllib.request.Request(
+        f"{GATEWAY}/tutor-enroll",
+        data=json.dumps({"install_id": online["install_id"], "label": online["label"]}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ENROLL_TIMEOUT_S) as response:
+            online["token"] = json.load(response)["token"]
+        log.info("registered for online answers as %s", online["label"])
+    except urllib.error.HTTPError as error:
+        log.warning("registering for online answers refused (%s)", error.code)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as error:
+        log.info("could not register for online answers yet: %s", error)
+    ONLINE.parent.mkdir(parents=True, exist_ok=True)
+    ONLINE.write_text(json.dumps(online, indent=2), encoding="utf-8")
+    return "token" in online
 
 
 def setup_logging() -> None:
@@ -551,6 +606,7 @@ def run(no_browser: bool) -> int:
         if not no_browser:
             open_window(browser)
         return 0
+    enroll()  # only calls the gateway while the laptop is not yet registered
     stack = Stack()
     # Ctrl+C or a polite kill still stops the children; on Windows the job object covers the rest.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -625,7 +681,8 @@ def check_ollama() -> list[str]:
     if version.returncode != 0:
         return [f"Ollama does not run: {executable}"]
     profile = tomllib.loads((APP / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8"))
-    name, _, tag = profile["chat_model"]["model"].partition(":")
+    chat_model = profile["chat_model"]
+    name, _, tag = chat_model.get("fallback", chat_model)["model"].partition(":")
     models = ollama_models()
     manifests = (models / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
                  models / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
@@ -640,7 +697,13 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="verify the install and exit")
     parser.add_argument("--no-browser", action="store_true",
                         help="start the tutor without a window or splash, for support and tests")
+    parser.add_argument("--enroll", metavar="LAPTOP_NAME",
+                        help="register this laptop for the online model, then exit")
     args = parser.parse_args()
+    if args.enroll:
+        setup_logging()
+        enroll(args.enroll.strip())
+        return 0  # without internet now, the launcher registers on a later start
     return check() if args.check else run(args.no_browser)
 
 

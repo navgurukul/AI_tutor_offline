@@ -11,6 +11,15 @@ api="http://127.0.0.1:8000"
 app="http://127.0.0.1:5173/"
 mkdir -p "$backend/logs"
 
+# This machine's own settings, such as the online model's gateway and token, the way the Windows
+# launcher passes them from online.json. Git ignores .env; .env.example lists what it may hold.
+if [[ -f "$root/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$root/.env"
+  set +a
+fi
+
 step() { printf '\n\033[1;35m==> %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 

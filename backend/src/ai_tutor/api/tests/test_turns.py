@@ -72,6 +72,7 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
 
     started, retrieval, completed = events[0][2], events[1][2], events[-1][2]
     assert started["model"] == "fake:scripted"
+    assert completed["model"] == "fake:scripted"
     assert (started["profile_id"], started["session_id"], started["seq"]) == (
         profile_id,
         session_id,

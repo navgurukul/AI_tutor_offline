@@ -51,6 +51,7 @@ function turnMessages(turn: Turn): ChatMessage[] {
       text: turn.answer,
       source: first ? formatSource(first) : undefined,
       rawSources: turn.sources,
+      model: turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
   }
@@ -399,6 +400,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let accumulatedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
+    let answeredBy: string | undefined;
 
     const showAnswer = () => {
       const answer: ChatMessage = {
@@ -407,6 +409,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         text: accumulatedText,
         source: retrievedSource,
         rawSources,
+        model: answeredBy,
         at: Date.now(),
       };
       updateMessages(chatKey, (list) =>
@@ -509,6 +512,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           showAnswer();
         } else if (event.type === 'answer.completed') {
           accumulatedText = event.data.answer;
+          answeredBy = event.data.model;
           showAnswer();
         } else if (event.type === 'error') {
           setError(event.data);

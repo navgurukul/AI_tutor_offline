@@ -141,6 +141,7 @@ class AnswerFinished:
     finish_reason: Literal["stop", "length"]
     usage: UsageReport
     timings: TurnTimings
+    model: str  # the model that wrote it: with a hybrid model, the online or the local one
 
 
 TurnEvent = TurnStarted | SourcesFound | AnswerDelta | AnswerFinished
@@ -384,7 +385,12 @@ class TurnService:
                 answer = "".join(parts)
                 meter.status = "completed"  # even if the stream is closed after this event
                 yield AnswerFinished(
-                    turn.turn_id, answer, completed.finish_reason, completed.usage, timings
+                    turn.turn_id,
+                    answer,
+                    completed.finish_reason,
+                    completed.usage,
+                    timings,
+                    completed.model or self._chat.id,
                 )
             except TutorError as error:
                 meter.failed(error.code)
@@ -517,6 +523,8 @@ class _TurnMeter:
 
     def finished(self, completed: Completed) -> None:
         self._completed, self._ended = completed, time.perf_counter()
+        if completed.model is not None:  # a hybrid model says which of its models answered
+            self._chat_model = completed.model
         usage = completed.usage
         first = self._first_token if self._first_token is not None else self._ended
         tokens_per_s = (
@@ -549,6 +557,7 @@ class _TurnMeter:
         past.sources = sources
         past.completed_at = now()
         past.error_code = self._error_code
+        past.model = self._chat_model
         if self._completed is not None:
             usage = self._completed.usage
             past.finish_reason = self._completed.finish_reason

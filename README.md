@@ -49,10 +49,16 @@ STT sample-rate constant used by the speech routes. Every turn stage, retrieval,
 embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
 logging §3.3).
 
-Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
-default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
-override a single value with a variable named after its key, such as
-`AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b`.
+Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (the default)
+or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and override a
+single value with a variable named after its key, such as
+`AITUTOR__CHAT_MODEL__FALLBACK__MODEL=qwen2.5:1.5b`.
+
+`dev.toml` answers with DeepSeek when the machine is online and with Ollama when it is not. It
+uses DeepSeek only when a key is set (`export AITUTOR_LLM_API_KEY=sk-...`), so without one every
+answer comes from Ollama. When DeepSeek fails or takes more than 4 s to start an answer, Ollama
+answers that question, and DeepSeek is skipped for the next minute. `backend/logs/turns-backend.csv`
+records which model wrote each answer.
 
 ```bash
 ollama pull qwen3.5:2b-q4_K_M                                    # once; Ollama must be running

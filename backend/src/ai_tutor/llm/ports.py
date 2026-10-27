@@ -49,6 +49,9 @@ class TextDelta:
 class Completed:
     usage: UsageReport
     finish_reason: Literal["stop", "length"]
+    # The model that wrote this answer, when it is not the ChatModel's own id: a hybrid model
+    # names the online or the local one, so the turn records which answered.
+    model: str | None = None
 
 
 ChatEvent = TextDelta | Completed

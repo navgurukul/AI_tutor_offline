@@ -1,6 +1,7 @@
-# Builds the Windows test installers from one payload: full, AITutor-Setup-<version>-<commit>.exe
-# and the .bin beside it, and lite, the same names with -lite. Each is its own artifact, so a
-# tester downloads only the one they need.
+# Builds the Windows test installers from one payload: online, AITutor-Setup-<version>-<commit>.exe,
+# and lite, the same name with -lite. Each is one .exe that installs without admin rights and
+# carries no models: the AI Tutor downloads them the first time it starts. Each is its own
+# artifact, so a tester downloads only the one they need.
 #
 # Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
 # the Actions tab once this file is on the default branch. The payload build is portable; only the
@@ -41,29 +42,28 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # Downloads and models are large, pinned and immutable, so they are cached by their pins.
+      # The downloads that resume a model download on a laptop, on Windows, where they run.
+      - name: Test the first-start model download
+        run: uv run --project backend --frozen pytest packaging/installer/tests -q
+
+      # Downloads (Python, Ollama, the library) are large, pinned and immutable, so they are
+      # cached by their pins.
       - uses: actions/cache/restore@v4
         id: payload-cache
         with:
-          path: |
-            build/cache/downloads
-            build/cache/models
-            build/cache/ollama-blobs
-          key: payload-${{ hashFiles('packaging/pins/*.json') }}
+          path: build/cache/downloads
+          key: payload-downloads-${{ hashFiles('packaging/pins/*.json') }}
 
       - name: Build the payload
         env:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
         run: python backend/tools/payload/build_payload.py --out build/payload
 
-      # Saved before the compile, so a failing compile keeps the 5 GB of downloads.
+      # Saved before the compile, so a failing compile keeps the 1.5 GB of downloads.
       - uses: actions/cache/save@v4
         if: steps.payload-cache.outputs.cache-hit != 'true'
         with:
-          path: |
-            build/cache/downloads
-            build/cache/models
-            build/cache/ollama-blobs
+          path: build/cache/downloads
           key: ${{ steps.payload-cache.outputs.cache-primary-key }}
 
       - name: Install Inno Setup (pinned)
@@ -79,17 +79,17 @@ jobs:
           if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe was not installed in $dir" }
           "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Full carries its own Ollama, chat model and E5. Lite leaves them out and uses the ones
-      # already on the laptop, which Setup finds or the tester browses to.
+      # Online carries its own Ollama and downloads the chat model on the first start. Lite
+      # leaves both out and uses the ones already on the laptop, which Setup finds or the
+      # tester browses to. Both download the speech models and E5 (unless lite finds one).
       - name: Compile the installers
         shell: pwsh
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
-          # Lite's installed size leaves out Ollama and the chat model. E5 still counts: Setup
-          # copies it in from the folder the tester picks.
-          $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama, build/payload/models/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
-          foreach ($variant in "full", "lite") {
+          # Lite's installed program leaves out Ollama; models.ini has its download size.
+          $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
+          foreach ($variant in "online", "lite") {
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant")
@@ -105,14 +105,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AITutor-Setup-${{ github.ref_name }}-full
-          path: build/installer/full/*
+          name: AITutor-Setup-${{ github.ref_name }}-online
+          path: build/installer/online/*.exe
           retention-days: 14
-          compression-level: 0  # the .bin is already compressed
+          compression-level: 0  # the .exe is already compressed
 
       - uses: actions/upload-artifact@v4
         with:
           name: AITutor-Setup-${{ github.ref_name }}-lite
-          path: build/installer/lite/*
+          path: build/installer/lite/*.exe
           retention-days: 14
           compression-level: 0

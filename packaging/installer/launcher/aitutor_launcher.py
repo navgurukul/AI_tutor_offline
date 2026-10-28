@@ -1,4 +1,5 @@
-"""Starts the AI Tutor on a student's laptop: Ollama, then tutor-api, then the app window.
+"""Starts the AI Tutor on a student's laptop: its models, then Ollama, then tutor-api, then the
+app window.
 
 Interim launcher for test builds, until AITutor.exe (12) replaces it. It runs on the bundled
 Python as `pythonw.exe aitutor_launcher.py`, so no console window appears, and uses only the
@@ -9,19 +10,24 @@ standard library. What it keeps from 12:
   however it exits, so Ollama and the backend never outlive it.
 - Closing the app window stops everything and gives the memory back (8 GB laptops).
 
-`--check` proves an installed copy works without starting it; the installer runs it.
+The installer carries no models. The first start downloads them (aitutor_models.py) and shows
+how far it got; an interrupted download carries on where it stopped at the next start.
+`--download-models` does the same with no window, for a script, or for Setup to run in the
+background. `--check` proves an installed copy works without starting it; the installer runs it.
 
 Paths come from where this file is installed (<app>\\launcher\\), and from
 <app>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
-Ollama and model folder to use. A lite install points those at the Ollama and models an earlier
-AI Tutor (the POC) installed, instead of its own copies. For a smoke test outside Windows,
-AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS and
-AITUTOR_DATA_DIR replace the bundled Python, Ollama, model folder and data folder.
+Ollama and model folder to use. The data folder, %LOCALAPPDATA%\\<name> by default, holds the
+students' data, the logs and the downloaded models. A lite install points Ollama at the one an
+earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
+outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
+and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import logging.handlers
@@ -41,6 +47,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
+import aitutor_models as models
+
 WINDOWS = sys.platform == "win32"
 APP = Path(__file__).resolve().parents[1]
 
@@ -52,17 +60,25 @@ def read_config(name: str) -> dict[str, str]:
         return {}
 
 
+def local_app_data() -> Path:
+    """Per user and never roaming: gigabytes of models must not follow a school profile around."""
+    if WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return Path.home() / "Library" / "Application Support"
+
+
 SETTINGS = read_config("launcher.json")
 # The commit the payload was built from, such as e612ab0. tutor-api adds it to the version the
 # UI shows, so a tester can say which build they used.
 BUILD_ID = str(read_config("build.json").get("commit", ""))
 NAME = SETTINGS.get("name", "AITutor")
 DATA = Path(
-    os.environ.get("AITUTOR_DATA_DIR")
-    or SETTINGS.get("data_dir")
-    or Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "AITutor"
+    os.environ.get("AITUTOR_DATA_DIR") or SETTINGS.get("data_dir") or local_app_data() / NAME
 )
 LOGS = DATA / "logs"
+MODELS = DATA / "models"
+# Lite: the chat model is the one in an earlier AI Tutor's Ollama, never downloaded.
+EXTERNAL_CHAT_MODEL = SETTINGS.get("chat_model") == "external"
 
 API_PORT = 8756  # 08 §3; not 8000, which development uses
 OLLAMA_PORT = 11435  # not 11434, so a separately installed Ollama never collides
@@ -100,9 +116,9 @@ def ollama_exe() -> Path:
 
 def ollama_models() -> Path:
     """Always used with the Ollama that wrote it: a newer Ollama would try to upgrade the
-    folder, and it is read-only in Program Files."""
+    folder, and a lite install's, an earlier AI Tutor's in Program Files, is read-only."""
     override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA_MODELS") or SETTINGS.get("ollama_models")
-    return Path(override) if override else APP / "models" / "ollama"
+    return Path(override) if override else MODELS / "ollama"
 
 
 def ollama_env() -> dict[str, str]:
@@ -110,24 +126,31 @@ def ollama_env() -> dict[str, str]:
         **os.environ,
         "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
         "OLLAMA_MODELS": str(ollama_models()),
-        "OLLAMA_NOPRUNE": "1",  # the models folder is read-only to students
+        # Ollama would delete blobs no manifest names yet, and lite's folder is read-only.
+        "OLLAMA_NOPRUNE": "1",
         "OLLAMA_MAX_LOADED_MODELS": "1",
         "OLLAMA_NUM_PARALLEL": "1",
     }
 
 
+def model_groups() -> list[models.Group]:
+    """What the first start downloads: everything config/models.json lists, less the chat model
+    when it is an earlier AI Tutor's (lite)."""
+    return models.load_groups(APP / "config" / "models.json",
+                              {"chat_model"} if EXTERNAL_CHAT_MODEL else set())
+
+
 def backend_env(control_token: str | None = None) -> dict[str, str]:
     """The process settings of 02 §8, and the token for its /internal/ routes (12 §7)."""
-    models = APP / "models"
     return {
         **os.environ,
         **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
         **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
-        "AITUTOR_MODELS_DIR": str(models),
-        "AITUTOR_EMBEDDING_MODEL_PATH": str(models / "embeddings" / "e5-small"),
-        "AI_TUTOR_TTS_MODEL_DIR": str(models / "tts"),
+        "AITUTOR_MODELS_DIR": str(MODELS),
+        "AITUTOR_EMBEDDING_MODEL_PATH": str(MODELS / "embeddings" / "e5-small"),
+        "AI_TUTOR_TTS_MODEL_DIR": str(MODELS / "tts"),
         "AITUTOR_DB_PATH": str(DATA / "data" / "user-library.db"),
         "AITUTOR_TUTOR_DB_PATH": str(DATA / "data" / "tutor.db"),
         "AITUTOR_LOG_DIR": str(LOGS),
@@ -138,7 +161,7 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
         "TRANSFORMERS_OFFLINE": "1",
         "HF_HOME": str(DATA / "cache" / "huggingface"),
         "PYTHONUTF8": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",  # the app folder is read-only; .pyc files ship prebuilt
+        "PYTHONDONTWRITEBYTECODE": "1",  # .pyc files ship prebuilt, matching the manifest
         "PYTHONNOUSERSITE": "1",
     }
 
@@ -148,11 +171,18 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
 
 def setup_logging() -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     handler = logging.handlers.RotatingFileHandler(
         LOGS / "launcher.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.setFormatter(formatter)
     logging.basicConfig(level=logging.INFO, handlers=[handler])
+    # The downloads have a log of their own too, the one to read after --download-models.
+    downloads = logging.handlers.RotatingFileHandler(
+        LOGS / "models.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    )
+    downloads.setFormatter(formatter)
+    logging.getLogger("models").addHandler(downloads)
 
 
 def child_log(name: str) -> BinaryIO:
@@ -315,11 +345,7 @@ def find_browser() -> Path | None:
 
 
 def browser_profile() -> Path:
-    if WINDOWS:
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    else:
-        base = Path.home() / "Library" / "Application Support"
-    return base / NAME / "Browser"
+    return local_app_data() / NAME / "Browser"
 
 
 def open_window(browser: Path | None) -> subprocess.Popen[bytes] | None:
@@ -386,6 +412,8 @@ class Stack:
         self.control_token = secrets.token_urlsafe(32)
 
     def spawn(self, args: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen[bytes]:
+        if self.stopping.is_set():  # a child started now would miss the closed job object
+            raise LaunchError("The AI Tutor is closing.")
         output = child_log(log_name)
         process = subprocess.Popen(
             args,
@@ -490,53 +518,277 @@ class Stack:
 
 # ---------------------------------------------------------------- start-up window
 
+# What the window says when a download stops, by aitutor_models' trouble. A full disk's own
+# message says how much room is needed.
+TROUBLE = {
+    "network": "The download stopped: the internet connection dropped, or is too slow.",
+    "busy": "The download server is busy.",
+    "blocked": "This network refused the download, or answered with a page of its own. If the "
+               "Wi-Fi needs a sign-in page, sign in in the browser first. Otherwise a school "
+               "filter may block it: ask IT to allow huggingface.co, registry.ollama.ai and "
+               "github.com, or use another network.",
+    "broken": "A downloaded file was not the one expected, so it was deleted. If the Wi-Fi "
+              "needs a sign-in page, sign in in the browser first.",
+}
+RETRYING = {"network": "The connection dropped.", "busy": "The server is busy."}
 
-def with_splash(work: Callable[[Callable[[str], None]], None]) -> None:
-    """Runs `work` behind a small "Starting…" window, so a slow first start never looks like
-    nothing happened. Without Tk it simply runs `work`."""
+
+def explain(error: models.DownloadError) -> str:
+    said = str(error) if error.trouble == "disk" else TROUBLE[error.trouble]
+    return f"{said} What has arrived is kept, and Try again carries on from there."
+
+
+def size(count: int) -> str:
+    return f"{count / 1024**3:.1f} GB" if count >= 1024**3 else f"{count / 1024**2:.0f} MB"
+
+
+def time_left(seconds: float) -> str:
+    if seconds < 60:
+        return "less than a minute left"
+    if seconds < 3600:
+        return f"about {seconds // 60:.0f} min left"
+    return f"about {seconds // 3600:.0f} h {seconds % 3600 // 60:.0f} min left"
+
+
+class Quiet:
+    """The start-up window for a start without one: it only logs, or prints too for
+    --download-models. Nothing cancels it, and a failed download is not retried."""
+
+    def __init__(self, echo: bool = False) -> None:
+        self.cancelled = threading.Event()
+        self.echo = echo and sys.stdout is not None  # pythonw.exe has no stdout
+        self.shown: tuple[int, str, int] = (-1, "", 0)
+
+    def say(self, text: str) -> None:
+        log.info("%s", text)
+        if self.echo:
+            print(text, flush=True)
+
+    def status(self, text: str) -> None:
+        self.say(text)
+
+    def progress(self, report: models.Progress) -> None:
+        """Prints every 5 % and every retry; aitutor_models logs each file itself."""
+        step = report.done * 20 // report.total if report.total else 0
+        if not self.echo or (step, report.label, report.attempt) == self.shown:
+            return
+        self.shown = (step, report.label, report.attempt)
+        if report.checking:
+            print(f"Checking {report.label}, already on this laptop", flush=True)
+            return
+        retry = (f" (attempt {report.attempt}: {RETRYING.get(report.trouble or '', '')})"
+                 if report.trouble else "")
+        print(f"{size(report.done)} of {size(report.total)} ({step * 5} %), now "
+              f"{report.label}{retry}", flush=True)
+
+    def ask_retry(self, message: str) -> bool:
+        return False
+
+
+class Window(Quiet):
+    """The small window shown while the AI Tutor gets ready. Just starting, it is a borderless
+    box with a moving bar. When there is something to download it is an ordinary window, which
+    the student can move aside or close: the bar shows how much has arrived, and Cancel, or
+    closing it, keeps that for the next start. Its methods are called from the work thread and
+    hand every change to Tk's."""
+
+    WIDTH = 380
+
+    def __init__(self, tk: object, ttk: object, root: object, downloading: bool) -> None:
+        super().__init__()
+        self.tk, self.root = tk, root
+        self.answer: list[bool] = []
+        self.answered = threading.Event()
+        self.since: tuple[float, int] | None = None
+        root.title("AI Tutor")
+        if downloading:
+            root.protocol("WM_DELETE_WINDOW", self.cancel)
+            with contextlib.suppress(tk.TclError):  # Windows only
+                root.iconbitmap(str(APP / "launcher" / "aitutor.ico"))
+        else:
+            root.overrideredirect(True)
+            root.attributes("-topmost", True)
+        frame = tk.Frame(root, bg="white", padx=28, pady=22, highlightbackground="#d0d7de",
+                         highlightthickness=0 if downloading else 1)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="AI Tutor", bg="white", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        self.message = tk.StringVar(value="Starting…")
+        tk.Label(frame, textvariable=self.message, bg="white", font=("Segoe UI", 10),
+                 wraplength=self.WIDTH, justify="left").pack(anchor="w", pady=(6, 12))
+        self.bar = ttk.Progressbar(frame, mode="indeterminate", length=self.WIDTH, maximum=1000)
+        self.bar.pack()
+        self.bar.start(12)
+        self.detail = tk.StringVar(value="")
+        tk.Label(frame, textvariable=self.detail, bg="white", fg="#57606a", font=("Segoe UI", 9),
+                 wraplength=self.WIDTH, justify="left").pack(anchor="w", pady=(8, 0))
+        buttons = tk.Frame(frame, bg="white")
+        buttons.pack(anchor="e", pady=(14, 0))
+        self.retry_button = ttk.Button(buttons, text="Try again",
+                                       command=lambda: self.answer_with(True))
+        self.close_button = ttk.Button(buttons, text="Cancel", command=self.cancel)
+        if downloading:
+            self.close_button.pack(side="right")
+        root.update_idletasks()
+        width, height = root.winfo_reqwidth(), root.winfo_reqheight()
+        root.geometry(f"+{(root.winfo_screenwidth() - width) // 2}"
+                      f"+{(root.winfo_screenheight() - height) // 2}")
+
+    def later(self, change: Callable[[], object]) -> None:
+        """Runs `change` on Tk's thread. The student may have closed the window already."""
+        with contextlib.suppress(RuntimeError, self.tk.TclError):
+            self.root.after(0, change)
+
+    def status(self, text: str) -> None:
+        super().status(text)
+
+        def change() -> None:
+            # The download is done and the rest starts by itself: closing would only leave it
+            # half started, so the window stays until the app window opens.
+            self.root.protocol("WM_DELETE_WINDOW", lambda: None)
+            self.close_button.pack_forget()
+            self.retry_button.pack_forget()
+            self.message.set(text)
+            self.detail.set("")
+            self.bar.configure(mode="indeterminate")
+            self.bar.start(12)
+
+        self.later(change)
+
+    def progress(self, report: models.Progress) -> None:
+        now = time.monotonic()
+        if self.since is None or report.checking:
+            self.since = (now, report.done)
+        detail = self.describe(report, now)
+
+        def change() -> None:
+            self.message.set("Getting the AI Tutor ready. The first start downloads what it "
+                             "needs, once; after that it works without internet.")
+            self.bar.stop()
+            self.bar.configure(mode="determinate",
+                               value=1000 * report.done // report.total if report.total else 0)
+            self.detail.set(detail)
+
+        self.later(change)
+
+    def describe(self, report: models.Progress, now: float) -> str:
+        if report.checking:
+            return f"Checking {report.label}, already on this laptop…"
+        line = f"{size(report.done)} of {size(report.total)}"
+        started, done_then = self.since or (now, report.done)
+        if now - started >= 5 and report.done > done_then:
+            left = (report.total - report.done) * (now - started) / (report.done - done_then)
+            line += f", {time_left(left)}"
+        line += f". Now downloading {report.label}."
+        if report.trouble:
+            line += (f"\n{RETRYING.get(report.trouble, '')} Trying again "
+                     f"({report.attempt} of {models.ATTEMPTS})…")
+        return line
+
+    def ask_retry(self, message: str) -> bool:
+        self.answer.clear()
+        self.answered.clear()
+
+        def change() -> None:
+            self.message.set(message)
+            self.bar.stop()
+            self.close_button.pack_forget()
+            self.close_button.configure(text="Close")
+            self.close_button.pack(side="right")
+            self.retry_button.pack(side="right", padx=(0, 8))
+
+        self.later(change)
+        self.answered.wait()
+        self.since = None  # the time left is measured again from the new attempt
+        return bool(self.answer and self.answer[0])
+
+    def answer_with(self, retry: bool) -> None:
+        self.retry_button.pack_forget()
+        self.close_button.configure(text="Cancel")
+        self.answer.append(retry)
+        self.answered.set()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+        self.answered.set()
+        self.root.destroy()
+
+
+def with_splash(work: Callable[[Quiet], None], downloading: bool) -> None:
+    """Runs `work` behind the start-up window, so a slow first start never looks like nothing
+    happened. Without Tk, it runs `work` with a window that only logs. Raises
+    aitutor_models.Cancelled when the student closed the window first."""
     try:
         import tkinter as tk
         from tkinter import ttk
     except ImportError:
-        work(lambda text: log.info("status: %s", text))
+        work(Quiet())
         return
     try:
         root = tk.Tk()
     except tk.TclError:  # no display, as in a test run
-        work(lambda text: log.info("status: %s", text))
+        work(Quiet())
         return
-    root.title("AI Tutor")
-    root.overrideredirect(True)
-    root.attributes("-topmost", True)
-    frame = tk.Frame(root, bg="white", padx=28, pady=22, highlightthickness=1,
-                     highlightbackground="#d0d7de")
-    frame.pack(fill="both", expand=True)
-    tk.Label(frame, text="AI Tutor", bg="white", font=("Segoe UI", 16, "bold")).pack(anchor="w")
-    message = tk.StringVar(value="Starting…")
-    tk.Label(frame, textvariable=message, bg="white", font=("Segoe UI", 10)).pack(
-        anchor="w", pady=(6, 12))
-    bar = ttk.Progressbar(frame, mode="indeterminate", length=320)
-    bar.pack()
-    bar.start(12)
-    root.update_idletasks()
-    width, height = root.winfo_reqwidth(), root.winfo_reqheight()
-    root.geometry(f"+{(root.winfo_screenwidth() - width) // 2}"
-                  f"+{(root.winfo_screenheight() - height) // 2}")
-
+    window = Window(tk, ttk, root, downloading)
     failure: list[BaseException] = []
 
     def run() -> None:
         try:
-            work(lambda text: root.after(0, message.set, text))
+            work(window)
         except BaseException as error:  # noqa: BLE001 (reported on the main thread)
             failure.append(error)
         finally:
-            root.after(0, root.destroy)
+            window.later(root.destroy)
 
     threading.Thread(target=run, daemon=True).start()
     root.mainloop()
+    if window.cancelled.is_set():
+        raise models.Cancelled()
     if failure:
         raise failure[0]
+
+
+# ---------------------------------------------------------------- the models
+
+
+def get_models(ui: Quiet) -> None:
+    """Downloads whatever the models folder still lacks, before anything starts: everything on
+    the first start, later only a file a newer build pins differently. A download Setup started
+    in the background is followed, not repeated."""
+    groups = model_groups()
+    while True:
+        try:
+            models.ensure(MODELS, groups, progress=ui.progress, cancel=ui.cancelled)
+            return
+        except models.AlreadyRunning:
+            follow_download(ui)
+        except models.DownloadError as error:
+            log.error("the model download stopped (%s): %s", error.trouble, error)
+            if ui.ask_retry(explain(error)):
+                continue
+            if ui.cancelled.is_set():
+                raise models.Cancelled() from error
+            raise LaunchError(explain(error)) from error
+
+
+def follow_download(ui: Quiet) -> None:
+    """Shows how far another process's download got, such as the one Setup starts after a
+    silent install, until it ends. get_models then checks what it left."""
+    log.info("another process is downloading the models; following it")
+    while models.download_running(MODELS):
+        status = models.read_status(MODELS)
+        ui.progress(models.Progress(
+            done=int(status.get("done_bytes") or 0), total=int(status.get("total_bytes") or 0),
+            label=str(status.get("item") or "the models"), attempt=int(status.get("attempt") or 1),
+            trouble=status.get("trouble") or None,  # type: ignore[arg-type]
+            checking=status.get("state") == "checking",
+        ))
+        if ui.cancelled.wait(1):
+            raise models.Cancelled()
+
+
+def get_ready(stack: Stack, ui: Quiet) -> None:
+    get_models(ui)
+    stack.start(ui.status)
 
 
 # ---------------------------------------------------------------- commands
@@ -556,13 +808,17 @@ def run(no_browser: bool) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         if no_browser:
-            stack.start(lambda text: log.info("status: %s", text))
+            get_ready(stack, Quiet())
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
             threading.Event().wait()
-        with_splash(stack.start)
+        downloading = bool(models.pending(MODELS, model_groups()))
+        with_splash(lambda ui: get_ready(stack, ui), downloading)
         window = open_window(browser)
         wait_for_window_to_close(window)
         log.info("window closed")
+        return 0
+    except models.Cancelled:
+        log.info("closed before the AI Tutor was ready; what downloaded is kept for next time")
         return 0
     except LaunchError as error:
         show_error(str(error))
@@ -573,6 +829,29 @@ def run(no_browser: bool) -> int:
         return 1
     finally:
         stack.stop()
+
+
+def download_models() -> int:
+    """`--download-models`: fetches and checks every model now, with no window, for a script,
+    or for Setup to run in the background after a silent install. Safe to run again: whatever
+    is in place is kept. The exit code says how it went (aitutor_models.EXIT_CODES)."""
+    setup_logging()
+    console = Quiet(echo=True)
+    try:
+        fetched = models.ensure(MODELS, model_groups(), progress=console.progress)
+    except models.AlreadyRunning:
+        console.say("Another download into this models folder is running; it will finish it.")
+        return models.EXIT_ALREADY_RUNNING
+    except models.DownloadError as error:
+        log.error("the model download stopped (%s): %s", error.trouble, error)
+        console.say(f"{explain(error)}\n({error})")
+        return models.EXIT_CODES[error.trouble]
+    except KeyboardInterrupt:
+        console.say("Stopped. What has arrived is kept, and the next run carries on from there.")
+        return 130
+    downloaded = f", {size(fetched)} downloaded" if fetched else ""
+    console.say(f"Every model is in place and verified in {MODELS}{downloaded}.")
+    return 0
 
 
 CHECK_IMPORTS = """
@@ -588,9 +867,10 @@ print("ai_tutor imports")
 """
 
 
-def check() -> int:
-    """Proves an installed copy can run, without starting it. The installer stops on failure,
-    so a broken install never gets a shortcut that fails in front of a student."""
+def check(with_models: bool) -> int:
+    """Proves an installed copy can run, without starting it, so a broken install never gets a
+    shortcut that fails in front of a student. The models are not part of it, since they
+    download on the first start; `--models` checks them too."""
     setup_logging()
     problems: list[str] = []
     expected = json.loads((APP / "config" / "expected-files.json").read_text(encoding="utf-8"))
@@ -605,14 +885,20 @@ def check() -> int:
     if done.returncode != 0:
         problems.append("the bundled Python cannot load its libraries: "
                         + (done.stderr.strip().splitlines() or ["no output"])[-1])
-    problems += check_ollama()
+    # Lite's chat model is an earlier AI Tutor's, so it must be there at install already.
+    problems += check_ollama(with_chat_model=with_models or EXTERNAL_CHAT_MODEL)
+    if with_models:
+        missing = models.pending(MODELS, model_groups())
+        if missing:
+            problems.append(f"{len(missing)} model files are not in place, such as {missing[0]}; "
+                            "run --download-models")
     for problem in problems:
         log.error("check failed: %s", problem)
     print("\n".join(problems) or "ok")
     return 1 if problems else 0
 
 
-def check_ollama() -> list[str]:
+def check_ollama(with_chat_model: bool) -> list[str]:
     """The Ollama this install uses runs, and its model folder holds the profile's chat model."""
     executable = ollama_exe()
     if not executable.is_file():
@@ -624,24 +910,33 @@ def check_ollama() -> list[str]:
     log.info("check ollama %s: %s", executable, (version.stdout + version.stderr).strip())
     if version.returncode != 0:
         return [f"Ollama does not run: {executable}"]
+    if not with_chat_model:
+        return []
     profile = tomllib.loads((APP / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8"))
     name, _, tag = profile["chat_model"]["model"].partition(":")
-    models = ollama_models()
-    manifests = (models / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
-                 models / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
+    store = ollama_models()
+    manifests = (store / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
+                 store / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
     if not any(path.exists() for path in manifests):
-        return [f"the chat model {name}:{tag} is not in {models}"]
-    log.info("check ollama: %s:%s found in %s", name, tag, models)
+        return [f"the chat model {name}:{tag} is not in {store}"]
+    log.info("check ollama: %s:%s found in %s", name, tag, store)
     return []
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Starts the AI Tutor.")
     parser.add_argument("--check", action="store_true", help="verify the install and exit")
+    parser.add_argument("--models", action="store_true",
+                        help="with --check, also verify that the downloaded models are in place")
+    parser.add_argument("--download-models", action="store_true",
+                        help="download and verify the models now, without a window, and exit; "
+                             "the exit code says how it went")
     parser.add_argument("--no-browser", action="store_true",
                         help="start the tutor without a window or splash, for support and tests")
     args = parser.parse_args()
-    return check() if args.check else run(args.no_browser)
+    if args.download_models:
+        return download_models()
+    return check(args.models) if args.check else run(args.no_browser)
 
 
 if __name__ == "__main__":

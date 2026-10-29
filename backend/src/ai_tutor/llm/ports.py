@@ -18,6 +18,9 @@ class ChatRequest:
     messages: Sequence[ChatMessage]
     temperature: float
     max_tokens: int
+    # What to ask a hybrid model's online model instead: a prompt sized for a model that does
+    # not run on the laptop. Every other model reads only the fields above.
+    online: "ChatRequest | None" = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,8 @@ class Completed:
     # The model that wrote this answer, when it is not the ChatModel's own id: a hybrid model
     # names the online or the local one, so the turn records which answered.
     model: str | None = None
+    # The answer was to ChatRequest.online, so the turn records the prompt that was sent.
+    online: bool = False
 
 
 ChatEvent = TextDelta | Completed

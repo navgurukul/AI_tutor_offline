@@ -20,7 +20,8 @@ preload = true
 # key in AITUTOR_LLM_API_KEY every answer comes from Ollama, as before.
 [chat_model]
 provider              = "hybrid"
-first_token_timeout_s = 4.0     # the online model's first word, or Ollama answers
+first_token_timeout_s = 6.0     # the online model's first word, or Ollama answers; 4 s let 1 in 20
+                                # DeepSeek answers fall back (28 Oct 2026 eval: slowest start 6.6 s)
 cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it
 
 [chat_model.primary]
@@ -43,9 +44,16 @@ think      = false
 temperature = 0.3
 max_tokens  = 400
 
+# What DeepSeek is asked instead, when the hybrid model's online model answers: it does not run on
+# the laptop, so a longer prompt costs the student no time (llm/ports.py ChatRequest.online). Each
+# [*.online] section names only what differs from the section above it. The 28 Oct 2026 eval
+# graded this 2.0/2.0 for correctness and groundedness, against 1.8 with Ollama's prompt.
+[generation.online]
+max_tokens = 600
+
 [knowledge_base]
 provider     = "local"             # shared with the library and retrieval API
-k            = 2
+k            = 4
 max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapter (05). Rechecked on NCERT
                                    # Physics XII: on-topic questions 0.08-0.155, off-topic 0.14-0.25.
                                    # Raising it lets unrelated passages into the prompt.
@@ -53,6 +61,14 @@ max_distance = 0.17                # E5 cosine; calibrated on one Class 9 chapte
 [context]
 passage_max_chars = 600
 budget_chars      = 1000
+passages          = 2      # of the knowledge_base.k found: the local prompt keeps the best two
+history_turns     = 1
+
+[context.online]
+passages          = 4
+passage_max_chars = 900
+budget_chars      = 3000
+history_turns     = 3
 
 [prompts]
 template_set = "poc-v1"

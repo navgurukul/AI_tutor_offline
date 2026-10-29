@@ -20,9 +20,9 @@ import contextvars
 import logging
 import math
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ from ai_tutor.common import logs, machine
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TurnInProgress, TutorError
 from ai_tutor.common.ids import new_id
 from ai_tutor.common.logs import log_event
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.telemetry import (
     NoTurnLog,
     PromptCapture,
@@ -74,6 +75,16 @@ class GenerationSettings:
 class ContextSettings:
     passage_max_chars: int = 600
     budget_chars: int = 1000  # every character of excerpt delays the first word
+    # How many of the passages found the prompt may hold, best first; None, all of them
+    # (knowledge_base.k). Lets the online prompt hold more than the local one.
+    passages: int | None = None
+    history_turns: int = 1  # earlier exchanges of this chat the prompt carries
+
+    def __post_init__(self) -> None:
+        if self.passages is not None and self.passages < 1:
+            raise ProfileError("context.passages: expected at least 1")
+        if not 0 <= self.history_turns <= 10:
+            raise ProfileError("context.history_turns: expected a value from 0 to 10")
 
 
 @dataclass(frozen=True)
@@ -86,6 +97,20 @@ class TurnPolicy:
     generation: GenerationSettings = field(default_factory=GenerationSettings)
     context: ContextSettings = field(default_factory=ContextSettings)
     prompts: PromptSettings = field(default_factory=PromptSettings)
+    # How a hybrid chat model's online model is asked. It does not run on the laptop, so a
+    # longer prompt costs the student no time. None: asked exactly as the local model.
+    online: "TurnPolicy | None" = None
+
+
+@dataclass(frozen=True)
+class _Prompt:
+    """One model's prompt for a turn, and what went into it."""
+
+    request: ChatRequest
+    template_set: str
+    passages: tuple[Passage, ...]
+    excerpts_chars: int
+    history_msgs: int
 
 
 @dataclass(frozen=True)
@@ -164,6 +189,9 @@ class TurnService:
         self._policy = policy
         self._turn_log = turn_log or NoTurnLog()
         self._templates = TemplateSet.load(policy.prompts.template_set)
+        self._online_templates = (
+            TemplateSet.load(policy.online.prompts.template_set) if policy.online else None
+        )
         self._gate = asyncio.Lock()
         self._claimed: str | None = None  # the turn start() accepted and run() has not begun
         self._claimed_at = math.inf  # when start() accepted it; inf while start() still checks
@@ -285,6 +313,7 @@ class TurnService:
             logs.turn_id.set(turn.turn_id)
             meter = self._meter(turn)
             request: ChatRequest | None = None
+            used: _Prompt | None = None  # the prompt of the model that answered, once known
             parts: list[str] = []
             sent: list[Passage] = []
             try:
@@ -310,12 +339,8 @@ class TurnService:
                     )
                 )
                 answered = time.perf_counter()
-                sent = prompt_passages(
-                    found.passages,
-                    search,
-                    passage_max_chars=self._policy.context.passage_max_chars,
-                    budget_chars=self._policy.context.budget_chars,
-                    reuse=self._sessions.excerpts(session.session_id),
+                sent = self._passages(
+                    self._policy, found, search, self._sessions.excerpts(session.session_id)
                 )
                 self._sessions.set_excerpts(
                     session.session_id, {passage.chunk_id: passage.text for passage in sent}
@@ -333,41 +358,41 @@ class TurnService:
                     yield AnswerDelta(answer)
                     meter.finished(Completed(UsageReport(0, 0, None, None, None), "stop"))
                     meter.status = "completed"
+                    # No model wrote it: the chat model's own id, as the turn started with.
                     yield AnswerFinished(
-                        turn.turn_id, answer, "stop", meter.usage(), meter.timings()
+                        turn.turn_id, answer, "stop", meter.usage(), meter.timings(),
+                        self._chat.id,
                     )
                     return
 
                 building = time.perf_counter()
-                history = ""
-                if turn.seq > 1:
-                    previous = self._sessions.turns(
-                        session.profile_id, session.session_id, limit=1, offset=turn.seq - 2
-                    ).items
-                    if previous and previous[0].status == "completed" and previous[0].answer:
-                        history = (
-                            f"Student: {previous[0].question}\n"
-                            f"Assistant: {previous[0].answer}"
-                        )
-                messages = build_messages(
-                    self._templates,
-                    grade=past.class_level,
-                    subject=past.subject,
-                    question=(
-                        f"Earlier question: {topic.question}\nFollow-up: {turn.question}"
-                        if topic
-                        else turn.question
-                    ),
-                    excerpts=excerpts,
-                    history=history,
+                question = (
+                    f"Earlier question: {topic.question}\nFollow-up: {turn.question}"
+                    if topic
+                    else turn.question
                 )
-                request = ChatRequest(
-                    messages,
-                    temperature=self._policy.generation.temperature,
-                    max_tokens=self._policy.generation.max_tokens,
+                earlier = self._earlier(turn)
+                local = self._prompt(self._policy, self._templates, past, question, sent, earlier)
+                online: _Prompt | None = None
+                if self._policy.online is not None and self._online_templates is not None:
+                    # Both are built before the model is chosen: a few milliseconds, and the
+                    # local model never waits for its own prompt when the online one fails.
+                    online = self._prompt(
+                        self._policy.online,
+                        self._online_templates,
+                        past,
+                        question,
+                        self._passages(self._policy.online, found, search, {}),
+                        earlier,
+                    )
+                request = replace(local.request, online=online.request if online else None)
+                used = local
+                meter.prompt(
+                    local.request.messages,
+                    building,
+                    online_messages=online.request.messages if online else None,
                 )
-                meter.prompt(messages, building)
-                meter.history_msgs = 1 if history else 0
+                meter.history_msgs = local.history_msgs
                 completed: Completed | None = None
                 async with aclosing(self._chat.stream(request)) as stream:
                     async for event in stream:
@@ -380,6 +405,10 @@ class TurnService:
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 
+                if completed.online and online is not None:
+                    # The record and the stored sources say what the online model read.
+                    used, sent = online, list(online.passages)
+                    meter.answered_with(online)
                 meter.finished(completed)
                 timings = meter.timings()
                 answer = "".join(parts)
@@ -404,8 +433,66 @@ class TurnService:
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 meter.fill(turn.past, "".join(parts), tuple(sent))
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
-                if self._turn_log.captures_prompts and request is not None:
-                    self._turn_log.capture(meter.capture(request, "".join(parts)))
+                if self._turn_log.captures_prompts and used is not None:
+                    self._turn_log.capture(meter.capture(used.request, "".join(parts)))
+
+    def _passages(
+        self, policy: TurnPolicy, found: RetrievalResult, search: str, reuse: Mapping[str, str]
+    ) -> list[Passage]:
+        return prompt_passages(
+            found.passages[: policy.context.passages],
+            search,
+            passage_max_chars=policy.context.passage_max_chars,
+            budget_chars=policy.context.budget_chars,
+            reuse=reuse,
+        )
+
+    def _earlier(self, turn: AcceptedTurn) -> list[PastTurn]:
+        """The turns before this one, oldest first, as many as the longer history needs."""
+        wanted = self._policy.context.history_turns
+        if self._policy.online is not None:
+            wanted = max(wanted, self._policy.online.context.history_turns)
+        if turn.seq <= 1 or not wanted:
+            return []
+        offset = max(0, turn.seq - 1 - wanted)
+        return list(
+            self._sessions.turns(
+                turn.session.profile_id,
+                turn.session.session_id,
+                limit=turn.seq - 1 - offset,
+                offset=offset,
+            ).items
+        )
+
+    def _prompt(
+        self,
+        policy: TurnPolicy,
+        templates: TemplateSet,
+        past: PastTurn,
+        question: str,
+        passages: Sequence[Passage],
+        earlier: Sequence[PastTurn],
+    ) -> _Prompt:
+        turns = policy.context.history_turns
+        exchanges = [
+            t for t in (earlier[-turns:] if turns else ()) if t.status == "completed" and t.answer
+        ]
+        history = "\n".join(f"Student: {t.question}\nAssistant: {t.answer}" for t in exchanges)
+        excerpts = format_excerpts(passages)
+        messages = build_messages(
+            templates,
+            grade=past.class_level,
+            subject=past.subject,
+            question=question,
+            excerpts=excerpts,
+            history=history,
+        )
+        request = ChatRequest(
+            messages,
+            temperature=policy.generation.temperature,
+            max_tokens=policy.generation.max_tokens,
+        )
+        return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
 
     def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
         """For a follow-up, the earlier turn it is about; None for a question of its own."""
@@ -498,8 +585,13 @@ class _TurnMeter:
             prep_ms=_ms_since(answered, now),
         )
 
-    def prompt(self, messages: list[ChatMessage], building: float) -> None:
-        self._prompt_chars = sum(len(message.content) for message in messages)
+    def prompt(
+        self,
+        messages: Sequence[ChatMessage],
+        building: float,
+        online_messages: Sequence[ChatMessage] | None = None,
+    ) -> None:
+        self._prompt_chars = _chars(messages)
         self._prompt_sent = time.perf_counter()
         log_event(
             logger,
@@ -507,7 +599,16 @@ class _TurnMeter:
             build_ms=_ms_since(building, self._prompt_sent),
             messages=len(messages),
             prompt_chars=self._prompt_chars,
+            online_prompt_chars=None if online_messages is None else _chars(online_messages),
         )
+
+    def answered_with(self, prompt: _Prompt) -> None:
+        """The online model answered: its prompt's sizes replace the local one's in the record."""
+        self._template_set = prompt.template_set
+        self._passages_read = len(prompt.passages)
+        self._context_chars = prompt.excerpts_chars
+        self._prompt_chars = _chars(prompt.request.messages)
+        self.history_msgs = prompt.history_msgs
 
     def token(self) -> None:
         now = time.perf_counter()
@@ -651,3 +752,7 @@ def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:
 
 def _ms_since(start: float, end: float) -> int:
     return round((end - start) * 1000)
+
+
+def _chars(messages: Sequence[ChatMessage]) -> int:
+    return sum(len(message.content) for message in messages)

@@ -205,8 +205,9 @@ Students' laptops: `reference-8gb.toml` is `hybrid`, with an empty `base_url`. T
 built on Supabase Edge Functions (`supabase/`, in a project separate from Ella's). No token is
 built into the installer. Setup writes only the gateway's public URL into
 `config\launcher.json` (`/DLlmGateway`, from the `AITUTOR_LLM_GATEWAY` variable in CI) and asks
-for the laptop's name. `aitutor_launcher.py --enroll <name>` registers the laptop at
-`tutor-enroll` and keeps its own token in `%ProgramData%\AITutor\config\online.json`; without
+nothing. `aitutor_launcher.py --enroll` registers the laptop at `tutor-enroll` under its
+computer name and a hash of Windows' MachineGuid, the same for every Windows user of it, and
+keeps its own token in `%LOCALAPPDATA%\AITutor\config\online.json`; without
 internet during Setup, the launcher retries on later starts. Anyone with the installer can
 register, so spending is bounded by limits instead: new laptops per hour, tokens per laptop per
 day, and tokens for all laptops per day (`tutor_settings`). The launcher passes the
@@ -215,8 +216,8 @@ day, and tokens for all laptops per day (`tutor_settings`). The launcher passes 
 reads `chat_model.fallback.model`.
 
 ### Phase 3: Installer and pilot (about 2 days)
-1. Setup registers each laptop under the name typed in it, and the laptop keeps its own token,
-   so one laptop can be turned off without affecting the rest.
+1. Setup registers each laptop silently, under its computer name and MachineGuid hash, and the
+   laptop keeps its own token, so one laptop can be turned off without affecting the rest.
 2. Pilot in one or two schools. Compare answer quality, speed and cost against Ollama-only.
 3. Update the architecture document. The app is no longer "no network at runtime": it is
    "works fully offline, and uses the network when present".

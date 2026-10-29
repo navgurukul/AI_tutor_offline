@@ -1,15 +1,19 @@
 // Registers a laptop and gives it its own token for tutor-llm.
 //
 //   POST /functions/v1/tutor-enroll
-//   {"install_id": "...", "label": "Ravi's laptop"}
+//   {"install_id": "...", "label": "DESKTOP-4F2K9"}   (the computer's name)
 //   → 200 {"token": "tut_..."}
 //
 // Anyone with the installer can register, so registering is limited instead: so many new
 // laptops an hour (tutor_settings), and each laptop's own daily limit in tutor-llm.
 //
-// Registering the same install_id again replaces its token and name, so a reinstalled laptop
-// keeps its usage history and its old token stops working. A laptop that was turned off stays
-// off. The token is returned once and only its SHA-256 is stored.
+// install_id is the same for every Windows user of a laptop, so registering the same install_id
+// again adds a token and updates its name: each user's token keeps working, and the laptop keeps
+// one usage history and one daily limit. A laptop that was turned off stays off. The token is
+// returned once and only its SHA-256 is stored, in tutor_device_tokens.
+//
+// The public IP the request came from (the school's router or a phone's hotspot, not the
+// laptop's own address) is kept as enroll_ip and last_ip.
 //
 // One file with no local imports, so it can also be pasted into the dashboard's editor.
 
@@ -37,6 +41,19 @@ function newDeviceToken(): string {
   return "tut_" + base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+// The caller's public IP, as Supabase's proxy puts it first in X-Forwarded-For. Anything that
+// does not look like one is left out rather than failing the inet column.
+function clientIp(req: Request): string | null {
+  const first = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+  const v4 = first.split(".");
+  if (v4.length === 4 && v4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) {
+    return first;
+  }
+  return first.length <= 45 && first.includes(":") && /^[0-9a-fA-F:.]+$/.test(first)
+    ? first
+    : null;
+}
+
 function errorReply(status: number, message: string): Response {
   return Response.json({ error: { message } }, { status });
 }
@@ -57,6 +74,7 @@ Deno.serve(async (req) => {
   }
   if (!label) return errorReply(400, "label, the laptop's name, is required");
 
+  const ip = clientIp(req);
   const db = database();
   const { data: existing, error: lookupError } = await db
     .from("tutor_devices")
@@ -71,10 +89,14 @@ Deno.serve(async (req) => {
   if (existing) {
     const { error } = await db
       .from("tutor_devices")
-      .update({ label, token_hash: tokenHash })
+      .update({ label, ...(ip ? { last_ip: ip } : {}) })
       .eq("device_id", existing.device_id);
     if (error) return failed("re-registering", error.message);
-    console.log(`tutor-enroll: ${install_id} registered again as ${label}`);
+    const { error: tokenError } = await db
+      .from("tutor_device_tokens")
+      .insert({ token_hash: tokenHash, device_id: existing.device_id });
+    if (tokenError) return failed("adding a token", tokenError.message);
+    console.log(`tutor-enroll: ${install_id} registered again as ${label} from ${ip}`);
     return Response.json({ token });
   }
 
@@ -95,15 +117,24 @@ Deno.serve(async (req) => {
     return errorReply(429, "too many new laptops right now, try again later");
   }
 
-  const { error: insertError } = await db.from("tutor_devices").insert({
-    install_id,
-    label,
-    token_hash: tokenHash,
-    daily_token_limit: settings.default_daily_token_limit,
-  });
+  const { data: device, error: insertError } = await db
+    .from("tutor_devices")
+    .insert({
+      install_id,
+      label,
+      daily_token_limit: settings.default_daily_token_limit,
+      enroll_ip: ip,
+      last_ip: ip,
+    })
+    .select("device_id")
+    .single();
   if (insertError) return failed("registering", insertError.message);
+  const { error: tokenError } = await db
+    .from("tutor_device_tokens")
+    .insert({ token_hash: tokenHash, device_id: device.device_id });
+  if (tokenError) return failed("adding a token", tokenError.message);
 
-  console.log(`tutor-enroll: ${install_id} registered as ${label}`);
+  console.log(`tutor-enroll: ${install_id} registered as ${label} from ${ip}`);
   return Response.json({ token });
 });
 

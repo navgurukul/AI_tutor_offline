@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,14 +83,32 @@ async def build(
         if knowledge_settings.get("provider") == "local" else None
     )
 
-    def policy_section(cls: Any, key: str) -> Any:
-        return read_settings(cls, profile.section(key, required=False), key)
+    def policy_section(cls: Any, key: str) -> tuple[Any, Any | None]:
+        """The section's settings, and those of its [<key>.online] part: the same values with
+        the ones it names replaced, or None when it has none."""
+        section = dict(profile.section(key, required=False))
+        online = section.pop("online", None)
+        if online is not None and not isinstance(online, Mapping):
+            raise ProfileError(f"{key}.online: expected a [{key}.online] section")
+        local = read_settings(cls, section, key)
+        return local, None if online is None else read_settings(
+            cls, {**section, **online}, f"{key}.online"
+        )
 
-    policy = TurnPolicy(
-        generation=policy_section(GenerationSettings, "generation"),
-        context=policy_section(ContextSettings, "context"),
-        prompts=policy_section(PromptSettings, "prompts"),
+    generation, online_generation = policy_section(GenerationSettings, "generation")
+    context, online_context = policy_section(ContextSettings, "context")
+    prompts, online_prompts = policy_section(PromptSettings, "prompts")
+    # What a hybrid chat model's online model is asked; every other model ignores it.
+    online = (
+        TurnPolicy(
+            generation=online_generation or generation,
+            context=online_context or context,
+            prompts=online_prompts or prompts,
+        )
+        if (online_generation, online_context, online_prompts) != (None, None, None)
+        else None
     )
+    policy = TurnPolicy(generation=generation, context=context, prompts=prompts, online=online)
     store = SqliteTutorStore(tutor_db if tutor_db is not None else tutor_db_path())
     try:
         # Last, as it may open connections: closed again if the template set fails to load.

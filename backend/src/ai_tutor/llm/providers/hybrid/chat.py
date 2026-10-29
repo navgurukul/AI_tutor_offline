@@ -104,8 +104,12 @@ class HybridChatModel:
         return primary if primary.status != "unavailable" else fallback
 
     async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        """The online model reads `request.online` when there is one, the local model always
+        `request` itself, so neither waits for the other's prompt to be built."""
+        local_request = replace(request, online=None)
         if self._primary_due() and (await self._primary.health()).status != "unavailable":
-            primary = self._primary.stream(request)
+            online = request.online is not None
+            primary = self._primary.stream(request.online or local_request)
             try:
                 async with asyncio.timeout(self._settings.first_token_timeout_s):
                     first = await anext(primary)
@@ -119,14 +123,14 @@ class HybridChatModel:
                 self._primary_answered()
                 async with aclosing(primary):
                     try:
-                        yield _answered_by(first, self._primary.id)
+                        yield _answered_by(first, self._primary.id, online=online)
                         async for event in primary:
-                            yield _answered_by(event, self._primary.id)
+                            yield _answered_by(event, self._primary.id, online=online)
                     except TutorError as error:
                         self._primary_failed(error, before_first_word=False)
                         raise
                 return
-        async with aclosing(self._fallback.stream(request)) as fallback:
+        async with aclosing(self._fallback.stream(local_request)) as fallback:
             async for event in fallback:
                 yield _answered_by(event, self._fallback.id)
 
@@ -168,7 +172,7 @@ class HybridChatModel:
             )
 
 
-def _answered_by(event: ChatEvent, model_id: str) -> ChatEvent:
+def _answered_by(event: ChatEvent, model_id: str, *, online: bool = False) -> ChatEvent:
     if isinstance(event, Completed) and event.model is None:
-        return replace(event, model=model_id)
+        return replace(event, model=model_id, online=online)
     return event

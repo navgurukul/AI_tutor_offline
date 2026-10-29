@@ -60,6 +60,20 @@ function bearerToken(req: Request): string | null {
   return match ? match[1] : null;
 }
 
+// The caller's public IP, as Supabase's proxy puts it first in X-Forwarded-For: the school's
+// router or a phone's hotspot, not the laptop's own address. Anything that does not look like
+// one is left out rather than failing the inet column.
+function clientIp(req: Request): string | null {
+  const first = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+  const v4 = first.split(".");
+  if (v4.length === 4 && v4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) {
+    return first;
+  }
+  return first.length <= 45 && first.includes(":") && /^[0-9a-fA-F:.]+$/.test(first)
+    ? first
+    : null;
+}
+
 function envInt(name: string, fallback: number): number {
   const value = Number(Deno.env.get(name));
   return Number.isFinite(value) && value > 0 ? value : fallback;
@@ -72,6 +86,7 @@ Deno.serve(async (req) => {
 
   const token = bearerToken(req);
   if (!token) return errorReply(401, "missing token");
+  const ip = clientIp(req);
   const db = database();
   const device = await findDevice(db, await sha256Hex(token));
   if (device === "error") return errorReply(503, "the gateway could not check the token");
@@ -140,7 +155,7 @@ Deno.serve(async (req) => {
     // DeepSeek's own status stays here: a 401 means our key, not the laptop's token.
     const detail = upstream.body ? (await upstream.text()).slice(0, 300) : "";
     console.error(`tutor-llm: DeepSeek answered ${upstream.status}`, detail);
-    record(db, device.device_id, null, firstByteMs, "upstream_error");
+    record(db, device.device_id, null, firstByteMs, "upstream_error", ip);
     return errorReply(upstream.status === 429 ? 429 : 502, "the online model could not answer");
   }
 
@@ -150,7 +165,7 @@ Deno.serve(async (req) => {
   const end = () => {
     if (ended) return;
     ended = true;
-    record(db, device.device_id, usage.usage, firstByteMs, usage.usage ? "ok" : "cancelled");
+    record(db, device.device_id, usage.usage, firstByteMs, usage.usage ? "ok" : "cancelled", ip);
   };
   const passThrough = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -173,17 +188,18 @@ async function findDevice(
   db: ReturnType<typeof database>,
   tokenHash: string,
 ): Promise<Device | null | "error"> {
+  // A laptop holds one token per Windows user (tutor-enroll); any of them is the laptop.
   const { data, error } = await db
-    .from("tutor_devices")
-    .select("device_id, daily_token_limit")
+    .from("tutor_device_tokens")
+    .select("tutor_devices!inner(device_id, daily_token_limit, enabled)")
     .eq("token_hash", tokenHash)
-    .eq("enabled", true)
-    .maybeSingle();
+    .eq("tutor_devices.enabled", true)
+    .maybeSingle<{ tutor_devices: Device }>();
   if (error) {
     console.error("tutor-llm: token lookup failed", error.message);
     return "error";
   }
-  return data;
+  return data ? data.tutor_devices : null;
 }
 
 interface Usage {
@@ -223,6 +239,7 @@ function record(
   usage: Usage | null,
   firstByteMs: number,
   status: "ok" | "cancelled" | "upstream_error",
+  ip: string | null,
 ): void {
   const work = Promise.resolve(db.rpc("tutor_record_usage", {
     p_device_id: deviceId,
@@ -232,6 +249,7 @@ function record(
     p_cache_hit_tokens: usage?.prompt_cache_hit_tokens ?? null,
     p_first_byte_ms: firstByteMs,
     p_status: status,
+    p_ip: ip,
   }))
     .then(({ error }) => {
       if (error) console.error("tutor-llm: recording usage failed", error.message);

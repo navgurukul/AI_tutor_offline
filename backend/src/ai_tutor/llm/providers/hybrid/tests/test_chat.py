@@ -1,6 +1,7 @@
 """The hybrid model on two fake models: when the online one answers, and when the local one does."""
 
 from contextlib import aclosing
+from dataclasses import replace
 
 import pytest
 
@@ -183,3 +184,34 @@ def test_the_factory_builds_both_models_from_their_sections() -> None:
 def test_the_factory_names_the_setting_at_fault(settings: dict[str, object], message: str) -> None:
     with pytest.raises(ProfileError, match=message):
         create_chat_model({"provider": "hybrid", **settings}, ProviderContext("chat_model"))
+
+
+ONLINE_REQUEST = ChatRequest(
+    [ChatMessage("system", "A longer prompt for the online model."),
+     ChatMessage("user", "What is inertia?")],
+    temperature=0.5,
+    max_tokens=600,
+)
+
+
+async def test_the_online_model_reads_its_own_prompt_and_the_answer_says_so() -> None:
+    primary, fallback = online(), local()
+    request = replace(REQUEST, online=ONLINE_REQUEST)
+
+    events = [event async for event in hybrid(primary, fallback).stream(request)]
+
+    assert primary.requests == [ONLINE_REQUEST]
+    completed = events[-1]
+    assert isinstance(completed, Completed) and completed.online
+
+
+async def test_offline_the_local_model_reads_the_local_prompt() -> None:
+    primary, fallback = online(fail_after_words=0), local()
+    request = replace(REQUEST, online=ONLINE_REQUEST)
+
+    events = [event async for event in hybrid(primary, fallback).stream(request)]
+
+    assert primary.requests == [ONLINE_REQUEST]
+    assert fallback.requests == [REQUEST]  # without the online prompt
+    completed = events[-1]
+    assert isinstance(completed, Completed) and not completed.online

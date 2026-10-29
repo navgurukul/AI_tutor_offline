@@ -15,6 +15,7 @@ from ai_tutor.common.errors import (
     SessionNotFound,
     TurnInProgress,
 )
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.telemetry import PromptCapture, TurnRecord
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm import ChatEvent, ChatRequest, Completed
@@ -25,6 +26,8 @@ from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor import (
     AnswerDelta,
     AnswerFinished,
+    ContextSettings,
+    GenerationSettings,
     ProfileService,
     SessionService,
     SourcesFound,
@@ -147,7 +150,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
     system, user = tutor.sent()
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student. "
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
         "Subject: Science."
     )
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
@@ -157,7 +160,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
 
 async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
-    """Nothing from the last turn is carried: not its question, and never its answer."""
+    """Searched and asked as it is. The last exchange reaches the model only as history (#19)."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
 
@@ -167,11 +170,13 @@ async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
     assert tutor.knowledge.queries[-1].text == "What is the second law of motion?"
     system, user = tutor.sent()
     assert user == "What is the second law of motion?"
-    assert REPLY not in system + user
+    assert f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n" in system
+    assert REPLY not in user
 
 
 async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() -> None:
-    """"Explain this simpler" searched alone matches any book; the last answer is never sent."""
+    """"Explain this simpler" searched alone matches any book. The last answer reaches the
+    model only as history (#19), never as part of the question."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
     await tutor.ask("How is it related to mass?")
@@ -182,7 +187,8 @@ async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() 
     assert tutor.knowledge.queries[-1].text == "What is inertia? Can you explain this simpler?"
     system, user = tutor.sent()
     assert user == "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"
-    assert REPLY not in system + user
+    assert system.count(REPLY) == 1  # the previous exchange's answer, as history
+    assert REPLY not in user
 
 
 async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
@@ -457,7 +463,7 @@ async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narr
 
     system, _ = tutor.sent()
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student."
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
     )
     assert "Subject:" not in system
     assert tutor.knowledge.queries[-1].subject is None
@@ -610,3 +616,111 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
     assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 400)
+
+
+SECOND_LAW = replace(
+    INERTIA,
+    chunk_id="cbse-2026-g9-science:118",
+    text=(
+        "The second law of motion states that the rate of change of momentum of an object is "
+        "proportional to the applied unbalanced force in the direction of the force. A larger "
+        "force on the same ball makes it speed up faster, which is why a fielder pulls the hands "
+        "back while catching a fast cricket ball."
+    ),
+    heading="Second Law of Motion",
+    page_start=118,
+    page_end=118,
+)
+# Asked online with two passages, two earlier exchanges and its own limits; locally one passage.
+ONLINE_POLICY = TurnPolicy(
+    context=ContextSettings(passages=1),
+    online=TurnPolicy(
+        generation=GenerationSettings(temperature=0.5, max_tokens=600),
+        context=ContextSettings(passage_max_chars=900, budget_chars=3000, history_turns=2),
+    ),
+)
+
+
+class AnsweredOnline(FakeChatModel):
+    """A hybrid model whose online model wrote the answer, to the request's online prompt."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        async for event in super().stream(request):
+            if isinstance(event, Completed):
+                event = replace(event, model="openai_compat:deepseek-flash", online=True)
+            yield event
+
+
+async def test_without_an_online_policy_both_models_get_the_same_prompt() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+
+    assert tutor.chat.requests[0].online is None
+
+
+async def test_the_online_prompt_has_its_own_templates_passages_history_and_limits() -> None:
+    tutor = Tutor(passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    await tutor.ask("What is inertia?")
+    await tutor.ask("What is the second law of motion?")
+
+    await tutor.ask("What is mass?")
+
+    request = tutor.chat.requests[-1]
+    local_system = request.messages[0].content
+    assert request.online is not None
+    online_system, online_user = (message.content for message in request.online.messages)
+    assert "[1] Science, Class 9 - First Law of Motion" in local_system
+    assert "[2]" not in local_system
+    assert local_system.count("Student: ") == 1
+    assert online_system.startswith(
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
+    )
+    assert "[2] Science, Class 9 - Second Law of Motion - p. 118" in online_system
+    assert online_system.count("Student: ") == 2
+    assert online_user == "What is mass?"
+    assert (request.online.temperature, request.online.max_tokens) == (0.5, 600)
+    assert (request.temperature, request.max_tokens) == (0.3, 400)
+
+
+async def test_an_online_answer_is_recorded_with_the_prompt_the_online_model_read() -> None:
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY),
+        passages=(INERTIA, SECOND_LAW),
+        policy=ONLINE_POLICY,
+        captures_prompts=True,
+    )
+
+    *_, finished = await tutor.ask("What is inertia?")
+
+    assert isinstance(finished, AnswerFinished)
+    online = tutor.chat.requests[-1].online
+    assert online is not None
+    record = tutor.log.records[-1]
+    assert (record.template_set, record.passages_read) == ("poc-v1", 2)
+    assert record.prompt_chars == sum(len(message.content) for message in online.messages)
+    [capture] = tutor.log.captures
+    assert capture.messages == tuple((m.role, m.content) for m in online.messages)
+    assert capture.max_tokens == 600
+    profile_id, session_id = tutor.profile.profile_id, tutor.session.session_id
+    stored = tutor.sessions.turn(profile_id, session_id, finished.turn_id)
+    assert len(stored.sources) == 2
+
+
+async def test_a_local_answer_is_recorded_with_the_local_prompt() -> None:
+    tutor = Tutor(passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY, captures_prompts=True)
+
+    await tutor.ask("What is inertia?")
+
+    record = tutor.log.records[-1]
+    assert (record.template_set, record.passages_read) == ("poc-v1", 1)
+    assert tutor.log.captures[0].max_tokens == 400
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [({"passages": 0}, "context.passages"), ({"history_turns": 11}, "context.history_turns")],
+)
+def test_context_settings_out_of_range_are_refused(settings: dict[str, int], message: str) -> None:
+    with pytest.raises(ProfileError, match=message):
+        ContextSettings(**settings)

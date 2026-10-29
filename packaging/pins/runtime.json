@@ -1,18 +1,15 @@
 {
-  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins) and the speech models (stt-canary-model.json, tts-model.json). backend/tools/payload/build_payload.py downloads each one, checks its size and SHA-256, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
+  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins), and the chat and embedding models a laptop downloads on its first start (with the speech models in stt-canary-model.json and tts-model.json). backend/tools/payload/build_payload.py downloads each file it carries and checks its size and SHA-256, writes the models' addresses, sizes and SHA-256 into config/models.json for the laptop, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
   "python": {
     "version": "3.12.15",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
     "size": 22011208,
     "sha256": "11ed9f8a6ac64fb1b5a55e40e305a6744a3f77a70863c8f8197a6e4349abc64a",
-    "_note": "python-build-standalone, not PyInstaller: no self-extraction into a temp folder, which school antivirus watches. It ships vcruntime140.dll but not msvcp140.dll, hence vc_redist below."
+    "_note": "python-build-standalone, not PyInstaller: no self-extraction into a temp folder, which school antivirus watches. It ships vcruntime140.dll but not msvcp140.dll, hence vc_crt below."
   },
-  "vc_redist": {
-    "version": "14.44.35211.0",
-    "url": "https://download.visualstudio.microsoft.com/download/pr/bd1c8d9d-ba95-4eee-bc6e-df1fcc876373/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
-    "size": 25635768,
-    "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
-    "_note": "onnxruntime and pymupdf import msvcp140.dll and msvcp140_1.dll, which a fresh Windows does not have. The installer runs this only when the installed runtime is older."
+  "vc_crt": {
+    "min_version": "14.44",
+    "_note": "onnxruntime and pymupdf import msvcp140.dll and msvcp140_1.dll, which a fresh Windows does not have, and the installer runs without the admin rights vc_redist needs. So the payload build copies a Visual Studio redistributable CRT folder (VC/Redist/MSVC/<version>/x64/Microsoft.VC14x.CRT, at least this version) beside python.exe, where Windows looks first: app-local deployment. On Windows the build finds it with vswhere; elsewhere it needs --crt-dir. build.json records the version, config/vc-crt.json each DLL's SHA-256."
   },
   "ollama": {
     "version": "0.40.0",

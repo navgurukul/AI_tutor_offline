@@ -6,21 +6,23 @@ this gateway, a Supabase project of its own (separate from Ella's), which holds 
 secret.
 
 ```
-Setup ── laptop name ──▶ tutor-enroll ──▶ token for this laptop (stored on the laptop)
+Setup ── computer name + laptop id ──▶ tutor-enroll ──▶ token for this laptop (stored on the laptop)
 Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streamed back unchanged
                               └─ records tokens per laptop in tutor_usage
 ```
 
 | Path | What it is |
 |---|---|
-| `functions/tutor-enroll` | Registers a laptop (its name and install id) and returns its own token. Limited to `max_new_devices_per_hour` new laptops |
-| `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, the laptop's daily limit and the limit for all laptops together, forces the model, caps `max_tokens`, streams DeepSeek's answer, records its token counts |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_usage`, `tutor_daily_usage`, and the `tutor_usage_last_30_days` view |
+| `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops |
+| `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, the laptop's daily limit and the limit for all laptops together, forces the model, caps `max_tokens`, streams DeepSeek's answer, records its token counts and the public IP it was asked from |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
 
-No question or answer text is stored or logged: token counts and timings only.
+No question or answer text is stored or logged: token counts, timings, and the public IP of the
+network each laptop is on (a school's router or a phone's hotspot, so laptops in one school
+share it; never the laptop's own address).
 
 Each function is one file with no local imports, so the same file deploys with the CLI or
 pastes into the dashboard. Change it here first, then deploy, so Git and Supabase match.
@@ -47,7 +49,8 @@ run `supabase db push` again.
 The same, without the CLI:
 
 1. **Tables.** SQL Editor → New query → paste all of
-   `migrations/20261026120000_tutor_gateway.sql` → Run.
+   `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
+   `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
@@ -71,8 +74,11 @@ Optional secrets, with their defaults:
 
 ## Laptops and limits
 
-Laptops register themselves when Setup runs, under the name typed there. The limits are in the
-Table Editor, and take effect on the next question; no redeploy:
+Laptops register themselves when Setup runs, without asking anything: under the computer's
+name (`label`), and an `install_id` that is a hash of Windows' MachineGuid. That id is the same
+for every Windows user of the laptop and survives reinstalling the AI Tutor, so a laptop stays one
+row with one usage history; each Windows user gets a token of their own in `tutor_device_tokens`.
+The limits are in the Table Editor, and take effect on the next question; no redeploy:
 
 | Where | Column | Default | |
 |---|---|---|---|
@@ -85,7 +91,7 @@ Past a limit the laptop answers with Ollama until the next UTC day. Turning a la
 its token at once:
 
 ```sql
-update tutor_devices set enabled = false where label = 'Ravi Laptop';
+update tutor_devices set enabled = false where label = 'DESKTOP-4F2K9';
 update tutor_devices set daily_token_limit = 400000 where label = 'Lab PC 3';
 update tutor_settings set global_daily_token_limit = 10000000;
 ```
@@ -101,6 +107,13 @@ order by u.day desc, u.tokens desc;
 
 select day, sum(tokens), sum(questions)                 -- all laptops per day
 from tutor_daily_usage group by day order by day desc;
+
+select d.label, d.enroll_ip, d.last_ip, d.last_seen      -- where each laptop is
+from tutor_devices d order by d.last_seen desc nulls last;
+
+select u.ip, count(distinct u.device_id) as laptops, count(*) as answers  -- per network
+from tutor_usage u where u.created_at > now() - interval '7 days'
+group by u.ip order by answers desc;
 ```
 
 Only online answers reach this table. Answers from Ollama stay on the laptop, in its own

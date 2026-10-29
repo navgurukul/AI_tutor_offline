@@ -1,6 +1,7 @@
 import { useMemo, type CSSProperties } from 'react';
 import Button from '../../../shared/components/Button';
-import { parseAnswer, type Block, type Piece } from '../../../shared/utils/answerText';
+import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
+import { parseAnswer } from '../../../shared/utils/answerText';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -20,61 +21,6 @@ type Props = {
   busy?: boolean
   // Just arrived: its paragraphs fade up one after another.
   fresh?: boolean
-}
-
-// While the tutor speaks, the words still to come are grey, the word being
-// said is marked and the words already said are back to normal.
-function wordClass(word: number, spokenWord: number | undefined) {
-  if (spokenWord === undefined || spokenWord < 0 || word > spokenWord) return styles.word
-  return word === spokenWord ? `${styles.word} ${styles.now}` : `${styles.word} ${styles.said}`
-}
-
-function inline(pieces: Piece[], spokenWord: number | undefined) {
-  return pieces.map((piece, index) => {
-    const words =
-      piece.word === undefined ? (
-        piece.text
-      ) : (
-        <span key={index} className={wordClass(piece.word, spokenWord)}>
-          {piece.text}
-        </span>
-      )
-    return piece.term ? (
-      <strong key={index} className={styles.term}>
-        {words}
-      </strong>
-    ) : (
-      words
-    )
-  })
-}
-
-function block({ kind, lines }: Block, index: number, spokenWord: number | undefined) {
-  const firstLine = lines[0] ?? [];
-  if (kind === 'subheading') {
-    return (
-      <h4 key={index} className="h6">
-        {inline(firstLine, spokenWord)}
-      </h4>
-    );
-  }
-  if (kind === 'heading') {
-    return (
-      <h3 key={index} className="h5">
-        {inline(firstLine, spokenWord)}
-      </h3>
-    );
-  }
-  if (kind === 'list') {
-    return (
-      <ul key={index} className={styles.list}>
-        {lines.map((line, item) => (
-          <li key={item}>{inline(line, spokenWord)}</li>
-        ))}
-      </ul>
-    );
-  }
-  return <p key={index}>{inline(firstLine, spokenWord)}</p>;
 }
 
 // No bubble: the answer is the page.
@@ -99,7 +45,9 @@ export default function TutorAnswer({
       aria-label="Tutor's answer"
       data-inspect="TutorAnswer"
     >
-      <div className={body}>{blocks.map((item, index) => block(item, index, speaking ? spokenWord : undefined))}</div>
+      <div className={body}>
+        <MarkdownRenderer content={text} spokenWord={speaking ? spokenWord : undefined} />
+      </div>
 
       {source && <SourceLine label={source.label} detail={source.detail} />}
 

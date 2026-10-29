@@ -1,4 +1,5 @@
 import type { Animal } from '../../../shared/utils/animals';
+import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { Figure } from '../../profiles/components/Avatar';
 import styles from './MessageStudent.module.css';
 
@@ -23,15 +24,15 @@ export default function MessageStudent({
 }: Props) {
   return (
     <div className={[styles.row, fresh && styles.fresh].filter(Boolean).join(' ')}>
-      <p className={small ? `${styles.bubble} ${styles.small}` : styles.bubble} data-inspect="StudentMessage">
+      <div className={small ? `${styles.bubble} ${styles.small}` : styles.bubble} data-inspect="StudentMessage">
         {perch && (
           <span key={perchKey} className={styles.perch} aria-hidden="true">
             <Figure animal={perch} badge={false} gaze={{ ampX: 0, ampY: 0, reach: 1, fixed: { dx: 1, dy: -1 } }} />
           </span>
         )}
         <span className="visually-hidden">You asked: </span>
-        {children}
-      </p>
+        <MarkdownRenderer content={children} />
+      </div>
     </div>
   );
 }

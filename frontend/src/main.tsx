@@ -4,6 +4,7 @@ import '@fontsource/mukta/400.css';
 import '@fontsource/mukta/500.css';
 import '@fontsource/mukta/700.css';
 import '@fontsource/jetbrains-mono/700.css';
+import 'katex/dist/katex.min.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/type.css';

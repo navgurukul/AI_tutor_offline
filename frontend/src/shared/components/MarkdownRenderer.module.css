@@ -1,0 +1,86 @@
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-l);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :is(h2, h3, h4):not(:first-child) {
+  margin-top: var(--space-s);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding-left: var(--space-2xl);
+  list-style: disc;
+}
+
+.orderedList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding-left: var(--space-2xl);
+  list-style: decimal;
+}
+
+.term {
+  font-weight: var(--weight-bold);
+}
+
+.codeBlock {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--body-s-size, 14px);
+  background: var(--surface-raised, rgba(0, 0, 0, 0.04));
+  border-radius: var(--radius-m, 8px);
+  padding: var(--space-m, 12px);
+  overflow-x: auto;
+}
+
+.inlineCode {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.9em;
+  background: var(--surface-raised, rgba(0, 0, 0, 0.05));
+  padding: 2px 6px;
+  border-radius: var(--radius-s, 4px);
+}
+
+.word {
+  margin: 0 calc(var(--space-xs) * -1);
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-s);
+  transition: color var(--t-fade, 120ms) var(--ease-ui, ease-out), background-color var(--t-fade, 120ms) var(--ease-ui, ease-out);
+}
+
+.mathWord {
+  display: inline-block;
+}
+
+:global(.speaking) .word {
+  color: var(--text-secondary);
+}
+
+:global(.speaking) .said {
+  color: var(--ink);
+}
+
+:global(.speaking) .now {
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
+
+/* KaTeX equation display enhancements */
+:global(.katex-display) {
+  margin: var(--space-m, 16px) 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--space-xs, 4px) 0;
+  max-width: 100%;
+}
+
+:global(.katex) {
+  font-size: 1.05em;
+  text-rendering: auto;
+}

@@ -168,7 +168,7 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                 sources=[_source(passage) for passage in event.sources],
                 context_chars=event.context_chars,
                 retrieval_ms=event.retrieval_ms,
-                follow_up=False,  # follow-up handling is being redesigned; the field stays
+                follow_up=event.follow_up,
             )
         case tutor.AnswerDelta():
             return "answer.delta", AnswerDeltaEvent(text=event.text)

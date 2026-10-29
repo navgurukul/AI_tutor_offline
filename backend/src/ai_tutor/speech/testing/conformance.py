@@ -14,7 +14,6 @@ def assert_speech_to_text_conforms(provider: SpeechToText) -> None:
     assert isinstance(provider.blocking, bool)
     assert isinstance(provider.model_id, str)
     assert isinstance(provider.max_utterance_s, int)
-    assert isinstance(provider.cased_output, bool)
     assert callable(provider.close)
 
     health = provider.health()

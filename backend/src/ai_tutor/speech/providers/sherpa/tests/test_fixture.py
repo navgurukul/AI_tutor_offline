@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from ai_tutor.speech.providers.sherpa.config import SherpaSttConfig
-from ai_tutor.speech.providers.sherpa.recognizer import SherpaSpeechToText
+from ai_tutor.speech.providers.sherpa.canary import CanarySpeechToText
+from ai_tutor.speech.providers.sherpa.config import CanarySttConfig
 from ai_tutor.speech.testing import assert_speech_to_text_conforms
 
 
@@ -17,12 +17,12 @@ def test_fixture_silence_produces_final_empty_transcript() -> None:
         Path(__file__).resolve().parents[6]
         / "models"
         / "stt"
-        / "indian-english-zipformer-int8"
+        / "canary-180m-flash-int8"
     )
-    config = SherpaSttConfig(
+    config = CanarySttConfig(
         model_dir=Path(os.environ.get("AITUTOR_STT_FIXTURE_MODEL_DIR", default_model_dir))
     )
-    provider = SherpaSpeechToText(config)
+    provider = CanarySpeechToText(config)
     available, hint = provider.health()
     if not available:
         pytest.skip(f"Sherpa model fixture unavailable: {hint}")

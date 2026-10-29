@@ -34,20 +34,13 @@ def main() -> int:
         print(f"sherpa-onnx-core: MISSING ({exc})")
     try:
         service = build_speech_service()
+        if service is None:
+            raise RuntimeError("No speech_to_text configuration in the selected profile")
         ready, hint = service.health()
-        case_restoration_ready = service.case_restoration_available
-        case_restoration_needed = service.case_restoration_needed
         service.close()
         print(f"STT model: {service.model_id} {'ready' if ready else 'unavailable'}")
-        if case_restoration_needed:
-            print(f"STT case restoration: {'ready' if case_restoration_ready else 'unavailable'}")
-        else:
-            print("STT case restoration: not needed, the model writes cased text")
         if hint:
             print(f"STT detail: {hint}")
-            failed = True
-        if case_restoration_needed and not case_restoration_ready:
-            print("STT casing detail: run `uv run python -m ai_tutor.tools.fetch_stt_case_model`.")
             failed = True
     except Exception as exc:
         print(f"STT configuration: ERROR ({exc})")

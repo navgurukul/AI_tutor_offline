@@ -3,25 +3,27 @@
     python3 backend/tools/payload/build_payload.py --out build/payload
 
 Runs on macOS, Linux or Windows; only the installer compile (packaging/installer) needs
-Windows. Needs uv and pnpm, and the network: every download is checked against
-packaging/pins/ and backend/uv.lock, and the build stops on any mismatch. Downloads are kept
-in --cache, so a second run is quick.
+Windows, and on other systems the crt step needs --crt-dir. Needs uv and pnpm, and the network:
+every download is checked against packaging/pins/ and backend/uv.lock, and the build stops on
+any mismatch. Downloads are kept in --cache, so a second run is quick.
 
-The payload, which the installer copies to C:\\Program Files\\AITutor\\ unchanged:
+The payload holds program files only. The installer copies it, unchanged, to
+%LOCALAPPDATA%\\Programs\\AITutor-Test\\, and the models download on the laptop the first time
+the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writes:
 
-    python\\          CPython 3.12 for Windows, with every locked wheel in Lib\\site-packages
+    python\\          CPython 3.12 for Windows, with every locked wheel in Lib\\site-packages, and
+                     the Visual C++ runtime DLLs beside python.exe (no admin rights to install it)
     ollama\\          ollama.exe and its CPU runners
-    models\\          ollama\\ (chat model), embeddings\\e5-small, stt\\, tts\\
     web\\             the built UI, served by tutor-api
     profiles\\        reference-8gb.toml
-    launcher\\        aitutor_launcher.py and the icon
-    config\\          build.json (what went in) and expected-files.json (for --check)
-    redist\\          vc_redist.x64.exe, run by the installer and not copied to the app folder
-    library\\         user-library.db, the textbook library the installer puts in ProgramData
-                     rather than the app folder, and library.ini, which names it for Setup
+    launcher\\        aitutor_launcher.py, aitutor_models.py and the icon
+    config\\          build.json (what went in), expected-files.json (for --check), models.json
+                     (what the laptop downloads) and models.ini (its sizes, for Setup)
+    library\\         user-library.db, the textbook library the installer puts in the data
+                     folder rather than the app folder, and library.ini, which names it for Setup
 
 Steps, in order (--only and --skip take these names):
-    python ollama packages web models library app manifest
+    python crt ollama packages web models library app manifest
 """
 
 from __future__ import annotations
@@ -31,7 +33,6 @@ import hashlib
 import json
 import os
 import shutil
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -46,27 +47,25 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 BACKEND = REPO / "backend"
 PINS = REPO / "packaging" / "pins"
-STEPS = ("python", "ollama", "packages", "web", "models", "library", "app", "manifest")
+STEPS = ("python", "crt", "ollama", "packages", "web", "models", "library", "app", "manifest")
 WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.12"]
 
 # Build-time only, never imported by the app: C headers, link libraries, the IDE.
-PRUNE_DIRS = ("python/include", "python/libs", "python/Lib/idlelib", "python/Scripts",
-              "python/Lib/site-packages/torch/include", "python/Lib/site-packages/torch/share")
-# Files the installed app's --check looks for: one per thing that must be there. Ollama and the
-# chat model are checked where launcher.json points, since a lite install uses the POC's copies.
+PRUNE_DIRS = ("python/include", "python/libs", "python/Lib/idlelib", "python/Scripts")
+# Files the installed app's --check looks for: one per thing that must be there. Ollama is checked
+# where launcher.json points, since a lite install uses the POC's copy. The models are not here:
+# they download on the first start, and `--check --models` checks them.
 EXPECTED_FILES = (
     "python/python.exe",
     "python/pythonw.exe",
+    "python/msvcp140.dll",
     "python/Lib/site-packages/sqlite_vec/vec0.dll",
-    "models/embeddings/e5-small/model.safetensors",
-    "models/stt/indian-english-zipformer-int8/model-manifest.json",
-    "models/stt/case-restorer/model.safetensors",
-    "models/tts/model.onnx",
-    "models/tts/model.json",
     "profiles/reference-8gb.toml",
     "web/index.html",
     "launcher/aitutor_launcher.py",
+    "launcher/aitutor_models.py",
     "launcher/aitutor.ico",
+    "config/models.json",
 )
 
 
@@ -162,6 +161,66 @@ def step_python(payload: Path, cache: Path) -> None:
     log(f"python {pin['version']} extracted")
 
 
+def step_crt(payload: Path, cache: Path, crt_dir: Path | None = None) -> None:
+    """The Visual C++ runtime, app-local: onnxruntime and pymupdf import msvcp140.dll, which a
+    fresh Windows does not have, and the installer runs without the admin rights vc_redist
+    needs. Windows looks for a .pyd's DLLs in python.exe's folder first, so they go there, as
+    the whole matching set from one Visual Studio redistributable folder."""
+    if not (payload / "python" / "python.exe").is_file():
+        raise SystemExit("Run the python step first.")
+    folder = crt_dir or find_crt()
+    version = crt_version(folder)
+    minimum = pins()["vc_crt"]["min_version"]
+    if version_key(version) < version_key(minimum):
+        raise SystemExit(f"The Visual C++ runtime in {folder} is {version}; the pin needs "
+                         f"{minimum} or later.")
+    dlls = sorted(folder.glob("*.dll"))
+    if "msvcp140.dll" not in {dll.name.lower() for dll in dlls}:
+        raise SystemExit(f"{folder} has no msvcp140.dll; it is not a CRT redistributable folder.")
+    for dll in dlls:  # replaces python-build-standalone's own, older vcruntime140*.dll
+        shutil.copy2(dll, payload / "python" / dll.name)
+    (payload / "config").mkdir(exist_ok=True)
+    (payload / "config" / "vc-crt.json").write_text(json.dumps({
+        "version": version, "files": {dll.name: sha256(dll) for dll in dlls}}, indent=2) + "\n",
+        encoding="utf-8")
+    log(f"Visual C++ runtime {version}: {len(dlls)} DLLs beside python.exe")
+
+
+def find_crt() -> Path:
+    """The newest x64 CRT folder of the Visual Studio on this machine, as on the CI runner."""
+    if os.name != "nt":
+        raise SystemExit("The crt step finds Visual Studio's runtime on Windows only. Elsewhere, "
+                         "pass --crt-dir <...>/VC/Redist/MSVC/<version>/x64/Microsoft.VC143.CRT.")
+    vswhere = (Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+               / "Microsoft Visual Studio" / "Installer" / "vswhere.exe")
+    listing = run([vswhere, "-products", "*", "-property", "installationPath"],
+                  capture_output=True).stdout
+    # One install folder per line. A folder has spaces (C:\Program Files\...): never split on them.
+    installs = [line.strip() for line in listing.splitlines() if line.strip()]
+    folders = [folder for install in installs
+               for folder in Path(install).glob("VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT")
+               if crt_version(folder, strict=False)]
+    if not folders:
+        raise SystemExit("No Visual C++ redistributable folder found; install Visual Studio's "
+                         "C++ build tools, or pass --crt-dir.")
+    return max(folders, key=lambda folder: version_key(crt_version(folder)))
+
+
+def crt_version(folder: Path, strict: bool = True) -> str:
+    """The version is the MSVC folder's name: .../VC/Redist/MSVC/14.44.35112/x64/Microsoft...CRT."""
+    name = folder.resolve().parents[1].name
+    if all(part.isdigit() for part in name.split(".")) and name.count(".") >= 1:
+        return name
+    if strict:
+        raise SystemExit(f"{folder} is not inside VC/Redist/MSVC/<version>/x64/, so its version "
+                         "is unknown. Point --crt-dir at Visual Studio's own folder.")
+    return ""
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 def step_ollama(payload: Path, cache: Path) -> None:
     pin = pins()["ollama"]
     archive = fetch(pin["url"], cache / "downloads" / f"ollama-windows-amd64-v{pin['version']}.zip",
@@ -205,8 +264,11 @@ def step_packages(payload: Path, cache: Path) -> None:
         raise SystemExit(f"Non-Windows binaries in the payload, such as {foreign[0]}.")
     if not (site / "sqlite_vec" / "vec0.dll").is_file():
         raise SystemExit("sqlite-vec has no vec0.dll: vector search would be dead on device.")
-    if any("cuda" in p.name.lower() for p in (site / "torch" / "lib").iterdir()):
-        raise SystemExit("torch is a CUDA build; the laptops need the CPU one.")
+    forbidden = (
+        "torch", "torchgen", "functorch", "sentence_transformers", "transformers", "safetensors",
+    )
+    if any((site / name).exists() for name in forbidden):
+        raise SystemExit("The runtime payload unexpectedly contains a PyTorch model dependency.")
     log(f"packages installed: {sum(1 for _ in site.rglob('*.pyd'))} .pyd files")
 
 
@@ -237,73 +299,126 @@ def step_web(payload: Path, cache: Path) -> None:
     copy_tree(frontend / "dist", payload / "web")
 
 
-def step_models(payload: Path, cache: Path, ollama_store: Path | None) -> None:
-    models = payload / "models"
-    models.mkdir(parents=True, exist_ok=True)
-    store = cache / "models"
+def step_models(payload: Path, cache: Path) -> None:
+    """What the laptop downloads the first time the AI Tutor starts, from the pins:
+    config/models.json, which launcher/aitutor_models.py reads, and config/models.ini, the
+    sizes Setup's checks need. Smallest first, so the speech models are in place early.
 
-    # Speech: the repository's own provisioning commands, which check every pinned hash and
-    # write the model-manifest.json files the providers verify at start.
-    env = {**os.environ, "AITUTOR_MODELS_DIR": str(store), "AI_TUTOR_TTS_MODEL_DIR": str(store / "tts")}
-    for tool in ("fetch_stt_model", "fetch_stt_case_model", "fetch_tts_model"):
-        run(["uv", "run", "--project", BACKEND, "--frozen", "--no-dev", "python", "-m",
-             f"ai_tutor.tools.{tool}"], env=env)
-    copy_tree(store / "stt", models / "stt")
-    copy_tree(store / "tts", models / "tts")
+    Nothing large is downloaded here. Each address is asked for its first byte, so a file the
+    laptop could not fetch, or one that changed upstream, stops the build, not a first start."""
+    groups = [tts_group(), stt_group(), e5_group(), chat_model_group()]
+    dests = [file["dest"] for group in groups for file in group["files"]]
+    if len(dests) != len(set(dests)):
+        raise SystemExit("Two model files would land in the same place.")
+    for group in groups:
+        for file in group["files"]:
+            check_published(file)
 
-    # Embeddings: intfloat/multilingual-e5-small at a pinned revision, only the files E5 needs.
-    e5 = pins()["embedding_model"]
-    e5_dir = store / "embeddings" / "e5-small"
-    for name, asset in e5["files"].items():
-        fetch(f"{e5['upstream']}/resolve/{e5['revision']}/{name}", e5_dir / name,
-              asset["size"], asset["sha256"])
-    (e5_dir / ".download_complete").write_text(json.dumps(
-        {"repo": e5["model_id"], "revision": e5["revision"], "files": len(e5["files"])},
-        indent=2) + "\n", encoding="utf-8")
-    copy_tree(e5_dir, models / "embeddings" / "e5-small")
+    config = payload / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "models.json").write_text(json.dumps({"groups": groups}, indent=1) + "\n",
+                                        encoding="utf-8")
+    sizes = {group["id"]: sum(file["size"] for file in group["files"]) for group in groups}
+    e5_size = pins()["embedding_model"]["files"]["model.onnx"]["size"]
+    (config / "models.ini").write_text(
+        "[download]\n"
+        f"all_mb={round(sum(sizes.values()) / 1048576)}\n"
+        # lite reuses an earlier AI Tutor's chat model, so it never downloads one
+        f"lite_mb={round((sum(sizes.values()) - sizes['chat_model']) / 1048576)}\n"
+        "[e5]\n"
+        f"model_onnx_size={e5_size}\n", encoding="utf-8")
+    for group in groups:
+        log(f"{group['label']}: {len(group['files'])} files, {sizes[group['id']] / 1e6:.0f} MB")
+    log(f"models.json: {sum(sizes.values()) / 1e9:.2f} GB to download on the first start")
 
-    stage_chat_model(payload, cache, ollama_store)
+
+def hugging_face(upstream: str, revision: str, path: str) -> str:
+    return f"{upstream.rstrip('/')}/resolve/{revision}/{path}"
 
 
-def stage_chat_model(payload: Path, cache: Path, seed_store: Path | None) -> None:
-    """Builds the Ollama model store the laptop reads, holding only the pinned chat model.
+def model_file(url: str, dest: str, size: int, digest: str) -> dict:
+    return {"url": url, "dest": dest, "size": int(size), "sha256": digest}
 
-    The manifest and every blob come from Ollama's registry and are checked against the pinned
-    digests (blobs already in `seed_store`, such as ~/.ollama/models, are reused once they
-    verify). The pinned Ollama then opens the store once, while it is still writable: Ollama
-    0.40 adds a manifests-v2 folder and metadata files the first time it reads a store, and
-    on a laptop the store sits read-only in Program Files, where those writes would fail.
-    """
+
+def written(dest: str, data: bytes) -> dict:
+    return {"dest": dest, "text": data.decode("utf-8"), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def tts_group() -> dict:
+    """The Piper voice, where AI_TUTOR_TTS_MODEL_DIR points: models\\tts."""
+    pin = json.loads((PINS / "tts-model.json").read_text(encoding="utf-8"))
+    return {"id": "tts", "label": "the voice", "files": [
+        model_file(hugging_face(pin["upstream"], pin["revision"], asset["path"]), f"tts/{name}",
+                   asset["size"], asset["sha256"])
+        for name, asset in pin["files"].items()]}
+
+
+def stt_group() -> dict:
+    """Canary, in models\\stt\\<model>, with the model-manifest.json the speech provider checks
+    at start, as ai_tutor.tools.fetch_stt_model writes it."""
+    pin = json.loads((PINS / "stt-canary-model.json").read_text(encoding="utf-8"))
+    folder = f"stt/{pin['model_id']}"
+    files = [model_file(asset.get("upstream") or hugging_face(pin["upstream"], pin["revision"], name),
+                        f"{folder}/{name}", asset["size"], asset["sha256"])
+             for name, asset in pin["files"].items()]
+    manifest = {
+        "model_id": pin["model_id"],
+        "candidate": pin["candidate"],
+        "upstream": pin["upstream"],
+        "revision": pin["revision"],
+        "sha256": {name: value["sha256"] for name, value in pin["files"].items()},
+    }
+    text = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    return {"id": "stt", "label": "speech recognition", "files": files,
+            "writes": [written(f"{folder}/model-manifest.json", text)]}
+
+
+def e5_group() -> dict:
+    """E5, only the files it needs, where AITUTOR_EMBEDDING_MODEL_PATH points."""
+    pin = pins()["embedding_model"]
+    return {"id": "embeddings", "label": "textbook search", "files": [
+        model_file(hugging_face(pin["upstream"], pin["revision"], asset.get("source_path", name)),
+                   f"embeddings/e5-small/{name}", asset["size"], asset["sha256"])
+        for name, asset in pin["files"].items()]}
+
+
+def chat_model_group() -> dict:
+    """The chat model as an Ollama store: every blob from the registry, by digest, and the
+    manifest, which is fetched here, checked against its pin and shipped, so the laptop never
+    asks the registry what a tag means today. The laptop writes it once every blob is in place.
+    The store is writable there, so Ollama 0.40 adds its manifests-v2 folder itself."""
     pin = pins()["chat_model"]
     name, tag = pin["tag"].split(":")
     registry = f"https://registry.ollama.ai/v2/library/{name}"
     raw = fetch_manifest(f"{registry}/manifests/{tag}", pin["manifest"])
     manifest = json.loads(raw)
-    digests = [manifest["config"], *manifest["layers"]]
-    if set(pin["layers"].values()) != {item["digest"] for item in digests}:
+    layers = [manifest["config"], *manifest["layers"]]
+    if set(pin["layers"].values()) != {item["digest"] for item in layers}:
         raise SystemExit(f"{pin['tag']}: the registry manifest lists other layers than the pins.")
+    files = [model_file(f"{registry}/blobs/{item['digest']}",
+                        f"ollama/blobs/{item['digest'].replace(':', '-')}", item["size"],
+                        item["digest"].split(":", 1)[1])
+             for item in layers]
+    return {"id": "chat_model", "label": "the tutor model", "files": files,
+            "writes": [written(f"ollama/manifests/registry.ollama.ai/library/{name}/{tag}", raw)]}
 
-    staging = fresh(cache / "ollama-staging")
-    (staging / "blobs").mkdir()
-    for item in digests:
-        blob_name = item["digest"].replace(":", "-")
-        hexdigest = item["digest"].split(":", 1)[1]
-        seeded = seed_store / "blobs" / blob_name if seed_store else None
-        if seeded and seeded.is_file() and seeded.stat().st_size == item["size"] \
-                and sha256(seeded) == hexdigest:
-            source = seeded
-        else:
-            source = fetch(f"{registry}/blobs/{item['digest']}",
-                           cache / "ollama-blobs" / blob_name, item["size"], hexdigest)
-        shutil.copy2(source, staging / "blobs" / blob_name)
-    manifest_path = staging / "manifests" / "registry.ollama.ai" / "library" / name / tag
-    manifest_path.parent.mkdir(parents=True)
-    manifest_path.write_bytes(raw)
 
-    settle_store_with_ollama(payload, staging, pin["tag"])
-    copy_tree(staging, payload / "models" / "ollama")
-    size = sum(p.stat().st_size for p in (staging / "blobs").iterdir())
-    log(f"{pin['tag']}: {size / 1e9:.2f} GB, store settled by ollama {pins()['ollama']['version']}")
+def check_published(file: dict) -> None:
+    """Asks for the file's first byte, as the laptop's resumed downloads ask for the rest: the
+    host must answer, honour ranges, and hold a file of the pinned size."""
+    request = urllib.request.Request(file["url"], headers={
+        "Range": "bytes=0-0", "User-Agent": "ai-tutor-payload/1"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            status, content_range = response.status, response.headers.get("Content-Range", "")
+    except OSError as error:
+        raise SystemExit(f"{file['url']}: {error}; the laptop could not download it.") from error
+    if status != 206:
+        raise SystemExit(f"{file['url']}: answered {status} to a range request; an interrupted "
+                         "download could not resume.")
+    if not content_range.endswith(f"/{file['size']}"):
+        raise SystemExit(f"{file['url']}: holds a file of another size ({content_range}), not "
+                         "the pinned one.")
 
 
 def fetch_manifest(url: str, digest: str) -> bytes:
@@ -315,46 +430,6 @@ def fetch_manifest(url: str, digest: str) -> bytes:
     if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
         raise SystemExit(f"{url}: the manifest changed upstream; it no longer matches the pin.")
     return raw
-
-
-def settle_store_with_ollama(payload: Path, store: Path, tag: str) -> None:
-    """Lets the pinned Ollama finish laying out `store` the way it reads it: the bundled
-    ollama.exe on Windows, or the ollama on PATH elsewhere, which must be the same version."""
-    pinned = pins()["ollama"]["version"]
-    executable = payload / "ollama" / "ollama.exe" if os.name == "nt" else Path(need("ollama"))
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}", "OLLAMA_MODELS": str(store),
-           "OLLAMA_NOPRUNE": "1"}
-    server = subprocess.Popen([str(executable), "serve"], env=env, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
-    base = f"http://127.0.0.1:{port}"
-    try:
-        for _ in range(100):
-            try:
-                with urllib.request.urlopen(f"{base}/api/version", timeout=2) as response:
-                    version = json.load(response)["version"]
-                    break
-            except OSError:
-                time.sleep(0.3)
-        else:
-            raise SystemExit("ollama serve did not start to settle the model store.")
-        if version != pinned:
-            raise SystemExit(f"Settling the store needs ollama {pinned}; {executable} is {version}.")
-        with urllib.request.urlopen(f"{base}/api/tags", timeout=60) as response:
-            listed = [model["name"] for model in json.load(response)["models"]]
-        if tag not in listed:
-            raise SystemExit(f"ollama {version} does not list {tag} in the staged store: {listed}")
-        request = urllib.request.Request(f"{base}/api/show", data=json.dumps({"model": tag}).encode(),
-                                         headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=120):
-            pass
-    finally:
-        server.terminate()
-        server.wait(timeout=30)
-    if not (store / "manifests-v2").is_dir():
-        raise SystemExit("ollama did not create manifests-v2; the store would fail read-only.")
 
 
 def step_library(payload: Path, cache: Path) -> None:
@@ -392,26 +467,19 @@ def step_library(payload: Path, cache: Path) -> None:
 
 
 def step_app(payload: Path, cache: Path) -> None:
-    """The profile, the launcher, the redistributable and what the build put in."""
+    """The profile, the launcher and what the build put in."""
     (payload / "profiles").mkdir(parents=True, exist_ok=True)
     shutil.copy2(BACKEND / "profiles" / "reference-8gb.toml", payload / "profiles")
     installer = REPO / "packaging" / "installer"
     copy_tree(installer / "launcher", payload / "launcher")
     shutil.copy2(installer / "aitutor.ico", payload / "launcher" / "aitutor.ico")
 
-    redist = pins()["vc_redist"]
     library = content_pins()["textbook_library"]
-    cached = fetch(redist["url"], cache / "downloads" / f"vc_redist-{redist['version']}.x64.exe",
-                   redist["size"], redist["sha256"])
-    (payload / "redist").mkdir(exist_ok=True)
-    shutil.copy2(cached, payload / "redist" / "vc_redist.x64.exe")
 
     profile = (BACKEND / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8")
     if f'"{pins()["chat_model"]["tag"]}"' not in profile:
         raise SystemExit("reference-8gb.toml and pins/runtime.json name different chat models.")
     script = (installer / "AITutor.iss").read_text(encoding="utf-8")
-    if f'#define VCRedistVersion "{redist["version"]}"' not in script:
-        raise SystemExit("AITutor.iss and pins/runtime.json name different VC++ runtimes.")
     # A lite install copies exactly these files from a tester's E5 folder.
     e5_files = "|".join(sorted(name.replace("/", "\\") for name in pins()["embedding_model"]["files"]))
     if f'#define E5Files "{e5_files}"' not in script:
@@ -419,6 +487,7 @@ def step_app(payload: Path, cache: Path) -> None:
 
     config = payload / "config"
     config.mkdir(exist_ok=True)
+    crt = config / "vc-crt.json"
     (config / "expected-files.json").write_text(json.dumps(EXPECTED_FILES, indent=2) + "\n",
                                                encoding="utf-8")
     commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True).stdout
@@ -432,6 +501,7 @@ def step_app(payload: Path, cache: Path) -> None:
         "ollama": pins()["ollama"]["version"],
         "chat_model": pins()["chat_model"]["tag"],
         "embedding_model": f"{pins()['embedding_model']['model_id']}@{pins()['embedding_model']['revision'][:12]}",
+        "vc_crt": json.loads(crt.read_text(encoding="utf-8"))["version"] if crt.is_file() else None,
         "textbook_library": (f"{library['release']}: {library['books']} books"
                              if (payload / "library" / "user-library.db").is_file() else None),
     }, indent=2) + "\n", encoding="utf-8")
@@ -447,7 +517,8 @@ def app_version() -> str:
 def step_manifest(payload: Path, cache: Path) -> None:
     """Prunes build-only files, compiles every .py ahead of time, checks the expected files,
     and records a SHA-256 for every file in config/manifest.json."""
-    for relative in PRUNE_DIRS:
+    # models\ and redist\ are what builds before first-start downloads left in a reused --out.
+    for relative in (*PRUNE_DIRS, "models", "redist"):
         shutil.rmtree(payload / relative, ignore_errors=True)
     site = payload / "python" / "Lib" / "site-packages"
     for library in site.rglob("*.lib"):  # link-time import libraries
@@ -455,9 +526,8 @@ def step_manifest(payload: Path, cache: Path) -> None:
     for junk in [*payload.rglob("__pycache__"), *payload.rglob(".DS_Store")]:
         shutil.rmtree(junk) if junk.is_dir() else junk.unlink()
 
-    # The app folder is read-only to students, so Python can never write .pyc files there;
-    # without these every start recompiles torch and transformers in memory. Hash-based .pyc
-    # files stay valid however the installer sets file times.
+    # The launcher tells Python never to write .pyc files in the app folder, so they ship
+    # compiled; hash-based .pyc files stay valid however the installer sets file times.
     compiled = subprocess.run(
         [str(build_python()), "-m", "compileall", "-q", "-j", "0",
          "--invalidation-mode", "unchecked-hash", str(payload / "python" / "Lib")],
@@ -469,12 +539,14 @@ def step_manifest(payload: Path, cache: Path) -> None:
     if missing:
         raise SystemExit(f"The payload is missing {', '.join(missing)}.")
 
-    # The installer's free-space check needs the installed size (the redistributable stays out).
+    # The installer's free-space check needs the installed size, and what the first start adds.
     build_json = payload / "config" / "build.json"
     build = json.loads(build_json.read_text(encoding="utf-8"))
-    installed = sum(p.stat().st_size for p in payload.rglob("*")
-                    if p.is_file() and p.parts[len(payload.parts)] != "redist")
+    installed = sum(p.stat().st_size for p in payload.rglob("*") if p.is_file())
     build["payload_mb"] = round(installed / 1048576)
+    listed = json.loads((payload / "config" / "models.json").read_text(encoding="utf-8"))
+    build["models_mb"] = round(sum(file["size"] for group in listed["groups"]
+                                   for file in group["files"]) / 1048576)
     build_json.write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
 
     entries = {}
@@ -497,9 +569,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, default=REPO / "build" / "payload")
     parser.add_argument("--cache", type=Path, default=REPO / "build" / "cache")
-    parser.add_argument("--ollama-store", type=Path,
-                        help="an Ollama model store to reuse verified blobs from, such as "
-                             "~/.ollama/models, instead of downloading them; only read")
+    parser.add_argument("--crt-dir", type=Path,
+                        help="the Visual C++ runtime folder to copy beside python.exe, "
+                             ".../VC/Redist/MSVC/<version>/x64/Microsoft.VC143.CRT; found with "
+                             "vswhere on Windows, needed elsewhere")
     parser.add_argument("--only", nargs="+", choices=STEPS, help="run just these steps")
     parser.add_argument("--skip", nargs="+", choices=STEPS, default=[], help="skip these steps")
     args = parser.parse_args()
@@ -507,14 +580,13 @@ def main() -> int:
     need("uv")
     payload, cache = args.out.resolve(), args.cache.resolve()
     payload.mkdir(parents=True, exist_ok=True)
-    store = args.ollama_store.expanduser().resolve() if args.ollama_store else None
     started = time.monotonic()
     for step in STEPS:
         if step in args.skip or (args.only and step not in args.only):
             continue
         log(f"--- {step}")
-        if step == "models":
-            step_models(payload, cache, store)
+        if step == "crt":
+            step_crt(payload, cache, args.crt_dir.expanduser().resolve() if args.crt_dir else None)
         else:
             globals()[f"step_{step}"](payload, cache)
     log(f"done in {(time.monotonic() - started) / 60:.1f} min: {payload}")

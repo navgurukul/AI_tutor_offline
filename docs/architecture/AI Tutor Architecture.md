@@ -227,11 +227,11 @@ code but not part of the v1 API.
 
 | Constraint | Consequence for the design |
 |---|---|
-| **No internet at runtime**, often none at install either | Every model, library and asset ships in the installer. No CDN, no telemetry upload, no model downloads. |
+| **No internet at runtime**; at install, often only a slow, shared connection | The installer carries the program and the textbook library. The models (about 2.5 GB) download once, on the first start, from their pinned sources: resumable, and checked against pinned SHA-256s (08 §9.7). After that nothing goes over the network: no CDN at runtime, no telemetry upload. A laptop that never has internet gets the models folder copied in. *Changed 27 Oct 2026: every model used to ship inside the installer.* |
 | **8 GB laptops with ~1.4–2.9 GiB actually free** (measured: 2.9 GiB free when Ollama starts, 18 Sep; 1.4 GiB free when the chat model loaded in the qwen3.5 run, `docs/experiments/EXP-qwen35-target-run.md`) | Memory is the tightest budget in the system (§5). Every resident model must be accounted for. |
 | **4 CPU cores shared by everything** | The language model is CPU-bound. Speech, retrieval and ingestion must not compete with it during a turn (02 §6). |
-| **School IT has admin rights only at install time** | Updates must apply without admin: executables in Program Files, everything mutable in ProgramData (08). |
-| **AppLocker and antivirus on school machines** | No executables launched from ProgramData; vendored Python instead of PyInstaller. |
+| **School IT has admin rights only at install time** | Updates must apply without admin: executables in Program Files, everything mutable in ProgramData (08). Test builds install per user and need no admin at all (08 §9). |
+| **AppLocker and antivirus on school machines** | No executables launched from ProgramData; vendored Python instead of PyInstaller. The per-user test build runs from `%LOCALAPPDATA%\Programs`, which default AppLocker rules block (08 §9.10). |
 | **Shared laptops** | A student's history and books can be seen by the next student unless we design for it (09 §4). |
 
 ### 4. System context
@@ -1070,7 +1070,7 @@ Visible changes from the POC: errors now have a `code`. The turn stream's events
 | UI | `sentences.ts` | Splits the streaming answer into speakable sentences (the POC's `drainSentences`) |
 | UI | `useTts` + `usePlayer` | Requests one WAV per sentence, prefetches the next, plays them back to back with Web Audio |
 | Backend (`speech/providers/sherpa`) | Silero VAD | Detects speech start and end in the incoming audio |
-| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx: NeMo Canary-180M-Flash in the development profile, decoded again while the student speaks for live text (§5.3); the streaming Zipformer in the shipped profile (D-2) |
+| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx NeMo Canary-180M-Flash in development and shipped profiles, decoded again while the student speaks for live text (§5.3) |
 | Backend (`speech` component) | `speech_text.py` | Rewrites a sentence for speaking: numbers, units, formulas, symbols, markdown (§6) |
 | Backend (`speech/providers/sherpa`) | `TextToSpeech` | sherpa-onnx VITS engine with the Piper voice `en_IN-indian_accent_60` |
 | Backend (`speech` component) | `SpeechService` | Engine lifecycle, thread pool, limits, readiness. Reaches the engines only through the `SpeechToText` and `TextToSpeech` ports (14). |
@@ -1178,8 +1178,7 @@ at end of speech. That replaces the POC branch's approach of re-uploading the wh
 1.1 s for a rough live transcript, which decodes the same audio many times.
 
 Whisper gives no partial text while the student speaks. The UI shows a listening animation and
-a level meter instead. If the pilot shows students need live text, a streaming model (sherpa-onnx
-streaming Zipformer) can send `partial` messages through the same protocol with no API change.
+a level meter instead. Canary supplies live partial text through the existing speech protocol.
 
 **Choosing the model is decision D-2, settled by measurement in M1:**
 
@@ -1189,19 +1188,14 @@ streaming Zipformer) can send `partial` messages through the same protocol with 
 | Decode time per utterance | ≤ 0.5 s p90 for a 5 s question | Reference laptop, `speech_to_text.threads` = 2, while Ollama is idle |
 | Resident memory | ≤ 250 MB | Peak working set with the model loaded |
 
-Candidates, all runnable on sherpa-onnx: Whisper base.en (default), Moonshine base, streaming
-Zipformer (English), NeMo Canary-180M-Flash. Each is a value of `speech_to_text.model` in the profile, so trying one needs
-no code; an engine outside sherpa-onnx would be a new provider (14 §9). The recorded test set is a project asset: it lives in `content/eval/stt/`
-with consent records, and is reused for every future model change. `python -m
-ai_tutor.tools.compare_stt` runs such recordings through each model's live stream and reports
-the word error rates.
+The selected backend recognizer is NeMo Canary-180M-Flash, run through sherpa-onnx. The recorded
+student speech test set is a project asset in `content/eval/stt/` with consent records, and should be
+used for future model evaluations.
 
 **NeMo Canary-180M-Flash, with live text (the development profile).** `speech_to_text.model =
 "canary-180m-flash-int8"` runs NVIDIA's Canary-180M-Flash, int8, on sherpa-onnx's offline
-recognizer; `AITUTOR__SPEECH_TO_TEXT__MODEL=indian-english-zipformer-int8` switches back. Canary
-writes cased, punctuated text, so the case restorer is not loaded with it (`cased_output` on the
-`SpeechToText` port). It decodes clips, not streams, so `speech/providers/sherpa/canary.py` makes
-the live text without an API change:
+recognizer. It decodes clips, not streams, so `speech/providers/sherpa/canary.py` produces live
+text without an API change:
 
 - From the start of speech, with 500 ms of pre-roll, the audio is decoded again at least every
   0.6 s, or every three times the last decode's duration if that is longer, so a slow laptop
@@ -1213,13 +1207,9 @@ the live text without an API change:
 - Each decode has 500 ms of silence on both sides. Audio the VAD found no speech in is never
   decoded: sherpa-onnx makes Canary write a word for any audio that is not digital silence.
 
-First measurements, on 24 synthetic Indian-English questions with room noise, through each
-model's live stream (M1 Pro, two threads): Canary's word error rate was 21 % against the
-Zipformer's 37 %; it wrote 21 of 48 Indian names and subject terms right against 5 (Gandhiji 4 of
-4, Harappan 0 of 4, as "Harapan"), and showed its first words 0.6 s after speech began against
-1.2 s. It holds 0.42–0.59 GB resident, over the gate (the Zipformer holds 0.17 GB, plus 0.48 GB for
-its case restorer), and decodes for about 180 ms per second of speech against 16 ms. The student
-recordings decide D-2.
+An initial synthetic evaluation on 24 Indian-English questions measured 21 % word error rate and
+correctly transcribed 21 of 48 Indian names and subject terms. The synthetic test is not a
+substitute for evaluation on consented student recordings, which remain the release gate.
 
 #### 5.4 Chrome's on-device recognizer first (UI, ADR-0012)
 
@@ -2641,38 +2631,43 @@ proposed minimum; whether to support them with a smaller model is decision D-6.
 
 ### 9. Test builds: the Windows installer as built
 
-> **As built**, as of commit `fb490d8` (15 Oct 2026). §1–§8 describe the production target. This
-> section describes what the test installer puts on a laptop today, for internal testing on the
-> reference laptop. §9.9 lists where it differs from the target. The tester's guide is
-> `packaging/installer/README.md`.
+> **As built**, as of 27 Oct 2026. §1–§8 describe the production target. This section describes
+> what the test installer puts on a laptop today, for internal testing on the reference laptop:
+> since 27 Oct 2026 it installs per user without administrator rights, and the models download on
+> the first start instead of shipping inside it. §9.9 lists where it differs from the target. The
+> tester's guide is `packaging/installer/README.md`.
 
 #### 9.1 The pieces
 
 | Piece | Where | Job |
 |---|---|---|
-| Pins | `packaging/pins/runtime.json` (Python, VC++ runtime, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-model.json`, `stt-case-restorer.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads. A mismatch stops the build. |
-| Payload build | `backend/tools/payload/build_payload.py` | Downloads, checks and lays out everything the laptop needs in `build/payload`. Runs on macOS, Linux or Windows. |
-| Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **full** and **lite** (§9.3). One screen, then install. Runs elevated. |
-| Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
-| CI | `.github/workflows/windows-installer.yml` | Builds both variants on a `windows-latest` runner when a tag `installer-*` is pushed. |
+| Pins | `packaging/pins/runtime.json` (Python, the VC++ runtime's minimum version, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-canary-model.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads or the laptop downloads. A mismatch stops the build, or the laptop's download. |
+| Payload build | `backend/tools/payload/build_payload.py` | Downloads, checks and lays out the program in `build/payload`, and writes `config\models.json`, the list of models the laptop downloads. Runs on macOS, Linux or Windows. |
+| Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **online** and **lite** (§9.3). One screen, then install. Runs as the signed-in user, never elevated, and carries no models. |
+| Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Downloads whatever models are missing, starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
+| Model downloader | `packaging/installer/launcher/aitutor_models.py` | The launcher's first-start download: resumable, every file checked against its pinned SHA-256 (§9.7). Tested by `packaging/installer/tests/`. |
+| CI | `.github/workflows/windows-installer.yml` | Tests the downloader, then builds both variants on a `windows-latest` runner when a tag `installer-*` is pushed. |
 
 #### 9.2 Building the payload and the installers
 
 ```mermaid
 flowchart LR
-  trigger["Push a tag installer-*<br/>or run from the Actions tab"] --> restore
+  trigger["Push a tag installer-*<br/>or run from the Actions tab"] --> test
   subgraph ci["windows-installer.yml · windows-latest runner"]
-    restore["Restore the cache<br/>downloads · models · ollama-blobs<br/>keyed by packaging/pins/*.json"] --> build
-    build["build_payload.py<br/>python → ollama → packages → web<br/>→ models → library → app → manifest"] --> payload[("build/payload<br/>config/build.json")]
+    test["pytest packaging/installer/tests<br/>the model downloader"] --> restore
+    restore["Restore the cache<br/>downloads<br/>keyed by packaging/pins/*.json"] --> build
+    build["build_payload.py<br/>python → crt → ollama → packages → web<br/>→ models → library → app → manifest"] --> payload[("build/payload<br/>config/build.json · config/models.json")]
     payload --> save["Save the cache<br/>before the compile"]
     save --> inno["Install Inno Setup 6.7.3<br/>SHA-256 checked"]
     inno --> iscc["ISCC AITutor.iss<br/>once per variant"]
   end
   pins["packaging/pins/*.json<br/>backend/uv.lock · frontend/pnpm-lock.yaml"] -. "every download checked" .-> build
-  up["python-build-standalone · Ollama release<br/>registry.ollama.ai · Hugging Face<br/>Python package index"] --> build
+  up["python-build-standalone · Ollama release<br/>Python package index"] --> build
+  vs["Visual Studio on the runner<br/>VC++ runtime DLLs, found with vswhere"] --> build
+  hosts["registry.ollama.ai · Hugging Face · GitHub<br/>the models' hosts"] -. "chat model manifest;<br/>one byte of each model file" .-> build
   rel["GitHub release library-2026-10-15<br/>gh with GH_TOKEN"] --> build
-  iscc -- "full" --> fa["Artifact AITutor-Setup-tag-full<br/>.exe + .bin"]
-  iscc -- "/DLite" --> la["Artifact AITutor-Setup-tag-lite<br/>.exe + .bin"]
+  iscc -- "online" --> oa["Artifact AITutor-Setup-tag-online<br/>one .exe"]
+  iscc -- "/DLite" --> la["Artifact AITutor-Setup-tag-lite<br/>one .exe"]
 ```
 
 The payload build runs these steps in order; `--only` and `--skip` take their names.
@@ -2680,114 +2675,124 @@ The payload build runs these steps in order; `--only` and `--skip` take their na
 | Step | Puts in `build/payload` | Checks, and why |
 |---|---|---|
 | `python` | `python\`: CPython 3.12.15 for Windows from python-build-standalone (`install_only_stripped`) | Pinned digest. Not PyInstaller: nothing unpacks itself into a temp folder, which school antivirus watches. |
+| `crt` | The Visual C++ runtime DLLs (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`) beside `python.exe`, from Visual Studio's redistributable `Microsoft.VC14x.CRT` folder; `config\vc-crt.json` | At least the pinned version (14.44). ONNX Runtime and pymupdf need `msvcp140.dll`, which a fresh Windows lacks, and Setup has no admin rights to run vc_redist. Windows looks for a `.pyd`'s DLLs in `python.exe`'s folder first, so the app-local copy is the one used. Found with `vswhere` on Windows; elsewhere `--crt-dir`. |
 | `ollama` | `ollama\`: Ollama 0.40.0 for Windows, CPU runners only | Pinned digest. The CUDA and Vulkan runners are dropped (1.8 GB), so a GPU runner can never be picked. `llama-server.exe` and the ggml DLLs must stay. |
-| `packages` | Every wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; torch is the CPU build. |
+| `packages` | Every runtime wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; no PyTorch packages in the runtime. |
 | `web` | `web\`: `pnpm build` of `frontend/` | `index.html` exists. |
-| `models` | `models\stt\` (Indian-English Zipformer int8, case restorer), `models\tts\` (Piper `en_IN-indian_accent_60`), `models\embeddings\e5-small\` (`intfloat/multilingual-e5-small` at a pinned revision), `models\ollama\` (`qwen3.5:2b-q4_K_M`) | Speech models through the repository's own fetch tools, which check their pins. The chat model's manifest and every blob are checked against the registry digests in the pins; `--ollama-store ~/.ollama/models` reuses blobs that verify. The pinned Ollama then opens the store once, because Ollama 0.40 adds `manifests-v2` the first time it reads a store, and on the laptop the store is read-only. |
-| `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the build ships, or the tutor would refuse it. |
-| `app` | `profiles\reference-8gb.toml`, `launcher\`, `redist\vc_redist.x64.exe`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned VC++ runtime and the pinned E5 files. |
-| `manifest` | Prunes build-only files (headers, link libraries, IDLE, `torch\include`), compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`, writes `config\manifest.json` (SHA-256 of every file) and the installed size into `build.json` | Every expected file is present. Students cannot write to Program Files, so without shipped `.pyc` files every start would recompile torch and transformers in memory. |
+| `models` | No models: `config\models.json`, what the laptop downloads on its first start (§9.7), and `config\models.ini`, its sizes for Setup. Four groups, smallest first: the Piper voice, Canary with its `model-manifest.json`, E5, and the chat model as an Ollama store (every blob, and the manifest, which is fetched here, checked against its pinned digest and shipped in `models.json`) | Each file's address, size and SHA-256 come from the pins. The build asks every address for its first byte: the host must answer `206` and report the pinned size, so a laptop never meets a file it cannot fetch or resume. |
+| `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the laptop downloads, or the tutor would refuse it. |
+| `app` | `profiles\reference-8gb.toml`, `launcher\`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned E5 files. |
+| `manifest` | Prunes build-only files (headers, link libraries and IDLE), and the `models\` and `redist\` an older build left in a reused folder; compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`; writes `config\manifest.json` (SHA-256 of every file), and the installed size and the models' size into `build.json` | Every expected file is present. The launcher tells Python never to write `.pyc` files in the app folder, so they ship precompiled. |
 
 The CI cache is keyed by the hash of `packaging/pins/*.json` and is saved before the compile, so
-a failed compile keeps the ~5 GB of downloads. Both variants are compiled from the one payload:
-lite with `/DLite` and an installed size that leaves out `ollama\` and `models\ollama\`. Each
-variant is its own artifact, kept 14 days. Built by hand, the payload needs uv, pnpm, `gh` (signed
-in) and the network, and the compile needs Windows (`packaging/installer/README.md`).
+a failed compile keeps the ~1.5 GB of downloads. Both variants are compiled from the one payload:
+lite with `/DLite` and an installed size that leaves out `ollama\`. Each variant is one `.exe`,
+its own artifact, kept 14 days. Built by hand, the payload needs uv, pnpm, `gh` (signed in) and
+the network, and the compile needs Windows (`packaging/installer/README.md`).
 
-#### 9.3 Full and lite
+#### 9.3 Online and lite
 
-| | Full | Lite |
+| | Online | Lite |
 |---|---|---|
-| Files | `AITutor-Setup-<version>-<commit>.exe` and its `.bin` | `AITutor-Setup-<version>-<commit>-lite.exe` and its `.bin` |
-| Download | About 2.9 GB | About 0.6 GB |
-| Ollama and chat model | Its own, in Program Files | The laptop's: by default the POC's `C:\Program Files\AITutor\runtime\ollama\ollama.exe` and `runtime\models\ollama`, or browsed to at install. Setup remembers them for the next install. |
-| E5 | Its own | Copied at install from a folder the tester picks (by default an earlier test build's), file by file, and refused unless the weights are exactly the bundled size |
-| Extra first page | – | "Use what is already on this laptop": each path with a ✓ or a "!" and a Browse button. Setup will not go on while any is missing. |
-| Silent install | `/SITEID=`, `/LIBRARY=replace` | The same, plus `/OLLAMAEXE=`, `/OLLAMAMODELS=`, `/E5DIR=` |
-| Everything else | Python, speech models, UI, launcher, textbook library | The same |
+| File | `AITutor-Setup-<version>-<commit>.exe` | `AITutor-Setup-<version>-<commit>-lite.exe` |
+| First start downloads | About 2.5 GB: chat model, E5, speech models | About 0.7 GB: speech models, and E5 unless Setup copied one in |
+| Ollama and chat model | Its own Ollama in the program folder; the chat model downloaded into the data folder | The laptop's: by default the POC's `C:\Program Files\AITutor\runtime\ollama\ollama.exe` and `runtime\models\ollama`, or browsed to at install. Setup remembers them for the next install. Never downloaded. |
+| E5 | Downloaded | Optional at install: copied from a folder the tester picks (by default this user's earlier install, or an earlier per-machine test build's) when it is the pinned model's size; downloaded otherwise. The first start checks a copied E5's SHA-256 and keeps it. |
+| Extra first page | – | "Use what is already on this laptop": each path with a ✓ or a "!" and a Browse button, and E5 marked as downloading when none is found. Setup will not go on while the Ollama paths are wrong. |
+| Silent install | `/SITEID=`, `/LIBRARY=replace`, `/DOWNLOADMODELS=yes` | The same, plus `/OLLAMAEXE=`, `/OLLAMAMODELS=`, `/E5DIR=` |
+| Everything else | Python, UI, launcher, textbook library | The same |
 
 An Ollama must be used with the model folder it wrote itself: a newer Ollama tries to upgrade an
 older one's folder and fails on a read-only one. Lite refuses an Ollama or model folder inside the
 test build's own folder, because Setup replaces that folder. Both variants share one `AppId`, so
-installing one over the other replaces it.
+installing one over the other replaces it. It is not the earlier, per-machine test builds'
+`AppId`: an administrator installed those, and a student can neither replace nor remove them.
 
 #### 9.4 What Setup does
 
 ```mermaid
 flowchart TD
-  run(["Run AITutor-Setup-….exe<br/>administrator prompt"]) --> variant{"Lite?"}
-  variant -- yes --> paths["Page: use what is already on this laptop<br/>ollama.exe · its model folder · e5-small<br/>found, or Browse"]
-  paths --> pathsok{"All three usable?"}
+  run(["Run AITutor-Setup-….exe<br/>as the signed-in user, no administrator prompt"]) --> variant{"Lite?"}
+  variant -- yes --> paths["Page: use what is already on this laptop<br/>ollama.exe · its model folder · e5-small (optional)<br/>found, or Browse"]
+  paths --> pathsok{"Ollama and its<br/>model folder usable?"}
   pathsok -- no --> paths
   pathsok -- yes --> page
-  variant -- no --> page["Page: Install AI Tutor<br/>64-bit Windows · memory · free disk<br/>textbook library · school or site ID"]
+  variant -- no --> page["Page: Install AI Tutor<br/>64-bit Windows · memory · free disk with the models<br/>textbook library · the first start's download · school or site ID"]
   page --> pageok{"Enough disk, valid site ID,<br/>8 GB or confirmed?"}
   pageok -- no --> page
-  pageok -- yes --> clear["Delete the old build's app folders<br/>and, when the library is replaced,<br/>its -wal and -shm files"]
-  clear --> copy["Copy the payload to Program Files<br/>and the library to ProgramData, when it goes in"]
-  copy --> vc["Install the VC++ runtime<br/>when the laptop's is older"]
-  vc --> e5["Lite: copy E5<br/>from the chosen folder"]
+  pageok -- yes --> clear["Delete the old build's program folders<br/>and, when the library is replaced,<br/>its -wal and -shm files"]
+  clear --> copy["Copy the program to LOCALAPPDATA\Programs<br/>and the library to LOCALAPPDATA\AITutor-Test\data,<br/>when it goes in"]
+  copy --> e5["Lite: copy E5<br/>from the chosen folder, if usable"]
   e5 --> cfg["Write config/device.json<br/>and config/launcher.json"]
   cfg --> check["aitutor_launcher.py --check"]
-  check -- fails --> warn["Message: send launcher.log to support<br/>the app is not started"]
-  check -- passes --> open(["Open the AI Tutor<br/>as the signed-in user"])
+  check -- fails --> warn["Message: send launcher.log to support<br/>the app is not started · exit code 9"]
+  check -- passes --> silent{"Silent?"}
+  silent -- no --> open(["Open the AI Tutor:<br/>its first start downloads the models"])
+  silent -- "yes, /DOWNLOADMODELS=yes" --> bg(["Start --download-models<br/>in the background · exit code 0"])
+  silent -- yes --> done(["Exit code 0"])
 ```
 
 | Step | Rule |
 |---|---|
-| Folder | Always `C:\Program Files\AITutor-Test`, with no folder page: AppLocker's default rules allow programs to run from Program Files (§1). Windows 10 1809 or later, 64-bit. |
-| Laptop check | Under 7,400 MB of memory (an "8 GB" laptop shows Windows about 7.7 GB), Setup asks "Install anyway?". Less free disk than the installed size plus 1 GB, and it refuses. |
+| Privileges | `PrivilegesRequired=lowest`, with no override: Setup never asks for administrator rights, and writes nothing to Program Files, ProgramData or HKLM. Its uninstall entry is the user's. |
+| Folder | Always `%LOCALAPPDATA%\Programs\AITutor-Test`, with no folder page. Windows 10 1809 or later, 64-bit. |
+| Laptop check | Under 7,400 MB of memory (an "8 GB" laptop shows Windows about 7.7 GB), Setup asks "Install anyway?". Less free disk, on the drive of `%LOCALAPPDATA%`, than the program, the first start's download and 1 GB together, and it refuses. |
 | Site ID | Optional, letters, digits, `-` and `_`, up to 40 characters, remembered for the next install. Written to `config\device.json`; nothing reads it yet. |
-| Upgrade | `python\`, `ollama\`, `models\`, `web\`, `profiles\` and `launcher\` are deleted before the copy, so no file of an older build lingers. Lite keeps an E5 that is already in place. `ProgramData` is never touched. |
-| VC++ runtime | 14.44 runs only when the registry shows an older one. torch, onnxruntime and pymupdf need `msvcp140.dll`, which a fresh Windows lacks and python-build-standalone does not ship. |
-| `launcher.json` | The install's name, the data folder, and which `ollama.exe` and model folder to use: the bundled ones, or lite's choices. |
-| Install check | `aitutor_launcher.py --check`: every file in `expected-files.json` exists; the bundled Python loads sqlite-vec and imports torch, sentence-transformers, sherpa-onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn and the app; `ollama.exe --version` runs; the profile's chat model is in the model folder (either manifest layout). |
-| First start | After a passing check, Setup starts the launcher with `ExecAsOriginalUser`, so the app runs as the student who started Setup, never as the administrator. A silent install does not start it. |
-| Uninstall | Removes `Program Files\AITutor-Test` and `ProgramData\AITutor-Test\cache`. It asks whether to delete the students' books, profiles, history and logs too, and keeps them by default. |
+| Upgrade | `python\`, `ollama\`, `web\`, `profiles\` and `launcher\` are deleted before the copy, so no file of an older build lingers. The data folder, with the downloaded models, is never touched; a model the new build pins differently downloads on its first start. |
+| VC++ runtime | Nothing to install: the payload carries the DLLs beside `python.exe` (§9.2, `crt`). |
+| `launcher.json` | The install's name, the data folder, which `ollama.exe` and model folder to use, and `chat_model`: `download` (online, the data folder's `models\ollama`) or `external` (lite's choices, never downloaded). |
+| Install check | `aitutor_launcher.py --check`: every file in `expected-files.json` exists; the bundled Python loads sqlite-vec and imports tokenizers, sherpa-onnx, onnxruntime, piper, pymupdf, fastapi, uvicorn and the app; `ollama.exe --version` runs; for lite, the profile's chat model is in the chosen model folder (either manifest layout). The downloaded models are not part of it: they come later, and `--check --models` checks them. |
+| First start | After a passing check, an interactive Setup starts the launcher, which downloads the models with a window that shows its progress (§9.7). A silent install starts nothing, unless `/DOWNLOADMODELS=yes`: then it starts `--download-models` in the background and exits without waiting. |
+| Exit code | 0 when the install and its check passed; 9 when the check failed (`GetCustomSetupExitCode`), so a deployment script sees it; 1 to 8 are Inno Setup's own. |
+| Uninstall | Removes the program folder and the data folder's `cache\`. It asks whether to delete the students' books, profiles, history and logs, and the downloaded models, too, and keeps them by default, so a reinstall needs no download. A silent uninstall keeps them. |
 
 #### 9.5 Install layout
 
 ```text
-C:\Program Files\AITutor-Test\            admin to change; students read and run
-├── python\                               CPython 3.12, every wheel and ai-tutor-backend; .pyc files shipped
-├── ollama\                               ollama.exe 0.40.0 and lib\ollama\ CPU runners (full only)
-├── models\
-│   ├── ollama\                           qwen3.5:2b-q4_K_M, the store already settled (full only)
-│   ├── embeddings\e5-small\              multilingual-e5-small (lite: copied in at install)
-│   ├── stt\                              indian-english-zipformer-int8\, case-restorer\
-│   └── tts\                              Piper en_IN-indian_accent_60: model.onnx, model.json
+%LOCALAPPDATA%\Programs\AITutor-Test\     the program, per Windows user
+├── python\                               CPython 3.12, every wheel and ai-tutor-backend, the VC++
+│                                         runtime DLLs; .pyc files shipped
+├── ollama\                               ollama.exe 0.40.0 and lib\ollama\ CPU runners (online only)
 ├── web\                                  the built UI, served by tutor-api
 ├── profiles\reference-8gb.toml
-├── launcher\                             aitutor_launcher.py, aitutor.ico
-└── config\                               build.json, manifest.json, expected-files.json (payload);
+├── launcher\                             aitutor_launcher.py, aitutor_models.py, aitutor.ico
+└── config\                               build.json, manifest.json, expected-files.json, models.json,
+                                          models.ini, vc-crt.json (payload);
                                           launcher.json, device.json (written by Setup)
 
-C:\ProgramData\AITutor-Test\              Users=Modify; data and logs kept on uninstall by default
+%LOCALAPPDATA%\AITutor-Test\              kept on uninstall by default
 ├── data\                                 user-library.db (textbooks and ingestion jobs), tutor.db (profiles, chats)
-├── logs\                                 launcher.log, backend.log, turns-backend.csv, backend.stdio.log,
-│                                         ollama.log, stt_latency.jsonl
-└── cache\huggingface\                    HF_HOME, never downloaded into (offline)
-
-%LOCALAPPDATA%\AITutor-Test\Browser\      the app window's own Chrome or Edge profile, per Windows user
+├── logs\                                 launcher.log, models.log, backend.log, turns-backend.csv,
+│                                         backend.stdio.log, ollama.log, stt_latency.jsonl
+├── models\                               downloaded on the first start (§9.7)
+│   ├── ollama\                           qwen3.5:2b-q4_K_M, as Ollama reads it (online only)
+│   ├── embeddings\e5-small\              multilingual-e5-small (lite: copied in at install, or downloaded)
+│   ├── stt\                              canary-180m-flash-int8\, with model-manifest.json
+│   ├── tts\                              Piper en_IN-indian_accent_60: model.onnx, model.json
+│   ├── .models-state.json                each file verified in place, and its SHA-256
+│   └── download-status.json              how far the last download got
+├── cache\huggingface\                    HF_HOME, never downloaded into
+└── Browser\                              the app window's own Chrome or Edge profile
 ```
 
 ```mermaid
 flowchart LR
-  subgraph pf["Program Files/AITutor-Test · read-only to students"]
-    py["python<br/>CPython 3.12 + wheels + ai-tutor-backend"]
-    ol["ollama<br/>Ollama 0.40, CPU runners · full only"]
-    mo["models<br/>ollama (full only) · embeddings/e5-small<br/>stt · tts"]
+  subgraph pf["LOCALAPPDATA/Programs/AITutor-Test · the program"]
+    py["python<br/>CPython 3.12 + wheels + ai-tutor-backend<br/>+ VC++ runtime DLLs"]
+    ol["ollama<br/>Ollama 0.40, CPU runners · online only"]
     web["web<br/>built UI"]
-    lc["launcher · profiles · config"]
+    lc["launcher · profiles · config<br/>models.json"]
   end
   subgraph poc["Program Files/AITutor · the POC, never changed"]
     pol["runtime/ollama/ollama.exe"]
     pom["runtime/models/ollama"]
   end
-  subgraph pd["ProgramData/AITutor-Test · Users=Modify"]
+  subgraph la["LOCALAPPDATA/AITutor-Test · the user's data"]
+    mo["models<br/>ollama (online only) · embeddings/e5-small<br/>stt · tts"]
     db[("data<br/>user-library.db · tutor.db")]
     lg[["logs"]]
   end
+  hosts["Hugging Face · GitHub<br/>registry.ollama.ai"]
   subgraph procs["Processes · loopback only"]
     p1["pythonw.exe aitutor_launcher.py<br/>owns the Job Object"]
     p2["ollama.exe serve<br/>127.0.0.1:11435"]
@@ -2795,10 +2800,12 @@ flowchart LR
     p4["chrome or msedge --app<br/>profile in LOCALAPPDATA"]
   end
   lc --> p1
+  hosts -. "first start only:<br/>resumable, SHA-256 checked" .-> p1
+  p1 -- downloads --> mo
   p1 -- starts --> p2
   p1 -- starts --> p3
   p1 -. "opens, outside the job" .-> p4
-  ol -- full --> p2
+  ol -- online --> p2
   pol -. lite .-> p2
   pom -. lite .-> p2
   mo --> p2
@@ -2854,8 +2861,12 @@ sequenceDiagram
   participant W as Chrome or Edge window
 
   S->>L: AI Tutor (test build) shortcut
-  L->>L: take mutex Global\AITutor-Test.Launcher, check ports 11435 and 8756 are free
-  L->>L: "Starting…" window, create the Job Object
+  L->>L: take mutex Global\AITutor-Test.Launcher, create the Job Object
+  opt a model in config/models.json is not in place and verified
+    L->>L: download window: each file to .part, resumed with Range, SHA-256 checked, moved into place
+    Note over S,L: Cancel, or closing the window, keeps what arrived for the next start
+  end
+  L->>L: "Starting…" window, check ports 11435 and 8756 are free
   L->>O: ollama serve, in the job
   loop backoff 100 ms doubling to 2 s, up to 60 s
     L->>O: GET /api/version
@@ -2879,16 +2890,32 @@ sequenceDiagram
 | Concern | As built |
 |---|---|
 | Single instance | Mutex `Global\AITutor-Test.Launcher`, named after `launcher.json`. A second start, or any start while `/health` answers, only opens another window. |
-| Pre-flight | Port 11435 or 8756 in use stops the start with a message. There is no manifest check at start; Setup's `--check` covers the install. |
-| Readiness | Ollama gets 60 s; tutor-api gets 300 s, because the first start on a slow laptop loads torch, E5 and the speech models. A small Tk "Starting…" window shows meanwhile. |
+| Models | Before anything starts, every file `config\models.json` lists must be in place and recorded as verified; whatever is not is downloaded first (below). |
+| Pre-flight | Port 11435 or 8756 in use stops the start with a message. There is no program manifest check at start; Setup's `--check` covers the install. |
+| Readiness | Ollama gets 60 s; tutor-api gets 300 s, because the first start on a slow laptop loads E5 and the speech models. A small Tk "Starting…" window shows meanwhile. |
 | Job Object | Ollama and tutor-api join a job with `KILL_ON_JOB_CLOSE`, and Ollama's runners inherit it, so nothing outlives the launcher, however it ends. The browser stays outside the job. |
 | Window | Chrome, then Edge; otherwise the default browser, which cannot be watched. `--app=http://127.0.0.1:8756/`, `--user-data-dir` in `%LOCALAPPDATA%\AITutor-Test\Browser`, `--disable-extensions`, `--no-first-run`, `--no-default-browser-check`. |
 | Window closed | The browser can hand the window to a process it already runs for that profile and exit at once, so the launcher watches the profile's `lockfile` (Windows) or `SingletonLock` (macOS) rather than its child. |
 | Supervision | A child that exits on its own is restarted once. A second exit is logged and left: the window shows the tutor as unavailable. |
 | Stop | `POST /internal/shutdown` with the per-start token, then up to 10 s for tutor-api to exit. If the request fails or the time runs out, the process is ended by force. Then Ollama is terminated and the job closed. |
 | Errors | One sentence in a Windows message box, with the path of `launcher.log`. |
-| Logs | `launcher.log`, plain text, rotated at 1 MB × 3. `ollama.log` and `backend.stdio.log` are the children's output; the previous run's copy is kept as `.1`. |
-| Flags | `--check` (Setup's install check) and `--no-browser` (support and tests). `AITUTOR_LAUNCHER_PYTHON`, `AITUTOR_LAUNCHER_OLLAMA`, `AITUTOR_LAUNCHER_OLLAMA_MODELS` and `AITUTOR_DATA_DIR` replace the bundled paths for a smoke test outside Windows. |
+| Logs | `launcher.log`, plain text, rotated at 1 MB × 3; the downloads also go to `models.log`. `ollama.log` and `backend.stdio.log` are the children's output; the previous run's copy is kept as `.1`. |
+| Flags | `--check` (Setup's install check; `--check --models` also checks the models), `--download-models` (download and check the models with no window, then exit with a code that says how it went) and `--no-browser` (support and tests). `AITUTOR_LAUNCHER_PYTHON`, `AITUTOR_LAUNCHER_OLLAMA`, `AITUTOR_LAUNCHER_OLLAMA_MODELS` and `AITUTOR_DATA_DIR` replace the bundled paths for a smoke test outside Windows. |
+
+**The first-start download** (`launcher\aitutor_models.py`, standard library only) follows Ella
+Desktop's model delivery. It runs before anything else, from the launcher's window, from
+`--download-models`, or in the background after a silent install with `/DOWNLOADMODELS=yes`:
+
+| Concern | As built |
+|---|---|
+| What | `config\models.json`, written by the payload build from the pins: each file's address (Hugging Face at a pinned revision, GitHub, or the Ollama registry by digest), destination under `<data>\models`, size and SHA-256, smallest group first. Lite leaves out the chat model. |
+| In place | A file is in place when it exists at its size and `.models-state.json` records its SHA-256. A file at the right size but not recorded (copied in by hand, or lite's E5) is hashed once and kept if it is the pinned one. A newer build that pins a different file downloads that file. |
+| Resuming | Each file is written to `<file>.part`. An attempt with a partial file asks for the rest (`Range: bytes=N-`) and appends on `206`; a `200` starts the file again; a `416` whose length matches the partial file finishes it. Every attempt asks the published address again, because the registry and Hugging Face redirect to signed CDN addresses that expire. |
+| Checking | The SHA-256 is computed as the bytes arrive (over the partial file first, when resuming). Only a file of the pinned size and SHA-256 is moved into place (`os.replace`, retried for 5 s while an antivirus scanner holds it). A file that fails is deleted, so it is never resumed forever. Generated files (Canary's `model-manifest.json`, the Ollama manifest) are written once their group is whole, so Ollama never sees a model with missing blobs. |
+| Failures | A read that stalls for 60 s, a dropped connection and 408, 429 or 5xx are retried 5 times, 5, 10, 20 and 40 s apart, keeping what arrived. A refusal, or an answer of the wrong length (a school filter, a Wi-Fi sign-in page), a full disk and a failed checksum stop at once. The window says which, in a sentence, with **Try again**. Free space for what is left plus 1 GB is checked before the download starts. |
+| One at a time | An exclusive lock on `<data>\models\.download.lock`. A launcher that finds another download running, such as Setup's background one, shows its progress from `download-status.json` until it ends, then checks what it left. |
+| Network | The Windows proxy settings and certificate store, through Python's `urllib`. A PAC-only proxy is not supported. |
+| `--download-models` exit codes | 0 all in place; 10 network or busy; 11 blocked; 12 disk; 13 checksum; 14 another download running; 130 stopped with Ctrl+C. |
 
 The launcher starts each child with no console window (`CREATE_NO_WINDOW`), in the data folder,
 with this environment:
@@ -2896,11 +2923,11 @@ with this environment:
 | Process | Variable | Value |
 |---|---|---|
 | Ollama | `OLLAMA_HOST` | `127.0.0.1:11435`: never 11434, so it does not collide with a separately installed Ollama |
-| | `OLLAMA_MODELS` | `launcher.json`'s model folder: the bundled one, or lite's choice |
-| | `OLLAMA_NOPRUNE`, `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_NUM_PARALLEL` | `1`, `1`, `1`. The model folder is read-only, and Ollama runs the chat model only. |
+| | `OLLAMA_MODELS` | `launcher.json`'s model folder: `<data>\models\ollama`, or lite's choice |
+| | `OLLAMA_NOPRUNE`, `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_NUM_PARALLEL` | `1`, `1`, `1`. Blobs downloaded before their manifest must not be pruned, lite's model folder is read-only, and Ollama runs the chat model only. |
 | tutor-api | `PACKAGED` | `true` |
 | | `AITUTOR_PROFILE` | `<app>\profiles\reference-8gb.toml` |
-| | `AITUTOR_MODELS_DIR`, `AITUTOR_EMBEDDING_MODEL_PATH`, `AI_TUTOR_TTS_MODEL_DIR` | `<app>\models`, its `embeddings\e5-small` and its `tts` |
+| | `AITUTOR_MODELS_DIR`, `AITUTOR_EMBEDDING_MODEL_PATH`, `AI_TUTOR_TTS_MODEL_DIR` | `<data>\models`, its `embeddings\e5-small` and its `tts` |
 | | `AITUTOR_DB_PATH`, `AITUTOR_TUTOR_DB_PATH` | `<data>\data\user-library.db`, `<data>\data\tutor.db` |
 | | `AITUTOR_LOG_DIR` | `<data>\logs` |
 | | `WEB_DIR` | `<app>\web` |
@@ -2908,7 +2935,7 @@ with this environment:
 | | `AITUTOR_CONTROL_TOKEN` | 32 random bytes, new at each start |
 | | `AITUTOR_BUILD_ID` | The commit in `config\build.json`, such as `fb490d8` |
 | | `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_HOME` | `1`, `1`, `<data>\cache\huggingface` |
-| | `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`, `PYTHONNOUSERSITE` | `1`: the app folder is read-only, and its `.pyc` files ship prebuilt |
+| | `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`, `PYTHONNOUSERSITE` | `1`: the app's `.pyc` files ship prebuilt, matching its manifest |
 
 #### 9.8 What tutor-api does for a packaged build
 
@@ -2932,14 +2959,15 @@ token and the shutdown route, and the build id in the version.
 
 | Area | Target (§1–§8, 12) | Test build today |
 |---|---|---|
-| Installer | WiX MSI and Burn bundle | Inno Setup: a small `.exe` and one `.bin` beside it, one screen, unsigned |
+| Installer | WiX MSI and Burn bundle | Inno Setup: one `.exe`, one screen, unsigned, per user without administrator rights; scriptable with `/VERYSILENT` and exit codes |
+| Models | Ship with the install, nothing downloaded (01 §3) | Downloaded on the first start from their pinned sources, resumable and SHA-256 checked (§9.7) |
 | Launcher | `AITutor.exe`, Go, signed, tray icon (12) | `aitutor_launcher.py` on the bundled `pythonw.exe`, standard library only, no tray |
-| Folders | `Program Files\AITutor` holds the runtime; `ProgramData\AITutor` holds versioned `app\` and `content\`, and `state\` | `Program Files\AITutor-Test` holds runtime and app; `ProgramData\AITutor-Test` holds `data\`, `logs\` and `cache\` |
+| Folders | `Program Files\AITutor` holds the runtime; `ProgramData\AITutor` holds versioned `app\` and `content\`, and `state\` | Per user: `%LOCALAPPDATA%\Programs\AITutor-Test` holds runtime and app; `%LOCALAPPDATA%\AITutor-Test` holds `data\`, `logs\`, `models\` and `cache\` |
 | Updates | Signed packages from the inbox, with rollback (§5) | None: a new build is installed over the old one, which replaces the app and keeps the data |
 | Manifest | Signed `runtime\payload.json`, checked at every start | Unsigned `config\manifest.json` and `build.json`; Setup's `--check` checks that the expected files exist |
 | Curated library | `content\current\library.db`, read-only | None yet; the NCERT library ships as the student library (§9.6) |
 | State database | `state.db`: sessions, turns, jobs | `tutor.db` (profiles, chats); ingestion jobs are in `user-library.db` |
-| Embeddings | Ollama runs the embedding model (01 §6) | E5 runs inside tutor-api (sentence-transformers on torch), so Ollama loads one model |
+| Embeddings | Ollama runs the embedding model (01 §6) | E5 runs inside tutor-api on ONNX Runtime, so Ollama loads one model |
 | Closing the window | The backend keeps running; idle shutdown after 30 minutes (§4) | Stops everything and frees the memory: the window's lifetime is the app's |
 | Single instance | Mutex and a named-pipe hand-off; a message for another Windows account | Mutex; a second start opens another window |
 | Crash | Restart once; a second crash within 5 minutes stops the stack and shows it in the tray | Restart each child once; a second crash is logged and left |
@@ -2950,16 +2978,24 @@ token and the shutdown route, and the build id in the version.
 
 #### 9.10 Known limits
 
+- **AppLocker.** The program runs from `%LOCALAPPDATA%\Programs`. A school image whose AppLocker
+  rules allow programs only from Program Files and Windows (the default rules, 01 §3) blocks it;
+  such a laptop needs an exception or a per-machine build.
+- **Per Windows user.** Each account that uses the AI Tutor installs it and downloads the models
+  (2.5 GB) itself.
+- **Internet once.** The first start needs about 2.5 GB of internet (lite about 0.7 GB). A laptop
+  that never has internet needs another laptop's `models` folder copied into place before its
+  first start; the launcher checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns about an unknown publisher, and a school image with AppLocker
   publisher rules may block it (D-8, R-10).
 - **Licences are not cleared** (D-3). The Piper voice, espeak-ng (GPL-3.0) and the NCERT text ship
-  inside the build. Test builds are for internal testing only, not for schools.
-- **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
-  runner about 2.3 GB, including the 671 MB vision projector the chat does not need (G10), and
-  tutor-api about 1.35 GB (torch, E5 and the speech models). This is the number to watch on an
-  8 GB laptop (R-1).
+  inside the build or are downloaded by it. Test builds are for internal testing only, not for
+  schools.
+- **Memory.** The previous Mac measurement (about 3.7 GB after a few questions) predates the
+  ONNX migration and included the PyTorch runtime. Re-measure tutor-api and the full stack on the
+  reference 8 GB laptop before revising the memory budget (R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of
-  this backend used 0.40.0. If lite misbehaves, the full variant is the comparison. Moving or
+  this backend used 0.40.0. If lite misbehaves, the online variant is the comparison. Moving or
   uninstalling that Ollama breaks a lite install until lite is installed again.
 
 ## 09 · Security and privacy
@@ -3293,7 +3329,7 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 | ID | Decision | Options | Decided by | Owner | Needed by |
 |---|---|---|---|---|---|
 | D-1 | Production chat model | qwen3.5:2b (current default; ~2.2 GiB on device; no cache reuse in today's layout, follow-ups 2.7× slower to first word; an exact replay reused it on the dev Mac, 05 §2), qwen2.5:1.5b (~1.0 GiB; reuses cache), text-only qwen3.5 | Memory fit (01 §5.2), groundedness, latency on the 20-question set | AI lead | End of M0 |
-| D-2 | STT model | Whisper base.en, Moonshine base, streaming Zipformer | Gates in 04 §5.3 | Speech/ML | Mid M1 |
+| D-2 | STT model | NeMo Canary-180M-Flash (selected; pending student-speech release evaluation), Whisper base.en, Moonshine base | Gates in 04 §5.3 | Speech/ML | Mid M1 |
 | D-3 | Licences | espeak-ng (GPL-3.0), Indian_accent_60 (no licence), NCERT text redistribution | Legal | Management | Before pilot |
 | D-4 | History on shared laptops | Keep 30 days with Clear history; add "new student" mode; keep none | Privacy review, teacher feedback | Product | M2 |
 | D-5 | Keep students' original PDFs | Keep (allows re-ingest), discard (saves disk) | Disk budget | Product | M2 |
@@ -5291,9 +5327,8 @@ Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
 - Both engines give `useTranscriber` the same messages (`partial`, then one `final`), so the
   composer does not know which engine ran (04 §5.4).
 - The fallback is NeMo Canary-180M-Flash on Sherpa, chosen by the team after trying each approach
-  on its own branch: it writes cased, punctuated text and shows the words while the student
-  speaks (04 §5.3). The development profile runs it; the shipped profile still runs the Zipformer
-  until the installer carries Canary. Either is one profile value away.
+  on its own branch: it writes punctuated text and shows the words while the student speaks
+  (04 §5.3). Both development and shipped profiles use it.
 
 #### Consequences
 
@@ -5329,10 +5364,21 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **08 §9 · Test builds install per user, and download the models on the first start.** Setup
+  now needs no administrator rights: the program goes in `%LOCALAPPDATA%\Programs\AITutor-Test`,
+  and data, logs and models in `%LOCALAPPDATA%\AITutor-Test`. The VC++ runtime DLLs ship beside
+  `python.exe` instead of through vc_redist. The installer is one `.exe` that carries the program
+  and the textbook library but no models. On the first start the launcher downloads them (about
+  2.5 GB) from their pinned sources, resumably and SHA-256 checked, like Ella Desktop's model
+  delivery. Setup runs silently from a script, with exit codes and an optional background
+  download. The variants are now online and lite; full is gone. §9.1–§9.5, §9.7, §9.9 and §9.10
+  changed. 01 §3's "no model downloads" now reads as a one-time download, because a 2.9 GB
+  installer that needed an administrator kept the AI Tutor off laptops.
+
 - **ADR-0012 accepted, with Canary as the fallback; 04 §5.3 Canary, new.** The team chose the
   hybrid: Chrome's on-device recognizer first, NeMo Canary-180M-Flash in the backend otherwise.
-  04 §5.3 describes Canary and its live text, with first measurements against the Zipformer,
-  and the components table names it. §5.4 says which model Sherpa runs and how long the UI
+  04 §5.3 describes Canary and its live text, and the components table names it. §5.4 says which
+  model Sherpa runs and how long the UI
   waits for the final after a tap. ADR-0012's status and decision changed.
 - **ADR-0012, new: Chrome's on-device recognizer first, Sherpa as the fallback.** Speech input
   uses Chrome's recognizer when its language pack is ready, installs the pack on the student's

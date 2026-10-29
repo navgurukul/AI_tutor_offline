@@ -1,149 +1,202 @@
 # Windows test installer
 
-Builds `AITutor-Setup-<version>-<commit>.exe` and the `.bin` file beside it. Together they
-install the whole AI Tutor on a Windows 10 or 11 laptop that has no internet. The installer
-carries Python, Ollama, the chat model, E5, the speech models, the built UI and a textbook
-library.
+Builds `AITutor-Setup-<version>-<commit>.exe`, one file.
 
-This is a **test build** for internal testing on the reference laptop. It is unsigned, and the
-start-up is handled by an interim launcher until `AITutor.exe` (architecture 12) exists.
+- **No administrator rights.** It installs the AI Tutor for the signed-in Windows user, and never shows a UAC prompt.
+- **What it carries:** Python, Ollama, the built UI and a textbook library.
+- **What it doesn't carry:** the models. The AI Tutor downloads them, about 2.5 GB, the first time it starts.
+- **Interrupted downloads resume.** If the connection drops, or the window is closed, the next attempt carries on where it stopped.
+- **Offline afterwards.** Once the models are in place, the AI Tutor works without internet.
+
+This is a **test build** for internal testing on the reference laptop. It is unsigned, and an interim launcher handles start-up until `AITutor.exe` (architecture 12) exists.
 
 It comes in two variants:
 
-| Variant | Download | For |
+| Variant | Downloads on the first start | For |
 |---|---|---|
-| **Full** | about 2.9 GB | Any laptop. Carries its own Ollama and chat model. |
-| **Lite** (`…-lite.exe`) | about 0.6 GB: Ollama, the chat model and E5 left out | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC), and a copy of E5. Setup finds them, or you browse to them, and refuses to install while any is missing. |
+| **Online** | about 2.5 GB: the chat model, E5 and the speech models | Any laptop with internet for the first start. Carries its own Ollama. |
+| **Lite** (`…-lite.exe`) | about 0.7 GB: the speech models, and E5 unless Setup finds a copy | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC). Setup finds it, or you browse to it, and refuses to install while it is missing. |
 
-Both install **beside** the POC, in their own folders and with their own "AI Tutor (test build)"
-shortcuts, and never change the POC's files, shortcuts or data.
+Both install **beside** the POC, in their own folders and with their own "AI Tutor (test build)" shortcuts. They never change the POC's files, shortcuts or data.
 
 ## Build it
 
 **On GitHub (recommended).** Push a tag that starts with `installer-`, from any branch:
 
 ```bash
-git tag installer-0.1.0-test6
-git push origin installer-0.1.0-test6
+git tag installer-0.2.0-test1
+git push origin installer-0.2.0-test1
 ```
 
-The **Windows installer** workflow (`.github/workflows/windows-installer.yml`) builds the payload
-once on a Windows runner, compiles both variants from it with Inno Setup, and uploads each as
-its own artifact: `AITutor-Setup-<tag>-full` and `AITutor-Setup-<tag>-lite`, each holding an
-`.exe` and its `.bin`. A first run downloads about 5 GB; later runs reuse the cached
-downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
+The **Windows installer** workflow (`.github/workflows/windows-installer.yml`) does the following:
 
-To download an installer, open the run's page, choose **Summary** in the left sidebar, and click
-the variant you need under **Artifacts**. GitHub serves artifacts slowly, so expect a long download.
+1. Tests the model downloader on Windows.
+2. Builds the payload once on a Windows runner.
+3. Compiles both variants from it with Inno Setup.
+4. Uploads each as its own artifact: `AITutor-Setup-<tag>-online` and `AITutor-Setup-<tag>-lite`, each holding one `.exe`.
+
+A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
+
+To download an installer, open the run's page, choose **Summary** in the left sidebar, and click the variant you need under **Artifacts**.
 
 **By hand.** The payload builds on macOS, Linux or Windows; only the compile needs Windows.
 
 ```bash
 # needs uv, pnpm and the network
 python3 backend/tools/payload/build_payload.py --out build/payload
-# reuse the chat model you already pulled instead of downloading 1.9 GB:
-python3 backend/tools/payload/build_payload.py --out build/payload --ollama-store ~/.ollama/models
 ```
 
-Then, on Windows, with [Inno Setup 6.6 or later](https://jrsoftware.org/isdl.php) (the pinned
-version is in `packaging/pins/runtime.json`):
+On Windows, the build finds the Visual C++ runtime DLLs in Visual Studio with `vswhere`. Elsewhere, pass `--crt-dir`, a copy of Visual Studio's `VC/Redist/MSVC/<version>/x64/Microsoft.VC143.CRT` folder, or skip that step with `--skip crt manifest` for a payload you only test with.
+
+Then, on Windows, with [Inno Setup 6.6 or later](https://jrsoftware.org/isdl.php) (the pinned version is in `packaging/pins/runtime.json`):
 
 ```powershell
-ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPayloadMB=3800 packaging\installer\AITutor.iss
+ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPayloadMB=600 packaging\installer\AITutor.iss
 ```
 
-`build/payload/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and
-`/DPayloadMB`. Add `/DLite` for the lite variant, with `/DPayloadMB` reduced by the size of
-`ollama\` and `models\ollama\`. Every download is checked against `packaging/pins/` and
-`backend/uv.lock`, and the build stops on any mismatch.
+`build/payload/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and `/DPayloadMB`. For the lite variant, add `/DLite` and reduce `/DPayloadMB` by the size of `ollama\`. Every download is checked against `packaging/pins/` and `backend/uv.lock`, and the build stops on any mismatch.
 
-**The textbook library** is too big for git, so it is a release file of this repository,
-pinned in `packaging/pins/content.json`. The build downloads it with `gh`, so a build by hand
-needs `gh auth login` first. To ship a new library:
+**What the laptop downloads** is `config/models.json`. The payload build writes it from the pins:
+- each file's address, at the pinned revision or digest
+- its size and SHA-256
 
-1. Build it with the development app, which keeps it in `backend/data/user-library.db`, and stop
-   the backend.
-2. Copy it with SQLite's backup, then on the copy run `VACUUM` and `PRAGMA journal_mode=DELETE`,
-   so the `.db` file is the whole library.
-3. Zip the copy, upload the zip as a new release (`gh release create library-<date> <zip>
-   --prerelease`), and update the size, SHA-256 and counts in `content.json`.
+To make sure a laptop never meets a file it cannot fetch, the build asks every address for its first byte. The build stops if any of these fail:
+- the host doesn't answer
+- it doesn't honour range requests, which resuming needs
+- it holds a file of another size
+
+**The textbook library** is too big for git, so it is a release file of this repository, pinned in `packaging/pins/content.json`. The build downloads it with `gh`, so a build by hand needs `gh auth login` first. The release is internal, so laptops could not download it; that is why the installer carries the library. To ship a new library:
+
+1. Build it with the development app, which keeps it in `backend/data/user-library.db`, and stop the backend.
+2. Copy it with SQLite's backup, then on the copy run `VACUUM` and `PRAGMA journal_mode=DELETE`, so the `.db` file is the whole library.
+3. Zip the copy, upload the zip as a new release (`gh release create library-<date> <zip> --prerelease`), and update the size, SHA-256 and counts in `content.json`.
 
 ## Test it on the laptop
 
-1. Copy **both** files, the `.exe` and the `.bin`, into one folder on the laptop.
-2. Turn off Wi-Fi, so the test proves the app works offline.
-3. Double-click the `.exe`. Windows SmartScreen warns about an unknown publisher, because the
-   build is unsigned. Choose **More info → Run anyway**, then accept the administrator prompt.
-4. **Lite only:** the first screen shows the three things lite reuses, and whether Setup found
-   each one. Choose **Browse…** for any marked "!", then **Next**:
+1. Sign in to Windows as a **standard user**, not an administrator, so the test proves Setup needs no admin rights.
+2. Copy the `.exe` to the laptop and double-click it. Windows SmartScreen warns about an unknown publisher, because the build is unsigned: choose **More info → Run anyway**. There is no administrator prompt.
+3. **Lite only:** the first screen shows what lite reuses, and whether Setup found each one. Choose **Browse…** for any marked "!", then **Next**:
 
    | What | Where Setup looks first | Browse to |
    |---|---|---|
    | Ollama program | `C:\Program Files\AITutor\runtime\ollama\ollama.exe` (the POC's) | `ollama.exe` |
    | Ollama model folder | `C:\Program Files\AITutor\runtime\models\ollama` (the POC's) | The folder with `manifests` and `blobs` that holds `qwen3.5:2b-q4_K_M` |
-   | E5 embedding model | `C:\Program Files\AITutor-Test\models\embeddings\e5-small` (any earlier test build) | An `e5-small` folder, for example copied from another laptop's test build |
+   | E5 embedding model (optional) | This user's earlier install, then `C:\Program Files\AITutor-Test\models\embeddings\e5-small` (an earlier, per-machine test build) | An `e5-small` folder, for example on a USB stick |
 
-   Pick an Ollama together with the model folder **it** uses: a newer Ollama tries to upgrade an
-   older one's folder, and fails on a read-only one. Setup remembers the Ollama paths for the next
-   install. It copies E5 into the test build's folder, so a copy on a USB stick can be removed
-   afterwards, and it checks that the copy is the same E5 model the build uses.
-5. The next screen shows the laptop's memory and free disk, and the textbook library. A laptop
-   with no library gets this build's. One that has a library keeps it, unless you tick
-   **Replace the textbook library on this laptop**, which also replaces any books added there.
-   Enter a school or site ID if you have one, then choose **Install**.
-6. Setup copies the files (about 3.8 GB for full, 1.9 GB for lite), installs the Microsoft
-   Visual C++ runtime if the laptop needs it, and checks that Python and Ollama run. This takes a
-   few minutes.
-7. The AI Tutor opens by itself in a Chrome or Edge window. A small "Starting…" window shows
-   first; the first start can take a minute or more on a slow laptop.
+   - Pick an Ollama together with the model folder **it** uses: a newer Ollama tries to upgrade an older one's folder, and fails on a read-only one.
+   - Setup remembers the Ollama paths for the next install.
+   - E5 is optional. Setup copies a copy it finds into the AI Tutor's model folder, and the first start checks it and keeps it. Without one, the first start downloads E5 (470 MB).
+4. The next screen shows:
+   - the laptop's memory
+   - its free disk, which must hold the models too
+   - the size of the first start's download
+   - the textbook library
 
-Closing the AI Tutor window stops everything and frees the memory. Open it again with
-**AI Tutor (test build)** on the desktop or in the Start menu. **AI Tutor (test build) Logs** in
-the Start menu opens the log viewer.
+   A laptop with no library gets this build's. One that has a library keeps it, unless you tick **Replace the textbook library on this laptop**, which also replaces any books added there. Enter a school or site ID if you have one, then choose **Install**.
+5. Setup copies the files and checks that Python and Ollama run. This takes a minute or two.
+6. The AI Tutor opens by itself.
+   - The first time, a window shows the models downloading: how much has arrived, and about how long is left. It needs internet for this.
+   - **Cancel**, or closing the window, keeps what has arrived; the next start carries on from there.
+   - If the download stops, the window says why (no connection, a busy server, a blocked network, a full disk), with **Try again**.
+   - Once the models are in place, a "Starting…" window shows, then the AI Tutor opens in a Chrome or Edge window. The first start can take a minute or more on a slow laptop.
+7. Turn off Wi-Fi, close the AI Tutor and open it again, to prove it works offline.
 
-The POC and the test build use the same ports, so only one can run at a time. The POC keeps
-running after its window closes: close its console window, or restart the laptop, before
-starting the test build.
+To test resuming:
+1. Turn Wi-Fi off partway through the download.
+2. The window retries a few times, then offers **Try again**.
+3. Turn Wi-Fi back on and choose it. The bar carries on from where it was.
 
-For IT, Setup also installs without any screens:
+Closing the AI Tutor window stops everything and frees the memory. Open it again with **AI Tutor (test build)** on the desktop or in the Start menu. **AI Tutor (test build) Logs** in the Start menu opens the log viewer.
+
+The POC and the test build use the same ports, so only one can run at a time. The POC keeps running after its window closes: close its console window, or restart the laptop, before starting the test build.
+
+## Install from a script
+
+Setup runs with no screens and no UAC prompt, so a deployment script or a scheduled task can install it as the signed-in user, in the background:
 
 ```powershell
-AITutor-Setup-0.1.0-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /SITEID=MH-PUNE-042
+$setup = Start-Process .\AITutor-Setup-0.2.0-<commit>.exe -Wait -PassThru -ArgumentList `
+  '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
+  '/LOG=C:\Temp\aitutor-setup.log', '/SITEID=MH-PUNE-042', '/DOWNLOADMODELS=yes'
+$setup.ExitCode
 ```
 
-A silent lite install takes the paths as `/OLLAMAEXE=`, `/OLLAMAMODELS=` and `/E5DIR=`, and stops
-if any is missing; Setup's log in `%TEMP%` says which. `/LIBRARY=replace` replaces a library the
-laptop already has.
+| Option | What it does |
+|---|---|
+| `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` | No screens and no questions. Setup never needs a restart. |
+| `/CLOSEAPPLICATIONS` | Closes a running AI Tutor whose files Setup replaces. |
+| `/LOG=<file>` | Setup's log. Without it, Setup writes one to `%TEMP%\Setup Log *.txt` anyway. |
+| `/SITEID=<id>` | The school or site ID: letters, digits, `-` and `_`. |
+| `/DOWNLOADMODELS=yes` | Once Setup is done, starts the model download in the background, so the first start finds the models in place. Setup does not wait for it. |
+| `/LIBRARY=replace` | Replaces a textbook library the laptop already has. |
+| `/OLLAMAEXE=`, `/OLLAMAMODELS=`, `/E5DIR=` | **Lite only:** the paths of its first screen. A silent lite install stops if the Ollama paths are wrong, and Setup's log says which. |
+
+Setup's exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Installed, and its check passed. |
+| 9 | Installed, but its check failed: Python or Ollama does not run. `launcher.log` says why. |
+| 1 to 8 | Inno Setup's own: Setup could not start, was cancelled, or failed while installing. |
+
+### Downloading the models from a script
+
+The launcher downloads and checks the models with no window when given `--download-models`. Its exit code says how it went:
+- It is safe to run again, and to run while a download is going: what is in place is kept.
+- An interrupted download carries on where it stopped.
+- `python.exe` prints the progress; `pythonw.exe` prints nothing.
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
+& "$app\python\python.exe" "$app\launcher\aitutor_launcher.py" --download-models
+$LASTEXITCODE
+```
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Every model is in place and verified. | |
+| 10 | The connection failed, dropped or stalled, or the server stayed busy, after 5 tries. | Run it again later. |
+| 11 | The network refused the download, or answered with a page of its own. | Sign in to the Wi-Fi, or allow the hosts below. |
+| 12 | Not enough free disk. | Free space; the message says how much is needed. |
+| 13 | A file arrived but is not the pinned one. It was deleted. | Run it again. If it happens again, report it: the file changed upstream. |
+| 14 | Another download into the same folder is running. | Wait for it. |
+| 130 | Stopped with Ctrl+C. | Run it again to carry on. |
+
+`aitutor_launcher.py --check --models` checks the installed program and the models without starting anything (exit code 0 or 1).
+
+While a download runs, `%LOCALAPPDATA%\AITutor-Test\models\download-status.json` says how far it is, for a script that wants to watch it: `state`, `done_bytes`, `total_bytes`, `item`, `attempt`, `trouble`. `logs\models.log` has each file's start, resume point, retries and end.
+
+**Hosts the first start downloads from**, for a school firewall or proxy:
+
+| Host | Serves |
+|---|---|
+| `huggingface.co`, `*.hf.co` | E5, Canary (speech recognition) and the Piper voice |
+| `github.com`, `release-assets.githubusercontent.com` | The Silero voice-activity model |
+| `registry.ollama.ai`, `*.r2.cloudflarestorage.com` | The chat model |
+
+The downloads use the proxy set in Windows' Internet Options, and trust the certificates in Windows' certificate store. A proxy configured only by a PAC script (automatic configuration) is not supported: set the proxy explicitly, or set `HTTPS_PROXY` for the user.
 
 ### Putting another textbook library on the laptop
 
-Setup installs the library the build carries (step 5). To use a different one, built on another
-machine:
+Setup installs the library the build carries (step 4). To use a different one, built on another machine:
 
-1. Close the AI Tutor window, and wait until `python.exe` and `ollama.exe` are gone from Task
-   Manager.
-2. In `C:\ProgramData\AITutor-Test\data\`, delete `user-library.db-wal` and
-   `user-library.db-shm` if they are there. Builds before this one were killed rather than
-   stopped, which left these files behind, and SQLite reads a new `user-library.db` through a
-   leftover `-wal` file as an empty library, without any error.
-3. Copy the library in as `user-library.db`, replacing the old one. It replaces any books students
-   added on this laptop.
-4. Start the AI Tutor. The `library.opened` line in `backend.log` names the file and counts its
-   books and passages per grade and subject. It is a warning when the library is empty.
+1. Close the AI Tutor window, and wait until `python.exe` and `ollama.exe` are gone from Task Manager.
+2. In `%LOCALAPPDATA%\AITutor-Test\data\`, delete `user-library.db-wal` and `user-library.db-shm` if they are there. SQLite reads a new `user-library.db` through a leftover `-wal` file as an empty library, without any error.
+3. Copy the library in as `user-library.db`, replacing the old one. It replaces any books students added on this laptop.
+4. Start the AI Tutor. The `library.opened` line in `backend.log` names the file and counts its books and passages per grade and subject. It is a warning when the library is empty.
 
-Each question's `rag.searched` line lists the distances of the nearest passages. An empty list
-means the library has nothing for that grade and subject. Distances that are all above
-`max_distance` mean the passages were found but judged too far from the question.
+Each question's `rag.searched` line lists the distances of the nearest passages:
+- An empty list means the library has nothing for that grade and subject.
+- If every distance is above `max_distance`, the passages were found but judged too far from the question.
 
 ### What to send back
 
-Note the version the AI Tutor shows under **Start Asking** and at the bottom of the chat sidebar,
-such as `Version 0.1.0+e612ab0`: the part after `+` is the commit the build was made from. Zip
-`C:\ProgramData\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt`:
+Note the version the AI Tutor shows under **Start Asking** and at the bottom of the chat sidebar, such as `Version 0.1.0+e612ab0`: the part after `+` is the commit the build was made from. Zip `%LOCALAPPDATA%\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt` (or the `/LOG=` file):
 
 | File | What it holds |
 |---|---|
-| `launcher.log` | Start, stop, restarts, the install check |
+| `launcher.log` | Start, stop, restarts, the install check, and the downloads |
+| `models.log` | Each model file's download: where it resumed, retries, and why it stopped |
 | `backend.log`, `turns-backend.csv` | The backend's events and per-turn timings |
 | `backend.stdio.log` (and `.1`) | Errors from before logging starts, and from a crash |
 | `ollama.log` | Model loads and memory |
@@ -154,48 +207,46 @@ The logs never contain students' questions in a packaged build.
 
 | Where | What |
 |---|---|
-| `C:\Program Files\AITutor-Test\` | `python\` (CPython 3.12 and every wheel), `ollama\` (CPU only; not in lite), `models\` (lite has no chat model, and copies E5 from the folder chosen at install), `web\`, `profiles\`, `launcher\`, `config\`. Read-only to students. |
-| `C:\ProgramData\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles and chats, `tutor.db`), `logs\`, `cache\`. Writable by every user. |
-| `%LOCALAPPDATA%\AITutor-Test\Browser` | The app window's own Chrome or Edge profile, per Windows user |
+| `%LOCALAPPDATA%\Programs\AITutor-Test\` | The program: `python\` (CPython 3.12, every wheel, and the Visual C++ runtime DLLs), `ollama\` (CPU only; not in lite), `web\`, `profiles\`, `launcher\`, `config\` |
+| `%LOCALAPPDATA%\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles and chats, `tutor.db`), `logs\`, `cache\`, `models\` (what the first start downloads), and `Browser\` (the app window's own Chrome or Edge profile) |
 
-Setup writes `config\launcher.json` with the data folder and which Ollama and model folder to
-use: the bundled ones, or for lite the ones on its first screen, by default the POC's
-`runtime\ollama\ollama.exe` and `runtime\models\ollama`. Ollama always runs on the model folder
-it wrote itself: a newer Ollama would try to upgrade the folder, which is read-only in Program
-Files.
+Everything is per Windows user. Nothing is written to Program Files, ProgramData or HKLM, and nothing is installed system-wide:
+- **No vc_redist:** the Visual C++ runtime DLLs that onnxruntime and pymupdf need sit beside `python.exe`, where Windows looks first.
+- **Uninstall** is in Settings → Apps, and needs no administrator either.
 
-The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`, so no console
-window appears. It does the following:
-- starts Ollama on port 11435 and tutor-api on 8756, inside a Windows Job Object, so neither can
-  outlive it
+Setup writes `config\launcher.json`: the data folder, and which Ollama and model folder to use.
+- **Online:** its own `ollama\ollama.exe`, with the chat model downloaded into `models\ollama`.
+- **Lite:** the ones on its first screen, by default the POC's `runtime\ollama\ollama.exe` and `runtime\models\ollama`, and `"chat_model": "external"`, so the chat model is never downloaded.
+
+Ollama always runs on the model folder it wrote itself: a newer Ollama would try to upgrade the folder, which is read-only in the POC's Program Files.
+
+The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`, so no console window appears. It does the following:
+- downloads whatever the models folder lacks (`launcher\aitutor_models.py`):
+  - Each file goes to `<file>.part` and is resumed with an HTTP range request.
+  - Each is checked against the SHA-256 pinned at build time, and only then moved into place.
+  - `.models-state.json` records what is verified, so a later build that pins a different file downloads that file again.
+  - A file copied in by hand is checked once and kept.
+- starts Ollama on port 11435 and tutor-api on 8756, inside a Windows Job Object, so neither can outlive it
 - restarts either one once if it crashes
 - opens Chrome, or Edge if Chrome is missing, in app mode
-- stops everything when that window closes: it asks tutor-api to stop through
-  `POST /internal/shutdown`, with a token made for that start, so the backend closes its
-  databases; after 10 seconds, or if the request fails, it stops it by force
+- stops everything when that window closes: it asks tutor-api to stop through `POST /internal/shutdown`, with a token made for that start, so the backend closes its databases; after 10 seconds, or if the request fails, it stops it by force
 
 `aitutor_launcher.py --check` is the install check that Setup runs.
 
-Uninstalling removes `Program Files\AITutor-Test` and asks whether to delete the students' books,
-profiles, history and logs in `ProgramData\AITutor-Test`. It keeps them by default, and never
-touches the POC.
+Uninstalling removes the program and asks whether to delete the students' books, profiles, history and logs, and the downloaded models, in `%LOCALAPPDATA%\AITutor-Test`. It keeps them by default, so a reinstall needs no download. It never touches the POC.
 
 ## Known limits of this test build
 
-- **Unsigned.** SmartScreen warns, and a school image with AppLocker publisher rules may block
-  it. Code signing is decision D-8.
-- **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's
-  lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
-- **No app or content updates.** A new build is installed over the old one, which keeps the
-  students' data. Unlike 08 §2, the app code lives in Program Files, because nothing updates it
-  in place yet.
-- **Memory.** On a Mac the full stack used about 3.7 GB after a few questions: the chat model's
-  runner about 2.3 GB (including the 671 MB vision projector the chat does not need) and the
-  backend about 1.35 GB (torch, E5 and the speech models). On an 8 GB laptop this is the number
-  to watch (risk R-1).
-- **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test
-  of this backend used 0.40.0. If it misbehaves, the full variant is the comparison. Uninstalling
-  that Ollama, or moving its model folder, breaks a lite install: install lite again and browse
-  to the new place.
-- **Licences are not cleared (D-3).** The Piper voice and espeak-ng (GPL-3.0) ship inside the
-  build. This is for internal testing only, not for distribution to schools.
+- **AppLocker.** A school image whose AppLocker rules allow programs only from Program Files and Windows blocks a per-user install, which runs from `%LOCALAPPDATA%\Programs`. Ollama and Ella install the same way. Such a laptop needs an exception, or a per-machine build, which this one deliberately is not.
+- **Per Windows user.** Each Windows account that uses the AI Tutor installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
+- **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and the AI Tutor checks each file and downloads nothing.
+- **Unsigned.** SmartScreen warns. Code signing is decision D-8.
+- **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
+- **No app or content updates.** A new build is installed over the old one, which keeps the students' data and the models. A model the new build pins differently downloads on its first start.
+- **Memory.** On a Mac the full stack used about 3.7 GB after a few questions:
+  - the chat model's runner, about 2.3 GB, including the 671 MB vision projector the chat does not need
+  - the backend, about 1.35 GB (E5 and the speech models)
+
+  On an 8 GB laptop this is the number to watch (risk R-1).
+- **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of this backend used 0.40.0. If it misbehaves, the online variant is the comparison. Uninstalling that Ollama, or moving its model folder, breaks a lite install: install lite again and browse to the new place.
+- **Licences are not cleared (D-3).** The Piper voice and espeak-ng (GPL-3.0) ship inside the build or are downloaded by it. This is for internal testing only, not for distribution to schools.

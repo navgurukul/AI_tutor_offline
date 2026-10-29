@@ -72,53 +72,6 @@ def _verify_assets(
 
 
 @dataclass(frozen=True, slots=True)
-class SherpaSttConfig:
-    model_dir: Path
-    threads: int = 2
-    sample_rate: int = 16000
-    feature_dim: int = 80
-    max_utterance_s: int = 30
-    vad_min_silence_ms: int = 1200
-    model_id: str = "indian-english-zipformer-int8"
-    model_revision: str = "cacf6b88ddc98ac5d3b785e7e050726a35f0c81b"
-    manifest_name: str = "model-manifest.json"
-
-    @property
-    def encoder(self) -> Path:
-        return self.model_dir / "encoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx"
-
-    @property
-    def decoder(self) -> Path:
-        return self.model_dir / "decoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx"
-
-    @property
-    def joiner(self) -> Path:
-        return self.model_dir / "joiner-epoch-10-avg-5-chunk-64-left-256.int8.onnx"
-
-    @property
-    def tokens(self) -> Path:
-        return self.model_dir / "tokens.txt"
-
-    @property
-    def vad_model(self) -> Path:
-        return self.model_dir / "silero_vad.onnx"
-
-    def validate(self) -> None:
-        if self.sample_rate != 16000:
-            raise ValueError("speech_to_text.sample_rate must be 16000")
-        if self.threads < 1 or self.max_utterance_s < 1:
-            raise ValueError("speech_to_text.threads and max_utterance_s must be positive")
-        _verify_assets(
-            model_dir=self.model_dir,
-            assets=(self.encoder, self.decoder, self.joiner, self.tokens, self.vad_model),
-            model_id=self.model_id,
-            revision=self.model_revision,
-            manifest_name=self.manifest_name,
-            fetch_command="python -m ai_tutor.tools.fetch_stt_model",
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class CanarySttConfig:
     """NeMo Canary-180M-Flash, int8, as exported for sherpa-onnx (packaging/pins)."""
 

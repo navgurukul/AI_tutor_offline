@@ -1,17 +1,27 @@
 ; AI Tutor: the Windows installer for test builds. Needs Inno Setup 6.6 or later.
 ;
+; It installs for the signed-in Windows user only, and never asks for administrator rights: the
+; program goes in %LOCALAPPDATA%\Programs\AITutor-Test, and the students' data, the logs and the
+; models in %LOCALAPPDATA%\AITutor-Test. It carries the program and the textbook library, not the
+; models: the AI Tutor downloads those (about 2.5 GB) the first time it starts, and carries on
+; where it stopped if the download is interrupted (launcher\aitutor_models.py).
+;
 ; One screen: what this laptop has, an optional school ID, and Install. Setup then copies the
-; payload to Program Files, installs the Microsoft Visual C++ runtime if the laptop's is older,
-; checks that the bundled Python and Ollama really run, and opens the AI Tutor as the signed-in
-; user (never as the administrator who ran Setup).
+; program, checks that the bundled Python and Ollama really run, and opens the AI Tutor. A script
+; can run it with no screens at all, and no UAC prompt:
+;   AITutor-Setup-<version>-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+;     [/SITEID=MH-PUNE-042] [/DOWNLOADMODELS=yes] [/LOG=C:\path\setup.log]
+; /DOWNLOADMODELS=yes starts the model download in the background once Setup is done. The exit
+; code is 0 when the install and its check passed, 9 when the check failed, and Inno's own
+; otherwise (1 to 8).
 ;
 ; Test builds install beside the earlier AI Tutor (the POC), which owns C:\Program Files\AITutor,
 ; C:\ProgramData\AITutor and the "AI Tutor" shortcuts, and never touch them. /DLite builds the
-; lite variant: no Ollama, chat model or E5 of its own. It uses the ones already on the laptop,
-; at the POC's paths and an earlier test build's, or wherever the tester browses to.
+; lite variant: no Ollama or chat model of its own. It uses the POC's, or wherever the tester
+; browses to, and copies in an E5 it finds rather than downloading it.
 ;
 ; Build the payload first (backend/tools/payload/build_payload.py), then, on Windows:
-;   ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=1d64d1c /DPayloadMB=3800 AITutor.iss
+;   ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=1d64d1c /DPayloadMB=600 AITutor.iss
 ; .github/workflows/windows-installer.yml does both. Keep this file ASCII: ISCC reads it as ANSI,
 ; and never start a line with # unless it is a preprocessor directive.
 
@@ -25,7 +35,7 @@
   #define BuildId "local"
 #endif
 #ifndef PayloadMB
-  #define PayloadMB "4000"
+  #define PayloadMB "1000"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\build\installer"
@@ -37,17 +47,20 @@
 #ifndef ChatModelTag
   #define ChatModelTag "2b-q4_K_M"
 #endif
-; Must match vc_redist in packaging/pins/runtime.json; the payload build checks.
-#define VCRedistVersion "14.44.35211.0"
+; What the first start downloads, from config\models.ini, which the payload build writes.
+#define ModelsIni Payload + "\config\models.ini"
+#if !FileExists(ModelsIni)
+  #error The payload has no config\models.ini. Build the payload first.
+#endif
+#ifdef Lite
+  #define ModelsMB ReadIni(ModelsIni, "download", "lite_mb", "0")
+#else
+  #define ModelsMB ReadIni(ModelsIni, "download", "all_mb", "0")
+#endif
 ; The E5 files a lite install copies from the folder the tester picks. Must match embedding_model
 ; in packaging/pins/runtime.json, sorted; the payload build checks.
-#define E5Files "1_Pooling\config.json|config.json|model.safetensors|modules.json|sentence_bert_config.json|sentencepiece.bpe.model|special_tokens_map.json|tokenizer.json|tokenizer_config.json"
-#ifdef Lite
-  #define E5WeightsSize FileSize(Payload + "\models\embeddings\e5-small\model.safetensors")
-  #if E5WeightsSize <= 0
-    #error The payload has no E5 model to check a tester's copy against. Build the payload first.
-  #endif
-#endif
+#define E5Files "config.json|model.onnx|tokenizer.json"
+#define E5ModelSize ReadIni(ModelsIni, "e5", "model_onnx_size", "0")
 ; The textbook library (packaging/pins/content.json), when the payload has one.
 #if FileExists(Payload + "\library\user-library.db")
   #define Library
@@ -66,18 +79,20 @@
 #endif
 
 [Setup]
-AppId={{6E3B2D8A-4C1F-4B7E-A5D2-9F0C8E1B7A34}
+; Not the earlier, per-machine test builds' AppId: those were installed by an administrator, and
+; a student cannot replace or remove them.
+AppId={{2C10CE7B-4E18-4501-9596-3664A3B52DC1}
 AppName={#DisplayName}
 AppVersion={#AppVersion}
 AppVerName={#DisplayName} {#AppVersion} ({#BuildId})
-DefaultDirName={autopf}\{#InstallName}
-; Program Files only: school AppLocker rules allow programs to run from there (08 section 1).
+DefaultDirName={userpf}\{#InstallName}
+; Always %LOCALAPPDATA%\Programs, which every user can write to: no administrator rights, ever.
+PrivilegesRequired=lowest
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
-PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -90,78 +105,62 @@ UninstallDisplayName={#DisplayName}
 SetupLogging=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=AITutor-Setup-{#AppVersion}-{#BuildId}{#VariantSuffix}
-; The models barely compress, so they are stored; the rest, mostly Python, compresses well.
-Compression=lzma2/fast
-SolidCompression=no
+; No models inside, so everything compresses well, into one .exe.
+Compression=lzma2/max
+SolidCompression=yes
 LZMAUseSeparateProcess=yes
-; Up to 4 GB: a small Setup .exe and one .bin beside it, which keeps the .exe quick to start
-; and signable. Testers copy both files.
-DiskSpanning=yes
-DiskSliceSize=max
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=no
 
 [Dirs]
-; Everything a student's session writes, writable by every user of the laptop (08 section 2).
-Name: "{commonappdata}\{#InstallName}"; Permissions: users-modify; Flags: uninsneveruninstall
-Name: "{commonappdata}\{#InstallName}\data"; Permissions: users-modify; Flags: uninsneveruninstall
-Name: "{commonappdata}\{#InstallName}\logs"; Permissions: users-modify; Flags: uninsneveruninstall
-#ifndef Lite
-; Ollama 0.40 needs this folder to exist; it cannot create it in a read-only Program Files.
-Name: "{app}\models\ollama\manifests-v2"
-#endif
+; Everything the AI Tutor writes: the students' books, profiles and chats, the logs, and the
+; models the first start downloads. Kept when the program is replaced or removed.
+Name: "{localappdata}\{#InstallName}"; Flags: uninsneveruninstall
+Name: "{localappdata}\{#InstallName}\data"; Flags: uninsneveruninstall
+Name: "{localappdata}\{#InstallName}\logs"; Flags: uninsneveruninstall
+Name: "{localappdata}\{#InstallName}\models"; Flags: uninsneveruninstall
 
 [InstallDelete]
-; An upgrade replaces the app whole, so no file from an older build lingers.
+; An upgrade replaces the program whole, so no file from an older build lingers.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\ollama"
-#ifdef Lite
-; Except an earlier build's E5, when this install reuses it where it is.
-Type: filesandordirs; Name: "{app}\models\ollama"
-Type: filesandordirs; Name: "{app}\models\stt"
-Type: filesandordirs; Name: "{app}\models\tts"
-Type: filesandordirs; Name: "{app}\models\embeddings"; Check: not E5InPlace
-#else
-Type: filesandordirs; Name: "{app}\models"
-#endif
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\profiles"
 Type: filesandordirs; Name: "{app}\launcher"
 #ifdef Library
 ; A new library must not meet the old one's -wal file: SQLite would replay it over the new file
 ; and read the library as empty.
-Type: files; Name: "{commonappdata}\{#InstallName}\data\user-library.db-wal"; Check: InstallLibrary
-Type: files; Name: "{commonappdata}\{#InstallName}\data\user-library.db-shm"; Check: InstallLibrary
+Type: files; Name: "{localappdata}\{#InstallName}\data\user-library.db-wal"; Check: InstallLibrary
+Type: files; Name: "{localappdata}\{#InstallName}\data\user-library.db-shm"; Check: InstallLibrary
 #endif
 
 [Files]
+; models\ and redist\ only ever appear in a payload folder an older build left behind.
 #ifdef Lite
-Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\ollama\*,\library\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-Source: "{#Payload}\models\*"; Excludes: "\ollama\*,\embeddings\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs nocompression
+Source: "{#Payload}\*"; Excludes: "\library\*,\models\*,\redist\*,\ollama\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #else
-Source: "{#Payload}\*"; Excludes: "\redist\*,\models\*,\library\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-Source: "{#Payload}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs nocompression
+Source: "{#Payload}\*"; Excludes: "\library\*,\models\*,\redist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #endif
-Source: "{#Payload}\redist\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: ignoreversion; Check: VCRedistNeeded
 #ifdef Library
 ; Where students' own books live, and kept on uninstall like them.
-Source: "{#Payload}\library\user-library.db"; DestDir: "{commonappdata}\{#InstallName}\data"; Flags: ignoreversion uninsneveruninstall; Check: InstallLibrary
+Source: "{#Payload}\library\user-library.db"; DestDir: "{localappdata}\{#InstallName}\data"; Flags: ignoreversion uninsneveruninstall; Check: InstallLibrary
 #endif
 
 [Icons]
 Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
 Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
-Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: "-m ai_tutor.api.telemetry.viewer --log-dir ""{commonappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Open the AI Tutor's logs, for support"
+Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: "-m ai_tutor.api.telemetry.viewer --log-dir ""{localappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Open the AI Tutor's logs, for support"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
-Type: filesandordirs; Name: "{commonappdata}\{#InstallName}\cache"
+Type: filesandordirs; Name: "{localappdata}\{#InstallName}\cache"
 
 [Code]
 const
   RecommendedRamMB = 7400;  { an "8 GB" laptop shows Windows about 7.7 GB }
   DataRoomMB = 1024;        { room for students' books, history and logs }
+  CheckFailedExitCode = 9;  { Inno uses 1 to 8 }
 
 type
   TMemoryStatusEx = record
@@ -195,6 +194,12 @@ var
   OllamaExeNote, OllamaModelsNote, E5DirNote: TNewStaticText;
 #endif
 
+{ Where everything the AI Tutor writes lives, the models it downloads among it. }
+function DataDir: String;
+begin
+  Result := ExpandConstant('{localappdata}\{#InstallName}');
+end;
+
 function GetRamMB: Int64;
 var
   Status: TMemoryStatusEx;
@@ -206,11 +211,12 @@ begin
     Result := 0;
 end;
 
+{ The program and the models both go in the user's profile, so its drive is the one to check. }
 function GetFreeMB: Int64;
 var
   Free, Total: Int64;
 begin
-  if GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{autopf}')), Free, Total) then
+  if GetSpaceOnDisk64(ExtractFileDrive(DataDir), Free, Total) then
     Result := Free div 1048576
   else
     Result := -1;
@@ -271,7 +277,7 @@ end;
 { Setup replaces the test build's own folder, so the Ollama a lite install uses cannot live there. }
 function InsideApp(Path: String): Boolean;
 begin
-  Result := Pos(Lowercase(AddBackslash(ExpandConstant('{autopf}\{#InstallName}'))),
+  Result := Pos(Lowercase(AddBackslash(ExpandConstant('{userpf}\{#InstallName}'))),
     Lowercase(AddBackslash(Clean(Path)))) = 1;
 end;
 
@@ -304,7 +310,7 @@ begin
     Result := 'Setup replaces this folder. Choose the earlier AI Tutor''s.';
 end;
 
-{ Every pinned E5 file, and weights of exactly the bundled size, so a different model is refused. }
+{ Every pinned E5 file, and model of exactly the pinned size, so a different model is not used. }
 function E5Problem(Dir: String): String;
 var
   Names: TArrayOfString;
@@ -314,24 +320,32 @@ begin
   Result := '';
   if not DirExists(Dir) then
   begin
-    Result := 'Not found. Browse to e5-small, from a test build or a copy.';
+    Result := 'Not found';
     Exit;
   end;
   Names := StringSplit('{#E5Files}', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
     if not FileExists(Dir + '\' + Names[I]) then
     begin
-      Result := 'No ' + Names[I] + ' here. Browse to the e5-small folder.';
+      Result := 'No ' + Names[I] + ' here';
       Exit;
     end;
-  if not FileSize(Dir + '\model.safetensors', Size) or (Size <> {#E5WeightsSize}) then
-    Result := 'A different E5 model. Browse to multilingual-e5-small.';
+  if not FileSize(Dir + '\model.onnx', Size) or (Size <> {#E5ModelSize}) then
+    Result := 'A different E5 model';
 end;
 
-{ True when the E5 to use is an earlier test build's, already where this install puts it. }
-function E5InPlace: Boolean;
+{ Where the AI Tutor looks for E5, and so where Setup copies the tester's. }
+function E5Target: String;
 begin
-  Result := SamePath(E5DirEdit.Text, ExpandConstant('{app}\models\embeddings\e5-small'));
+  Result := DataDir + '\models\embeddings\e5-small';
+end;
+
+{ An earlier install's E5: this user's, or a per-machine test build's. }
+function DefaultE5Dir: String;
+begin
+  Result := E5Target;
+  if E5Problem(Result) <> '' then
+    Result := ExpandConstant('{commonpf}\{#InstallName}\models\embeddings\e5-small');
 end;
 
 procedure ShowFound(Mark, Note: TNewStaticText; Problem: String);
@@ -350,11 +364,23 @@ begin
   end;
 end;
 
+{ E5 is never missing for good: without a usable copy, the first start downloads it. }
+procedure ShowE5(Problem: String);
+begin
+  ShowFound(E5DirMark, E5DirNote, Problem);
+  if Problem <> '' then
+  begin
+    E5DirMark.Caption := #$2193;
+    E5DirMark.Font.Color := $808080;
+    E5DirNote.Caption := Problem + '. The AI Tutor downloads it the first time it starts.';
+  end;
+end;
+
 procedure PathChanged(Sender: TObject);
 begin
   ShowFound(OllamaExeMark, OllamaExeNote, OllamaExeProblem(OllamaExeEdit.Text));
   ShowFound(OllamaModelsMark, OllamaModelsNote, ChatModelProblem(OllamaModelsEdit.Text));
-  ShowFound(E5DirMark, E5DirNote, E5Problem(E5DirEdit.Text));
+  ShowE5(E5Problem(E5DirEdit.Text));
 end;
 
 procedure OllamaExeBrowse(Sender: TObject);
@@ -382,7 +408,7 @@ var
   Dir: String;
 begin
   Dir := Clean(E5DirEdit.Text);
-  if BrowseForFolder('Choose the e5-small folder: the one that holds model.safetensors.', Dir,
+  if BrowseForFolder('Choose the e5-small folder: the one that holds model.onnx.', Dir,
        False) then
     E5DirEdit.Text := Dir;
 end;
@@ -418,26 +444,27 @@ begin
   Result := Note.Top + Note.Height + ScaleY(10);
 end;
 
-{ The lite install's first page. The defaults are the POC's Ollama and models, and the E5 an
-  earlier test build left; /OLLAMAEXE=, /OLLAMAMODELS= and /E5DIR= set them on the command line. }
+{ The lite install's first page. The defaults are the POC's Ollama and models, which a student
+  can read and run but not change, and an earlier install's E5; /OLLAMAEXE=, /OLLAMAMODELS= and
+  /E5DIR= set them on the command line. }
 procedure CreatePathsPage;
 var
   Top: Integer;
   OllamaExeButton, OllamaModelsButton, E5DirButton: TNewButton;
 begin
   PathsPage := CreateCustomPage(wpWelcome, 'Use what is already on this laptop',
-    'The lite installer brings no Ollama, chat model or E5 of its own. Setup uses the ones on ' +
+    'The lite installer brings no Ollama or chat model of its own. Setup uses the ones on ' +
     'this laptop: browse to any it did not find.');
   Top := AddPathRow(0, 'Ollama program (ollama.exe)',
     ParamOr('OLLAMAEXE', GetPreviousData('OllamaExe',
-      ExpandConstant('{autopf}\AITutor\runtime\ollama\ollama.exe'))),
+      ExpandConstant('{commonpf}\AITutor\runtime\ollama\ollama.exe'))),
     OllamaExeEdit, OllamaExeButton, OllamaExeMark, OllamaExeNote);
   Top := AddPathRow(Top, 'The model folder that Ollama uses, with {#ChatModelName}:{#ChatModelTag}',
     ParamOr('OLLAMAMODELS', GetPreviousData('OllamaModels',
-      ExpandConstant('{autopf}\AITutor\runtime\models\ollama'))),
+      ExpandConstant('{commonpf}\AITutor\runtime\models\ollama'))),
     OllamaModelsEdit, OllamaModelsButton, OllamaModelsMark, OllamaModelsNote);
-  Top := AddPathRow(Top, 'E5 embedding model (multilingual-e5-small)',
-    ParamOr('E5DIR', ExpandConstant('{autopf}\{#InstallName}\models\embeddings\e5-small')),
+  Top := AddPathRow(Top, 'E5 embedding model (multilingual-e5-small), optional',
+    ParamOr('E5DIR', DefaultE5Dir),
     E5DirEdit, E5DirButton, E5DirMark, E5DirNote);
   OllamaExeButton.OnClick := @OllamaExeBrowse;
   OllamaModelsButton.OnClick := @OllamaModelsBrowse;
@@ -452,26 +479,23 @@ begin
     Result := Name + ': ' + Problem + #13#10;
 end;
 
-{ Copies the E5 files from the folder the tester picked, unless it is an earlier test build's,
-  already in place. }
-procedure CopyE5(App: String);
+{ Copies the tester's E5 to where the AI Tutor looks for it. The first start checks each file's
+  SHA-256 and keeps it, so it is not downloaded; a copy cut short is downloaded instead. }
+procedure CopyE5;
 var
   Names: TArrayOfString;
   I: Integer;
-  FromDir, ToDir: String;
+  FromDir: String;
 begin
   FromDir := Clean(E5DirEdit.Text);
-  ToDir := App + '\models\embeddings\e5-small';
-  if SamePath(FromDir, ToDir) then
+  if (E5Problem(FromDir) <> '') or SamePath(FromDir, E5Target) then
     Exit;
   WizardForm.StatusLabel.Caption := 'Copying the E5 embedding model...';
+  ForceDirectories(E5Target);
   Names := StringSplit('{#E5Files}', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
-  begin
-    ForceDirectories(ExtractFileDir(ToDir + '\' + Names[I]));
-    if not CopyFile(FromDir + '\' + Names[I], ToDir + '\' + Names[I], False) then
+    if not CopyFile(FromDir + '\' + Names[I], E5Target + '\' + Names[I], False) then
       Log('Could not copy ' + FromDir + '\' + Names[I]);
-  end;
 end;
 #endif
 
@@ -491,7 +515,7 @@ function AddLibraryChoice(Top: Integer): Integer;
 var
   Note: TNewStaticText;
 begin
-  LibraryFound := FileExists(ExpandConstant('{commonappdata}\{#InstallName}\data\user-library.db'));
+  LibraryFound := FileExists(DataDir + '\data\user-library.db');
   if not LibraryFound then
   begin
     Result := AddCheck(Top, True, 'Textbook library: {#LibraryBooks} books for classes {#LibraryGrades}');
@@ -518,7 +542,7 @@ var
 begin
   RamMB := GetRamMB;
   FreeMB := GetFreeMB;
-  NeededMB := {#PayloadMB} + DataRoomMB;
+  NeededMB := {#PayloadMB} + {#ModelsMB} + DataRoomMB;
 
   AfterID := wpWelcome;
 #ifdef Lite
@@ -526,7 +550,8 @@ begin
   AfterID := PathsPage.ID;
 #endif
   StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
-    'Ask questions about your textbooks, by voice or text. Everything runs on this laptop; nothing goes over the internet.');
+    'Ask questions about your textbooks, by voice or text. Everything runs on this laptop: ' +
+    'after its first start, the AI Tutor works without internet.');
 
   Heading := AddLabel(StartPage, 0, 'This laptop');
   Heading.Font.Style := [fsBold];
@@ -535,11 +560,13 @@ begin
   Top := AddCheck(Top, (RamMB = 0) or (RamMB >= RecommendedRamMB),
     'Memory: ' + GB(RamMB) + ' (8 GB needed)');
   Top := AddCheck(Top, (FreeMB < 0) or (FreeMB >= NeededMB),
-    'Free space on ' + ExtractFileDrive(ExpandConstant('{autopf}')) + ' ' + GB(FreeMB) +
-    ' (' + GB(NeededMB) + ' needed)');
+    'Free space on ' + ExtractFileDrive(DataDir) + ' ' + GB(FreeMB) +
+    ' (' + GB(NeededMB) + ' needed, with the models)');
 #ifdef Library
   Top := AddLibraryChoice(Top);
 #endif
+  Top := AddCheck(Top, True, 'AI models: ' + GB({#ModelsMB}) + ' to download, once, the first ' +
+    'time the AI Tutor starts. It needs internet then, and carries on if it is interrupted.');
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
   SiteIdEdit := TNewEdit.Create(StartPage);
@@ -550,8 +577,9 @@ begin
   SiteIdEdit.Text := ExpandConstant('{param:SITEID|' + GetPreviousData('SiteId', '') + '}');
 
   Note := AddLabel(StartPage, SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
-    'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs beside the earlier ' +
-    'AI Tutor and leaves it unchanged. When Setup finishes, the AI Tutor opens by itself.');
+    'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs for this Windows ' +
+    'user only, beside the earlier AI Tutor, and leaves that unchanged. When Setup finishes, ' +
+    'the AI Tutor opens by itself.');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -590,13 +618,12 @@ begin
   if CurPageID = PathsPage.ID then
   begin
     Missing := PathLine('Ollama program', OllamaExeProblem(OllamaExeEdit.Text)) +
-      PathLine('Ollama model folder', ChatModelProblem(OllamaModelsEdit.Text)) +
-      PathLine('E5 embedding model', E5Problem(E5DirEdit.Text));
+      PathLine('Ollama model folder', ChatModelProblem(OllamaModelsEdit.Text));
     if Missing <> '' then
     begin
       Log('Lite install is missing:' + #13#10 + Missing);
       SuppressibleMsgBox('Setup cannot find everything the lite installer needs:' + #13#10#13#10 +
-        Missing + #13#10 + 'Browse to each one, or use the full installer, which brings its own.',
+        Missing + #13#10 + 'Browse to each one, or use the online installer, which brings its own.',
         mbError, MB_OK, IDOK);
       Result := False;
     end;
@@ -613,8 +640,8 @@ begin
   end
   else if (FreeMB >= 0) and (FreeMB < NeededMB) then
   begin
-    SuppressibleMsgBox('The AI Tutor needs ' + GB(NeededMB) + ' free on drive ' +
-      ExtractFileDrive(ExpandConstant('{autopf}')) + ', and this laptop has ' + GB(FreeMB) +
+    SuppressibleMsgBox('The AI Tutor and its models need ' + GB(NeededMB) + ' free on drive ' +
+      ExtractFileDrive(DataDir) + ', and this laptop has ' + GB(FreeMB) +
       '. Free some space, then run Setup again.', mbError, MB_OK, IDOK);
     Result := False;
   end
@@ -633,25 +660,6 @@ begin
 #endif
 end;
 
-{ True when this laptop's Visual C++ runtime is missing or older than the bundled one, which
-  torch, onnxruntime and pymupdf need. }
-function VCRedistNeeded: Boolean;
-var
-  Key: String;
-  Installed, Major, Minor, Bld, Rbld: Cardinal;
-  Bundled: Int64;
-begin
-  Result := True;
-  Key := 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
-  if RegQueryDWordValue(HKLM64, Key, 'Installed', Installed) and (Installed = 1) and
-     RegQueryDWordValue(HKLM64, Key, 'Major', Major) and
-     RegQueryDWordValue(HKLM64, Key, 'Minor', Minor) and
-     RegQueryDWordValue(HKLM64, Key, 'Bld', Bld) and
-     RegQueryDWordValue(HKLM64, Key, 'Rbld', Rbld) and
-     StrToVersion('{#VCRedistVersion}', Bundled) then
-    Result := ComparePackedVersion(PackVersionComponents(Major, Minor, Bld, Rbld), Bundled) < 0;
-end;
-
 function JsonString(Value: String): String;
 begin
   StringChangeEx(Value, '\', '\\', True);
@@ -660,23 +668,27 @@ begin
 end;
 
 { config\launcher.json tells the launcher this install's name, data folder, and which Ollama
-  and model folder to use: its own, or, for a lite install, the ones on the first page. }
+  and model folder to use: its own, where the first start downloads the chat model, or, for a
+  lite install, the ones on the first page, whose chat model is never downloaded. }
 procedure WriteLauncherConfig(App: String);
 var
-  OllamaExe, OllamaModels: String;
+  OllamaExe, OllamaModels, ChatModel: String;
 begin
 #ifdef Lite
   OllamaExe := Clean(OllamaExeEdit.Text);
   OllamaModels := Clean(OllamaModelsEdit.Text);
+  ChatModel := 'external';
 #else
   OllamaExe := App + '\ollama\ollama.exe';
-  OllamaModels := App + '\models\ollama';
+  OllamaModels := DataDir + '\models\ollama';
+  ChatModel := 'download';
 #endif
   SaveStringToFile(App + '\config\launcher.json', '{' + #13#10 +
     '  "name": "{#InstallName}",' + #13#10 +
-    '  "data_dir": ' + JsonString(ExpandConstant('{commonappdata}\{#InstallName}')) + ',' + #13#10 +
+    '  "data_dir": ' + JsonString(DataDir) + ',' + #13#10 +
     '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
-    '  "ollama_models": ' + JsonString(OllamaModels) + #13#10 + '}' + #13#10, False);
+    '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
+    '  "chat_model": "' + ChatModel + '"' + #13#10 + '}' + #13#10, False);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -688,15 +700,8 @@ begin
   if CurStep = ssPostInstall then
   begin
     WizardForm.ProgressGauge.Style := npbstMarquee;
-    if VCRedistNeeded then
-    begin
-      WizardForm.StatusLabel.Caption := 'Installing the Microsoft Visual C++ runtime...';
-      Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '',
-        SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      Log('vc_redist.x64.exe exit code ' + IntToStr(ResultCode));
-    end;
 #ifdef Lite
-    CopyE5(App);
+    CopyE5;
 #endif
     SaveStringToFile(App + '\config\device.json',
       '{"site_id": "' + SiteIdEdit.Text + '"}' + #13#10, False);
@@ -710,19 +715,39 @@ begin
     if not CheckPassed then
       SuppressibleMsgBox('The AI Tutor was installed, but its check failed, so it may not ' +
         'start.' + #13#10#13#10 + 'Send this file to support: ' +
-        ExpandConstant('{commonappdata}\{#InstallName}\logs\launcher.log'), mbError, MB_OK, IDOK);
+        DataDir + '\logs\launcher.log', mbError, MB_OK, IDOK);
   end
-  else if (CurStep = ssDone) and CheckPassed and not WizardSilent then
-    { As the student who started Setup, not as the administrator it elevated to. }
-    ExecAsOriginalUser(App + '\python\pythonw.exe',
-      AddQuotes(App + '\launcher\aitutor_launcher.py'), App, SW_SHOWNORMAL, ewNoWait, ResultCode);
+  else if (CurStep = ssDone) and CheckPassed then
+  begin
+    if not WizardSilent then
+      { The AI Tutor downloads its models itself, with a window that shows how far it got. }
+      ExecAsOriginalUser(App + '\python\pythonw.exe',
+        AddQuotes(App + '\launcher\aitutor_launcher.py'), App, SW_SHOWNORMAL, ewNoWait, ResultCode)
+    else if CompareText(ExpandConstant('{param:DOWNLOADMODELS|no}'), 'yes') = 0 then
+    begin
+      { In the background, so the first start finds the models in place. Setup does not wait:
+        logs\models.log, and download-status.json in the models folder, say how it goes. }
+      Log('starting the model download in the background');
+      Exec(App + '\python\pythonw.exe', AddQuotes(App + '\launcher\aitutor_launcher.py') +
+        ' --download-models', App, SW_HIDE, ewNoWait, ResultCode);
+    end;
+  end;
+end;
+
+{ A script that runs Setup silently learns from the exit code that the install check failed. }
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if not CheckPassed then
+    Result := CheckFailedExitCode;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    if MsgBox('Also delete the books students added, their profiles and chat history, and the logs?' + #13#10#13#10 +
-      'Keep them if the AI Tutor will be installed again.',
+    if MsgBox('Also delete the books students added, their profiles and chat history, the logs, ' +
+      'and the downloaded AI models?' + #13#10#13#10 +
+      'Keep them if the AI Tutor will be installed again: it then needs no download.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-      DelTree(ExpandConstant('{commonappdata}\{#InstallName}'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\{#InstallName}'), True, True, True);
 end;

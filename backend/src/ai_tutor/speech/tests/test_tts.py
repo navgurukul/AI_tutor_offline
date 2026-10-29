@@ -1,6 +1,7 @@
 import pytest
 
 from ai_tutor.speech import AudioClip, SpeechUnavailable, TextChunker, TtsService, Voice
+from ai_tutor.speech.tts import normalize_speech_text
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
 
 
@@ -26,6 +27,34 @@ def test_service_rejects_empty_text(text: str) -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         TtsService(provider).synthesize(text)
     assert provider.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("**Photosynthesis** is the process of...", "Photosynthesis is the process of..."),
+        ("# Heading\n- First item\n2. Second item", "Heading First item Second item"),
+        ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = 2: print(x)"),
+        (
+            "It costs $12.50; solve $x + 2 * 3 = 5$.",
+            "It costs 12.50 dollars; solve x + 2 * 3 = 5.",
+        ),
+        ("(Hello, world!) That's ordinary English.", "(Hello, world!) That's ordinary English."),
+        ("", ""),
+        ("** ~~ ### $", ""),
+        ("Read [the guide](https://example.com).", "Read the guide."),
+    ],
+)
+def test_normalize_speech_text(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_service_passes_normalized_text_to_provider() -> None:
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize("**Photosynthesis** is the process.")
+
+    assert provider.calls == [("Photosynthesis is the process.", None)]
 
 
 def test_service_can_synthesize_repeatedly() -> None:

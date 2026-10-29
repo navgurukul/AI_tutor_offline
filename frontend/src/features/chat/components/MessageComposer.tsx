@@ -167,21 +167,22 @@ export function MessageComposer({
         {/* Centered Empty Chat Header */}
         <div className={styles.greeting}>
           <div className={styles.layer}>
-            <p className={styles.hello}>Hi, {profileName}</p>
-            <h1 className={styles.greetingPrompt}>
-              What Do You Want to Understand Today?
-            </h1>
-          </div>
-          {listening && draft.trim() && (
-            <div className={`lead weight-medium ${styles.heard}`}>
-              <div className={styles.heardWords}>
-                <p>{draft}</p>
+            {listening && draft.trim() ? (
+              <div className={styles.heard}>
+                <div className={styles.heardWords}>{draft}</div>
               </div>
-            </div>
-          )}
+            ) : (
+              <>
+                <p className={styles.hello}>Hi, {profileName}</p>
+                <h1 className={styles.greetingPrompt}>
+                  What Do You Want to Understand Today?
+                </h1>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Mascot at bottom */}
+        {/* Mascot stage wrapper at bottom */}
         <div className={styles.mascotStage}>
           <Mascot
             tone="purple"
@@ -191,95 +192,19 @@ export function MessageComposer({
             isSpeaking={isSpeaking}
             className={styles.mascotImg}
           />
-        </div>
 
-        {/* On the mascot's body: Voice or Review Form */}
-        <div className={[styles.onBody, typing && styles.reviewing].filter(Boolean).join(' ')}>
-          <div className={styles.micOnBody}>
-            <div className={styles.micBlock}>
-              <div className={styles.withCancel}>
-                <MicButton
-                  size="body"
-                  listening={listening}
-                  busy={busy}
-                  onClick={listening ? handleStopMic : handleStartMic}
-                />
-                {listening && (
-                  <button
-                    type="button"
-                    className={styles.cancelX}
-                    onClick={handleCancelMic}
-                    aria-label="Cancel"
-                  >
-                    <X aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              <p className={`caption ${styles.micCaption}`} role="status">
-                {micCaption}
-              </p>
-            </div>
-            {!listening && (
-              <div className={styles.below}>
-                <div className={styles.layer}>
-                  <div className={`text-sm ${styles.otherWay}`}>
-                    <span>Can’t speak right now?</span>
-                    <Button
-                      variant="text"
-                      icon={<Keyboard aria-hidden="true" />}
-                      onClick={(e) => {
-                        e?.stopPropagation();
-                        e?.preventDefault();
-                        isVoiceTranscript.current = false;
-                        setTyping(true);
-                        focusFieldEnd();
-                      }}
-                    >
-                      Type Your Question
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {typing && (
-            <form
-              className={styles.review}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (canSend) handleSend();
-              }}
-            >
-              <p className={`body-s ${styles.reviewHint}`} role="status">
-                {listening
-                  ? 'Listening. Tap the tick when you are done.'
-                  : isVoiceTranscript.current
-                    ? 'Fix anything I got wrong, then send.'
-                    : 'Type your question, then send.'}
-              </p>
-              <EditField
-                value={draft}
-                onChange={(val) => {
-                  setDraft(val);
-                  draftRef.current = val;
-                  draftBeforeMic.current = val.trim();
-                }}
-                onEnter={() => {
-                  if (canSend) handleSend();
-                }}
-                readOnly={listening}
-                inputRef={fieldRef}
-                label="Your question"
-              />
-              {listening ? (
-                <div className={styles.reviewListening}>
-                  <div className={styles.withCancel}>
-                    <MicButton
-                      size="dock"
-                      listening={true}
-                      onClick={handleStopMic}
-                    />
+          {/* On the mascot's body: Voice or Review Form */}
+          <div className={[styles.onBody, typing && styles.reviewing].filter(Boolean).join(' ')}>
+            <div className={styles.micOnBody}>
+              <div className={styles.micBlock}>
+                <div className={styles.withCancel}>
+                  <MicButton
+                    size="body"
+                    listening={listening}
+                    busy={busy}
+                    onClick={listening ? handleStopMic : handleStartMic}
+                  />
+                  {listening && (
                     <button
                       type="button"
                       className={styles.cancelX}
@@ -288,34 +213,110 @@ export function MessageComposer({
                     >
                       <X aria-hidden="true" />
                     </button>
+                  )}
+                </div>
+                <p className={`caption ${styles.micCaption}`} role="status">
+                  {micCaption}
+                </p>
+              </div>
+              {!listening && (
+                <div className={styles.below}>
+                  <div className={styles.layer}>
+                    <div className={`text-sm ${styles.otherWay}`}>
+                      <span>Can’t speak right now?</span>
+                      <Button
+                        variant="text"
+                        icon={<Keyboard aria-hidden="true" />}
+                        onClick={(e) => {
+                          e?.stopPropagation();
+                          e?.preventDefault();
+                          isVoiceTranscript.current = false;
+                          setTyping(true);
+                          focusFieldEnd();
+                        }}
+                      >
+                        Type Your Question
+                      </Button>
+                    </div>
                   </div>
                 </div>
-              ) : (
-                <div className={styles.reviewActions}>
-                  <button
-                    type="button"
-                    className={styles.onBodyOutline}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleStartMic(e);
-                    }}
-                  >
-                    <Mic aria-hidden="true" />
-                    Speak Again
-                  </button>
-                  <button
-                    type="submit"
-                    className={[styles.onBodySend, canSend && styles.canSend].filter(Boolean).join(' ')}
-                    disabled={!canSend}
-                  >
-                    Send
-                    <ArrowUp aria-hidden="true" />
-                  </button>
-                </div>
               )}
-            </form>
-          )}
+            </div>
+
+            {typing && (
+              <form
+                className={styles.review}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canSend) handleSend();
+                }}
+              >
+                <p className={`body-s ${styles.reviewHint}`} role="status">
+                  {listening
+                    ? 'Listening. Tap the tick when you are done.'
+                    : isVoiceTranscript.current
+                      ? 'Fix anything I got wrong, then send.'
+                      : 'Type your question, then send.'}
+                </p>
+                <EditField
+                  value={draft}
+                  onChange={(val) => {
+                    setDraft(val);
+                    draftRef.current = val;
+                    draftBeforeMic.current = val.trim();
+                  }}
+                  onEnter={() => {
+                    if (canSend) handleSend();
+                  }}
+                  readOnly={listening}
+                  inputRef={fieldRef}
+                  label="Your question"
+                />
+                {listening ? (
+                  <div className={styles.reviewListening}>
+                    <div className={styles.withCancel}>
+                      <MicButton
+                        size="dock"
+                        listening={true}
+                        onClick={handleStopMic}
+                      />
+                      <button
+                        type="button"
+                        className={styles.cancelX}
+                        onClick={handleCancelMic}
+                        aria-label="Cancel"
+                      >
+                        <X aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={styles.reviewActions}>
+                    <button
+                      type="button"
+                      className={styles.onBodyOutline}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleStartMic(e);
+                      }}
+                    >
+                      <Mic aria-hidden="true" />
+                      Speak Again
+                    </button>
+                    <button
+                      type="submit"
+                      className={[styles.onBodySend, canSend && styles.canSend].filter(Boolean).join(' ')}
+                      disabled={!canSend}
+                    >
+                      Send
+                      <ArrowUp aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
         </div>
       </div>
     );

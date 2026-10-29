@@ -24,7 +24,6 @@ class TranscriptUpdate:
     speech_seen: bool = False
     samples_since_text_change: int | None = None
     sherpa_endpoint_rule: str | None = None
-    raw_text: str | None = None
 
 
 class RecognitionStream(Protocol):
@@ -42,9 +41,6 @@ class SpeechToText(Protocol):
     provider_id: str
     model_id: str
     max_utterance_s: int
-    # True when transcripts already have natural casing, so no case restorer runs after them.
-    cased_output: bool
-
     def create_stream(self) -> RecognitionStream: ...
 
     def health(self) -> tuple[bool, str | None]: ...

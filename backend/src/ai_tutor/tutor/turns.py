@@ -40,6 +40,7 @@ from ai_tutor.common.telemetry import (
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
+from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
 from ai_tutor.tutor.prompts import TemplateSet, build_messages
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
@@ -49,6 +50,14 @@ logger = logging.getLogger(__name__)
 
 BUSY = ("The tutor is still answering the last question.", "Wait for it to finish, or press Stop.")
 CUT_SHORT = ("The answer stopped before it was finished.", "Please ask again.")
+# Said instead of an answer when nothing in the books is close enough. A small model asked
+# without excerpts answers from its own knowledge, and too often wrongly.
+NOT_IN_BOOKS = (
+    "I couldn’t find this in your Class {grade} books. "
+    "Try asking it another way, or ask your teacher."
+)
+# How many earlier questions are looked through for the topic a follow-up is about.
+_TOPIC_LOOKBACK = 6
 
 # An accepted turn starts streaming within milliseconds. One whose client went away in between
 # never starts, and must not keep the tutor busy for good.
@@ -109,6 +118,7 @@ class SourcesFound:
     sources: tuple[Passage, ...]  # what the model is given, after the budget
     context_chars: int
     retrieval_ms: int
+    follow_up: bool = False  # searched together with the question it follows
 
 
 @dataclass(frozen=True)
@@ -289,13 +299,19 @@ class TurnService:
                 )
 
                 asked = time.perf_counter()
-                found = await self._knowledge.retrieve(
-                    RetrievalQuery(turn.question, past.class_level, past.subject)
+                topic = self._topic(turn)
+                search = f"{topic.question} {turn.question}" if topic else turn.question
+                found = (
+                    RetrievalResult((), 0)
+                    if _nothing_to_follow(turn.question, topic)
+                    else await self._knowledge.retrieve(
+                        RetrievalQuery(search, past.class_level, past.subject)
+                    )
                 )
                 answered = time.perf_counter()
                 sent = prompt_passages(
                     found.passages,
-                    turn.question,
+                    search,
                     passage_max_chars=self._policy.context.passage_max_chars,
                     budget_chars=self._policy.context.budget_chars,
                     reuse=self._sessions.excerpts(session.session_id),
@@ -305,15 +321,44 @@ class TurnService:
                 )
                 excerpts = format_excerpts(sent)
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
-                yield SourcesFound(tuple(sent), len(excerpts), found.retrieval_ms)
+                yield SourcesFound(
+                    tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
+                )
+
+                if not sent:
+                    answer = NOT_IN_BOOKS.format(grade=past.class_level)
+                    meter.token()
+                    parts.append(answer)
+                    yield AnswerDelta(answer)
+                    meter.finished(Completed(UsageReport(0, 0, None, None, None), "stop"))
+                    meter.status = "completed"
+                    yield AnswerFinished(
+                        turn.turn_id, answer, "stop", meter.usage(), meter.timings()
+                    )
+                    return
 
                 building = time.perf_counter()
+                history = ""
+                if turn.seq > 1:
+                    previous = self._sessions.turns(
+                        session.profile_id, session.session_id, limit=1, offset=turn.seq - 2
+                    ).items
+                    if previous and previous[0].status == "completed" and previous[0].answer:
+                        history = (
+                            f"Student: {previous[0].question}\n"
+                            f"Assistant: {previous[0].answer}"
+                        )
                 messages = build_messages(
                     self._templates,
                     grade=past.class_level,
                     subject=past.subject,
-                    question=turn.question,
+                    question=(
+                        f"Earlier question: {topic.question}\nFollow-up: {turn.question}"
+                        if topic
+                        else turn.question
+                    ),
                     excerpts=excerpts,
+                    history=history,
                 )
                 request = ChatRequest(
                     messages,
@@ -321,6 +366,7 @@ class TurnService:
                     max_tokens=self._policy.generation.max_tokens,
                 )
                 meter.prompt(messages, building)
+                meter.history_msgs = 1 if history else 0
                 completed: Completed | None = None
                 async with aclosing(self._chat.stream(request)) as stream:
                     async for event in stream:
@@ -354,6 +400,20 @@ class TurnService:
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and request is not None:
                     self._turn_log.capture(meter.capture(request, "".join(parts)))
+
+    def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
+        """For a follow-up, the earlier turn it is about; None for a question of its own."""
+        if turn.seq <= 1 or not is_follow_up(turn.question):
+            return None
+        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
+        try:
+            earlier = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
+            ).items
+        except TutorError:
+            return None  # searched as asked: worse excerpts, but still an answer
+        index = topic_question([past.question for past in earlier])
+        return None if index is None else earlier[index]
 
     def _busy(self) -> bool:
         if self._gate.locked():
@@ -396,6 +456,7 @@ class _TurnMeter:
         self._passages_read: int | None = None
         self._context_chars: int | None = None
         self._prompt_chars: int | None = None
+        self.history_msgs = 0
         self._first_token: float | None = None
         self._last_token: float | None = None
         self._max_gap_ms: int | None = None
@@ -477,6 +538,10 @@ class _TurnMeter:
             finish_reason=completed.finish_reason,
         )
 
+    def usage(self) -> UsageReport:
+        assert self._completed
+        return self._completed.usage
+
     def fill(self, past: PastTurn, answer: str, sources: tuple[Passage, ...]) -> None:
         """Writes how the turn ended into its stored record."""
         past.status = self.status
@@ -521,7 +586,7 @@ class _TurnMeter:
             status=self.status,
             last_stage=self._stage,
             question_chars=len(self._turn.question),
-            history_msgs=0,
+            history_msgs=self.history_msgs,
             accept_ms=self._turn.accept_ms,
             retrieval_ms=found.retrieval_ms if found else None,
             sources=len(found.passages) if found else None,
@@ -565,6 +630,14 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:
+    """A follow-up of a question the books had nothing on, or one that only asks for more with
+    nothing before it. Searched anyway, "explain this simpler" finds some page that is simple."""
+    if topic is None:
+        return names_no_topic(question)
+    return topic.status == "completed" and not topic.sources
 
 
 def _ms_since(start: float, end: float) -> int:

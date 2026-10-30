@@ -36,19 +36,31 @@ export function MessageList({
   onStopSpeaking,
   onExplainSimpler,
   onRetry,
-  hearing = false,
-  transcript = '',
+  hearing: _hearing = false,
+  transcript: _transcript = '',
 }: MessageListProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   // Messages already there when this chat opened don't animate in.
   const [known] = useState(() => new Set(messages.map((message) => message.id)));
   const perchOn = messages.findLast((message) => message.role === 'student')?.id;
+
+  const isGenerating = busy;
+  const lastMessage = messages.at(-1);
+  const currentStreamingText = isGenerating && lastMessage?.role === 'tutor' ? lastMessage.text : '';
+
+  // Safe auto-scroll ONLY when AI is actively generating text
+  useEffect(() => {
+    if (isGenerating) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [currentStreamingText, isGenerating]); // Only depend on streaming states
 
   useEffect(() => {
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = scrollerRef.current.scrollHeight;
     }
-  }, [messages.length, thinking?.steps.length, error, hearing, transcript]);
+  }, [messages.length, thinking?.steps.length, error]);
 
   if (messages.length === 0) {
     return null;
@@ -94,6 +106,8 @@ export function MessageList({
             {error.detail || 'Something went wrong.'}
           </StatusBanner>
         )}
+
+        <div ref={messagesEndRef} />
       </div>
     </div>
   );

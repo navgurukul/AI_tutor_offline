@@ -42,17 +42,21 @@
   transition: color var(--t-fade) var(--ease-ui), background-color var(--t-fade) var(--ease-ui);
 }
 
-.speaking .word {
+.speaking .word,
+.speaking :global(.word) {
   color: var(--text-secondary);
 }
 
-.speaking .said {
+.speaking .said,
+.speaking :global(.said) {
   color: var(--ink);
 }
 
-.speaking .now {
-  background: var(--purple-tint);
-  color: var(--purple-deep);
+.speaking .now,
+.speaking :global(.now),
+:global(.now) {
+  background: var(--purple-tint) !important;
+  color: var(--purple-deep) !important;
 }
 
 /* Text buttons, pulled left so their words line up with the answer. */

@@ -37,7 +37,7 @@ export default function TutorAnswer({
 }: Props) {
   const blocks = useMemo(() => parseAnswer(text), [text])
   const hasActions = onHearAgain || onExplainSimpler
-  const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking}` : `text weight-medium ${styles.body}`
+  const body = speaking ? `text weight-medium speaking ${styles.body} ${styles.speaking}` : `text weight-medium ${styles.body}`
   return (
     <article
       className={[styles.answer, fresh && styles.fresh].filter(Boolean).join(' ')}

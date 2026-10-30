@@ -58,17 +58,25 @@
   display: inline-block;
 }
 
-:global(.speaking) .word {
+.speaking .word,
+:global(.speaking) .word,
+:global(.speaking .word) {
   color: var(--text-secondary);
 }
 
-:global(.speaking) .said {
+.speaking .said,
+:global(.speaking) .said,
+:global(.speaking .said),
+.said {
   color: var(--ink);
 }
 
-:global(.speaking) .now {
-  background: var(--purple-tint);
-  color: var(--purple-deep);
+.speaking .now,
+:global(.speaking) .now,
+:global(.speaking .now),
+.now {
+  background: var(--purple-tint) !important;
+  color: var(--purple-deep) !important;
 }
 
 /* KaTeX equation display enhancements */

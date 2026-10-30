@@ -27,9 +27,9 @@ function wrapWords(
         if (!part) return null;
         if (/^\s+$/.test(part)) return part;
         const wordIdx = counter.index++;
-        let cls = styles.word;
-        if (wordIdx === spokenWord) cls += ` ${styles.now}`;
-        else if (wordIdx < spokenWord) cls += ` ${styles.said}`;
+        let cls = `${styles.word} word`;
+        if (wordIdx === spokenWord) cls += ` ${styles.now} now`;
+        else if (wordIdx < spokenWord) cls += ` ${styles.said} said`;
         return (
           <span key={i} className={cls}>
             {part}
@@ -42,9 +42,9 @@ function wrapWords(
       const className = (child.props as { className?: string })?.className || '';
       if (className.includes('katex')) {
         const wordIdx = counter.index++;
-        let cls = `${styles.word} ${styles.mathWord}`;
-        if (wordIdx === spokenWord) cls += ` ${styles.now}`;
-        else if (wordIdx < spokenWord) cls += ` ${styles.said}`;
+        let cls = `${styles.word} ${styles.mathWord} word`;
+        if (wordIdx === spokenWord) cls += ` ${styles.now} now`;
+        else if (wordIdx < spokenWord) cls += ` ${styles.said} said`;
         return <span className={cls}>{child}</span>;
       }
       const children = (child.props as { children?: React.ReactNode })?.children;
@@ -111,8 +111,19 @@ export default function MarkdownRenderer({
     };
   }, [spokenWord]);
 
+  const isSpeakingTracking = spokenWord !== undefined && spokenWord >= 0;
+
   return (
-    <div className={[styles.markdown, className].filter(Boolean).join(' ')}>
+    <div
+      className={[
+        styles.markdown,
+        isSpeakingTracking && styles.speaking,
+        isSpeakingTracking && 'speaking',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkMath, remarkGfm]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#cc0000', strict: false }]]}

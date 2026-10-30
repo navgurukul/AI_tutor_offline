@@ -152,3 +152,48 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+/* KaTeX Box-Sizing and Fraction Spacing */
+.katex * {
+  box-sizing: content-box !important;
+}
+
+.katex .mfrac .vlist-t,
+.katex .mfrac .vlist-r {
+  overflow: visible !important;
+}
+
+/* Add space between the numerator and the division line */
+.katex .mfrac .vlist-t:not(.vlist-t2) {
+  padding-bottom: 0.5em !important;
+}
+
+/* Force a thicker gap around the line itself */
+
+/* Superscript (Square) Size */
+.katex .supsub .sup {
+  font-size: 0.7em !important;
+  top: -0.5em !important;
+}
+
+.katex .msupsub {
+  font-size: 0.7em !important;
+}
+
+/* TTS Word Highlighting */
+.speaking .word {
+  color: var(--text-secondary);
+}
+
+.speaking .said {
+  color: var(--ink);
+}
+
+.speaking .now,
+.now {
+  background: var(--purple-tint) !important;
+  color: var(--purple-deep) !important;
+  border-radius: var(--radius-s, 4px);
+}
+
+

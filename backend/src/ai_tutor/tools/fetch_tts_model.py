@@ -32,7 +32,7 @@ def provision(
 
     destinations = {
         "model.onnx": config.model_path,
-        "model.json": config.config_path,
+        "model.onnx.json": config.config_path,
     }
     for asset_name, destination in destinations.items():
         asset = pin["files"][asset_name]

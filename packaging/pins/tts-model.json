@@ -1,17 +1,17 @@
 {
-  "model_id": "en_IN-indian_accent_60",
-  "upstream": "https://huggingface.co/navgurukul-ai/Indian_accent_60",
-  "revision": "757ef5fff0f95d39d9d3d89efd271f31b9c73d3c",
+  "model_id": "navgurukul-ai-labs/text-to-speech-en-IN-piper",
+  "upstream": "https://huggingface.co/navgurukul-ai-labs/text-to-speech-en-IN-piper",
+  "revision": "d03619e7f66f245ba8d115782d0d0089dd7a030c",
   "files": {
     "model.onnx": {
-      "path": "model.onnx",
+      "path": "en_IN-dataset=spicor-english-base=ljspeech-epochs=1089.onnx",
       "size": 63516050,
-      "sha256": "5fa27435a7759c77a9b10c1ef7ce6a0bb14e3f10c1c1b2d2ee9c008a673a6ca7"
+      "sha256": "e19debae94b70ecc9d22603820373c4dc9bfceb4de8675e1138d2072fca11494"
     },
-    "model.json": {
-      "path": "model.json",
-      "size": 7091,
-      "sha256": "fc1c99f3a7f2aa00e1986de5ab3203787007aa6e63bef406674d605448f9e1a6"
+    "model.onnx.json": {
+      "path": "en_IN-dataset=spicor-english-base=ljspeech-epochs=1089.onnx.json",
+      "size": 4858,
+      "sha256": "108c16883ad72e74f8c1894dd75b045fc955d4c3b338e4a501737cf6c85ce99e"
     }
   }
 }

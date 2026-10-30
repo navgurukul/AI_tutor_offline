@@ -89,6 +89,20 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
     assert set(completed["timings"]) == {"retrieval_ms", "prefill_ms", "ttft_ms", "total_ms"}
 
 
+def test_emojis_survive_sse_completed_answer_and_stored_turn(client_with: Any) -> None:
+    reply = "Hello! 👋 Welcome to the lesson. ⚡ Today we will learn about energy. 🚀"
+    client = client_with(reply=reply)
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    events = parse_events(ask(client, profile_id, session_id, "What is inertia?").text)
+    streamed = "".join(data["text"] for _, name, data in events if name == "answer.delta")
+    completed = events[-1][2]["answer"]
+    stored = client.get(f"{turns_url(profile_id, session_id)}/{events[0][2]['turn_id']}").json()
+
+    assert streamed == completed == stored["answer"] == reply
+
+
 def test_a_question_without_a_session_starts_one(client: TestClient) -> None:
     profile_id = new_profile(client)
 

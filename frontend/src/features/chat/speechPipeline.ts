@@ -23,7 +23,6 @@ export type SpeechMetricName =
   | 'playback_start'
   | 'audio_source_start'
   | 'audio_queue_depth'
-  | 'speech_chunk_dropped'
   | 'tts_error'
   | 'playback_error';
 
@@ -37,13 +36,20 @@ export interface SpeechMetric {
 
 interface SpeechPipelineOptions {
   player: SpeechPlayer;
+  /** Audio waiting room; text uses a larger bounded staging queue. */
   queueCapacity?: number;
+  /** Override the bounded text staging capacity (primarily for queue tests). */
+  textQueueCapacity?: number;
   /** Piper's speaking rate: 1 is normal, lower is slower. */
   speed?: number;
   synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob>;
   onMetric?: (metric: SpeechMetric) => void;
   onChunkStart?: (chunk: SpokenChunk) => void;
 }
+
+// Tutor responses are capped at 400 generated tokens. This bounded staging queue holds that
+// response while the two-item audio queue is paced by playback, without delaying SSE rendering.
+const DEFAULT_TEXT_QUEUE_CAPACITY = 1024;
 
 /** Converts progressive answer text into bounded, ordered TTS synthesis and playback. */
 export class SpeechPipeline {
@@ -62,12 +68,14 @@ export class SpeechPipeline {
   private sawText = false;
   private sawSpeakableChunk = false;
   private closed = false;
+  private settledThrough = 0;
+  private readonly settledChunks = new Set<number>();
+  private readonly settlementWaiters: Array<{ target: number; resolve: () => void }> = [];
   private readonly drained: Promise<void>;
 
   constructor(private readonly options: SpeechPipelineOptions) {
-    const capacity = options.queueCapacity ?? 2;
-    this.textQueue = new BoundedQueue(capacity);
-    this.audioQueue = new BoundedQueue(capacity);
+    this.textQueue = new BoundedQueue(options.textQueueCapacity ?? DEFAULT_TEXT_QUEUE_CAPACITY);
+    this.audioQueue = new BoundedQueue(options.queueCapacity ?? 2);
     const speed = options.speed ?? 1;
     this.synthesize =
       options.synthesize ?? ((text, turnId, chunkId) => synthesizeSpeech(text, turnId, chunkId, speed));
@@ -90,6 +98,8 @@ export class SpeechPipeline {
     this.nextChunkId = 1;
     this.sawText = false;
     this.sawSpeakableChunk = false;
+    this.settledThrough = 0;
+    this.settledChunks.clear();
   }
 
   /** Adds a streamed delta without delaying its text rendering for speech. */
@@ -106,25 +116,31 @@ export class SpeechPipeline {
   async finishResponse(): Promise<void> {
     if (this.closed) return;
     await this.enqueue(this.chunker.flush());
+    await this.waitUntilSettled(this.nextChunkId - 1);
   }
 
   /** Closes the workers when the tutor screen is removed. */
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) {
+      await this.drained;
+      return;
+    }
+    await this.finishResponse();
     this.closed = true;
-    await this.enqueue(this.chunker.flush());
     this.textQueue.close();
     try {
       this.options.player.close?.();
     } catch {
       // Cleanup errors must not escape into conversation teardown.
     }
+    await this.drained;
   }
 
   /** Stops queued or in-flight playback when the turn is stopped or superseded. */
   cancel(): void {
     if (this.closed) return;
     this.closed = true;
+    this.resolveSettlementWaiters();
     this.textQueue.discard();
     this.audioQueue.discard();
     this.textQueue.close();
@@ -148,9 +164,8 @@ export class SpeechPipeline {
         this.sawSpeakableChunk = true;
         this.metric('first_speakable_chunk', this.turnId, id);
       }
-      if (!this.textQueue.offer({ turnId: this.turnId, chunkId: id, text })) {
-        this.metric('speech_chunk_dropped', this.turnId, id);
-      }
+      const accepted = await this.textQueue.put({ turnId: this.turnId, chunkId: id, text });
+      if (!accepted) return;
     }
   }
 
@@ -179,6 +194,7 @@ export class SpeechPipeline {
         } catch {
           // A failed phrase is skipped without changing the tutor's text stream.
           this.metric('tts_error', chunk.turnId, chunk.chunkId);
+          this.settle(chunk.chunkId);
         }
       }
     } finally {
@@ -209,6 +225,29 @@ export class SpeechPipeline {
       } catch {
         // Browser audio failures are isolated from the response and later chunks.
         this.metric('playback_error', chunk.turnId, chunk.chunkId);
+      } finally {
+        this.settle(chunk.chunkId);
+      }
+    }
+  }
+
+  private async waitUntilSettled(target: number): Promise<void> {
+    if (this.closed || target <= this.settledThrough) return;
+    await new Promise<void>((resolve) => this.settlementWaiters.push({ target, resolve }));
+  }
+
+  private settle(chunkId: number): void {
+    this.settledChunks.add(chunkId);
+    while (this.settledChunks.delete(this.settledThrough + 1)) this.settledThrough += 1;
+    this.resolveSettlementWaiters();
+  }
+
+  private resolveSettlementWaiters(): void {
+    for (let index = this.settlementWaiters.length - 1; index >= 0; index -= 1) {
+      const waiter = this.settlementWaiters[index];
+      if (this.closed || (waiter && waiter.target <= this.settledThrough)) {
+        this.settlementWaiters.splice(index, 1);
+        waiter?.resolve();
       }
     }
   }

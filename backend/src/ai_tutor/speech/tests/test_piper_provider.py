@@ -5,7 +5,7 @@ from typing import ClassVar
 
 import pytest
 
-from ai_tutor.speech import SpeechUnavailable
+from ai_tutor.speech import SpeechUnavailable, TtsService
 from ai_tutor.speech.providers.piper import PiperConfig, PiperProvider
 
 
@@ -56,25 +56,53 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _config(tmp_path: Path) -> PiperConfig:
     model = tmp_path / "model.onnx"
-    config = tmp_path / "model.json"
+    config = tmp_path / "model.onnx.json"
     model.touch()
     config.write_text("{}", encoding="utf-8")
     return PiperConfig(model_path=model, config_path=config)
 
 
-def test_config_converts_paths_and_reads_environment(
+def test_config_uses_only_spicor_and_accepts_install_directory_override(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    custom_model = tmp_path / "custom" / "model.onnx"
-    monkeypatch.setenv("AI_TUTOR_TTS_MODEL_PATH", str(custom_model))
+    monkeypatch.delenv("AI_TUTOR_TTS_MODEL_PATH", raising=False)
     monkeypatch.delenv("AI_TUTOR_TTS_CONFIG_PATH", raising=False)
-    monkeypatch.delenv("AI_TUTOR_TTS_MODEL_DIR", raising=False)
+    model_dir = tmp_path / "models" / "tts-spicor"
+    monkeypatch.setenv("AI_TUTOR_TTS_MODEL_DIR", str(model_dir))
+    monkeypatch.setenv("AI_TUTOR_TTS_VOICE_ID", "legacy-test-voice")
+    monkeypatch.setenv("AI_TUTOR_TTS_VOICE_NAME", "Legacy test voice")
+    monkeypatch.setenv("AI_TUTOR_TTS_LANGUAGE", "legacy-test-language")
 
     config = PiperConfig.from_environment()
 
-    assert config.model_path == custom_model
-    assert config.config_path == custom_model.with_suffix(".json")
+    assert config.model_path == model_dir / "model.onnx"
+    assert config.config_path == model_dir / "model.onnx.json"
+    assert (config.voice_id, config.voice_name, config.language) == (
+        "en_IN-spicor",
+        "SPICOR Indian English",
+        "en-IN",
+    )
     assert isinstance(config.model_path, Path)
+
+
+def test_default_configuration_selects_local_spicor_pair(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AI_TUTOR_TTS_MODEL_DIR", raising=False)
+    monkeypatch.delenv("AI_TUTOR_TTS_MODEL_PATH", raising=False)
+    monkeypatch.delenv("AI_TUTOR_TTS_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("AI_TUTOR_TTS_VOICE_ID", raising=False)
+    monkeypatch.delenv("AI_TUTOR_TTS_VOICE_NAME", raising=False)
+    monkeypatch.delenv("AI_TUTOR_TTS_LANGUAGE", raising=False)
+
+    config = PiperConfig.from_environment()
+
+    backend = Path(__file__).resolve().parents[4]
+    assert config.model_path == backend / "models" / "tts-spicor" / "model.onnx"
+    assert config.config_path == backend / "models" / "tts-spicor" / "model.onnx.json"
+    assert (config.voice_id, config.voice_name, config.language) == (
+        "en_IN-spicor",
+        "SPICOR Indian English",
+        "en-IN",
+    )
 
 
 @pytest.mark.parametrize("missing", ["model", "config"])
@@ -130,15 +158,43 @@ def test_provider_loads_once_reuses_voice_and_converts_audio(runtime: None, tmp_
     assert provider.last_first_audio_ms is not None
 
 
+def test_tts_service_filters_emoji_before_piper_synthesis(runtime: None, tmp_path: Path) -> None:
+    provider = PiperProvider(_config(tmp_path))
+
+    TtsService(provider).synthesize("Hello! 👋 Welcome to class. ⚡")
+
+    assert FakePiperVoice.synth_calls[0][0] == "Hello! Welcome to class."
+
+
 def test_provider_lists_configured_voice(runtime: None, tmp_path: Path) -> None:
     provider = PiperProvider(_config(tmp_path))
 
     voice = provider.list_voices()[0]
-    assert voice.voice_id == "en_IN-indian_accent_60"
-    assert voice.name == "Indian English"
+    assert voice.voice_id == "en_IN-spicor"
+    assert voice.name == "SPICOR Indian English"
     assert voice.language == "en-IN"
     assert voice.sample_rate == 22050
     assert voice.default
+
+
+def test_provider_lists_truthful_spicor_voice_metadata(runtime: None, tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    config = PiperConfig(
+        model_path=config.model_path,
+        config_path=config.config_path,
+        voice_id="en_IN-spicor",
+        voice_name="SPICOR Indian English",
+        language="en-IN",
+    )
+
+    voice = PiperProvider(config).list_voices()[0]
+
+    assert (voice.voice_id, voice.name, voice.language) == (
+        "en_IN-spicor",
+        "SPICOR Indian English",
+        "en-IN",
+    )
+    assert voice.sample_rate == 22050
 
 
 def test_synthesis_failure_is_mapped_to_speech_error(

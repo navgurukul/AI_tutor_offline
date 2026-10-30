@@ -27,9 +27,11 @@ def test_real_spicor_voice_runs_through_tutor_tts_pipeline(
     if not model_path.is_file() or not config_path.is_file():
         pytest.skip("local SPICOR ONNX/config pair is unavailable; no download is attempted")
 
-    digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    with model_path.open("rb") as model_file:
+        digest = hashlib.file_digest(model_file, "sha256").hexdigest()
     assert digest == "e19debae94b70ecc9d22603820373c4dc9bfceb4de8675e1138d2072fca11494"
-    config_digest = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    with config_path.open("rb") as config_file:
+        config_digest = hashlib.file_digest(config_file, "sha256").hexdigest()
     assert config_digest == "108c16883ad72e74f8c1894dd75b045fc955d4c3b338e4a501737cf6c85ce99e"
 
     monkeypatch.delenv("AI_TUTOR_TTS_MODEL_DIR", raising=False)
@@ -64,7 +66,7 @@ def test_real_spicor_voice_runs_through_tutor_tts_pipeline(
         "Physics is the study of how the universe works, especially how things move and change. "
         "It helps us understand everything from why the sky is blue to how our bodies grow. "
         "Think of it as a big toolbox that scientists use to explore nature's hidden rules! "
-        "🌍✨ Would you like to try a simple activity or quiz yourself on this topic?"
+        "Would you like to try a simple activity or quiz yourself on this topic?"
     )
     physics_audio = client.post("/api/v1/speech/tts", json={"text": physics})
     assert physics_audio.status_code == 200

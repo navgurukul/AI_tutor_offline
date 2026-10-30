@@ -19,4 +19,14 @@ describe('answerText utilities', () => {
     expect(countAnswerWords(text)).toBe(shown.length);
     expect(countAnswerWords('## What is Force?')).toBe(3);
   });
+
+  it('keeps generated emojis in the text pieces rendered for the answer', () => {
+    const answer = 'Hello! 👋 Welcome to the lesson. ⚡ Today we will learn about energy. 🚀';
+    const renderedText = parseAnswer(answer)
+      .flatMap((block) => block.lines.flat())
+      .map((piece) => piece.text)
+      .join('');
+
+    expect(renderedText).toBe(answer);
+  });
 });

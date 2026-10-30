@@ -20,7 +20,7 @@ def test_service_synthesizes_and_returns_monotonic_timing() -> None:
     assert result.duration_ms >= 0
 
 
-@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
+@pytest.mark.parametrize("text", ["", "   ", "\n\t", "✨🌬️🇮🇳👩🏽‍🔬"])
 def test_service_rejects_empty_text(text: str) -> None:
     provider = FakeTextToSpeech()
 
@@ -55,6 +55,156 @@ def test_service_passes_normalized_text_to_provider() -> None:
     TtsService(provider).synthesize("**Photosynthesis** is the process.")
 
     assert provider.calls == [("Photosynthesis is the process.", None)]
+
+
+def test_normalizer_removes_unicode_emoji_sequences_without_joining_text() -> None:
+    source = "Air🌬️ pressure 👩🏽‍🔬, India 🇮🇳 and key 2️⃣."
+
+    assert normalize_speech_text(source) == "Air pressure, India and key."
+
+
+def test_normalizer_removes_emojis_at_end_between_sentences_and_in_runs() -> None:
+    assert normalize_speech_text("A sentence ends here. 🌬️") == "A sentence ends here."
+    assert normalize_speech_text("First✨ second. 🌍🌬️ Third!") == "First second. Third!"
+    assert normalize_speech_text("wind🌬️, pressure") == "wind, pressure"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("Hello 😊", "Hello"),
+        ("😊Hello", "Hello"),
+        ("Hello😊there", "Hello there"),
+        ("Hello 😊, everyone!", "Hello, everyone!"),
+        ("Great! 😊", "Great!"),
+        ("😊😊 Hello", "Hello"),
+        ("Hello 👨‍👩‍👧‍👦 there", "Hello there"),
+        ("Good job 👍🏽!", "Good job!"),
+        ("🇮🇳 India", "India"),
+        ("👩🏽‍🔬 scientist", "scientist"),
+    ],
+)
+def test_normalizer_removes_emoji_positions_and_unicode_sequences(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_normalizer_preserves_math_currency_and_text_presentation_marks() -> None:
+    source = "© 2025 Example™; x ≤ 3, 2 × 4 = 8; cost is $12.50 or ₹5."
+
+    assert normalize_speech_text(source) == (
+        "© 2025 Example™; x ≤ 3, 2 × 4 = 8; cost is 12.50 dollars or ₹5."
+    )
+    assert normalize_speech_text("© ® ™ ©️ ®️ ™️") == "© ® ™"
+
+
+def test_service_keeps_original_emoji_response_and_filters_only_provider_input() -> None:
+    source = "Hello 😊, everyone! 👋"
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert source == "Hello 😊, everyone! 👋"
+    assert provider.calls == [("Hello, everyone!", None)]
+
+
+def test_normalizer_keeps_physics_question_after_emojis() -> None:
+    source = (
+        "Physics is the study of how the universe works, especially how things move and change. "
+        "It helps us understand everything from why the sky is blue to how our bodies grow. "
+        "Think of it as a big toolbox that scientists use to explore nature's hidden rules! "
+        "🌍✨ Would you like to try a simple activity or quiz yourself on this topic?"
+    )
+
+    cleaned = normalize_speech_text(source)
+
+    assert cleaned.endswith("Would you like to try a simple activity or quiz yourself on this topic?")
+    assert "🌍" not in cleaned and "✨" not in cleaned
+    assert "🌍✨" in source
+
+    provider = FakeTextToSpeech()
+    TtsService(provider).synthesize(source)
+    assert source.endswith("🌍✨ Would you like to try a simple activity or quiz yourself on this topic?")
+    assert "🌍✨" not in provider.calls[0][0]
+
+
+def test_normalizer_keeps_wind_example_without_emoji_names() -> None:
+    source = (
+        "That sounds like a great question! Since you're asking for a clearer explanation, "
+        "let's think about it simply. Imagine the air moving around us; when there is a big "
+        "difference in pressure between two spots, the faster-moving air pushes against "
+        "anything nearby, just like wind blowing off a roof. It helps to visualize how this "
+        "invisible force can cause things to move! 🌬️✨ What part of that picture feels "
+        "confusing for you?"
+    )
+
+    cleaned = normalize_speech_text(source)
+
+    assert cleaned.endswith("What part of that picture feels confusing for you?")
+    assert "wind sparkles" not in cleaned and "🌬️" not in cleaned and "✨" not in cleaned
+
+
+def test_normalizer_preserves_markdown_paragraphs_numbers_units_and_technical_text() -> None:
+    source = (
+        "## Evaporation\n\nRiya measured **5 mL** of water at 27 °C.\n\n"
+        "Use `v = d / t`; a DNA molecule contains instructions."
+    )
+
+    assert normalize_speech_text(source) == (
+        "Evaporation Riya measured 5 mL of water at 27 °C. "
+        "Use v = d / t; a DNA molecule contains instructions."
+    )
+
+
+def test_normalizer_leaves_plain_text_unchanged() -> None:
+    source = "Aarav measured 12 cm. What changes if the length doubles?"
+
+    assert normalize_speech_text(source) == source
+    assert normalize_speech_text("Punctuation stays spaced , as provided.") == (
+        "Punctuation stays spaced , as provided."
+    )
+
+
+def test_physics_response_reaches_synthesis_chunks_for_spicor() -> None:
+    voice_id = "en_IN-spicor"
+    source = (
+        "Physics is the study of how the universe works, especially how things move and change. "
+        "It helps us understand everything from why the sky is blue to how our bodies grow. "
+        "Think of it as a big toolbox that scientists use to explore nature's hidden rules! "
+        "🌍✨ Would you like to try a simple activity or quiz yourself on this topic?"
+    )
+    normalized = normalize_speech_text(source)
+    chunker = TextChunker()
+    chunks = chunker.consume([normalized])
+    provider = FakeTextToSpeech()
+    service = TtsService(provider)
+
+    for chunk in chunks:
+        service.synthesize(chunk, voice_id=voice_id)
+
+    delivered = " ".join(text for text, _ in provider.calls)
+    assert delivered.endswith("Would you like to try a simple activity or quiz yourself on this topic?")
+    assert "🌍" not in delivered and "✨" not in delivered
+    assert all(selected == voice_id for _, selected in provider.calls)
+    assert len(provider.calls) == len(chunks) > 1
+
+
+def test_wind_response_after_emoji_reaches_synthesis_without_emoji_names() -> None:
+    source = (
+        "That sounds like a great question! Since you're asking for a clearer explanation, "
+        "let's think about it simply. Imagine the air moving around us; when there is a big "
+        "difference in pressure between two spots, the faster-moving air pushes against "
+        "anything nearby, just like wind blowing off a roof. It helps to visualize how this "
+        "invisible force can cause things to move! 🌬️✨ What part of that picture feels "
+        "confusing for you?"
+    )
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert provider.calls[0][0].endswith("What part of that picture feels confusing for you?")
+    assert "🌬️" not in provider.calls[0][0] and "wind sparkles" not in provider.calls[0][0]
 
 
 def test_service_can_synthesize_repeatedly() -> None:

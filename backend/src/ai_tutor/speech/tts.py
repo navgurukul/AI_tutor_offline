@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
+import emoji
+
 
 @dataclass(frozen=True, slots=True)
 class AudioClip:
@@ -94,7 +96,7 @@ class TtsService:
 
 
 def normalize_speech_text(text: str) -> str:
-    """Remove Markdown presentation syntax while keeping answer content speakable."""
+    """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
     # Links keep their label, while code spans and fences keep the enclosed text.
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"```[^\n]*\n?", "", text)
@@ -111,7 +113,48 @@ def normalize_speech_text(text: str) -> str:
     # Dollar signs used as math delimiters are omitted. Currency keeps its value and unit.
     text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", r"\1 dollars", text)
     text = text.replace("$", "")
+    text = _remove_emoji_sequences(text)
     return " ".join(text.split())
+
+
+def _remove_emoji_sequences(text: str) -> str:
+    """Remove Unicode emoji while preserving word boundaries and unrelated spacing."""
+    # These have emoji presentation variants, but their bare forms are commonly
+    # used as text symbols (copyright, registered mark, and trademark).
+    text_symbols = {"©", "®", "™"}
+    matches = [
+        match
+        for match in emoji.emoji_list(text)
+        if match["emoji"] not in text_symbols
+    ]
+    if not matches:
+        return text
+
+    spans: list[tuple[int, int]] = []
+    for match in matches:
+        start = match["match_start"]
+        end = match["match_end"]
+        if spans and start == spans[-1][1]:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+
+    pieces: list[str] = []
+    cursor = 0
+    punctuation = ",.;:!?"
+    for start, end in spans:
+        before = text[cursor:start]
+        after = text[end:]
+        next_char = after[:1]
+        if next_char in punctuation:
+            pieces.append(before.rstrip())
+        else:
+            pieces.append(before)
+            if before and after and not before[-1].isspace() and not next_char.isspace():
+                pieces.append(" ")
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
 
 
 class TextChunker:

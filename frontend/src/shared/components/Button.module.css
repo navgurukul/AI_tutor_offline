@@ -8,11 +8,14 @@
   font-weight: var(--weight-bold);
   white-space: nowrap;
   transition: transform var(--motion), opacity var(--motion);
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .button svg {
   width: var(--icon-20);
   height: var(--icon-20);
+  pointer-events: none;
 }
 
 .button:active:not(:disabled, [aria-disabled='true']) {

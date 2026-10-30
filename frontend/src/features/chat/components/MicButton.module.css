@@ -14,6 +14,9 @@
   /* Keeps the ripple with the mic: over its fill, under its icon. */
   isolation: isolate;
   transition: transform var(--motion), opacity var(--motion);
+  pointer-events: auto;
+  z-index: 10;
+  cursor: pointer;
 }
 
 /* At rest a soft ring spreads out from the edge, to show the mic is ready.
@@ -40,6 +43,7 @@
   position: relative;
   width: var(--icon-24);
   height: var(--icon-24);
+  pointer-events: none;
 }
 
 .empty {

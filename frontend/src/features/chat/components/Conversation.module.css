@@ -99,7 +99,7 @@
   height: calc(428px * var(--mascot-scale, 1));
   pointer-events: none;
   overflow: visible;
-  z-index: 1;
+  z-index: 10;
   animation: mascotSlideIn 800ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1)) both;
 }
 
@@ -118,6 +118,7 @@
   width: 100%;
   height: 100%;
   overflow: visible;
+  pointer-events: none;
 }
 
 /* ---------- On the mascot's body ---------- */
@@ -128,7 +129,8 @@
   width: calc(var(--size-112) * 4);
   height: calc(250px * var(--mascot-scale, 1));
   translate: -50% 0;
-  z-index: 2;
+  z-index: 10;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -147,6 +149,8 @@
   transform-origin: 50% 0;
   scale: min(1, var(--mascot-scale, 1));
   transition: opacity var(--t-fade) var(--ease-ui), transform 300ms var(--spring-pop);
+  pointer-events: auto;
+  z-index: 10;
 }
 
 /* The field takes the mic's place: the mic shrinks and fades as the field
@@ -170,6 +174,8 @@
   transform-origin: 50% 100%;
   scale: min(1, var(--mascot-scale, 1));
   animation: popUp 360ms var(--spring-pop) both;
+  pointer-events: auto;
+  z-index: 10;
 }
 
 .reviewHint {
@@ -261,9 +267,26 @@
   text-align: center;
 }
 
-.onBody .otherWay,
+.onBody button,
+.onBody input,
+.onBody textarea {
+  pointer-events: auto;
+  z-index: 10;
+}
+
+.onBody .otherWay {
+  color: var(--white);
+  pointer-events: auto;
+  z-index: 10;
+  position: relative;
+}
+
 .onBody .otherWay button {
   color: var(--white);
+  pointer-events: auto;
+  z-index: 10;
+  position: relative;
+  cursor: pointer;
 }
 
 .onBody .otherWay button:hover,
@@ -281,6 +304,8 @@
   display: flex;
   justify-content: center;
   align-items: center;
+  pointer-events: auto;
+  z-index: 10;
 }
 
 .cancelX {

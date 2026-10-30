@@ -232,6 +232,7 @@ export function MessageComposer({
                           e?.preventDefault();
                           isVoiceTranscript.current = false;
                           setTyping(true);
+                          setIsTypingMode(true);
                           focusFieldEnd();
                         }}
                       >
@@ -298,11 +299,16 @@ export function MessageComposer({
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        handleStartMic(e);
+                        if (isVoiceTranscript.current) {
+                          handleStartMic(e);
+                        } else {
+                          setTyping(false);
+                          setIsTypingMode(false);
+                        }
                       }}
                     >
                       <Mic aria-hidden="true" />
-                      Speak Again
+                      {isVoiceTranscript.current ? 'Speak Again' : 'Speak Instead'}
                     </button>
                     <button
                       type="submit"

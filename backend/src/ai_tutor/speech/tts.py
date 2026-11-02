@@ -10,6 +10,8 @@ from typing import Protocol
 
 import emoji
 
+from ai_tutor.speech.math_speech import normalize_latex_for_speech
+
 
 @dataclass(frozen=True, slots=True)
 class AudioClip:
@@ -110,6 +112,7 @@ def normalize_speech_text(text: str) -> str:
     # Paired emphasis/strike delimiters, then any orphaned Markdown markers.
     text = re.sub(r"(?<!\w)(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
     text = text.replace("**", "").replace("~~", "")
+    text = normalize_latex_for_speech(text)
     # Dollar signs used as math delimiters are omitted. Currency keeps its value and unit.
     text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", r"\1 dollars", text)
     text = text.replace("$", "")

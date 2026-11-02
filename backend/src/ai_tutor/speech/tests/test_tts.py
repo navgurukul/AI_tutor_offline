@@ -57,6 +57,45 @@ def test_service_passes_normalized_text_to_provider() -> None:
     assert provider.calls == [("Photosynthesis is the process.", None)]
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$$B = \frac{\mu_0 I}{2r}$$", "B equals mu naught I divided by two r"),
+        (r"The field is $B=2r$.", "The field is B equals two r."),
+        (r"\(\theta + \alpha = \beta\)", "theta plus alpha equals beta"),
+        (r"\[\pi \geq \sigma\]", "pi greater than or equal to sigma"),
+        (r"$x_1 + a_{ij}$", "x subscript one plus a subscript i j"),
+        (r"$x^2 + y^3 + z^n$", "x squared plus y cubed plus z to the power of n"),
+        (r"$\frac{1}{2}$", "one half"),
+        (r"$\frac{a}{\frac{b}{c}}$", "a divided by b divided by c"),
+        (r"$\sqrt{x} + \sqrt[3]{y}$", "square root of x plus third root of y"),
+        (r"$F=ma$ and $$E=mc^2$$", "F equals m a and E equals m c squared"),
+        (
+            r"The force is $F=ma$, so motion changes.",
+            "The force is F equals m a, so motion changes.",
+        ),
+        (r"$x \leq 3$ and $y \neq 0$", "x less than or equal to three and y not equal to zero"),
+        (r"$u \times v \approx 0$", "u times v approximately equals zero"),
+        (r"$\unknown{x}$", r"\unknown{x}"),
+        ("Ordinary text, 12 cm.", "Ordinary text, 12 cm."),
+    ],
+)
+def test_normalize_latex_for_speech(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_service_keeps_original_latex_response_and_passes_speech_copy_to_provider() -> None:
+    source = r"The magnetic field is $$B = \frac{\mu_0 I}{2r}$$."
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert source == r"The magnetic field is $$B = \frac{\mu_0 I}{2r}$$."
+    assert provider.calls == [
+        ("The magnetic field is B equals mu naught I divided by two r.", None)
+    ]
+
+
 def test_normalizer_removes_unicode_emoji_sequences_without_joining_text() -> None:
     source = "Air🌬️ pressure 👩🏽‍🔬, India 🇮🇳 and key 2️⃣."
 

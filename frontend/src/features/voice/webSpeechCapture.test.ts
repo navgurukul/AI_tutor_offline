@@ -94,6 +94,13 @@ describe('openWebSpeechCapture', () => {
     vi.useRealTimers();
   });
 
+  it('listens in the language it is asked for, on the laptop', () => {
+    const { recognition } = open({ lang: 'hi-IN' });
+
+    expect(recognition.lang).toBe('hi-IN');
+    expect(recognition.processLocally).toBe(true);
+  });
+
   it('asks Chrome for continuous en-US dictation on the laptop, with punctuation', async () => {
     const { opening, recognition } = open();
 

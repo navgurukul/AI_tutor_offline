@@ -9,6 +9,9 @@ provider = "sherpa"
 # No model_dir: each model's files are in {models}/stt/<model>, so overriding the model with
 # AITUTOR__SPEECH_TO_TEXT__MODEL finds that model's own files.
 model = "canary-180m-flash-int8"
+# When Chrome's Hindi pack is not ready. It loads with its first dictation, in place of `model`:
+# only one of the two stays in memory.
+hindi_model = "indic-conformer-int8"
 vad_min_silence_ms = 1200
 threads = 2
 sample_rate = 16000
@@ -38,6 +41,11 @@ budget_chars      = 1000
 
 [prompts]
 template_set = "poc-v1"
+
+# Hindi: two small models around the chat model (ADR-0013). They load at the first Hindi question.
+[translation]
+provider = "ctranslate2"
+threads  = 1                       # the answer is translated while Ollama is still writing it
 
 [logging]
 level           = "INFO"

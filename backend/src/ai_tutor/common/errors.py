@@ -73,6 +73,12 @@ class ModelTimeout(_ConversationError):
     title = "The AI model stopped responding"
 
 
+class TranslationUnavailable(_ConversationError):
+    code = "TRANSLATION_UNAVAILABLE"
+    status = 503
+    title = "Hindi is not available"
+
+
 class EmbeddingModelUnavailable(TutorError):
     def __init__(self, detail: str) -> None:
         super().__init__("EMBEDDING_MODEL_UNAVAILABLE", detail)

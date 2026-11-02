@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,7 @@ from ai_tutor.common.errors import (
     ModelUnavailable,
     ProfileNotFound,
     SessionNotFound,
+    TranslationUnavailable,
     TurnInProgress,
 )
 from ai_tutor.common.telemetry import PromptCapture, TurnRecord
@@ -21,6 +23,7 @@ from ai_tutor.llm.testing import FakeChatModel
 from ai_tutor.rag import Passage
 from ai_tutor.rag.testing import FakeKnowledgeBase
 from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
+from ai_tutor.translation.testing import FakeTranslator
 from ai_tutor.tutor import (
     AnswerDelta,
     AnswerFinished,
@@ -86,20 +89,26 @@ class Tutor:
         passages: tuple[Passage, ...] = (INERTIA,),
         policy: TurnPolicy | None = None,
         captures_prompts: bool = False,
+        translator: FakeTranslator | None = None,
     ) -> None:
         self.chat = chat or FakeChatModel(REPLY)
         self.knowledge = FakeKnowledgeBase(passages)
         self.store = SqliteTutorStore(":memory:")
         self.sessions = SessionService(self.store)
         self.log = RecordingTurnLog(captures_prompts)
+        self.translator = translator
         self.service = TurnService(
-            self.chat, self.knowledge, self.sessions, policy or TurnPolicy(), self.log
+            self.chat, self.knowledge, self.sessions, policy or TurnPolicy(), self.log, translator
         )
         self.profile = ProfileService(self.store).create("Asha", 9)
         self.session = self.sessions.create(self.profile.profile_id, "science")
 
     async def start(
-        self, question: str, session_id: str | None = "", subject: str | None = None
+        self,
+        question: str,
+        session_id: str | None = "",
+        subject: str | None = None,
+        language: str | None = None,
     ) -> AcceptedTurn:
         """In the open session unless another (or None, for a new one) is named."""
         return await self.service.start(
@@ -107,13 +116,14 @@ class Tutor:
             self.session.session_id if session_id == "" else session_id,
             question,
             subject=subject,
+            language=language,
         )
 
     def turn_count(self) -> int:
         return self.sessions.get(self.profile.profile_id, self.session.session_id).turn_count
 
-    async def ask(self, question: str) -> list[TurnEvent]:
-        turn = await self.start(question)
+    async def ask(self, question: str, language: str | None = None) -> list[TurnEvent]:
+        turn = await self.start(question, language=language)
         return [event async for event in self.service.run(turn)]
 
     def sent(self, index: int = -1) -> tuple[str, str]:
@@ -587,3 +597,235 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
     assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 400)
+
+
+def hindi_tutor(
+    reply: str = REPLY, english: str | None = "What is inertia?", **translator: Any
+) -> Tutor:
+    return Tutor(FakeChatModel(reply), translator=FakeTranslator(english, **translator))
+
+
+def answer_of(events: list[TurnEvent]) -> str:
+    return "".join(event.text for event in events if isinstance(event, AnswerDelta))
+
+
+async def test_a_devanagari_question_is_searched_and_asked_in_english() -> None:
+    tutor = hindi_tutor()
+
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    assert tutor.translator is not None
+    assert tutor.translator.to_english_calls == ["जड़त्व क्या है?"]
+    assert tutor.knowledge.queries[-1].text == "What is inertia?"
+    assert tutor.sent()[1] == "What is inertia?"
+    assert len(tutor.chat.requests) == 1  # the translation model did it, not the chat model
+
+
+async def test_only_a_hindi_turn_asks_the_model_for_sentences_that_translate_well() -> None:
+    tutor = hindi_tutor()
+
+    await tutor.ask("What is inertia?", language="en-IN")
+    english = tutor.sent()[0]
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+    hindi = tutor.sent()[0]
+
+    assert "machine-translated" not in english
+    assert "machine-translated" in hindi
+
+
+async def test_the_answer_reaches_the_student_in_hindi_as_it_is_written() -> None:
+    tutor = hindi_tutor("Inertia is a tendency. It resists change.")
+
+    events = await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    pieces = [event.text for event in events if isinstance(event, AnswerDelta)]
+    assert pieces == ["[hi] Inertia is a tendency. ", "[hi] It resists change."]
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == "".join(pieces)
+
+
+async def test_the_turn_keeps_what_the_student_read_and_what_the_model_wrote() -> None:
+    tutor = hindi_tutor("Inertia is a tendency.")
+
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    [past] = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
+    assert (past.question, past.answer) == ("जड़त्व क्या है?", "[hi] Inertia is a tendency.")
+    assert (past.question_en, past.answer_en) == ("What is inertia?", "Inertia is a tendency.")
+    assert past.language == "hi-IN"
+
+
+async def test_the_next_question_reads_the_last_turn_in_english() -> None:
+    tutor = hindi_tutor("Inertia is a tendency.")
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+    assert tutor.translator is not None
+    tutor.translator.english = "What is mass?"
+
+    await tutor.ask("द्रव्यमान क्या है?", language="hi-IN")
+
+    system, user = tutor.sent()
+    assert user == "What is mass?"
+    assert "Student: What is inertia?\nAssistant: Inertia is a tendency." in system
+    assert "[hi]" not in system and "जड़त्व" not in system
+
+
+async def test_a_hindi_follow_up_is_searched_with_the_question_it_follows() -> None:
+    tutor = hindi_tutor("Inertia is a tendency.")
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+    assert tutor.translator is not None
+    tutor.translator.english = "Explain this simpler"
+
+    found = (await tutor.ask("इसे आसान करके समझाइए", language="hi-IN"))[1]
+
+    assert isinstance(found, SourcesFound) and found.follow_up
+    assert tutor.knowledge.queries[-1].text == "What is inertia? Explain this simpler"
+    assert tutor.sent()[1] == "Earlier question: What is inertia?\nFollow-up: Explain this simpler"
+
+
+async def test_roman_hinglish_is_put_into_english_by_the_chat_model() -> None:
+    tutor = hindi_tutor("What is inertia?\nExtra line")
+
+    await tutor.ask("Inertia kya hota hai?", language="hi-IN")
+
+    assert tutor.translator is not None
+    assert tutor.translator.to_english_calls == []
+    translating, answering = tutor.chat.requests
+    assert translating.messages[1].content == "Inertia kya hota hai?"
+    assert (translating.temperature, translating.max_tokens) == (0.0, 80)
+    assert tutor.knowledge.queries[-1].text == "What is inertia?"
+    assert answering.messages[1].content == "What is inertia?"
+    assert tutor.chat.streams_closed == 2
+
+
+async def test_an_english_question_with_hindi_chosen_goes_straight_through() -> None:
+    tutor = hindi_tutor("Inertia is a tendency.")
+
+    events = await tutor.ask("What is inertia?", language="hi-IN")
+
+    assert tutor.translator is not None
+    assert tutor.translator.to_english_calls == []
+    assert len(tutor.chat.requests) == 1
+    assert answer_of(events) == "[hi] Inertia is a tendency."
+    [past] = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
+    assert past.question_en is None
+    assert tutor.log.records[-1].question_translate_ms is None
+
+
+async def test_nothing_in_the_books_is_said_in_hindi() -> None:
+    tutor = Tutor(passages=(), translator=FakeTranslator("What is inertia?"))
+
+    events = await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    assert "कक्षा 9" in answer_of(events)
+    assert tutor.translator is not None and tutor.translator.to_hindi_calls == []
+    [past] = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
+    assert past.answer_en is not None and "Class 9" in past.answer_en
+
+
+async def test_a_new_chat_takes_the_language_of_its_first_question() -> None:
+    tutor = hindi_tutor()
+
+    turn = await tutor.start("जड़त्व क्या है?", session_id=None, language="hi-IN")
+    [event async for event in tutor.service.run(turn)]
+
+    assert turn.session.language == "hi-IN"
+
+
+async def test_a_question_keeps_its_chats_language_unless_it_asks_for_another() -> None:
+    tutor = hindi_tutor()
+    chat = tutor.sessions.create(tutor.profile.profile_id, "science", "hi-IN")
+
+    in_hindi = await tutor.start("जड़त्व क्या है?", session_id=chat.session_id)
+    [event async for event in tutor.service.run(in_hindi)]
+    in_english = await tutor.start("What is mass?", session_id=chat.session_id, language="en-IN")
+    english = [event async for event in tutor.service.run(in_english)]
+
+    assert in_hindi.past.language == "hi-IN"
+    assert in_english.past.language == "en-IN"
+    assert answer_of(english) == REPLY
+
+
+async def test_an_english_turn_never_touches_the_translator() -> None:
+    tutor = hindi_tutor()
+
+    events = await tutor.ask("What is inertia?")
+
+    assert answer_of(events) == REPLY
+    assert tutor.translator is not None
+    assert (tutor.translator.to_english_calls, tutor.translator.to_hindi_calls) == ([], [])
+    assert tutor.log.records[-1].language == "en-IN"
+    assert tutor.log.records[-1].answer_translate_ms is None
+
+
+@pytest.mark.parametrize(
+    "translator", [None, FakeTranslator(available=False)], ids=["not configured", "models missing"]
+)
+async def test_hindi_without_translation_is_refused_before_anything_starts(
+    translator: FakeTranslator | None,
+) -> None:
+    tutor = Tutor(translator=translator)
+
+    with pytest.raises(TranslationUnavailable):
+        await tutor.start("जड़त्व क्या है?", language="hi-IN")
+
+    assert tutor.turn_count() == 0
+    assert tutor.chat.requests == []
+    await tutor.ask("What is inertia?")  # the tutor is not left claimed, and English still works
+
+
+async def test_a_translator_failing_mid_answer_fails_the_turn_with_what_came_before() -> None:
+    tutor = hindi_tutor("First sentence here. Second sentence here.", fail_to_hindi_after=1)
+    turn = await tutor.start("जड़त्व क्या है?", language="hi-IN")
+
+    parts = []
+    with pytest.raises(TranslationUnavailable):
+        async for event in tutor.service.run(turn):
+            if isinstance(event, AnswerDelta):
+                parts.append(event.text)
+
+    assert parts == ["[hi] First sentence here. "]
+    assert tutor.chat.streams_closed == 1
+    [past] = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
+    assert (past.status, past.error_code) == ("failed", "TRANSLATION_UNAVAILABLE")
+    assert past.answer == "[hi] First sentence here. "
+
+
+async def test_stopping_a_hindi_answer_closes_the_models_stream() -> None:
+    tutor = hindi_tutor("First sentence here. Second sentence here. Third sentence here.")
+    turn = await tutor.start("जड़त्व क्या है?", language="hi-IN")
+
+    stream = tutor.service.run(turn)
+    async for event in stream:
+        if isinstance(event, AnswerDelta):
+            break
+    await stream.aclose()
+
+    assert tutor.chat.streams_closed == 1
+    assert tutor.log.records[-1].status == "cancelled"
+
+
+async def test_the_turn_record_says_what_translation_cost() -> None:
+    tutor = hindi_tutor("Inertia is a tendency.")
+
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    record = tutor.log.records[-1]
+    assert record.language == "hi-IN"
+    assert record.question_translate_ms is not None
+    assert record.answer_translate_ms is not None
+    assert record.last_stage == "done"
+
+
+async def test_a_prompt_capture_has_the_models_answer_and_the_students() -> None:
+    tutor = Tutor(
+        FakeChatModel("Inertia is a tendency."),
+        captures_prompts=True,
+        translator=FakeTranslator("What is inertia?"),
+    )
+
+    await tutor.ask("जड़त्व क्या है?", language="hi-IN")
+
+    capture = tutor.log.captures[-1]
+    assert capture.answer == "Inertia is a tendency."
+    assert capture.translated_answer == "[hi] Inertia is a tendency."

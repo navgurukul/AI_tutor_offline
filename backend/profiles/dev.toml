@@ -5,6 +5,9 @@ provider = "sherpa"
 # NeMo Canary-180M-Flash, decoded again while the student speaks for live text.
 # Each model's files are in models/stt/<model>: `python -m ai_tutor.tools.fetch_stt_model <model>`.
 model = "canary-180m-flash-int8"
+# AI4Bharat IndicConformer, when Chrome's Hindi pack is not ready. It loads with its first dictation,
+# in place of `model`: only one of the two stays in memory.
+hindi_model = "indic-conformer-int8"
 vad_min_silence_ms = 1200   # silence after speech that ends the dictation, for either model
 threads = 2
 sample_rate = 16000
@@ -40,6 +43,12 @@ budget_chars      = 1000
 
 [prompts]
 template_set = "poc-v1"
+
+# Hindi: two small models around the chat model (ADR-0013). They load at the first Hindi question.
+# `uv run python -m ai_tutor.tools.fetch_translation_models` puts them in models/translation.
+[translation]
+provider = "ctranslate2"
+threads  = 1
 
 [logging]
 level           = "INFO"

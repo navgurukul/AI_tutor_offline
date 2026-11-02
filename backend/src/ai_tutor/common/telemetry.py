@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 TurnStatus = Literal["completed", "cancelled", "failed"]
-TurnStage = Literal["accepted", "retrieved", "streaming", "done"]  # how far a turn got
+# How far a turn got. Only a Hindi turn is "translated" on the way to "retrieved".
+TurnStage = Literal["accepted", "translated", "retrieved", "streaming", "done"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,9 @@ class TurnRecord:
     idle_s: float | None = None  # since the previous turn ended; None for the first
     power: Literal["ac", "battery"] | None = None
     free_ram_mb: int | None = None
+    language: str | None = None
+    question_translate_ms: int | None = None  # the question into English; empty if it needed none
+    answer_translate_ms: int | None = None  # every sentence of the answer into Hindi, added up
 
     @property
     def tokens_per_second(self) -> float | None:
@@ -68,7 +72,8 @@ class PromptCapture:
     messages: tuple[tuple[str, str], ...]  # (role, content)
     temperature: float
     max_tokens: int
-    answer: str
+    answer: str  # as the model wrote it
+    translated_answer: str | None = None  # as the student read it, when that is not the same
 
 
 class TurnLog(Protocol):

@@ -1,4 +1,4 @@
-"""Canary's live window: what is decoded when, with a scripted VAD and a recognizer that reports
+"""The live window of an offline model: what is decoded when, with a scripted VAD and a recognizer that reports
 which 20 ms frames it was given.
 
 Every frame of test audio holds its own index + 1 in every sample, so the fake transcript "5-94"
@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ai_tutor.speech.providers.sherpa import canary
-from ai_tutor.speech.providers.sherpa.canary import CanaryRecognitionStream
+from ai_tutor.speech.providers.sherpa import offline
+from ai_tutor.speech.providers.sherpa.offline import OfflineRecognitionStream
 
 FRAME = 320
 RATE = 16000
@@ -109,11 +109,11 @@ def frame(index: int) -> memoryview:
 
 def run(
     states: list[bool], *, end_silence_ms: int = 1200, recognizer: FakeRecognizer | None = None
-) -> tuple[CanaryRecognitionStream, FakeRecognizer, list[tuple[int, str]], tuple[int, str] | None]:
+) -> tuple[OfflineRecognitionStream, FakeRecognizer, list[tuple[int, str]], tuple[int, str] | None]:
     """Feed one frame per state; returns the live texts and the final, each with its frame."""
     recognizer = recognizer or FakeRecognizer()
-    stream = CanaryRecognitionStream(
-        recognizer, FakeVad(states), RATE, end_silence_ms=end_silence_ms
+    stream = OfflineRecognitionStream(
+        recognizer, FakeVad(states), RATE, end_silence_ms=end_silence_ms, padding_ms=500
     )
     live: list[tuple[int, str]] = []
     for index in range(len(states)):
@@ -191,7 +191,7 @@ def test_stop_while_speaking_decodes_the_whole_window() -> None:
     assert finished.final and finished.text == "5-89" and finished.reason == "stop"
 
 
-def test_every_decode_has_half_a_second_of_silence_on_each_side() -> None:
+def test_every_decode_has_the_model_s_silence_on_each_side() -> None:
     stream, recognizer, _, _ = run(quiet(30) + said(30))
     stream.finish()
 
@@ -210,7 +210,7 @@ def test_audio_too_short_to_hold_a_word_is_not_decoded() -> None:
 
 def test_a_slow_machine_gets_fewer_live_decodes(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = FakeClock()
-    monkeypatch.setattr(canary, "time", clock)
+    monkeypatch.setattr(offline, "time", clock)
 
     # Each decode takes 1 s, so the next waits for 3 s (150 frames) of new audio.
     _, recognizer, live, _ = run(
@@ -233,7 +233,9 @@ def test_the_stream_ends_with_its_final_and_refuses_audio_once_closed() -> None:
 
 
 def test_the_cut_falls_in_the_middle_of_the_quietest_stretch() -> None:
-    stream = CanaryRecognitionStream(FakeRecognizer(), FakeVad([]), RATE, end_silence_ms=1200)
+    stream = OfflineRecognitionStream(
+        FakeRecognizer(), FakeVad([]), RATE, end_silence_ms=1200, padding_ms=500
+    )
     audio = np.full(8 * RATE, 0.5, dtype=np.float32)
     audio[6 * RATE : 6 * RATE + 4000] = 0.01  # 250 ms of near silence at 6 s
 

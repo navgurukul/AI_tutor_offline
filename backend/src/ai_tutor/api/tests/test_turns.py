@@ -326,3 +326,52 @@ def test_an_empty_question_is_a_validation_problem(client: TestClient, question:
 
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_FAILED"
+
+def test_a_hindi_question_is_answered_in_hindi_and_stored_with_its_language(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(translation={"provider": "fake", "english": "What is inertia?"})
+    profile_id = new_profile(client)
+
+    response = ask(client, profile_id, None, "जड़त्व क्या है?", language="hi-IN")
+
+    events = {name: data for _, name, data in parse_events(response.text)}
+    assert events["turn.started"]["language"] == "hi-IN"
+    session_id = events["turn.started"]["session_id"]
+    assert events["answer.completed"]["answer"].startswith("[hi] Inertia is")
+    session = client.get(f"{PROFILES}/{profile_id}/sessions/{session_id}").json()
+    assert session["language"] == "hi-IN"
+    [turn] = client.get(turns_url(profile_id, session_id)).json()["turns"]
+    assert (turn["question"], turn["language"]) == ("जड़त्व क्या है?", "hi-IN")
+    assert turn["answer"].startswith("[hi] Inertia is")
+
+
+def test_english_stays_the_default_language(client: TestClient, reply: str) -> None:
+    profile_id = new_profile(client)
+
+    response = ask(client, profile_id, None, "What is inertia?")
+
+    events = {name: data for _, name, data in parse_events(response.text)}
+    assert events["turn.started"]["language"] == "en-IN"
+    assert events["answer.completed"]["answer"] == reply
+
+
+def test_hindi_without_its_models_is_a_503_problem_before_anything_streams(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(translation={"provider": "fake", "available": False})
+    profile_id = new_profile(client)
+
+    response = ask(client, profile_id, None, "जड़त्व क्या है?", language="hi-IN")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "TRANSLATION_UNAVAILABLE"
+    assert client.get(f"{PROFILES}/{profile_id}/sessions").json()["sessions"] == []
+
+
+def test_a_language_the_tutor_cannot_answer_in_is_a_validation_problem(
+    client: TestClient,
+) -> None:
+    response = ask(client, new_profile(client), None, "Quelle heure est-il ?", language="fr-FR")
+
+    assert response.status_code == 422

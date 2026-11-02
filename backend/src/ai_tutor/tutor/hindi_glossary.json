@@ -1,0 +1,127 @@
+[
+  {
+    "en": "current",
+    "when": "voltage|resistance|resistor|circuit|ampere|electron|conductor|wire|electric|charge|battery|magnet|ohm",
+    "hi": { "विद्युत वर्तमान": "विद्युत धारा", "वर्तमान": "विद्युत धारा", "करंट": "विद्युत धारा" }
+  },
+  {
+    "en": "charges?",
+    "when": "voltage|electron|current|electric|\\bions?\\b|proton|coulomb",
+    "hi": { "शुल्क": "आवेश", "प्रभार": "आवेश", "चार्ज": "आवेश" }
+  },
+  {
+    "en": "(?-i:I)",
+    "when": "current|voltage|resistance|V\\s*=",
+    "hi": { "मैं": "I" }
+  },
+  {
+    "en": "conductors?",
+    "hi": { "कंडक्टरों": "चालकों", "कंडक्टर": "चालक" }
+  },
+  {
+    "en": "insulators?",
+    "hi": { "इन्सुलेटरों": "विद्युतरोधियों", "इन्सुलेटर": "विद्युतरोधी", "इंसुलेटर": "विद्युतरोधी" }
+  },
+  {
+    "en": "potential difference",
+    "hi": { "विद्युत संभावित अंतर": "विभवांतर", "संभावित अंतर": "विभवांतर" }
+  },
+  {
+    "en": "pull",
+    "when": "push|force",
+    "hi": { "पुल": "खिंचाव" }
+  },
+  {
+    "en": "inertia",
+    "hi": { "जड़ता": "जड़त्व" }
+  },
+  {
+    "en": "normal",
+    "when": "light|\\bray|refract|reflect|incidence|mirror|lens|glass",
+    "hi": { "सामान्य": "अभिलंब" }
+  },
+  {
+    "en": "angle of incidence|incident angle",
+    "hi": { "घटना का कोण": "आपतन कोण", "घटना के कोण": "आपतन कोण" }
+  },
+  {
+    "en": "angle of reflection",
+    "hi": { "प्रतिबिंब का कोण": "परावर्तन कोण", "प्रतिबिंब के कोण": "परावर्तन कोण" }
+  },
+  {
+    "en": "refractive index",
+    "hi": { "अपवर्तक सूचकांक": "अपवर्तनांक" }
+  },
+  {
+    "en": "bend|bends|bending|bent",
+    "when": "light|\\bray|refract|glass|medium|lens",
+    "hi": { "झुकाव": "मुड़ना", "झुकता": "मुड़ता", "झुकती": "मुड़ती", "झुकते": "मुड़ते", "झुक": "मुड़" }
+  },
+  {
+    "en": "images?",
+    "when": "lens|mirror|reflect|refract",
+    "hi": { "छवियों": "प्रतिबिंबों", "छवि": "प्रतिबिंब" }
+  },
+  {
+    "en": "pressure",
+    "when": "force|area|pascal|liquid|fluid|atmospher",
+    "hi": { "दबाव": "दाब" }
+  },
+  {
+    "en": "acids?",
+    "hi": { "एसिडों": "अम्लों", "एसिड": "अम्ल" }
+  },
+  {
+    "en": "bases?",
+    "when": "acid|alkali|litmus|neutrali|indicator|\\bph\\b",
+    "hi": { "आधारों": "क्षारकों", "आधार": "क्षारक", "बेसों": "क्षारकों", "बेस": "क्षारक" }
+  },
+  {
+    "en": "salts?",
+    "when": "acid|alkali|neutrali",
+    "hi": { "नमक": "लवण" }
+  },
+  {
+    "en": "solutions?",
+    "when": "acid|\\bbases?\\b|salt|solute|solvent|dissolv|concentrat|litmus|indicator|\\bph\\b",
+    "hi": { "समाधान": "विलयन" }
+  },
+  {
+    "en": "reactions?|reacts?",
+    "when": "acid|\\bbases?\\b|metal|chemical|oxygen|hydrogen|carbon|compound|element|salt|enzyme|reactant|oxid",
+    "hi": { "प्रतिक्रियाओं": "अभिक्रियाओं", "प्रतिक्रिया": "अभिक्रिया", "रिएक्शन": "अभिक्रिया" }
+  },
+  {
+    "en": "neutrali[sz]ation",
+    "hi": { "न्यूट्रलाइजेशन": "उदासीनीकरण", "तटस्थता": "उदासीनीकरण", "तटस्थीकरण": "उदासीनीकरण" }
+  },
+  {
+    "en": "neutral",
+    "when": "acid|\\bbases?\\b|\\bph\\b",
+    "hi": { "तटस्थ": "उदासीन" }
+  },
+  {
+    "en": "reduction",
+    "when": "oxid",
+    "hi": { "कमी": "अपचयन" }
+  },
+  {
+    "en": "bonds?",
+    "when": "\\batoms?\\b|molecule|chemical|covalent|ionic",
+    "hi": { "बांडों": "आबंधों", "बांड": "आबंध" }
+  },
+  {
+    "en": "cells?",
+    "when": "mitochondri|nucleus|membrane|organelle|cytoplasm|chloroplast|tissue|plant|animal|organism|ribosome|\\bdna\\b|powerhouse",
+    "hi": { "सेल दीवार": "कोशिका भित्ति", "कोशिका दीवार": "कोशिका भित्ति", "सेलों": "कोशिकाओं", "सेल": "कोशिका" }
+  },
+  {
+    "en": "nucleus|nuclei",
+    "when": "\\bcells?\\b|mitochondri|membrane|cytoplasm|chromosome|\\bdna\\b",
+    "hi": { "नाभिक": "केंद्रक" }
+  },
+  {
+    "en": "condensation",
+    "hi": { "संक्षेपण": "संघनन" }
+  }
+]

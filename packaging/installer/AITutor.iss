@@ -3,7 +3,7 @@
 ; It installs for the signed-in Windows user only, and never asks for administrator rights: the
 ; program goes in %LOCALAPPDATA%\Programs\AITutor-Test, and the students' data, the logs and the
 ; models in %LOCALAPPDATA%\AITutor-Test. It carries the program and the textbook library, not the
-; models: the AI Tutor downloads those (about 2.5 GB) the first time it starts, and carries on
+; models: the AI Tutor downloads those (about 2.9 GB) the first time it starts, and carries on
 ; where it stopped if the download is interrupted (launcher\aitutor_models.py).
 ;
 ; One screen: what this laptop has, an optional school ID, and Install. Setup then copies the

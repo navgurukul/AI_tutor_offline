@@ -1,0 +1,1 @@
+Your answer will be machine-translated into Hindi, so write short, plain sentences that say one thing each. Start with the answer, with no praise such as "Great question". Use plain text: no Markdown, no LaTeX, no dollar signs. Write a formula plainly, like V = I x R.

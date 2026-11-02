@@ -30,6 +30,8 @@ class TemplateSet:
     name: str
     system: str  # {grade}, {subject} (its sentence is dropped when there is no subject)
     context: str  # {excerpts}, {history}, {user_message}
+    question_to_english: str  # puts a question in Roman Hinglish into English
+    answer_for_translation: str  # what makes an answer come through translation well
 
     @classmethod
     def load(cls, name: str) -> "TemplateSet":
@@ -39,7 +41,13 @@ class TemplateSet:
             return (folder / f"{part}.txt").read_text(encoding="utf-8").rstrip("\n")
 
         try:
-            return cls(name, read("system"), read("context"))
+            return cls(
+                name,
+                read("system"),
+                read("context"),
+                read("question_to_english"),
+                read("answer_for_translation"),
+            )
         except OSError as error:
             raise ProfileError(f"prompts.template_set: no template set named {name!r}") from error
 
@@ -52,17 +60,24 @@ def build_messages(
     question: str,
     excerpts: str,
     history: str = "",
+    for_translation: bool = False,
 ) -> list[ChatMessage]:
     """With no subject, the template's sentence that names it is left out."""
     system = templates.system
     if subject is None:
         system = _SUBJECT_SENTENCE.sub("", system, count=1).lstrip()
     system = system.format(grade=grade, subject=subject_name(subject) if subject else "")
+    if for_translation:
+        system = f"{system}\n\n{templates.answer_for_translation}"
     context = templates.context.format(
         excerpts=excerpts, history=history, user_message=question
     )
     system = f"{system}\n\n{context}"
     return [ChatMessage("system", system), ChatMessage("user", question)]
+
+
+def question_to_english_messages(templates: TemplateSet, question: str) -> list[ChatMessage]:
+    return [ChatMessage("system", templates.question_to_english), ChatMessage("user", question)]
 
 
 # The sentence holding {subject}, with the space before it: "... student. Subject: {subject}."

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SystemInfo } from '../../api/types'
+import type { OnDeviceStatus } from '../voice/onDeviceSpeech'
 import { devInfoSections, type DictationState } from './devInfoSections'
 
 const info: SystemInfo = {
@@ -17,10 +18,12 @@ describe('devInfoSections', () => {
       {
         title: 'Models, in the backend',
         rows: [
-          { label: 'Speech to text', value: 'canary-180m-flash-int8' },
+          { label: 'Speech to text (English)', value: 'canary-180m-flash-int8' },
+          { label: 'Speech to text (Hindi)', value: 'Not running', tone: 'off' },
           { label: 'Text to speech', value: 'en_IN-indian_accent_60' },
           { label: 'Chat model', value: 'ollama:qwen3.5:2b-q4_K_M' },
           { label: 'Embeddings', value: 'Not running', tone: 'off' },
+          { label: 'Hindi translation', value: 'Not running', tone: 'off' },
         ],
       },
     ])
@@ -41,8 +44,29 @@ describe('devInfoSections', () => {
       rows: [
         { label: 'Last dictation', value: 'Web Speech (Chrome, on device)', note: 'language pack installed' },
         { label: 'Chrome pack', value: 'en-US · Installed', tone: 'ok' },
+        { label: 'Chrome Hindi pack', value: 'hi-IN · Checking…' },
       ],
     })
+  })
+
+  it('names the backend model that took the last dictation', () => {
+    const dictation = devInfoSections(info, true, undefined, {
+      last: { engine: 'sherpa', reason: 'VITE_HINDI_STT=backend', model: 'indic-conformer-int8' },
+      pack: 'available',
+      disabledBy: null,
+    })[1]
+    expect(dictation?.rows[0]).toEqual({
+      label: 'Last dictation',
+      value: 'Backend · indic-conformer-int8',
+      note: 'VITE_HINDI_STT=backend',
+    })
+  })
+
+  it('shows whether the Hindi pack is in', () => {
+    const rows = (hindiPack: OnDeviceStatus) =>
+      devInfoSections(info, true, undefined, { last: null, pack: 'available', hindiPack, disabledBy: null })[1]?.rows.at(-1)
+    expect(rows('available')).toEqual({ label: 'Chrome Hindi pack', value: 'hi-IN · Installed', tone: 'ok' })
+    expect(rows('downloadable')).toEqual({ label: 'Chrome Hindi pack', value: 'hi-IN · Not installed' })
   })
 
   it('says when no dictation ran yet, the pack is being checked, or Web Speech is off', () => {
@@ -50,12 +74,14 @@ describe('devInfoSections', () => {
     expect(rows({ last: null, pack: null, disabledBy: null })).toEqual([
       { label: 'Last dictation', value: 'None yet' },
       { label: 'Chrome pack', value: 'en-US · Checking…' },
+      { label: 'Chrome Hindi pack', value: 'hi-IN · Checking…' },
     ])
     expect(
       rows({ last: { engine: 'sherpa', reason: 'Web Speech failed during dictation (network)' }, pack: 'available', disabledBy: 'network' }),
     ).toEqual([
       { label: 'Last dictation', value: 'Backend', note: 'Web Speech failed during dictation (network)' },
       { label: 'Chrome pack', value: 'en-US · Installed', note: 'Web Speech is off for this page (network)', tone: 'off' },
+      { label: 'Chrome Hindi pack', value: 'hi-IN · Checking…' },
     ])
   })
 

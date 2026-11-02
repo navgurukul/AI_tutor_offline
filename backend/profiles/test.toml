@@ -9,5 +9,8 @@ delay_ms = 40
 [knowledge_base]
 provider = "sample"
 
+[translation]
+provider = "fake"
+
 [logging]
 level = "WARNING"

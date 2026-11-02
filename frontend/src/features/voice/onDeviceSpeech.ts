@@ -12,6 +12,9 @@
  *   the download has finished (the pack takes 220 MB on disk): under a minute on a fast line, never
  *   on a laptop that stays offline.
  * So the app installs the pack on the student's first click, and no dictation waits for a download.
+ *
+ * Each language has its own pack and its own instance. English installs for everyone. Hindi installs
+ * only for a student who chooses it, and the backend's own Hindi model takes over from it.
  */
 
 export type OnDeviceStatus = 'unsupported' | 'unavailable' | 'downloadable' | 'downloading' | 'available';
@@ -26,6 +29,7 @@ export interface EngineChoice {
 // Chrome has no Indian English pack. It picks packs by language alone, so en-IN would get the en-US
 // pack anyway; asking for en-US by name keeps availability, install and recognition on that pack.
 export const ON_DEVICE_LANG = 'en-US';
+export const HINDI_ON_DEVICE_LANG = 'hi-IN';
 
 // A tap on the mic waits this long for an install it started: enough for a pack already on the
 // laptop, far too short for a download, which goes on in the background.
@@ -103,6 +107,8 @@ interface InstallAttempt {
 
 export interface OnDeviceSpeechOptions {
   Recognition: RecognitionConstructor | null;
+  /** The language pack this instance looks after. */
+  lang?: string;
   now?: () => number;
   installGraceMs?: number;
   installRetryMs?: number;
@@ -111,6 +117,7 @@ export interface OnDeviceSpeechOptions {
 /** Whether the language pack is ready and getting it ready: one per page, for every dictation. */
 export class OnDeviceSpeech {
   private readonly Recognition: RecognitionConstructor | null;
+  readonly lang: string;
   private readonly now: () => number;
   private readonly installGraceMs: number;
   private readonly installRetryMs: number;
@@ -122,6 +129,7 @@ export class OnDeviceSpeech {
 
   constructor(options: OnDeviceSpeechOptions) {
     this.Recognition = options.Recognition;
+    this.lang = options.lang ?? ON_DEVICE_LANG;
     this.now = options.now ?? (() => performance.now());
     this.installGraceMs = options.installGraceMs ?? INSTALL_GRACE_MS;
     this.installRetryMs = options.installRetryMs ?? INSTALL_RETRY_MS;
@@ -132,7 +140,7 @@ export class OnDeviceSpeech {
     const Recognition = this.Recognition;
     if (!Recognition?.available) return 'unsupported';
     try {
-      const status = await Recognition.available({ langs: [ON_DEVICE_LANG], processLocally: true });
+      const status = await Recognition.available({ langs: [this.lang], processLocally: true });
       return REPORTED_STATUSES.includes(status) ? (status as OnDeviceStatus) : 'unavailable';
     } catch {
       return 'unavailable';
@@ -153,7 +161,7 @@ export class OnDeviceSpeech {
     }
     let request: Promise<boolean>;
     try {
-      request = Recognition.install({ langs: [ON_DEVICE_LANG], processLocally: true });
+      request = Recognition.install({ langs: [this.lang], processLocally: true });
     } catch (error) {
       request = Promise.reject(error);
     }
@@ -293,5 +301,9 @@ function settlesTrue(promise: Promise<boolean>, timeoutMs: number): Promise<bool
   });
 }
 
-/** The app's one instance, for the browser it runs in. */
+/** The app's one instance per language, for the browser it runs in. */
 export const onDeviceSpeech = new OnDeviceSpeech({ Recognition: onDeviceRecognition() });
+export const hindiOnDeviceSpeech = new OnDeviceSpeech({
+  Recognition: onDeviceRecognition(),
+  lang: HINDI_ON_DEVICE_LANG,
+});

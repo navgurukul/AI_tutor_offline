@@ -13,7 +13,15 @@ class SystemModels(BaseModel):
         description="Left out when nothing is embedded, as with the sample library.",
     )
     stt: str | None = Field(description="Null when speech recognition is not loaded.")
+    stt_hindi: str | None = Field(
+        default=None,
+        description="The backend's Hindi model, for when Chrome's pack is not ready. Null when it "
+        "is not on this laptop. It loads with its first dictation.",
+    )
     tts_voice: str | None = Field(description="Null when speech synthesis is not loaded.")
+    translator: str | None = Field(
+        default=None, description="Null when Hindi translation is not on this laptop."
+    )
 
 
 class SystemInfo(BaseModel):

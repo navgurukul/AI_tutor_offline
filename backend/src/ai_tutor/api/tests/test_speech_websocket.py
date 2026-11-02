@@ -10,6 +10,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from ai_tutor.api.routes.v1 import router as v1_router
+from ai_tutor.api.routes.v1.speech_stream import HINDI_SPEECH_NOT_READY
 from ai_tutor.api.settings import ApiSettings, DEFAULT_ALLOWED_ORIGINS
 from ai_tutor.speech import latency_log
 from ai_tutor.speech import TranscriptUpdate
@@ -61,13 +62,25 @@ class FixtureService:
         self.finalize_on_audio_reason: str | None = None
         self.final_text = "good morning teacher"
         self.partial_text = "good morning"
+        self.languages = {"en", "en-IN", "hi-IN"}
+        self.hindi_hint: str | None = None
+        self.opened_for: str | None = None
 
-    def health(self) -> tuple[bool, str | None]:
+    def speaks(self, language: str) -> bool:
+        return language in self.languages
+
+    def model_for(self, language: str) -> str:
+        return "fixture-hindi-model" if language == "hi-IN" else self.model_id
+
+    def health(self, language: str = "en-IN") -> tuple[bool, str | None]:
+        if language == "hi-IN" and self.hindi_hint:
+            return False, self.hindi_hint
         return True, None
 
-    async def create_stream(self) -> FixtureStream:
+    async def create_stream(self, language: str = "en-IN") -> FixtureStream:
         assert not self.active
         self.active = True
+        self.opened_for = language
         self.stream.error_on_audio = self.fail_on_audio
         self.stream.finalize_on_audio_reason = self.finalize_on_audio_reason
         self.stream.final_text = self.final_text
@@ -400,3 +413,63 @@ def test_one_shot_wav_duration_limit_applies_to_pcm_payload(
         assert service.stream.closed
     else:
         assert not service.active
+
+
+def test_a_hindi_dictation_is_heard_by_the_hindi_model(isolate_latency_log) -> None:
+    service = FixtureService()
+    service.final_text = "अपवर्तन क्या होता है"
+    with make_client(service).websocket_connect(
+        "/api/v1/speech/stt/stream", headers={"origin": "http://127.0.0.1:5173"}
+    ) as socket:
+        socket.send_json({"type": "start", "sample_rate": 16000, "language": "hi-IN"})
+        ready = socket.receive_json()
+        assert ready == {"type": "ready", "model": "fixture-hindi-model", "sample_rate": 16000}
+        socket.send_json({"type": "stop"})
+        assert socket.receive_json()["text"] == "अपवर्तन क्या होता है"
+
+    assert service.opened_for == "hi-IN"
+    assert service.stream.closed
+    [record] = read_latency_records(isolate_latency_log)
+    assert record["model"] == "fixture-hindi-model"
+
+
+def test_with_no_hindi_model_the_student_is_told_to_type(isolate_latency_log) -> None:
+    service = FixtureService()
+    service.languages = {"en", "en-IN"}
+    with make_client(service).websocket_connect(
+        "/api/v1/speech/stt/stream", headers={"origin": "http://127.0.0.1:5173"}
+    ) as socket:
+        socket.send_json({"type": "start", "sample_rate": 16000, "language": "hi-IN"})
+        error = socket.receive_json()
+
+    assert error["code"] == "STT_LANGUAGE_UNAVAILABLE"
+    assert error["detail"] == HINDI_SPEECH_NOT_READY
+    assert service.opened_for is None
+
+
+def test_with_the_hindi_files_missing_the_student_sees_no_setup_command(
+    isolate_latency_log, caplog
+) -> None:
+    service = FixtureService()
+    service.hindi_hint = "Run `python -m ai_tutor.tools.fetch_stt_model indic-conformer-int8`"
+    with make_client(service).websocket_connect(
+        "/api/v1/speech/stt/stream", headers={"origin": "http://127.0.0.1:5173"}
+    ) as socket:
+        socket.send_json({"type": "start", "sample_rate": 16000, "language": "hi-IN"})
+        error = socket.receive_json()
+
+    assert error["code"] == "STT_LANGUAGE_UNAVAILABLE"
+    assert error["detail"] == HINDI_SPEECH_NOT_READY
+    assert service.opened_for is None
+    assert "fetch_stt_model indic-conformer-int8" in caplog.text
+
+
+def test_a_language_with_no_model_is_refused(isolate_latency_log) -> None:
+    with make_client(FixtureService()).websocket_connect(
+        "/api/v1/speech/stt/stream", headers={"origin": "http://127.0.0.1:5173"}
+    ) as socket:
+        socket.send_json({"type": "start", "sample_rate": 16000, "language": "ta-IN"})
+        error = socket.receive_json()
+
+    assert error["code"] == "STT_LANGUAGE_UNAVAILABLE"
+    assert error["detail"] == "Only English and Hindi are enabled."

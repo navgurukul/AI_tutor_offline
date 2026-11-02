@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
+import { hasDevanagari } from '../../../shared/utils/answerText';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
@@ -76,7 +77,7 @@ export function MessageList({
               fresh={!known.has(message.id)}
               speaking={message.id === speakingId}
               spokenWord={spokenWord}
-              onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
+              onHearAgain={onSpeak && !hasDevanagari(message.text) ? () => onSpeak(message) : undefined}
               onStop={onStopSpeaking}
               onExplainSimpler={onExplainSimpler ? () => onExplainSimpler(message.text) : undefined}
               busy={busy}

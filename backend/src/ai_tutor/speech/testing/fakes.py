@@ -34,6 +34,9 @@ class FakeSpeechToText:
     def health(self) -> tuple[bool, str | None]:
         return True, None
 
+    def release(self) -> None:
+        return None
+
     def close(self) -> None:
         return None
 

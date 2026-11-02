@@ -4,10 +4,19 @@ import { askQuestion } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
 import type { Problem, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
+import { hindiOnDeviceSpeech } from '../voice/onDeviceSpeech';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
-import { countAnswerWords } from '../../shared/utils/answerText';
+import { countAnswerWords, hasDevanagari } from '../../shared/utils/answerText';
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
-import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
+import type {
+  ChatItem,
+  ChatLanguage,
+  ChatMessage,
+  ChatPhase,
+  ChatSource,
+  ThinkingState,
+  VoiceSettings,
+} from './chatTypes';
 
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
@@ -70,6 +79,14 @@ function toChatItem(session: Session, messages: ChatMessage[] | undefined): Chat
   };
 }
 
+const LANGUAGE_KEY = 'ai-tutor-language';
+
+/** The language a student last chose: each student on a shared laptop keeps their own. */
+export function savedLanguage(profileId: string | undefined): ChatLanguage {
+  if (!profileId) return 'en-IN';
+  return localStorage.getItem(`${LANGUAGE_KEY}:${profileId}`) === 'hi-IN' ? 'hi-IN' : 'en-IN';
+}
+
 const SESSION_START_UNCONFIRMED: Problem = {
   type: 'urn:ai-tutor:error:session-start-unconfirmed',
   title: 'Chat start could not be confirmed',
@@ -88,6 +105,7 @@ export interface ChatStoreContextType {
   error: Problem | null;
   retryAllowed: boolean;
   voiceSettings: VoiceSettings;
+  language: ChatLanguage;
   speakingId: string | null;
   spokenWord: number;
   openChat: (id: string | null) => void;
@@ -96,6 +114,7 @@ export interface ChatStoreContextType {
   stop: () => void;
   dismissError: () => void;
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
+  setLanguage: (language: ChatLanguage) => void;
   speak: (message: ChatMessage) => void;
   stopSpeaking: () => void;
 }
@@ -117,6 +136,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceOn: true,
     speed: 'normal',
   });
+  const [language, setLanguageState] = useState<ChatLanguage>(() => savedLanguage(activeProfile?.id));
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [spokenWord, setSpokenWord] = useState<number>(-1);
 
@@ -216,13 +236,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setError(null);
     setRetryAllowed(true);
     stopSpeaking();
+    const chosen = savedLanguage(activeProfile?.id);
+    setLanguageState(chosen);
     if (activeProfile) void refreshSessions(activeProfile.id);
+    // Chrome forgets a pack's readiness when it restarts, until a click reinstalls it.
+    if (chosen === 'hi-IN') return hindiOnDeviceSpeech.prepare();
   }, [activeProfile?.id]);
 
   const setVoiceSettings = (update: Partial<VoiceSettings>) => {
     setVoiceSettingsState((prev) => ({ ...prev, ...update }));
     if (update.voiceOn === false) {
       stopSpeaking();
+    }
+  };
+
+  const setLanguage = (next: ChatLanguage) => {
+    setLanguageState(next);
+    if (activeProfile) localStorage.setItem(`${LANGUAGE_KEY}:${activeProfile.id}`, next);
+    if (next === 'hi-IN') {
+      // Whatever is playing is in the other language; and this click lets Chrome fetch the pack.
+      stopSpeaking();
+      void hindiOnDeviceSpeech.installPack();
     }
   };
 
@@ -318,7 +352,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   /** Reads an answer aloud again ("Hear again"). */
   const speak = (message: ChatMessage) => {
-    if (!voiceSettings.voiceOn || !message.text.trim()) {
+    if (!voiceSettings.voiceOn || !message.text.trim() || hasDevanagari(message.text)) {
       stopSpeaking();
       return;
     }
@@ -395,7 +429,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     const tutorMsgId = generateId();
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
-    const speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
+    // There is no Hindi voice yet, and the English one reads Hindi as nonsense.
+    const speech = voiceSettings.voiceOn && language === 'en-IN' ? startSpeech(tutorMsgId) : null;
     let accumulatedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
@@ -423,6 +458,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         {
           question: text,
           input_mode: inputMode,
+          language,
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },
@@ -570,6 +606,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     error,
     retryAllowed,
     voiceSettings,
+    language,
     speakingId,
     spokenWord,
     openChat,
@@ -578,6 +615,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     stop,
     dismissError,
     setVoiceSettings,
+    setLanguage,
     speak,
     stopSpeaking,
   };

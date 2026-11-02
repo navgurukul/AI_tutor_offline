@@ -24,6 +24,7 @@ from ai_tutor.api.schemas.speech import (
 from ai_tutor.api.settings import ApiSettings
 from ai_tutor.speech.metrics import SttSessionMetrics
 from ai_tutor.speech import SpeechStreamBusy, append_latency_record_async, validate_pcm_frame
+from ai_tutor.tutor.hindi import is_hindi
 
 logger = logging.getLogger("uvicorn.error")
 stream_router = APIRouter()
@@ -31,6 +32,8 @@ CLOSE_NORMAL = 1000
 CLOSE_BAD_START = 4400
 SAMPLE_RATE = stubs.STT_SAMPLE_RATE
 _BYTES_PER_MS = SAMPLE_RATE * 2 // 1000
+# Shown to the student as it is: the language control offers Hindi whatever this laptop holds.
+HINDI_SPEECH_NOT_READY = "Hindi speech isn’t ready yet. Please type for now."
 
 
 @stream_router.websocket("/stt/stream")
@@ -58,6 +61,7 @@ class SttWebSocketSession:
         self.service = websocket.app.state.speech_service
         self.session_id = secrets.token_hex(4)
         self.metrics = SttSessionMetrics()
+        self.language = "en-IN"
 
     async def run(self) -> None:
         websocket = self.websocket
@@ -125,23 +129,39 @@ class SttWebSocketSession:
                 await _send_ws_error(websocket, "STT_BAD_START", "Expected start at 16000 Hz.")
                 await websocket.close(code=CLOSE_BAD_START)
                 return
-            if start.language not in {"en", "en-IN"}:
+            hindi = is_hindi(start.language)
+            if not service.speaks(start.language):
                 metrics.error_reason = "unsupported_language"
                 await _send_ws_error(
-                    websocket, "STT_LANGUAGE_UNAVAILABLE", "Only Indian English is enabled."
+                    websocket,
+                    "STT_LANGUAGE_UNAVAILABLE",
+                    HINDI_SPEECH_NOT_READY if hindi else "Only English and Hindi are enabled.",
                 )
                 await websocket.close(code=CLOSE_BAD_START)
                 return
+            self.language = start.language
 
-            ready, hint = service.health()
+            ready, hint = service.health(start.language)
             if not ready:
                 metrics.error_reason = "stt_unavailable"
+                if hindi:
+                    _stt_log(
+                        logging.WARNING,
+                        "[STT][WS] hindi model unavailable session=%s hint=%s",
+                        session_id,
+                        hint,
+                    )
+                    await _send_ws_error(
+                        websocket, "STT_LANGUAGE_UNAVAILABLE", HINDI_SPEECH_NOT_READY
+                    )
+                    await websocket.close(code=CLOSE_BAD_START)
+                    return
                 await _send_ws_error(websocket, "STT_UNAVAILABLE", hint or "STT is unavailable.")
                 await websocket.close(code=4503)
                 return
             stream_create_started = time.perf_counter()
             try:
-                stream = await service.create_stream()
+                stream = await service.create_stream(start.language)
             except SpeechStreamBusy:
                 metrics.error_reason = "stt_busy"
                 await _send_ws_error(websocket, "STT_BUSY", "Another speech stream is active.")
@@ -149,7 +169,9 @@ class SttWebSocketSession:
                 return
             stream_created_at = time.perf_counter()
             await websocket.send_text(
-                SttReady(model=service.model_id, sample_rate=SAMPLE_RATE).model_dump_json()
+                SttReady(
+                    model=service.model_for(start.language), sample_rate=SAMPLE_RATE
+                ).model_dump_json()
             )
             _stt_log(
                 logging.INFO,
@@ -358,7 +380,7 @@ class SttWebSocketSession:
             record = metrics.latency_record(
                 session_id=session_id,
                 provider=service.provider_id,
-                model=service.model_id,
+                model=service.model_for(self.language),
                 closed_at=closed_at,
             )
             try:

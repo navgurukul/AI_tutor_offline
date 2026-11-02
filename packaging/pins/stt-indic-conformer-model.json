@@ -1,0 +1,32 @@
+{
+  "model_id": "indic-conformer-int8",
+  "candidate": true,
+  "license": "MIT",
+  "upstream": "https://huggingface.co/meetsync/indic-conformer-onnx-sherpa",
+  "revision": "e19ba0d2f49c243fe4ce79ae3334526a03e753ae",
+  "base_model": {
+    "upstream": "https://huggingface.co/ai4bharat/indicconformer_stt_hi_hybrid_ctc_rnnt_large",
+    "license": "MIT"
+  },
+  "sample_rate": 16000,
+  "files": {
+    "model.int8.onnx": {
+      "sha256": "b99a01834cd1a72cd9be682a0b9543df6b152ef7dfceba88d3dbf59fbb77075d",
+      "size": 196977855
+    },
+    "tokens.txt": {
+      "sha256": "743aeb755c4489bc734a6705578552b072ffb45055aeeb5db19ae7761a424882",
+      "size": 73238
+    },
+    "LICENSE": {
+      "sha256": "85bdcce9ef4b3fda8923d2c9f4952d75fe76a430023487d5528cc9a1cfac1a74",
+      "size": 2005
+    },
+    "silero_vad.onnx": {
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "size": 643854,
+      "upstream": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+    }
+  },
+  "layout": "backend/models/stt/indic-conformer-int8/"
+}

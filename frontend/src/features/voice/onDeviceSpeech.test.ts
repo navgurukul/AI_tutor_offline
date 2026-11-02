@@ -256,4 +256,38 @@ describe('OnDeviceSpeech.prepare', () => {
     page.dispatchEvent(new Event('click'));
     expect(install).toHaveBeenCalledTimes(2);
   });
+
+  it('asks for and installs the language pack it looks after', async () => {
+    const asked: string[] = [];
+    const installed: string[] = [];
+    const Recognition = recognizer(
+      async ({ langs }) => {
+        asked.push(...langs);
+        return 'downloadable';
+      },
+      async ({ langs }) => {
+        installed.push(...langs);
+        return true;
+      },
+    );
+    const hindi = new OnDeviceSpeech({ Recognition, lang: 'hi-IN' });
+
+    await hindi.status();
+    await hindi.installPack()?.installed;
+
+    expect(asked).toEqual(['hi-IN']);
+    expect(installed).toEqual(['hi-IN']);
+  });
+
+  it('keeps each language to its own pack, so Hindi failing leaves English alone', async () => {
+    const Recognition = recognizer(async () => 'available');
+    const english = new OnDeviceSpeech({ Recognition });
+    const hindi = new OnDeviceSpeech({ Recognition, lang: 'hi-IN' });
+
+    hindi.reportFailure('network');
+
+    expect(hindi.disabledBy).toBe('network');
+    await expect(english.chooseEngine()).resolves.toMatchObject({ engine: 'webspeech' });
+    await expect(hindi.chooseEngine()).resolves.toMatchObject({ engine: 'sherpa' });
+  });
 });

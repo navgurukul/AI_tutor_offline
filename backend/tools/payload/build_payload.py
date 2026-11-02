@@ -306,7 +306,8 @@ def step_models(payload: Path, cache: Path) -> None:
 
     Nothing large is downloaded here. Each address is asked for its first byte, so a file the
     laptop could not fetch, or one that changed upstream, stops the build, not a first start."""
-    groups = [tts_group(), stt_group(), e5_group(), chat_model_group()]
+    groups = [tts_group(), translation_group(), hindi_stt_group(), stt_group(), e5_group(),
+              chat_model_group()]
     dests = [file["dest"] for group in groups for file in group["files"]]
     if len(dests) != len(set(dests)):
         raise SystemExit("Two model files would land in the same place.")
@@ -353,10 +354,35 @@ def tts_group() -> dict:
         for name, asset in pin["files"].items()]}
 
 
+def translation_group() -> dict:
+    """The two Hindi models, in models\\translation\\<direction>, where the tutor looks for them.
+    HPLT publishes only Marian weights, so these come from our own converted copy."""
+    pin = json.loads((PINS / "translation-models.json").read_text(encoding="utf-8"))
+    if not pin["revision"]:
+        raise SystemExit("translation-models.json has no revision: publish the converted models "
+                         "first (packaging/installer/README.md).")
+    return {"id": "translation", "label": "Hindi translation", "files": [
+        model_file(hugging_face(pin["upstream"], pin["revision"], f"{direction}/{name}"),
+                   f"translation/{direction}/{name}", asset["size"], asset["sha256"])
+        for direction, model in pin["models"].items()
+        for name, asset in model["files"].items()]}
+
+
 def stt_group() -> dict:
-    """Canary, in models\\stt\\<model>, with the model-manifest.json the speech provider checks
-    at start, as ai_tutor.tools.fetch_stt_model writes it."""
-    pin = json.loads((PINS / "stt-canary-model.json").read_text(encoding="utf-8"))
+    """Canary, the fallback for dictation in English."""
+    return speech_group("stt-canary-model.json", "stt", "speech recognition")
+
+
+def hindi_stt_group() -> dict:
+    """IndicConformer, the fallback for dictation in Hindi. It has to be here for a laptop that
+    stays offline, which can never fetch Chrome's Hindi pack."""
+    return speech_group("stt-indic-conformer-model.json", "stt_hindi", "Hindi speech recognition")
+
+
+def speech_group(pin_name: str, group_id: str, label: str) -> dict:
+    """One model, in models\\stt\\<model>, with the model-manifest.json the speech provider checks
+    before it loads, as ai_tutor.tools.fetch_stt_model writes it."""
+    pin = json.loads((PINS / pin_name).read_text(encoding="utf-8"))
     folder = f"stt/{pin['model_id']}"
     files = [model_file(asset.get("upstream") or hugging_face(pin["upstream"], pin["revision"], name),
                         f"{folder}/{name}", asset["size"], asset["sha256"])
@@ -369,7 +395,7 @@ def stt_group() -> dict:
         "sha256": {name: value["sha256"] for name, value in pin["files"].items()},
     }
     text = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
-    return {"id": "stt", "label": "speech recognition", "files": files,
+    return {"id": group_id, "label": label, "files": files,
             "writes": [written(f"{folder}/model-manifest.json", text)]}
 
 

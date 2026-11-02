@@ -18,8 +18,9 @@ from ai_tutor.llm import ChatModel
 from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.rag.providers.local import LocalKnowledgeBase, LocalSettings
-from ai_tutor.speech import SpeechService, create_speech_to_text
+from ai_tutor.speech import SpeechService, create_hindi_speech_to_text, create_speech_to_text
 from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
+from ai_tutor.translation import Translator
 from ai_tutor.tutor import (
     ContextSettings,
     GenerationSettings,
@@ -50,6 +51,7 @@ class Services:
     sessions: SessionService
     turns: TurnService
     rag: RagComponents | None = None
+    translator: Translator | None = None
 
     async def aclose(self) -> None:
         try:
@@ -59,10 +61,14 @@ class Services:
                 await self.chat_model.aclose()
             finally:
                 try:
-                    if self.rag is not None:
-                        await self.rag.aclose()
+                    if self.translator is not None:
+                        await self.translator.aclose()
                 finally:
-                    self.store.close()
+                    try:
+                        if self.rag is not None:
+                            await self.rag.aclose()
+                    finally:
+                        self.store.close()
 
 
 async def build(
@@ -100,7 +106,11 @@ async def build(
     profiles = ProfileService(store)
     sessions = SessionService(store)
     rag: RagComponents | None = None
+    translator: Translator | None = None
     try:
+        # Optional: without it the tutor refuses Hindi and goes on in English.
+        if profile.section("translation", required=False):
+            translator = _create(profile, "translation", "translation", "create_translator")
         knowledge_base: KnowledgeBase
         if local_settings is not None:
             rag = await asyncio.to_thread(build_rag, rag_settings or RagSettings.from_env())
@@ -108,7 +118,7 @@ async def build(
             knowledge_base = LocalKnowledgeBase(rag.knowledge_base, local_settings)
         else:
             knowledge_base = _create(profile, "knowledge_base", "rag", "create_knowledge_base")
-        turns = TurnService(chat_model, knowledge_base, sessions, policy, turn_log)
+        turns = TurnService(chat_model, knowledge_base, sessions, policy, turn_log, translator)
     except BaseException:
         try:
             await chat_model.aclose()
@@ -119,7 +129,7 @@ async def build(
             finally:
                 store.close()
         raise
-    return Services(profile.name, chat_model, store, profiles, sessions, turns, rag)
+    return Services(profile.name, chat_model, store, profiles, sessions, turns, rag, translator)
 
 
 def build_speech_service() -> SpeechService | None:
@@ -139,6 +149,7 @@ def build_speech_service() -> SpeechService | None:
     return SpeechService(
         provider,
         threads=int(values.get("threads", 2)),
+        hindi_stt=create_hindi_speech_to_text(values, models_dir),
     )
 
 

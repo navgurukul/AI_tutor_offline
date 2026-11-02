@@ -182,3 +182,63 @@ def test_a_database_from_a_newer_backend_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(StorageUnavailable, match="newer"):
         SqliteTutorStore(path)
+
+def test_a_turn_keeps_its_language_and_its_english(store: SqliteTutorStore) -> None:
+    sessions = SessionService(store)
+    session = sessions.create(ProfileService(store).create("Asha", 9).profile_id, language="hi-IN")
+    turn = a_turn(session, "जड़त्व क्या है?")
+    turn.language = "hi-IN"
+    sessions.add_turn(turn)
+
+    turn.status, turn.answer = "completed", "जड़त्व एक प्रवृत्ति है।"
+    turn.question_en, turn.answer_en = "What is inertia?", "Inertia is a tendency."
+    sessions.finish_turn(turn)
+
+    stored = sessions.turn(session.profile_id, session.session_id, turn.turn_id)
+    assert sessions.get(session.profile_id, session.session_id).language == "hi-IN"
+    assert (stored.question, stored.answer) == ("जड़त्व क्या है?", "जड़त्व एक प्रवृत्ति है।")
+    assert stored.language == "hi-IN"
+    assert (stored.english_question, stored.english_answer) == (
+        "What is inertia?",
+        "Inertia is a tendency.",
+    )
+
+
+def test_an_english_turn_reads_as_its_own_english(store: SqliteTutorStore) -> None:
+    sessions = SessionService(store)
+    session = sessions.create(ProfileService(store).create("Asha", 9).profile_id)
+    turn = a_turn(session)
+    sessions.add_turn(turn)
+    turn.answer = "It is a tendency."
+    sessions.finish_turn(turn)
+
+    stored = sessions.turn(session.profile_id, session.session_id, turn.turn_id)
+
+    assert stored.language == "en-IN"
+    assert (stored.question_en, stored.answer_en) == (None, None)
+    assert (stored.english_question, stored.english_answer) == (turn.question, turn.answer)
+
+
+def test_a_database_from_before_languages_keeps_its_turns_as_english(tmp_path: Path) -> None:
+    path = tmp_path / "tutor.db"
+    store = SqliteTutorStore(path)
+    sessions = SessionService(store)
+    session = sessions.create(ProfileService(store).create("Asha", 9).profile_id)
+    turn = a_turn(session)
+    sessions.add_turn(turn)
+    store.close()
+    conn = sqlite3.connect(path)
+    for column in ("language", "question_en", "answer_en"):
+        conn.execute(f"ALTER TABLE turns DROP COLUMN {column}")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    reopened = SqliteTutorStore(path)
+    stored = SessionService(reopened).turn(session.profile_id, session.session_id, turn.turn_id)
+    version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+    reopened.close()
+
+    assert version == 2
+    assert stored.question == turn.question
+    assert stored.language == "en-IN"

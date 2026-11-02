@@ -63,6 +63,8 @@ Language = Annotated[
         examples=["en-IN"],
     ),
 ]
+# The languages a question can be asked and answered in.
+TurnLanguage = Literal["en-IN", "hi-IN"]
 Title = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=TITLE_MAX_CHARS),

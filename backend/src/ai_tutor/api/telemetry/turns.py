@@ -60,6 +60,9 @@ COLUMNS = (
     "profile_hash",
     "app_version",
     "run_label",
+    "language",
+    "question_translate_ms",
+    "answer_translate_ms",
 )
 
 
@@ -102,6 +105,7 @@ class FileTurnLog:
             "max_tokens": prompt.max_tokens,
             "messages": [{"role": role, "content": content} for role, content in prompt.messages],
             "answer": prompt.answer,
+            "translated_answer": prompt.translated_answer,
         }
         try:
             self._writer.submit(_append_line, self._prompts, json.dumps(line, ensure_ascii=False))
@@ -145,6 +149,9 @@ class FileTurnLog:
             "profile_hash": run.profile_hash,
             "app_version": run.app_version,
             "run_label": run.run_label,
+            "language": turn.language,
+            "question_translate_ms": turn.question_translate_ms,
+            "answer_translate_ms": turn.answer_translate_ms,
         }
 
     def close(self) -> None:

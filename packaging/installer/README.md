@@ -4,7 +4,7 @@ Builds `AITutor-Setup-<version>-<commit>.exe`, one file.
 
 - **No administrator rights.** It installs the AI Tutor for the signed-in Windows user, and never shows a UAC prompt.
 - **What it carries:** Python, Ollama, the built UI and a textbook library.
-- **What it doesn't carry:** the models. The AI Tutor downloads them, about 2.5 GB, the first time it starts.
+- **What it doesn't carry:** the models. The AI Tutor downloads them, about 2.9 GB, the first time it starts.
 - **Interrupted downloads resume.** If the connection drops, or the window is closed, the next attempt carries on where it stopped.
 - **Offline afterwards.** Once the models are in place, the AI Tutor works without internet.
 
@@ -14,8 +14,8 @@ It comes in two variants:
 
 | Variant | Downloads on the first start | For |
 |---|---|---|
-| **Online** | about 2.5 GB: the chat model, E5 and the speech models | Any laptop with internet for the first start. Carries its own Ollama. |
-| **Lite** (`…-lite.exe`) | about 0.7 GB: the speech models, and E5 unless Setup finds a copy | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC). Setup finds it, or you browse to it, and refuses to install while it is missing. |
+| **Online** | about 2.9 GB: the chat model, E5, and the speech and translation models | Any laptop with internet for the first start. Carries its own Ollama. |
+| **Lite** (`…-lite.exe`) | about 1.1 GB: the speech and translation models, and E5 unless Setup finds a copy | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC). Setup finds it, or you browse to it, and refuses to install while it is missing. |
 
 Both install **beside** the POC, in their own folders and with their own "AI Tutor (test build)" shortcuts. They never change the POC's files, shortcuts or data.
 
@@ -70,6 +70,23 @@ To make sure a laptop never meets a file it cannot fetch, the build asks every a
 1. Build it with the development app, which keeps it in `backend/data/user-library.db`, and stop the backend.
 2. Copy it with SQLite's backup, then on the copy run `VACUUM` and `PRAGMA journal_mode=DELETE`, so the `.db` file is the whole library.
 3. Zip the copy, upload the zip as a new release (`gh release create library-<date> <zip> --prerelease`), and update the size, SHA-256 and counts in `content.json`.
+
+**The Hindi translation models** come from our own converted copy on Hugging Face, because HPLT publishes only Marian weights (308 MB each, against 82 MB converted), and laptops cannot reach this repository's internal releases. The payload build stops while `revision` in `packaging/pins/translation-models.json` is empty. To publish them, once, from `backend/`:
+
+1. Build them from HPLT's files. The command checks the result against the pin, and writes the model card that credits HPLT, as CC BY 4.0 requires:
+
+   ```bash
+   uv run python -m ai_tutor.tools.fetch_translation_models --from-source
+   ```
+
+2. Upload the folder, signed in to Hugging Face with access to `navgurukul-ai`:
+
+   ```bash
+   hf repo create navgurukul-ai/hplt-opus-hindi-english-ct2-int8 --repo-type model
+   hf upload navgurukul-ai/hplt-opus-hindi-english-ct2-int8 models/translation . --repo-type model
+   ```
+
+3. Put the upload's commit in the pin's `revision`, and check it with `python3 backend/tools/payload/build_payload.py --only models`.
 
 ## Test it on the laptop
 
@@ -170,7 +187,7 @@ While a download runs, `%LOCALAPPDATA%\AITutor-Test\models\download-status.json`
 
 | Host | Serves |
 |---|---|
-| `huggingface.co`, `*.hf.co` | E5, Canary (speech recognition) and the Piper voice |
+| `huggingface.co`, `*.hf.co` | E5, Canary and IndicConformer (speech recognition), the Hindi translation models and the Piper voice |
 | `github.com`, `release-assets.githubusercontent.com` | The Silero voice-activity model |
 | `registry.ollama.ai`, `*.r2.cloudflarestorage.com` | The chat model |
 
@@ -238,8 +255,8 @@ Uninstalling removes the program and asks whether to delete the students' books,
 ## Known limits of this test build
 
 - **AppLocker.** A school image whose AppLocker rules allow programs only from Program Files and Windows blocks a per-user install, which runs from `%LOCALAPPDATA%\Programs`. Ollama and Ella install the same way. Such a laptop needs an exception, or a per-machine build, which this one deliberately is not.
-- **Per Windows user.** Each Windows account that uses the AI Tutor installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
-- **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and the AI Tutor checks each file and downloads nothing.
+- **Per Windows user.** Each Windows account that uses the AI Tutor installs it and downloads the models (2.9 GB) for itself. Most school laptops share one account.
+- **Internet once.** The first start needs internet, about 2.9 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and the AI Tutor checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns. Code signing is decision D-8.
 - **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
 - **No app or content updates.** A new build is installed over the old one, which keeps the students' data and the models. A model the new build pins differently downloads on its first start.

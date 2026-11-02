@@ -48,6 +48,9 @@ export interface ThinkingState {
 
 export type ChatPhase = 'idle' | 'thinking' | 'answering';
 
+// BCP 47 tags, as the API takes them: what the student asks in and reads.
+export type ChatLanguage = 'en-IN' | 'hi-IN';
+
 export interface VoiceSettings {
   voiceOn: boolean;
   speed: 'normal' | 'slow';

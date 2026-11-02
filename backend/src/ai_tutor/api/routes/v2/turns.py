@@ -46,7 +46,7 @@ _ANSWER_RESPONSES: dict[int | str, dict[str, object]] = {
     },
     404: {"description": "PROFILE_NOT_FOUND or SESSION_NOT_FOUND"},
     409: {"description": "TURN_IN_PROGRESS"},
-    503: {"description": "LLM_UNAVAILABLE"},
+    503: {"description": "LLM_UNAVAILABLE or TRANSLATION_UNAVAILABLE"},
     504: {"description": "LLM_TIMEOUT"},
 }
 
@@ -111,7 +111,9 @@ async def _ask(
     body: TurnCreate,
 ) -> Response:
     # Raises before anything streams, so these failures are plain HTTP errors (03 §3).
-    turn = await turns.start(profile_id, session_id, body.question, body.input_mode, body.subject)
+    turn = await turns.start(
+        profile_id, session_id, body.question, body.input_mode, body.subject, body.language
+    )
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))
     return StreamingResponse(_answer_stream(turns, turn), media_type="text/event-stream")
@@ -162,6 +164,7 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                 new_session=turn.new_session,
                 model=event.model,
                 created_at=event.created_at,
+                language=event.language,
             )
         case tutor.SourcesFound():
             return "retrieval.completed", RetrievalCompletedEvent(
@@ -217,6 +220,7 @@ def _turn(past: tutor.PastTurn) -> Turn:
         input_mode=past.input_mode,
         subject=past.subject,
         class_level=past.class_level,
+        language=past.language,
         status=past.status,
         answer=past.answer,
         finish_reason=past.finish_reason,

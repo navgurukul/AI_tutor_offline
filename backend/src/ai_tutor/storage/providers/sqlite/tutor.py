@@ -99,6 +99,12 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX idx_turns_profile_created ON turns(profile_id, created_at);
     """,
+    # 2: a turn's language, and its English when the student asked or reads in another one
+    """
+    ALTER TABLE turns ADD COLUMN language TEXT NOT NULL DEFAULT 'en-IN';
+    ALTER TABLE turns ADD COLUMN question_en TEXT;
+    ALTER TABLE turns ADD COLUMN answer_en TEXT;
+    """,
 )
 
 _PROFILE_COLUMNS = "profile_id, name, class_level, avatar, created_at, updated_at"
@@ -109,7 +115,8 @@ _SESSION_COLUMNS = (
 _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
-    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at"
+    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, "
+    "language, question_en, answer_en"
 )
 
 
@@ -347,7 +354,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 22)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 25)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -363,13 +370,14 @@ class SqliteTutorStore:
                 conn.execute(
                     "UPDATE turns SET status = ?, answer = ?, finish_reason = ?, error_code = ?, "
                     "sources = ?, prompt_tokens = ?, completion_tokens = ?, retrieval_ms = ?, "
-                    "prefill_ms = ?, ttft_ms = ?, total_ms = ?, completed_at = ? "
-                    "WHERE turn_id = ?",
+                    "prefill_ms = ?, ttft_ms = ?, total_ms = ?, completed_at = ?, "
+                    "question_en = ?, answer_en = ? WHERE turn_id = ?",
                     (
                         turn.status, turn.answer, turn.finish_reason, turn.error_code,
                         _sources_json(turn.sources), turn.prompt_tokens, turn.completion_tokens,
                         turn.retrieval_ms, turn.prefill_ms, turn.ttft_ms, turn.total_ms,
-                        _iso_or_none(turn.completed_at), turn.turn_id,
+                        _iso_or_none(turn.completed_at), turn.question_en, turn.answer_en,
+                        turn.turn_id,
                     ),
                 )
         except Exception:
@@ -524,6 +532,9 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         ttft_ms=row["ttft_ms"],
         total_ms=row["total_ms"],
         completed_at=_time(row["completed_at"]),
+        language=row["language"],
+        question_en=row["question_en"],
+        answer_en=row["answer_en"],
     )
 
 
@@ -534,4 +545,5 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.finish_reason, turn.error_code, _sources_json(turn.sources), turn.model,
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
+        turn.language, turn.question_en, turn.answer_en,
     )

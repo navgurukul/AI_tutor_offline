@@ -4,7 +4,12 @@
 
 import type { SystemInfo } from '../../api/types'
 import type { EngineUse } from '../voice/lastEngine'
-import { ON_DEVICE_LANG, type OnDeviceStatus, type SpeechEngine } from '../voice/onDeviceSpeech'
+import {
+  HINDI_ON_DEVICE_LANG,
+  ON_DEVICE_LANG,
+  type OnDeviceStatus,
+  type SpeechEngine,
+} from '../voice/onDeviceSpeech'
 
 export type DevInfoRow = {
   label: string
@@ -24,6 +29,8 @@ export type DictationState = {
   last: EngineUse | null
   // Null while it is being checked.
   pack: OnDeviceStatus | null
+  // The Hindi pack, which only a student who chooses Hindi installs.
+  hindiPack?: OnDeviceStatus | null
   // The failure that sent the rest of this page's dictations to the backend.
   disabledBy: string | null
 }
@@ -68,18 +75,24 @@ export function devInfoSections(
     {
       title,
       rows: [
-        model('Speech to text', info.models.stt),
+        model('Speech to text (English)', info.models.stt),
+        model('Speech to text (Hindi)', info.models.stt_hindi),
         model('Text to speech', info.models.tts_voice),
         model('Chat model', info.models.llm),
         model('Embeddings', info.models.embedder),
+        model('Hindi translation', info.models.translator),
       ],
     },
   ]
 }
 
-function dictationSection({ last, pack, disabledBy }: DictationState): DevInfoSection {
+function dictationSection({ last, pack, hindiPack, disabledBy }: DictationState): DevInfoSection {
   const lastRow: DevInfoRow = last
-    ? { label: 'Last dictation', value: ENGINES[last.engine], note: last.reason }
+    ? {
+        label: 'Last dictation',
+        value: last.model ? `${ENGINES[last.engine]} · ${last.model}` : ENGINES[last.engine],
+        note: last.reason,
+      }
     : { label: 'Last dictation', value: 'None yet' }
   const packRow: DevInfoRow = {
     label: 'Chrome pack',
@@ -93,5 +106,10 @@ function dictationSection({ last, pack, disabledBy }: DictationState): DevInfoSe
   } else if (pack === 'unavailable' || pack === 'unsupported') {
     packRow.tone = 'off'
   }
-  return { title: 'Dictation', rows: [lastRow, packRow] }
+  const hindiRow: DevInfoRow = {
+    label: 'Chrome Hindi pack',
+    value: `${HINDI_ON_DEVICE_LANG} · ${hindiPack ? PACK[hindiPack] : 'Checking…'}`,
+  }
+  if (hindiPack === 'available') hindiRow.tone = 'ok'
+  return { title: 'Dictation', rows: [lastRow, packRow, hindiRow] }
 }

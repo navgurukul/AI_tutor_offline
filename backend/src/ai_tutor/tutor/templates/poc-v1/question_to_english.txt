@@ -1,0 +1,1 @@
+Translate the student's question into one short English question. Keep the meaning and the science terms. Output only the English question, nothing else.

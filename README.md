@@ -292,7 +292,7 @@ uv run python -m ai_tutor.tools.check_environment
 ```
 
 Canary is an offline model: it transcribes a clip, not a stream. To show the words while the
-student speaks, `backend/src/ai_tutor/speech/providers/sherpa/canary.py` decodes the audio since
+student speaks, `backend/src/ai_tutor/speech/providers/sherpa/offline.py` decodes the audio since
 speech began again every 0.6 s or more (less often on a slower laptop, so it never falls behind
 the microphone) and sends each result as a `partial`, so the WebSocket protocol and the UI are
 unchanged. At a pause it decodes up to the end of speech, so the final transcript is ready when
@@ -335,6 +335,39 @@ dictation and why, and the **Dev** tab at the top right shows it too, with the p
 models the backend runs. The backend never sees Chrome's dictations, so they are not in
 `backend/logs/stt_latency.jsonl`. To try the Canary path in Chrome, start it with a fresh profile
 while offline: the install fails and Canary takes over.
+
+### Hindi and Hinglish
+
+The language control beside the voice control switches a student to Hindi. They can ask in Hindi,
+Hinglish or English, by typing or by voice, and read the answer in Hindi. The chat model stays in
+English: `backend/src/ai_tutor/tutor/hindi.py` translates on either side of it, and `hindi_glossary.json`
+beside it corrects science words such as "current", so add a line there when a wrong word turns up.
+
+From `backend/`, provision the two translation models. Until the converted models are published this
+downloads HPLT's 616 MB once and converts them, with no PyTorch; `models/translation/` ends up with 171 MB:
+
+```bash
+uv run python -m ai_tutor.tools.fetch_translation_models
+```
+
+Dictation uses Chrome's Hindi pack, which installs when the student chooses Hindi. Until it is ready,
+or in a browser without it, the backend takes the dictation with AI4Bharat's IndicConformer (MIT, int8,
+pinned in `packaging/pins/stt-indic-conformer-model.json`). It has to be on the laptop already, so
+provision it from `backend/` too (about 200 MB, once):
+
+```bash
+uv run python -m ai_tutor.tools.fetch_stt_model indic-conformer-int8
+```
+
+It loads with its first dictation and takes Canary's place in memory, and the next dictation in English
+swaps them back, in under a second on an M1 Pro. Without its files the student is told to type.
+To try it on a laptop that has the pack, put `VITE_HINDI_STT=backend` in `frontend/.env.development.local`,
+which git ignores and only `pnpm dev` reads: every dictation in Hindi then goes to it. The **Dev** tab
+shows which engine and model took the last dictation, and why.
+
+There is no Hindi voice yet, so answers in Hindi are shown and not spoken. The translation models are
+from the [HPLT project](https://hplt-project.org) (HPLT MT release v1.0, CC BY 4.0); ADR-0013 in the
+architecture pack has the reasoning and the known limits, and 04 §9 the measurements.
 
 ### Offline Piper text-to-speech
 

@@ -4,7 +4,7 @@ import { getSystemInfo } from '../../api/endpoints/system'
 import type { SystemInfo } from '../../api/types'
 import IconButton from '../../shared/components/IconButton'
 import { latestEngine, subscribeEngine } from '../voice/lastEngine'
-import { onDeviceSpeech, type OnDeviceStatus } from '../voice/onDeviceSpeech'
+import { hindiOnDeviceSpeech, onDeviceSpeech, type OnDeviceStatus } from '../voice/onDeviceSpeech'
 import { devInfoSections } from './devInfoSections'
 import styles from './DevInfo.module.css'
 
@@ -18,6 +18,7 @@ export default function DevInfo() {
   const [info, setInfo] = useState<SystemInfo | null>(null)
   const [failure, setFailure] = useState<string>()
   const [pack, setPack] = useState<OnDeviceStatus | null>(null)
+  const [hindiPack, setHindiPack] = useState<OnDeviceStatus | null>(null)
   const lastDictation = useSyncExternalStore(subscribeEngine, latestEngine)
   const request = useRef(0)
   const root = useRef<HTMLDivElement>(null)
@@ -42,8 +43,12 @@ export default function DevInfo() {
     setInfo(null)
     setFailure(undefined)
     setPack(null)
+    setHindiPack(null)
     void onDeviceSpeech.status().then((status) => {
       if (request.current === current) setPack(status)
+    })
+    void hindiOnDeviceSpeech.status().then((status) => {
+      if (request.current === current) setHindiPack(status)
     })
     getSystemInfo().then(
       (value) => {
@@ -108,6 +113,7 @@ export default function DevInfo() {
           {devInfoSections(info, online, failure, {
             last: lastDictation,
             pack,
+            hindiPack,
             disabledBy: onDeviceSpeech.disabledBy,
           }).map((section) => (
             <section key={section.title} className={styles.section}>

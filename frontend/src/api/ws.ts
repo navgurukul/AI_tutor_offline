@@ -97,7 +97,8 @@ export type SttMessage =
   | SttPartialMessage
   | SttFinalMessage
   | SttErrorMessage;
-export type SttStartMessage = { type: 'start'; sample_rate: 16000; language: 'en-IN' };
+export type SttLanguage = 'en-IN' | 'hi-IN';
+export type SttStartMessage = { type: 'start'; sample_rate: 16000; language: SttLanguage };
 export type SttStopMessage = { type: 'stop' };
 
 export interface SttConnection {
@@ -110,7 +111,9 @@ export interface SttConnection {
 
 const STT_STREAM_PATH = '/api/v1/speech/stt/stream';
 const CONNECT_TIMEOUT_MS = 10_000;
-const READY_TIMEOUT_MS = 10_000;
+// The backend may load the model first, when the last dictation was in the other language. That can
+// take seconds on a slow laptop, and until then there is nothing to dictate with.
+const READY_TIMEOUT_MS = 30_000;
 
 export function sttStreamUrl(origin: string = window.location.origin): string {
   const url = new URL(STT_STREAM_PATH, origin);
@@ -121,6 +124,7 @@ export function sttStreamUrl(origin: string = window.location.origin): string {
 export async function connectSttStream(
   onMessage: (message: SttMessage) => void,
   signal?: AbortSignal,
+  language: SttLanguage = 'en-IN',
 ): Promise<SttConnection> {
   if (signal?.aborted) throw abortError();
   const socket = new WebSocket(sttStreamUrl());
@@ -218,7 +222,7 @@ export async function connectSttStream(
 
   try {
     await waitForEvent('open');
-    const startMessage: SttStartMessage = { type: 'start', sample_rate: 16000, language: 'en-IN' };
+    const startMessage: SttStartMessage = { type: 'start', sample_rate: 16000, language };
     const ready = waitForEvent('ready');
     socket.send(JSON.stringify(startMessage));
     await ready;

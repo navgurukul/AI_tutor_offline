@@ -9,6 +9,8 @@ type Props = {
   speed: Speed
   onVoice: (on: boolean) => void
   onSpeed: (speed: Speed) => void
+  // Answers in a language with no voice are shown and not spoken, whatever the setting.
+  silent?: boolean
 }
 
 const speeds: { id: Speed; label: string }[] = [
@@ -17,7 +19,15 @@ const speeds: { id: Speed; label: string }[] = [
 ]
 
 // Whether new answers are read aloud, and how fast the tutor speaks.
-export default function VoiceControl({ voiceOn, speed, onVoice, onSpeed }: Props) {
+export default function VoiceControl({ voiceOn, speed, onVoice, onSpeed, silent = false }: Props) {
+  if (silent) {
+    return (
+      <p className={`text-sm ${styles.silent}`} data-inspect="VoiceControl">
+        <VolumeX aria-hidden="true" />
+        No Hindi voice yet
+      </p>
+    )
+  }
   return (
     <div className={styles.control} data-inspect="VoiceControl">
       <Button

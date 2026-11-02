@@ -7,8 +7,9 @@
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 #
 # Installs what is missing (uv, Node.js and pnpm, Ollama), then the backend and frontend
-# packages, downloads the Canary speech-to-text model and Piper voice (each checked against its
-# pinned hash), the E5 ONNX embedding model and the tutor's Ollama model, and adds the sample chat
+# packages, downloads the Canary and IndicConformer speech-to-text models and Piper voice (each
+# checked against its pinned hash), the E5 ONNX embedding model and the tutor's Ollama model, and
+# adds the sample chat
 # history. Safe to re-run: every step
 # that is already done is skipped.
 # Needs the internet once; after that the app runs offline.
@@ -107,6 +108,10 @@ step "Downloading the Piper Indian English voice (once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_tts_model )
 step "Downloading and verifying the E5 ONNX embedding model (about 465 MiB, once)"
 ( cd "$backend" && uv run python -m ai_tutor.tools.fetch_rag_model )
+step "Downloading the IndicConformer Hindi speech-to-text model (about 200 MB, once)"
+( cd "$backend" && uv run python -m ai_tutor.tools.fetch_stt_model indic-conformer-int8 )
+step "Downloading the Hindi translation models (at most 620 MB, once)"
+( cd "$backend" && uv run python -m ai_tutor.tools.fetch_translation_models )
 
 # 6. Ollama's server and the model the development profile asks for.
 step "Starting Ollama and pulling the tutor's model"

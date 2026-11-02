@@ -23,12 +23,18 @@ def client_with() -> Iterator[Callable[..., TestClient]]:
     """
     clients: list[TestClient] = []
 
-    def make(*, raise_server_exceptions: bool = True, **chat_model: Any) -> TestClient:
+    def make(
+        *,
+        raise_server_exceptions: bool = True,
+        translation: dict[str, Any] | None = None,
+        **chat_model: Any,
+    ) -> TestClient:
         profile = Profile(
             "test",
             {
                 "chat_model": {"provider": "fake", "reply": REPLY, **chat_model},
                 "knowledge_base": {"provider": "sample"},
+                **({"translation": translation} if translation else {}),
             },
         )
         client = TestClient(create_app(profile), raise_server_exceptions=raise_server_exceptions)

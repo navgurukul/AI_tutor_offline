@@ -766,7 +766,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     ServiceUnavailable:
-      description: A required component is not available (LLM_UNAVAILABLE, LLM_LOADING, LIBRARY_UNAVAILABLE, STT_UNAVAILABLE, TTS_UNAVAILABLE).
+      description: A required component is not available (LLM_UNAVAILABLE, LLM_LOADING, LIBRARY_UNAVAILABLE, STT_UNAVAILABLE, TTS_UNAVAILABLE, TRANSLATION_UNAVAILABLE).
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:
@@ -893,7 +893,9 @@ components:
             llm: { type: string }
             embedder: { type: string }
             stt: { type: [string, 'null'] }
+            stt_hindi: { type: [string, 'null'], description: "The backend's Hindi model, for when Chrome's pack is not ready. Null when it is not on this laptop. It loads with its first dictation." }
             tts_voice: { type: [string, 'null'] }
+            translator: { type: [string, 'null'], description: Null when Hindi translation is not on this laptop. }
 
     Profile:
       type: object
@@ -981,6 +983,10 @@ components:
           enum: [voice, text]
           default: text
         subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
+        language:
+          type: [string, 'null']
+          enum: [en-IN, hi-IN, null]
+          description: A new chat's language; on an existing chat, this one question's. `hi-IN` takes the question in Hindi, Hinglish or English and answers in Hindi. Null or omitted means the chat's own language, or `en-IN`.
 
     Source:
       type: object
@@ -1013,7 +1019,7 @@ components:
 
     Turn:
       type: object
-      required: [turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, sources, model, created_at]
+      required: [turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, language, status, sources, model, created_at]
       properties:
         turn_id: { $ref: '#/components/schemas/HexId' }
         session_id: { $ref: '#/components/schemas/HexId' }
@@ -1023,6 +1029,7 @@ components:
         input_mode: { type: string, enum: [voice, text] }
         subject: { type: [string, 'null'] }
         class_level: { $ref: '#/components/schemas/ClassLevel' }
+        language: { type: string, description: 'BCP 47 tag: what the answer is in.', examples: [en-IN] }
         status:
           type: string
           enum: [streaming, completed, cancelled, failed]
@@ -1058,7 +1065,7 @@ components:
 
     TurnStartedEvent:
       type: object
-      required: [turn_id, session_id, profile_id, seq, subject, class_level, new_session, model, created_at]
+      required: [turn_id, session_id, profile_id, seq, subject, class_level, new_session, model, created_at, language]
       properties:
         turn_id: { $ref: '#/components/schemas/HexId' }
         session_id: { $ref: '#/components/schemas/HexId' }
@@ -1069,6 +1076,7 @@ components:
         new_session: { type: boolean }
         model: { type: string }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+        language: { type: string, description: 'BCP 47 tag: what the answer is in.', examples: [en-IN] }
 
     RetrievalCompletedEvent:
       type: object
@@ -1340,7 +1348,7 @@ x-websockets:
     summary: Stream microphone audio for one utterance, receive the transcript.
     spec: docs/architecture/03-api-design.md §4
     client-messages:
-      start: { type: start, sample_rate: 16000, language: en }
+      start: { type: start, sample_rate: 16000, language: 'en-IN | hi-IN' }
       audio: binary little-endian 16-bit mono PCM, 20-100 ms per frame, at most 64 KB
       stop: { type: stop }
     server-messages:

@@ -16,6 +16,7 @@ interface MessageComposerProps {
   profileName?: string;
   isSpeaking?: boolean;
   onStopSpeaking?: () => void;
+  language?: string;
 }
 
 export function MessageComposer({
@@ -25,6 +26,7 @@ export function MessageComposer({
   profileName = 'Learner',
   isSpeaking = false,
   onStopSpeaking,
+  language = 'en-IN',
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -39,14 +41,14 @@ export function MessageComposer({
   // New transcript chunks are appended after this prefix so previous phrases are never lost.
   const draftBeforeMic = useRef('');
 
-  // Offline recognition, by Chrome's on-device Web Speech or else the backend's Canary: the live
-  // text and the final transcript fill the draft.
+  // Offline recognition, by Chrome's on-device Web Speech or else the backend's own model for the
+  // language: the live text and the final transcript fill the draft.
   const transcriber = useTranscriber((chunkText) => {
     const prefix = draftBeforeMic.current.trim();
     const next = prefix ? `${prefix} ${chunkText.trim()}` : chunkText.trim();
     draftRef.current = next;
     setDraft(next);
-  });
+  }, language);
   const listening = transcriber.status !== 'idle';
 
   const focusFieldEnd = () => {

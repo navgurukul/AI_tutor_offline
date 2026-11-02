@@ -34,6 +34,8 @@ export class WebSpeechUnavailable extends Error {
 
 export interface WebSpeechCaptureOptions {
   Recognition?: RecognitionConstructor | null;
+  /** The language to listen for, whose pack must be installed. */
+  lang?: string;
   /** Tells a slow start that is a fault from Chrome waiting on its microphone prompt. */
   micPermission?: () => Promise<PermissionState | null>;
   endSilenceMs?: number;
@@ -55,7 +57,7 @@ export function openWebSpeechCapture(
   const micPermission = options.micPermission ?? queryMicPermission;
 
   const recognition = new Recognition();
-  recognition.lang = ON_DEVICE_LANG;
+  recognition.lang = options.lang ?? ON_DEVICE_LANG;
   recognition.processLocally = true;
   recognition.continuous = true;
   recognition.interimResults = true;

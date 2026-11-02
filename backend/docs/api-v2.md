@@ -154,9 +154,14 @@ Deletes all of the profile's chats. The profile itself stays.
 | `question` | string, 1–1000 chars, not only spaces | yes | The student's question. |
 | `input_mode` | `"text"` or `"voice"` | no, default `"text"` | How the student entered the question. |
 | `subject` | string, null, or omit it | no | In a new chat, this becomes the chat's subject. In an existing chat, it applies to this one question only. Leave it out, or send `null` or `""`, to use the chat's subject, or any subject if the chat has none. |
+| `language` | `"en-IN"`, `"hi-IN"`, null, or omit it | no | In a new chat, this becomes the chat's language. In an existing chat, it applies to this one question only. Leave it out, or send `null`, to use the chat's language, or `en-IN` if the chat has none. `hi-IN` takes the question in Hindi, Hinglish or English and answers in Hindi, a sentence at a time. If the translation models are missing it returns 503 `TRANSLATION_UNAVAILABLE`, before anything streams. |
 
 ```json
 { "question": "What is inertia?", "input_mode": "text" }
+```
+
+```json
+{ "question": "जड़त्व क्या है?", "input_mode": "text", "language": "hi-IN" }
 ```
 
 ### `POST /profiles/{profile_id}/turns`: first question of a new chat

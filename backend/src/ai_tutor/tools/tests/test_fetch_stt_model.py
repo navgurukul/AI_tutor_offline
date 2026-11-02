@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
-from ai_tutor.speech.providers.sherpa.config import CanarySttConfig
+from ai_tutor.speech.providers.sherpa.config import CanarySttConfig, IndicConformerSttConfig
 from ai_tutor.tools.fetch_stt_model import _pin_path
 
 PINS = Path(__file__).resolve().parents[5] / "packaging" / "pins"
@@ -40,3 +41,38 @@ def test_canary_pin_holds_the_files_and_revision_its_provider_checks() -> None:
     assert pin["model_id"] == config.model_id
     assert pin["revision"] == config.model_revision
     assert set(pin["files"]) == names
+
+
+def test_indic_conformer_pin_holds_the_files_and_revision_its_provider_checks() -> None:
+    config = IndicConformerSttConfig(model_dir=Path("m"))
+    pin = json.loads(_pin_path(PINS, config.model_id).read_text(encoding="utf-8"))
+    names = {path.name for path in config.assets}
+
+    assert pin["model_id"] == config.model_id
+    assert pin["revision"] == config.model_revision
+    # The MIT licence travels with the model, which is what it asks for.
+    assert set(pin["files"]) == names | {"LICENSE"}
+    assert pin["layout"] == f"backend/models/stt/{config.model_id}/"
+
+
+def test_the_payload_lists_the_hindi_model_with_the_manifest_its_provider_checks() -> None:
+    path = PINS.parents[1] / "backend" / "tools" / "payload" / "build_payload.py"
+    spec = importlib.util.spec_from_file_location("build_payload", path)
+    assert spec and spec.loader
+    payload = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(payload)
+    config = IndicConformerSttConfig(model_dir=Path("m"))
+    folder = f"stt/{config.model_id}"
+
+    group = payload.hindi_stt_group()
+
+    assert group["id"] == "stt_hindi"
+    dests = {file["dest"]: file["url"] for file in group["files"]}
+    assert set(dests) >= {f"{folder}/{path.name}" for path in config.assets}
+    assert f"/resolve/{config.model_revision}/model.int8.onnx" in dests[f"{folder}/model.int8.onnx"]
+    [manifest] = group["writes"]
+    assert manifest["dest"] == f"{folder}/{config.manifest_name}"
+    listed = json.loads(manifest["text"])
+    assert listed["model_id"] == config.model_id
+    assert listed["revision"] == config.model_revision
+    assert payload.stt_group()["id"] == "stt"

@@ -60,7 +60,7 @@ class Session:
     profile_id: str
     class_level: int  # the profile's class when the session began; its turns are taught at it
     subject: str | None  # None: any subject
-    language: str  # BCP 47 tag; the answer language once the prompts support more than one
+    language: str  # BCP 47 tag: the language of its answers, unless a question asks for another
     title: str | None  # the first question unless the student renames the chat
     turn_count: int
     created_at: datetime
@@ -93,6 +93,19 @@ class PastTurn:
     ttft_ms: int | None = None
     total_ms: int | None = None
     completed_at: datetime | None = None
+    language: str = DEFAULT_LANGUAGE  # BCP 47 tag: what the student asked in and reads
+    question_en: str | None = None  # None when `question` went to the model as it was
+    answer_en: str | None = None  # as the model wrote it, when `answer` is its translation
+
+    @property
+    def english_question(self) -> str:
+        """The question as the books are searched for it and the model reads it."""
+        return self.question_en or self.question
+
+    @property
+    def english_answer(self) -> str | None:
+        """The answer as the model reads it when a later question follows this one."""
+        return self.answer_en or self.answer
 
 
 @dataclass(frozen=True)

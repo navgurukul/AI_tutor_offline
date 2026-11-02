@@ -1,5 +1,5 @@
 {
-  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins), and the chat and embedding models a laptop downloads on its first start (with the speech models in stt-canary-model.json and tts-model.json). backend/tools/payload/build_payload.py downloads each file it carries and checks its size and SHA-256, writes the models' addresses, sizes and SHA-256 into config/models.json for the laptop, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
+  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins), and the chat and embedding models a laptop downloads on its first start (with the speech models in stt-canary-model.json, stt-indic-conformer-model.json and tts-model.json). backend/tools/payload/build_payload.py downloads each file it carries and checks its size and SHA-256, writes the models' addresses, sizes and SHA-256 into config/models.json for the laptop, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
   "python": {
     "version": "3.12.15",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",

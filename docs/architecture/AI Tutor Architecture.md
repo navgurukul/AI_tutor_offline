@@ -35,6 +35,7 @@ The architecture of the production offline AI Tutor in one file: the overview an
   - [ADR-0010 · Engines are providers behind ports, chosen by a profile](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile)
   - [ADR-0011 · A new repository: backend and frontend at the root, the backend split by component](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component)
   - [ADR-0012 · Chrome's on-device recognizer first, Sherpa as the fallback](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback)
+  - [ADR-0013 · Hindi through translation around the chat model](#adr-0013--hindi-through-translation-around-the-chat-model)
 - [Architecture pack changelog](#architecture-pack-changelog)
 - [API contract (openapi.yaml)](#api-contract-openapiyaml)
 
@@ -103,6 +104,7 @@ POC and from the decisions taken on 5–6 Oct 2026:
 | [0010](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile) | Engines are providers behind ports, chosen by a profile | Proposed |
 | [0011](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component) | A new repository: `backend/` and `frontend/` at the root, the backend split by component | Proposed |
 | [0012](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback) | Dictate with Chrome's on-device recognizer when its language pack is ready, with Sherpa (Canary) otherwise | Accepted |
+| [0013](#adr-0013--hindi-through-translation-around-the-chat-model) | Hindi through two small translation models around an unchanged English chat model, and for dictation Chrome's Hindi pack, then IndicConformer | Proposed |
 
 ### Working on this pack
 
@@ -212,7 +214,7 @@ school laptop with no internet connection.
 
 | In scope | Out of scope for v1 |
 |---|---|
-| English questions and answers | Hindi and other Indian languages (the design keeps the door open: see 04 §9) |
+| English and Hindi questions and answers, on screen (ADR-0013) | Other Indian languages, and a Hindi voice (the design keeps the door open: see 04 §9) |
 | Voice input (Sherpa STT) and voice output (Piper, Indian English voice) | Voice cloning, choice of many voices |
 | Answers grounded in CBSE Class 8–12 textbooks shipped with the app | Answers from general knowledge when the textbook has nothing |
 | Students adding their own textbook PDFs | Scanned (image-only) PDFs, OCR |
@@ -227,7 +229,7 @@ code but not part of the v1 API.
 
 | Constraint | Consequence for the design |
 |---|---|
-| **No internet at runtime**; at install, often only a slow, shared connection | The installer carries the program and the textbook library. The models (about 2.5 GB) download once, on the first start, from their pinned sources: resumable, and checked against pinned SHA-256s (08 §9.7). After that nothing goes over the network: no CDN at runtime, no telemetry upload. A laptop that never has internet gets the models folder copied in. *Changed 27 Oct 2026: every model used to ship inside the installer.* |
+| **No internet at runtime**; at install, often only a slow, shared connection | The installer carries the program and the textbook library. The models (about 2.9 GB) download once, on the first start, from their pinned sources: resumable, and checked against pinned SHA-256s (08 §9.7). After that nothing goes over the network: no CDN at runtime, no telemetry upload. A laptop that never has internet gets the models folder copied in. *Changed 27 Oct 2026: every model used to ship inside the installer.* |
 | **8 GB laptops with ~1.4–2.9 GiB actually free** (measured: 2.9 GiB free when Ollama starts, 18 Sep; 1.4 GiB free when the chat model loaded in the qwen3.5 run, `docs/experiments/EXP-qwen35-target-run.md`) | Memory is the tightest budget in the system (§5). Every resident model must be accounted for. |
 | **4 CPU cores shared by everything** | The language model is CPU-bound. Speech, retrieval and ingestion must not compete with it during a turn (02 §6). |
 | **School IT has admin rights only at install time** | Updates must apply without admin: executables in Program Files, everything mutable in ProgramData (08). Test builds install per user and need no admin at all (08 §9). |
@@ -610,6 +612,12 @@ already in `turns-backend.csv`.
 | 8 | Relay | Each token goes out as `answer.delta` immediately. No buffering. | – |
 | 9 | Finish | Persist the turn, emit `answer.completed` with the provider's `UsageReport` and the timings, write the CSV row, release the gate | `total_ms`, `answer_chars` |
 
+**A turn in Hindi** (`language: hi-IN`, ADR-0013) runs these steps in English. Before step 3 the
+question goes into English, and everything after reads that: the follow-up check, the search and the
+prompt, whose history also uses the English of the turn before. At step 8 the answer goes into Hindi
+a sentence at a time, so each `answer.delta` is a whole translated sentence. The turn stores what the
+student read and, beside it, what the model read and wrote. An English turn does none of this.
+
 **Cancellation.** If the UI aborts the stream (student taps stop, or asks again), Starlette
 cancels the response task. TurnService then closes the `ChatModel` stream so generation stops and
 the CPU is freed, marks the turn `cancelled`, and releases the gate. An integration test covers
@@ -922,7 +930,7 @@ sequenceDiagram
   participant UI
   participant API as tutor-api
   UI->>API: open WebSocket (Origin checked)
-  UI->>API: {"type":"start","sample_rate":16000,"language":"en"}
+  UI->>API: {"type":"start","sample_rate":16000,"language":"en-IN"}
   API-->>UI: {"type":"ready","model":"whisper-base.en-int8","sample_rate":16000}
   loop every 20–100 ms
     UI->>API: binary PCM16LE mono frame
@@ -937,7 +945,7 @@ sequenceDiagram
 
 | Direction | Message | Meaning |
 |---|---|---|
-| UI → API | `{"type":"start","sample_rate":16000,"language":"en"}` | Must be the first message. Only 16000 Hz is accepted in v1. |
+| UI → API | `{"type":"start","sample_rate":16000,"language":"en-IN"}` | Must be the first message. Only 16000 Hz is accepted in v1. `language` is `en-IN` or `hi-IN`, and picks the model, which may have to load before `ready` (04 §9). |
 | UI → API | Binary frames | Little-endian 16-bit mono PCM, 20–100 ms each, at most 64 KB per frame |
 | UI → API | `{"type":"stop"}` | Student tapped Send: finish now |
 | API → UI | `{"type":"ready", ...}` | Engine is ready, send audio |
@@ -987,6 +995,7 @@ and may be shown as they are.
 | `LLM_UNAVAILABLE` | 503 | Ollama is not running or the model is not installed |
 | `LLM_LOADING` | 503 | The model is still loading. Retry after `Retry-After` seconds. |
 | `LLM_TIMEOUT` | 504 | The model stopped responding mid-answer |
+| `TRANSLATION_UNAVAILABLE` | 503 | A question in Hindi, and the translation models are missing or failed |
 | `LIBRARY_UNAVAILABLE` | 503 | The library database could not be opened |
 | `EMBEDDING_MODEL_MISMATCH` | 503 | A library was built with a different embedding model. Needs a rebuild. |
 | `BOOK_NOT_FOUND` | 404 | Unknown book |
@@ -1001,6 +1010,7 @@ and may be shown as they are.
 | `JOB_NOT_FOUND` | 404 | Unknown job |
 | `JOB_NOT_CANCELLABLE` | 409 | The job has already finished |
 | `STT_UNAVAILABLE` | 503 | Speech recognition model missing or failed to load |
+| `STT_LANGUAGE_UNAVAILABLE` | WS error | No model for the language in `start`, or its files are missing. For Hindi, `detail` is the message the student sees |
 | `STT_NO_AUDIO` | WS error | No audio arrived after `start` |
 | `AUDIO_INVALID` | 400 | Not 16 kHz mono 16-bit WAV, or longer than 30 s |
 | `TTS_UNAVAILABLE` | 503 | Voice model missing or failed to load |
@@ -1070,10 +1080,10 @@ Visible changes from the POC: errors now have a `code`. The turn stream's events
 | UI | `sentences.ts` | Splits the streaming answer into speakable sentences (the POC's `drainSentences`) |
 | UI | `useTts` + `usePlayer` | Requests one WAV per sentence, prefetches the next, plays them back to back with Web Audio |
 | Backend (`speech/providers/sherpa`) | Silero VAD | Detects speech start and end in the incoming audio |
-| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx NeMo Canary-180M-Flash in development and shipped profiles, decoded again while the student speaks for live text (§5.3) |
+| Backend (`speech/providers/sherpa`) | `SpeechToText` | sherpa-onnx NeMo Canary-180M-Flash in development and shipped profiles, and AI4Bharat IndicConformer for Hindi (§9), each decoded again while the student speaks for live text (§5.3) |
 | Backend (`speech` component) | `speech_text.py` | Rewrites a sentence for speaking: numbers, units, formulas, symbols, markdown (§6) |
 | Backend (`speech/providers/sherpa`) | `TextToSpeech` | sherpa-onnx VITS engine with the Piper voice `en_IN-indian_accent_60` |
-| Backend (`speech` component) | `SpeechService` | Engine lifecycle, thread pool, limits, readiness. Reaches the engines only through the `SpeechToText` and `TextToSpeech` ports (14). |
+| Backend (`speech` component) | `SpeechService` | Engine lifecycle, thread pool, limits, readiness, which model hears which language with only one in memory (§9). Reaches the engines only through the `SpeechToText` and `TextToSpeech` ports (14). |
 
 ### 3. A voice turn, end to end
 
@@ -1194,7 +1204,7 @@ used for future model evaluations.
 
 **NeMo Canary-180M-Flash, with live text (the development profile).** `speech_to_text.model =
 "canary-180m-flash-int8"` runs NVIDIA's Canary-180M-Flash, int8, on sherpa-onnx's offline
-recognizer. It decodes clips, not streams, so `speech/providers/sherpa/canary.py` produces live
+recognizer. It decodes clips, not streams, so `speech/providers/sherpa/offline.py` produces live
 text without an API change:
 
 - From the start of speech, with 500 ms of pre-roll, the audio is decoded again at least every
@@ -1229,6 +1239,16 @@ none for Indian English and matches packs by language, so the UI asks for `en-US
 Nothing waits for a download. A tap on the mic waits at most 1 s for an install it started itself,
 which is enough for a pack already on the laptop. After a failed install, the mic tries again
 after 2 minutes at the earliest, and on the first click once the laptop is back online.
+
+**Hindi** (`hi-IN`) has its own pack, about the same size, and goes through the same steps, with
+AI4Bharat's IndicConformer in the backend where English has Canary (§9). The pack installs only for a
+student who chooses Hindi: the click on the language control starts it, and after a Chrome restart
+the first click does. Both engines write Devanagari, and the backend takes any script (ADR-0013). On
+one real voice (five science questions, 2 Nov 2026) the pack wrote Devanagari, and two of the five
+reached an answer: misheard science words ("ओम स्लो" for Ohm's law) sank the search for the others.
+To compare the two, `VITE_HINDI_STT=backend` in `frontend/.env.development.local` sends every Hindi
+dictation to IndicConformer with the pack installed. Only `pnpm dev` reads that file, so a build
+keeps Chrome's pack first.
 
 When Chrome's recognizer will not start, Sherpa takes the same tap. When it fails mid-utterance,
 Sherpa carries on after the words already heard, and every later utterance on that page uses
@@ -1303,6 +1323,10 @@ The on-screen answer is never changed; only the spoken copy is.
 | STT socket drops mid-utterance | Same message as an empty transcript | No retry; the student taps again |
 | Chrome's language pack missing or still downloading | Nothing: Sherpa takes the utterance | The first click installs the pack; the next utterance after it is in uses Chrome's recognizer (§5.4) |
 | Chrome's recognizer fails mid-utterance | Nothing: the words so far stay in the box | Sherpa carries on; Chrome's recognizer is not used again until the app is reopened |
+| Hindi chosen, and Chrome's Hindi pack is not ready or its recognizer fails | Nothing: IndicConformer takes the utterance | It loads first if it is not in memory, while the mic says "Getting the mic ready…" (§9) |
+| Hindi chosen, and IndicConformer's files are missing as well | "Hindi speech isn't ready yet. Please type for now." | `STT_LANGUAGE_UNAVAILABLE`; the log says which files. The words so far stay in the box |
+| The speech service does not become ready within 30 s | "Speech service did not become ready." | The microphone is released and nothing is listening. The student taps again; a model that was loading is ready by then |
+| Hindi chosen, and the answer is shown | "No Hindi voice yet" in place of the voice control, and no Hear Again | The answer is never sent to the English voice, which reads Hindi as nonsense |
 | TTS model missing | Answers are shown, not spoken. Voice toggle disabled. | `/ready` shows `tts: unavailable` |
 | One clip fails to synthesize | That sentence is skipped silently and logged | Playback continues with the next clip |
 | Student closes the window mid-answer | – | Stream aborts, generation stops, the turn is stored as `cancelled` |
@@ -1325,17 +1349,57 @@ the `first_audio_ms` target (≤ 6.0 s) in 01 §5.1.
 The time to first token dominates. Improvements there (D-1, prompt size, cache reuse) are worth
 more than any speech optimization.
 
-### 9. Adding Indian languages later
+### 9. Hindi, and other Indian languages later
 
-Out of scope for v1, but nothing in this design blocks it:
+Hindi dictation runs on Chrome's on-device pack (§5.4), or on IndicConformer in the backend when the
+pack is not ready, and the answers are translated (ADR-0013).
 
-- STT: sherpa-onnx already runs AI4Bharat IndicConformer for Hindi and Marathi (branch
-  `aibharat-stt`, ~470 MB fp32; int8 roughly doubles the Hindi error rate, 16 % to 30 %).
-- TTS: Piper has a Hindi voice (`hi_IN-priyamvada`); Marathi, Tamil and Telugu have none.
-- The protocol already carries `language`; the engines become per-language adapters, chosen by
-  the session's profile.
-- The memory budget is the real constraint: a second STT model does not fit alongside the current
-  stack on an 8 GB laptop. It would need on-demand loading by language.
+**IndicConformer.** `speech_to_text.hindi_model = "indic-conformer-int8"` runs AI4Bharat's model on
+sherpa-onnx's NeMo CTC recognizer, in the same live stream as Canary (`offline.py`, §5.3). It writes
+Devanagari with no punctuation. Measured on 2 Nov 2026 on an M1 Pro with two threads, on 100 Common
+Voice clips from 73 real speakers (mostly headlines, not science), through that stream and Silero VAD:
+
+| | int8 (chosen) | fp32 |
+|---|---|---|
+| File | 197 MB | 493 MB |
+| Word error rate, same clips | 13.3 % | 13.4 % |
+| Decoding 8 s of speech | 0.34 s | 0.53 s |
+| Resident after loading, in a process of its own | 406 MB | 835 MB |
+
+The earlier belief that int8 doubles the Hindi error rate (16 % to 30 %, branch `aibharat-stt`) came
+from another uploader's benchmark of another export. These two wrote the same text for 85 of the 100
+clips. Each decode has 200 ms of silence on either side, not Canary's 500 ms: the word error rate was
+20.3 % with none, 13.3 % at 200 ms and 14.6 % at 500 ms.
+
+Science words are its weak point, as they are Chrome's. On 16 science questions in macOS's synthetic
+Lekha voice, 5 came back exact: अपवर्तन as "अब बर्तन", ओम as "फ़ोन", न्यूटन as "न्यूतन". A word heard
+wrong is translated wrong, and the search then finds nothing, so these students are told to ask another
+way. Neither engine has been measured on student recordings: `content/eval/stt/` is still empty.
+
+**Memory.** Only one speech model stays in memory: `SpeechService` frees the other before it opens a
+stream, when no stream can be using it. Canary loads with the app; IndicConformer loads with the first
+dictation that needs it, so a student on Chrome's pack never pays for it. On the M1 Pro the first load
+took 0.6 s, its hashes included, and a change of language after that under 0.9 s. By macOS's own
+accounting the backend's footprint fell by 113 MB and 208 MB in two runs when IndicConformer replaced
+Canary. `ps` shows no such fall, as macOS takes freed pages back only when it needs them. None of this
+has been measured on Windows or on the reference laptop.
+
+**Where it comes from.** AI4Bharat's repositories are gated and hold NeMo checkpoints, which would need
+NeMo and PyTorch to convert. The file is a third party's export, `meetsync/indic-conformer-onnx-sherpa`
+(MIT), pinned by revision and SHA-256 in `packaging/pins/stt-indic-conformer-model.json`, so it cannot
+change under us, though it could disappear, and every first start would then fail on it. Its card names
+AI4Bharat's Hindi hybrid checkpoint while its conversion script names `IndicConformer-600M-Multi`, and
+the vocabulary is the 22-language one, so which checkpoint it came from is not settled. Before this
+reaches students, keep a copy under `navgurukul-ai`, as with the translation models.
+
+**A Hindi voice** is still open. Tested on 2 Nov 2026, by transcribing the audio back, not by listening:
+Supertonic 3 Hindi (145 MB, on the sherpa-onnx already pinned) read mixed Hindi and English cleanly, and
+took about 0.75 s for a 14-word sentence at its fastest setting on an M1 Pro, against 0.4 s for Piper's
+Hindi voices. Those read only Devanagari cleanly, and two of the three (`pratham`, `priyamvada`) have
+non-commercial training data.
+
+Other languages need their own translation models and packs. Chrome reported no on-device pack for
+`mr-IN` or `ta-IN` on 2 Nov 2026 (Chrome 156, Mac). Piper has no Marathi, Tamil or Telugu voice.
 
 ## 05 · RAG and ingestion
 
@@ -1457,10 +1521,17 @@ Built by `ai_tutor/tutor/prompts.py` from the profile's template set, which is `
 only set today (in the POC, `services/tutor.py`). The wording is data in
 `ai_tutor/tutor/templates/poc-v1/`:
 
-- `system.txt` is the persona and the style rule: simple words, English, never invent facts, and
-  5 to 6 plain sentences of about 100 words. It asks for what the thing is, then how or why it
-  happens, one everyday example, and one sentence inviting further thought, with no headings,
-  labels or lists. It names the session's class and subject.
+- `system.txt` is the persona, how to choose between history, excerpts and general knowledge, and
+  the style rule: for a question about a topic, 5 to 6 plain sentences of about 100 words. That is
+  3 or 4 sentences on what it is and how it works, one real-life example, and a last sentence that
+  is one short question making the student think further, with no headings, labels or lists. On 2 Nov
+  2026 answers ran to a median of 132 words on 16 real prompts sent to the model, about 11 s to write
+  on the reference laptop, and 92 words on six questions through the app. Giving each part its own count and a firm rule for the last sentence is what
+  made answers end on a question: 15 of 16, against 8 of 16 without. Do not use a colon list or the
+  word "nudge" here: the model prints them as headings. Requiring how it works and an example makes a
+  2B model invent facts when an excerpt is only a definition (the POC's groundedness study, and the
+  backwards litmus fact seen while tuning this), so a reviewer should read answers before students do.
+  It names the session's class and subject.
 - `context.txt` tells the model to use the student's textbook excerpts when relevant, preferring
   their wording and examples to its own knowledge, and is followed by the excerpts.
 
@@ -2087,8 +2158,16 @@ ai-tutor/
 │   │   │   ├── sessions.py                 SessionService: history window, excerpt reuse
 │   │   │   ├── passages.py                 context building: shorten, budget, format the excerpts
 │   │   │   ├── prompts.py                  message assembly from a template set
-│   │   │   ├── templates/                  template sets as data: poc-v1/{system,context}.txt
+│   │   │   ├── hindi.py                    Hindi turns: who translates, sentences, glossary (ADR-0013)
+│   │   │   ├── hindi_glossary.json         school Hindi for science words, as data
+│   │   │   ├── templates/                  template sets as data: poc-v1/{system,context,...}.txt
 │   │   │   └── tests/
+│   │   ├── translation/                    COMPONENT · Hindi and English (ADR-0013)
+│   │   │   ├── ports.py                    Translator
+│   │   │   ├── providers/
+│   │   │   │   ├── ctranslate2/            HPLT's two models, loaded at the first Hindi question
+│   │   │   │   └── fake/                   no engine, for tests and the test profile
+│   │   │   └── testing/                    FakeTranslator
 │   │   ├── rag/                            COMPONENT · retrieval over the curated and student libraries
 │   │   │   ├── ports.py                    KnowledgeBase, VectorIndex, LexicalIndex, Reranker, and their types
 │   │   │   ├── providers/
@@ -2117,7 +2196,7 @@ ai-tutor/
 │   │   │   ├── service.py                  SpeechService: STT streams, synthesis, voice list, thread pool
 │   │   │   ├── speech_text.py              rewrites a sentence for speaking (04 §6.2)
 │   │   │   ├── providers/
-│   │   │   │   └── sherpa/                 Silero VAD + Whisper STT and Piper TTS, all on sherpa-onnx
+│   │   │   │   └── sherpa/                 Silero VAD, Canary and IndicConformer STT in one live stream, on sherpa-onnx
 │   │   │   ├── testing/                    SpeechToTextContract, TextToSpeechContract, FakeSpeech
 │   │   │   └── tests/
 │   │   ├── storage/                        COMPONENT · sessions, turns and jobs (state.db)
@@ -2641,7 +2720,7 @@ proposed minimum; whether to support them with a smaller model is decision D-6.
 
 | Piece | Where | Job |
 |---|---|---|
-| Pins | `packaging/pins/runtime.json` (Python, the VC++ runtime's minimum version, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-canary-model.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads or the laptop downloads. A mismatch stops the build, or the laptop's download. |
+| Pins | `packaging/pins/runtime.json` (Python, the VC++ runtime's minimum version, Ollama, chat model, E5, Inno Setup), `content.json` (textbook library), `stt-canary-model.json`, `stt-indic-conformer-model.json`, `translation-models.json`, `tts-model.json`; `backend/uv.lock`; `frontend/pnpm-lock.yaml` | The size and SHA-256 of every file the build downloads or the laptop downloads. A mismatch stops the build, or the laptop's download. |
 | Payload build | `backend/tools/payload/build_payload.py` | Downloads, checks and lays out the program in `build/payload`, and writes `config\models.json`, the list of models the laptop downloads. Runs on macOS, Linux or Windows. |
 | Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **online** and **lite** (§9.3). One screen, then install. Runs as the signed-in user, never elevated, and carries no models. |
 | Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Downloads whatever models are missing, starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
@@ -2679,7 +2758,7 @@ The payload build runs these steps in order; `--only` and `--skip` take their na
 | `ollama` | `ollama\`: Ollama 0.40.0 for Windows, CPU runners only | Pinned digest. The CUDA and Vulkan runners are dropped (1.8 GB), so a GPU runner can never be picked. `llama-server.exe` and the ggml DLLs must stay. |
 | `packages` | Every runtime wheel `uv.lock` pins for Windows and Python 3.12 (extras `ollama`, `speech-piper`), and the backend's own wheel, built from the files Git tracks, all in `python\Lib\site-packages` | No `.so` or `.dylib` files; `sqlite_vec\vec0.dll` present; no PyTorch packages in the runtime. |
 | `web` | `web\`: `pnpm build` of `frontend/` | `index.html` exists. |
-| `models` | No models: `config\models.json`, what the laptop downloads on its first start (§9.7), and `config\models.ini`, its sizes for Setup. Four groups, smallest first: the Piper voice, Canary with its `model-manifest.json`, E5, and the chat model as an Ollama store (every blob, and the manifest, which is fetched here, checked against its pinned digest and shipped in `models.json`) | Each file's address, size and SHA-256 come from the pins. The build asks every address for its first byte: the host must answer `206` and report the pinned size, so a laptop never meets a file it cannot fetch or resume. |
+| `models` | No models: `config\models.json`, what the laptop downloads on its first start (§9.7), and `config\models.ini`, its sizes for Setup. Six groups, smallest first: the Piper voice, the translation models, IndicConformer and Canary each with its `model-manifest.json`, E5, and the chat model as an Ollama store (every blob, and the manifest, which is fetched here, checked against its pinned digest and shipped in `models.json`) | Each file's address, size and SHA-256 come from the pins. The build asks every address for its first byte: the host must answer `206` and report the pinned size, so a laptop never meets a file it cannot fetch or resume. |
 | `library` | `library\user-library.db` and `library.ini` (§9.6) | The zip and the database inside it against `content.json`; the library's `meta.embedding_model` is the E5 the laptop downloads, or the tutor would refuse it. |
 | `app` | `profiles\reference-8gb.toml`, `launcher\`, `config\build.json` (version, commit, what went in), `config\expected-files.json` | The profile and `runtime.json` name the same chat model. `AITutor.iss` names the pinned E5 files. |
 | `manifest` | Prunes build-only files (headers, link libraries and IDLE), and the `models\` and `redist\` an older build left in a reused folder; compiles every `.py` to `.pyc` with `--invalidation-mode unchecked-hash`; writes `config\manifest.json` (SHA-256 of every file), and the installed size and the models' size into `build.json` | Every expected file is present. The launcher tells Python never to write `.pyc` files in the app folder, so they ship precompiled. |
@@ -2695,7 +2774,7 @@ the network, and the compile needs Windows (`packaging/installer/README.md`).
 | | Online | Lite |
 |---|---|---|
 | File | `AITutor-Setup-<version>-<commit>.exe` | `AITutor-Setup-<version>-<commit>-lite.exe` |
-| First start downloads | About 2.5 GB: chat model, E5, speech models | About 0.7 GB: speech models, and E5 unless Setup copied one in |
+| First start downloads | About 2.9 GB: chat model, E5, speech and translation models | About 1.1 GB: speech and translation models, and E5 unless Setup copied one in |
 | Ollama and chat model | Its own Ollama in the program folder; the chat model downloaded into the data folder | The laptop's: by default the POC's `C:\Program Files\AITutor\runtime\ollama\ollama.exe` and `runtime\models\ollama`, or browsed to at install. Setup remembers them for the next install. Never downloaded. |
 | E5 | Downloaded | Optional at install: copied from a folder the tester picks (by default this user's earlier install, or an earlier per-machine test build's) when it is the pinned model's size; downloaded otherwise. The first start checks a copied E5's SHA-256 and keeps it. |
 | Extra first page | – | "Use what is already on this laptop": each path with a ✓ or a "!" and a Browse button, and E5 marked as downloading when none is found. Setup will not go on while the Ollama paths are wrong. |
@@ -2767,7 +2846,7 @@ flowchart TD
 ├── models\                               downloaded on the first start (§9.7)
 │   ├── ollama\                           qwen3.5:2b-q4_K_M, as Ollama reads it (online only)
 │   ├── embeddings\e5-small\              multilingual-e5-small (lite: copied in at install, or downloaded)
-│   ├── stt\                              canary-180m-flash-int8\, with model-manifest.json
+│   ├── stt\                              canary-180m-flash-int8\ and indic-conformer-int8\, each with model-manifest.json
 │   ├── tts\                              Piper en_IN-indian_accent_60: model.onnx, model.json
 │   ├── .models-state.json                each file verified in place, and its SHA-256
 │   └── download-status.json              how far the last download got
@@ -2982,8 +3061,8 @@ token and the shutdown route, and the build id in the version.
   rules allow programs only from Program Files and Windows (the default rules, 01 §3) blocks it;
   such a laptop needs an exception or a per-machine build.
 - **Per Windows user.** Each account that uses the AI Tutor installs it and downloads the models
-  (2.5 GB) itself.
-- **Internet once.** The first start needs about 2.5 GB of internet (lite about 0.7 GB). A laptop
+  (2.9 GB) itself.
+- **Internet once.** The first start needs about 2.9 GB of internet (lite about 1.1 GB). A laptop
   that never has internet needs another laptop's `models` folder copied into place before its
   first start; the launcher checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns about an unknown publisher, and a school image with AppLocker
@@ -3299,7 +3378,7 @@ gantt
 | Skip the model when no passage clears the cut-off | Saves ~4 s on questions the books don't cover | Product decision D-7: a canned "not in your textbooks" reply loses small talk |
 | Harden the groundedness judge | Its 22 % false-pass rate limits what the evaluation can prove | `docs/groundedness/causes-and-improvements-2026-09-28.md` §6, item 7 |
 | Quiz and explain modes | Already prototyped (`/api/tutor/*`) | Needs its own latency and grounding design |
-| Hindi and other Indian languages | Large part of the audience | 04 §9; needs on-demand model loading |
+| Other Indian languages, and a Hindi voice | Large part of the audience | 04 §9 |
 | int8 vectors | Cuts content updates by ~4× | Only if retrieval evaluation shows no loss |
 | Update hub on the school LAN | Removes USB handling | The inbox design already allows it |
 | Streaming STT with live partial text | Students see words as they speak | Only if the pilot shows a need |
@@ -4056,6 +4135,11 @@ threads      = 1
 length_scale = 1.2
 preload      = true
 
+[translation]                         # optional: without it the tutor refuses Hindi (ADR-0013)
+provider  = "ctranslate2"
+threads   = 1                         # the answer is translated while Ollama is still writing it
+beam_size = 4
+
 [ingestion]
 max_upload_mb = 80
 max_pages     = 600
@@ -4388,7 +4472,7 @@ A test checks that every line of a turn, from the request to `turn.completed`, c
 | `app.ready` | INFO | Every component reports ready | `startup_ms`, from the start of the lifespan |
 | `http.request` | INFO; DEBUG for `/ready`, `/health` and telemetry posts | A request or stream ends | `method`, `route` (the template, not the path), `status`, `duration_ms`, `client_gone` |
 | `turn.refused` | INFO | `start()` refuses a question | `code`: `TURN_IN_PROGRESS`, `MODEL_UNAVAILABLE`, `SESSION_NOT_FOUND` |
-| `turn.stage` | INFO | A turn reaches a mark (§4.1): `accepted`, `retrieved`, `streaming`, `done`, or `abandoned` when the client left before the stream began | `stage`, `at_ms` since the turn started, plus the stage's own durations: `health_ms` (accepted); `stream_wait_ms`, `retrieve_call_ms`, `retrieval_ms`, `passages_found` (retrieved); `first_token_wait_ms` (streaming); `streaming_ms`, `load_ms`, `prefill_ms`, `generation_ms`, tokens, `tokens_per_s`, `max_gap_ms` (done) |
+| `turn.stage` | INFO | A turn reaches a mark (§4.1): `accepted`, `translated` (Hindi only), `retrieved`, `streaming`, `done`, or `abandoned` when the client left before the stream began | `stage`, `at_ms` since the turn started, plus the stage's own durations: `health_ms` (accepted); `stream_wait_ms`, `retrieve_call_ms`, `retrieval_ms`, `passages_found` (retrieved); `first_token_wait_ms` (streaming); `streaming_ms`, `load_ms`, `prefill_ms`, `generation_ms`, tokens, `tokens_per_s`, `max_gap_ms` (done) |
 | `turn.prompt` | INFO | The prompt is built and sent to the model | `build_ms`, `messages`, `prompt_chars` |
 | `rag.retrieved` | INFO | A retrieval ends, from a turn (`LocalKnowledgeBase`) or from `POST /rag/retrieve` | `retrieval_ms`, `passages`; turns also log `thread_wait_ms`, the wait for a worker thread |
 | `rag.searched` | INFO | The SQLite/E5 index answers a query | `grade`, `subject`, `k`, `max_distance`, `distances` (the `k` nearest, closest first, including those over `max_distance`), `chunks` (how many passed), `embed_ms`, `lock_wait_ms` (the index lock, shared with ingestion), `search_ms` |
@@ -4508,7 +4592,7 @@ repurposed (02 §10).
 | 20 | `status` | `completed`, `cancelled` or `failed` | New |
 | 21 | `finish_reason` | `stop` or `length`; empty unless completed | New |
 | 22 | `error_code` | The `TutorError` code of a failed turn, `INTERNAL` for a bug | New |
-| 23 | `last_stage` | How far the turn got: `accepted`, `retrieved`, `streaming` or `done` | New |
+| 23 | `last_stage` | How far the turn got: `accepted`, `translated` (Hindi only), `retrieved`, `streaming` or `done` | New |
 | 24 | `accept_ms` | `start()` called → accepted | New |
 | 25 | `passages_read` | Passages given to the model, after the budget (the POC benchmark's name) | New |
 | 26 | `prompt_chars` | Characters in all the messages sent | New |
@@ -4520,6 +4604,9 @@ repurposed (02 §10).
 | 32 | `profile_hash` | First 12 hex digits of the SHA-256 of the profile after overrides and before paths are filled in, so the same settings hash the same on every laptop | New |
 | 33 | `app_version` | The backend's version; in development, and in a packaged test build, with the git commit, such as `0.1.0+27fe940` | New |
 | 34 | `run_label` | `AITUTOR_RUN_LABEL`, or empty | New |
+| 35 | `language` | What the student read the answer in, such as `hi-IN` | ADR-0013 |
+| 36 | `question_translate_ms` | Putting the question into English; empty if it needed none | ADR-0013 |
+| 37 | `answer_translate_ms` | Putting the answer into Hindi, every sentence added up | ADR-0013 |
 
 Columns 28–30 are there because the slow turns on school laptops are mostly explained by the
 machine, not the code: back-to-back questions throttle the CPU by 21–27 % (exp006), and battery
@@ -5355,6 +5442,87 @@ Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
 - **A button or settings page to install the pack.** Rejected: one more step for students, and the
   pack would still be `downloadable` after every Chrome restart until someone pressed it.
 
+### ADR-0013 · Hindi through translation around the chat model
+
+**Status:** Proposed · **Date:** 2 Nov 2026 · Amends ADR-0012 for dictation in Hindi
+
+#### Context
+
+Students should be able to ask in Hindi or Hinglish and read the answer in Hindi. On the reference
+laptop, a larger chat model costs RAM and speed that the 8 GB budget does not have. Tests on 2 Nov 2026
+(an M1 Pro, 8 answers read by one reviewer, small samples) showed where the difficulty is:
+
+- `qwen3.5:2b` writes Hindi with wrong facts (2 of 8 usable). Its English answers are sound.
+- The library is in English, and E5's 0.17 cut-off rejects most Devanagari questions (1 of 7 pass).
+  With the question in English first, 15 of 17 questions found the right passage, against 7 of 17 as
+  asked.
+- HPLT's small Hindi and English models kept the facts of all 8 English answers in Hindi. They take
+  school words in their everyday sense ("current" as the present time), which a table can correct.
+  They leave Roman Hinglish untranslated, and `qwen3.5:2b` handles it.
+
+#### Decision
+
+- `TurnCreate.language` takes `en-IN` or `hi-IN`, the way `subject` works: a new chat's language, or
+  on an existing chat this one question's. The student chooses it with a control beside the voice
+  control, remembered per profile on this browser.
+- A Hindi turn runs in English, with translation on either side (02 §5, `tutor/hindi.py`):
+  Devanagari through HPLT's Hindi-to-English model, Roman Hinglish through the chat model, and English
+  straight through. The answer goes through HPLT's English-to-Hindi model a sentence at a time.
+- `tutor/hindi_glossary.json` corrects science words in the model's output, only where the English
+  sentence has the word and the answer is on that topic.
+- The models are CTranslate2 int8 (82 MB each, against 308 MB as published), on two new dependencies
+  with no PyTorch: `ctranslate2` and `sentencepiece`. They load at the first Hindi question.
+- A Hindi turn also asks the model for short, plain sentences with no Markdown or LaTeX, which
+  come through translation better.
+- Dictation in Hindi uses Chrome's on-device pack, and AI4Bharat IndicConformer in the backend when
+  the pack is not ready (04 §5.4, §9). It loads with the first dictation that needs it, in place of
+  Canary, because two speech models do not fit in the 8 GB budget.
+- Answers in Hindi are shown and not spoken until there is a Hindi voice (04 §9).
+
+#### Consequences
+
+- English turns are unchanged: no translation, no extra memory, the same prompt.
+- About 335 MB more RAM once a student asks in Hindi (measured on the M1 Pro). The first download
+  grows by 171 MB, and by 198 MB for IndicConformer, for every student, and the installed program by
+  about 65 MB on Windows.
+- A Hindi answer arrives a sentence at a time, and its first words wait for that sentence and its
+  translation (`question_translate_ms` and `answer_translate_ms` in the turn CSV). A question in Roman
+  Hinglish also costs one short call to the chat model, which may evict its prompt cache.
+  None of this has been measured on the reference laptop.
+- Answers are formal Hindi, not casual Hinglish, and the glossary covers only the errors found so
+  far. A Hindi-speaking teacher should review both before this reaches students.
+- Roman questions in pure Hindi vocabulary ("Prakash ka apvartan kya hai?") are still misunderstood.
+- A question is translated with no context, and the glossary corrects only answers, so a word with two
+  senses can go wrong before the search: धारा alone came out as "section", and a reply about current
+  went to Political Parties. करंट and विद्युत धारा come through correctly.
+- A student's reply to the closing question is searched as a new question (`tutor/followups.py` does
+  not see it as a follow-up), so it can cite a page that has nothing to do with it.
+- The converted models must be published (`packaging/installer/README.md`), because HPLT publishes
+  only Marian weights and the textbook release is internal. Until they are, the installer build stops.
+- A laptop that never gets online can dictate in Hindi, as IndicConformer comes with the first download.
+- Both dictation engines mishear science words, and a word heard wrong sinks the search (04 §9). Neither
+  has been measured on student recordings.
+- IndicConformer is a third party's export, so a copy under `navgurukul-ai` is needed before this
+  reaches students (04 §9).
+
+#### Alternatives considered
+
+- **A larger chat model** such as Gemma 3 4B, which wrote the best Hindi of those tried (6 of 8 usable).
+  Not chosen: about 1.2 GB more RAM and half the speed. It stays the fallback if translation falls
+  short in the pilot.
+- **Only translating questions.** Not enough on its own: the question was never the weak part, and
+  the student would read English.
+- **Putting the right Hindi word into the English before translating.** Tested and rejected: the
+  model garbles the rest of the sentence.
+- **Whisper-Hindi2Hinglish as the fallback for dictation.** Small (78 MB) but it garbled science words
+  on a synthetic voice, and needs another runtime.
+- **IndicConformer at full precision**, which the POC used. The same word error rate as int8 on 100 real
+  clips, for 2.5 times the disk, twice the memory and slower decoding (04 §9).
+- **No fallback for dictation**, the student being told to type. Rejected: a laptop that stays offline
+  could never fetch Chrome's pack, so it would never have Hindi speech.
+- **Converting on the laptop from HPLT's own files.** Needs no publishing, but costs school connections
+  616 MB against 171 MB.
+
 ## Architecture pack changelog
 
 Versions follow the rules in [README § Working on this pack](#working-on-this-pack): 0.x
@@ -5364,6 +5532,20 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **05 §3: answers are explanation, then a real-life example, then a question that makes the student
+  think.** The "2–4 sentences" rule, with the note on Hindi turns, had brought answers down to about 72
+  words. The source and follow-up rules did not change.
+- **ADR-0013 and 04 §5.4, §7, §9: IndicConformer takes Hindi dictation when Chrome's pack is not ready.**
+  A laptop that stays offline can never fetch the pack. It runs at int8, not the fp32 the POC chose: the
+  word error rate on 100 real clips is the same (13.3 %, 13.4 %), which corrects 04 §9's earlier "int8
+  doubles it". It loads on first use, in place of Canary. 03 §4's `language` and error table, 04's
+  components, 08's pins, groups and sizes (first start about 2.9 GB, lite about 1.1 GB) and 11's backlog
+  changed. `speech/providers/sherpa/canary.py` split: the live stream is now `offline.py`.
+- **ADR-0013, new: Hindi through translation around the chat model.** Students can ask in Hindi,
+  Hinglish or English and read the answer in Hindi, with dictation on Chrome's Hindi pack, because a
+  larger chat model does not fit the 8 GB budget. 01 §2, 02 §5, 03's error table, 04 §5.4, §7 and §9,
+  07's tree, 11's backlog, 14 §5 and 15's CSV table changed. The first download grows to about 2.7 GB
+  (08 §9.3, §9.10).
 - **08 §9 · Test builds install per user, and download the models on the first start.** Setup
   now needs no administrator rights: the program goes in `%LOCALAPPDATA%\Programs\AITutor-Test`,
   and data, logs and models in `%LOCALAPPDATA%\AITutor-Test`. The VC++ runtime DLLs ship beside
@@ -6164,6 +6346,7 @@ components:
             llm: { type: string }
             embedder: { type: string }
             stt: { type: [string, 'null'] }
+            stt_hindi: { type: [string, 'null'], description: "The backend's Hindi model, for when Chrome's pack is not ready. Null when it is not on this laptop. It loads with its first dictation." }
             tts_voice: { type: [string, 'null'] }
 
     Profile:
@@ -6535,7 +6718,7 @@ x-websockets:
     summary: Stream microphone audio for one utterance, receive the transcript.
     spec: docs/architecture/03-api-design.md §4
     client-messages:
-      start: { type: start, sample_rate: 16000, language: en }
+      start: { type: start, sample_rate: 16000, language: 'en-IN | hi-IN' }
       audio: binary little-endian 16-bit mono PCM, 20-100 ms per frame, at most 64 KB
       stop: { type: stop }
     server-messages:

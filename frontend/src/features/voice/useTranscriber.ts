@@ -3,7 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelSpeech } from '../../shared/utils/ttsHelper';
 import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
-import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
+import {
+  HINDI_ON_DEVICE_LANG,
+  hindiOnDeviceSpeech,
+  onDeviceSpeech,
+  type EngineChoice,
+  type SpeechEngine,
+} from './onDeviceSpeech';
 import { openWebSpeechCapture, WEB_SPEECH_FAILED, WebSpeechUnavailable } from './webSpeechCapture';
 
 export type TranscriberStatus = 'idle' | 'starting' | 'listening' | 'stopping';
@@ -29,9 +35,29 @@ export interface DictationEngines {
 const browserEngines: DictationEngines = {
   chooseEngine: () => onDeviceSpeech.chooseEngine(),
   openWebSpeech: (onMessage, signal) => openWebSpeechCapture(onMessage, signal),
-  openSherpa: openMicCapture,
+  openSherpa: (onMessage, signal) => openMicCapture(onMessage, signal),
   reportFailure: (reason) => onDeviceSpeech.reportFailure(reason),
 };
+
+// The backend hears Hindi with its own model, IndicConformer. If that is not on this laptop either,
+// the backend says so, and the student is told to type. VITE_HINDI_STT=backend sends every Hindi
+// dictation there, to hear what it does on a laptop that has Chrome's pack.
+export const hindiEngines: DictationEngines = {
+  chooseEngine: async () =>
+    import.meta.env.VITE_HINDI_STT === 'backend'
+      ? { engine: 'sherpa', reason: 'VITE_HINDI_STT=backend' }
+      : hindiOnDeviceSpeech.chooseEngine(),
+  openWebSpeech: (onMessage, signal) =>
+    openWebSpeechCapture(onMessage, signal, { lang: HINDI_ON_DEVICE_LANG }),
+  openSherpa: (onMessage, signal) =>
+    openMicCapture(onMessage, signal, { lang: HINDI_ON_DEVICE_LANG }),
+  reportFailure: (reason) => hindiOnDeviceSpeech.reportFailure(reason),
+};
+
+/** The engines for a dictation in this language: a BCP 47 tag, as the turn's language is. */
+export function enginesFor(language: string): DictationEngines {
+  return language.startsWith('hi') ? hindiEngines : browserEngines;
+}
 
 function logEngine(engine: SpeechEngine, reason: string): void {
   if (!import.meta.env.DEV) return;
@@ -66,7 +92,7 @@ export async function openDictation(
   return engines.openSherpa(onMessage, signal);
 }
 
-export function useTranscriber(onTranscript: (text: string) => void) {
+export function useTranscriber(onTranscript: (text: string) => void, language = 'en-IN') {
   const [status, setStatus] = useState<TranscriberStatus>('idle');
   const [error, setError] = useState('');
   const capture = useRef<MicCapture | null>(null);
@@ -76,6 +102,8 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   const userRequestedStop = useRef(false);
   const transcriptCallback = useRef(onTranscript);
   transcriptCallback.current = onTranscript;
+  const languageRef = useRef(language);
+  languageRef.current = language;
 
   const accumulatedTranscript = useRef('');
   // The words on screen, which Sherpa continues from when Web Speech fails mid-dictation.
@@ -185,6 +213,8 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     const controller = new AbortController();
     startupAbort.current = controller;
     const live = () => mounted.current && generation.current === current;
+    // A dictation keeps the language it began in, whatever the student switches to meanwhile.
+    const engines = enginesFor(languageRef.current);
 
     const show = (text: string) => {
       shownTranscript.current = text;
@@ -193,7 +223,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
 
     // Web Speech failed mid-dictation: Sherpa listens on, after the words already on screen.
     const continueWithSherpa = async (reason: string) => {
-      browserEngines.reportFailure(reason);
+      engines.reportFailure(reason);
       logEngine('sherpa', `Web Speech failed during dictation (${reason})`);
       capture.current?.close();
       capture.current = null;
@@ -203,7 +233,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
         return;
       }
       try {
-        const opened = await browserEngines.openSherpa(onMessage);
+        const opened = await engines.openSherpa(onMessage);
         if (!live() || isStopping.current) {
           opened.close();
           if (live()) finishSession();
@@ -242,7 +272,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     };
 
     try {
-      const opened = await openDictation(onMessage, controller.signal);
+      const opened = await openDictation(onMessage, controller.signal, engines);
       if (!live()) {
         opened.close();
         return;

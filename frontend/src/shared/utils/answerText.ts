@@ -63,3 +63,9 @@ export function countAnswerWords(text: string): number {
     .filter((token) => token !== '' && !/^(#{1,6}|-)$/.test(token) && token.replace(/\*\*/g, '') !== '')
     .length
 }
+
+// Whether text holds Hindi letters. Only the English voice exists so far, and it reads them as
+// nonsense, so such an answer is shown and not spoken.
+export function hasDevanagari(text: string): boolean {
+  return /[\u0900-\u097F]/.test(text)
+}

@@ -1,6 +1,6 @@
 """Downloads the models the AI Tutor needs, the first time it starts.
 
-The installer carries the program and the textbook library. The models, about 2.5 GB, come from
+The installer carries the program and the textbook library. The models, about 2.9 GB, come from
 where they are published, at the revisions packaging/pins/ fixes. The payload build lists them in
 <app>\\config\\models.json, and every file is checked against its size and SHA-256 before anything
 uses it.

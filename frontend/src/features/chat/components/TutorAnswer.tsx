@@ -1,6 +1,6 @@
 import { useMemo, type CSSProperties } from 'react';
 import Button from '../../../shared/components/Button';
-import { parseAnswer, type Block, type Piece } from '../../../shared/utils/answerText';
+import { hasDevanagari, parseAnswer, type Block, type Piece } from '../../../shared/utils/answerText';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -97,6 +97,7 @@ export default function TutorAnswer({
       className={[styles.answer, fresh && styles.fresh].filter(Boolean).join(' ')}
       style={{ '--blocks': Math.min(blocks.length, 6) } as CSSProperties}
       aria-label="Tutor's answer"
+      lang={hasDevanagari(text) ? 'hi' : undefined}
       data-inspect="TutorAnswer"
     >
       <div className={body}>{blocks.map((item, index) => block(item, index, speaking ? spokenWord : undefined))}</div>

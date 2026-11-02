@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { latestEngine } from './lastEngine';
-import type { MicCapture } from './micCapture';
-import { openDictation, type DictationEngines } from './useTranscriber';
+import { openMicCapture, type MicCapture } from './micCapture';
+import {
+  enginesFor,
+  hindiEngines,
+  openDictation,
+  type DictationEngines,
+} from './useTranscriber';
 import { WebSpeechUnavailable } from './webSpeechCapture';
+
+vi.mock('./micCapture', () => ({
+  openMicCapture: vi.fn(async () => ({ stop: () => undefined, close: () => undefined })),
+}));
 
 const capture = (): MicCapture => ({ stop: vi.fn(), close: vi.fn() });
 
@@ -24,6 +33,7 @@ describe('openDictation', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('dictates with Web Speech when its language pack is ready', async () => {
@@ -91,5 +101,46 @@ describe('openDictation', () => {
     await expect(openDictation(() => undefined, controller.signal, chosenLate))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(chosenLate.openSherpa).not.toHaveBeenCalled();
+  });
+
+  it('asks Hindi speech of the Hindi engines and everything else of the English ones', () => {
+    expect(enginesFor('hi-IN')).toBe(hindiEngines);
+    expect(enginesFor('en-IN')).not.toBe(hindiEngines);
+  });
+
+  it('asks the backend for Hindi when Chrome’s Hindi pack is not ready', async () => {
+    const notReady = {
+      ...hindiEngines,
+      chooseEngine: vi.fn(async () => ({ engine: 'sherpa' as const, reason: 'language pack downloading' })),
+    };
+    const onMessage = vi.fn();
+    const { signal } = new AbortController();
+
+    await openDictation(onMessage, signal, notReady);
+
+    expect(openMicCapture).toHaveBeenCalledWith(onMessage, signal, { lang: 'hi-IN' });
+  });
+
+  it('sends every Hindi dictation to the backend when VITE_HINDI_STT says so, and no English one', async () => {
+    const onMessage = vi.fn();
+    const { signal } = new AbortController();
+    expect((await hindiEngines.chooseEngine()).reason).not.toContain('VITE_HINDI_STT');
+
+    vi.stubEnv('VITE_HINDI_STT', 'backend');
+    await openDictation(onMessage, signal, hindiEngines);
+
+    expect(latestEngine()).toEqual({ engine: 'sherpa', reason: 'VITE_HINDI_STT=backend' });
+    expect(openMicCapture).toHaveBeenLastCalledWith(onMessage, signal, { lang: 'hi-IN' });
+    expect((await enginesFor('en-IN').chooseEngine()).reason).not.toContain('VITE_HINDI_STT');
+  });
+
+  it('asks the backend for English as it always did', async () => {
+    const onMessage = vi.fn();
+    const { signal } = new AbortController();
+    const engines = enginesFor('en-IN');
+
+    await engines.openSherpa(onMessage, signal);
+
+    expect(openMicCapture).toHaveBeenLastCalledWith(onMessage, signal);
   });
 });

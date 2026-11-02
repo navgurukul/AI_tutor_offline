@@ -1,4 +1,5 @@
-import { connectSttStream, type SttConnection, type SttMessage } from '../../api/ws';
+import { connectSttStream, type SttConnection, type SttLanguage, type SttMessage } from '../../api/ws';
+import { recordEngineModel } from './lastEngine';
 
 export type { SttMessage } from '../../api/ws';
 
@@ -27,6 +28,7 @@ function devError(...values: unknown[]) {
 export async function openMicCapture(
   onMessage: (message: SttMessage) => void,
   signal?: AbortSignal,
+  options: { lang?: SttLanguage } = {},
 ): Promise<MicCapture> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('This browser does not support microphone capture.');
@@ -183,7 +185,10 @@ export async function openMicCapture(
       if (stopped || signal?.aborted) return;
       try {
         const conn = await connectSttStream((message: SttMessage) => {
-          if (message.type === 'ready') return;
+          if (message.type === 'ready') {
+            recordEngineModel(message.model);
+            return;
+          }
           if (message.type === 'speech_started') {
             clientSpeechStarted = performance.now();
             devLog('[STT][WS] speech_started', message);
@@ -215,10 +220,12 @@ export async function openMicCapture(
             devError('[STT][WS] error', { code: message.code });
           }
           onMessage(message);
-        }, signal);
+        }, signal, options.lang);
         connection = conn;
       } catch (err) {
         devError('[STT][WS] connect error', err);
+        // Going on would show a microphone that listens with nowhere to send the audio.
+        throw err;
       }
     };
     await connectStream();

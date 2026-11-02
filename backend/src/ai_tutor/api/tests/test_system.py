@@ -42,7 +42,9 @@ def test_info_names_the_loaded_speech_models(client_with: Callable[..., TestClie
         "llm": "fake:scripted",
         "embedder": "e5-small",
         "stt": "fake",
+        "stt_hindi": None,
         "tts_voice": "en_IN-indian_accent_60",
+        "translator": None,
     }
 
 
@@ -64,3 +66,27 @@ def test_no_speech_services_at_all_is_null(client_with: Callable[..., TestClient
     models = client.get(INFO).json()["models"]
 
     assert (models["stt"], models["tts_voice"]) == (None, None)
+
+
+def test_info_names_the_translator_only_when_its_models_are_there(
+    client_with: Callable[..., TestClient],
+) -> None:
+    ready = client_with(translation={"provider": "fake"})
+    missing = client_with(translation={"provider": "fake", "available": False})
+
+    assert ready.get(INFO).json()["models"]["translator"] == "fake:scripted"
+    assert missing.get(INFO).json()["models"]["translator"] is None
+
+
+def test_info_names_the_hindi_model_only_when_its_files_are_there(
+    client_with: Callable[..., TestClient],
+) -> None:
+    ready = FakeSpeechToText()
+    ready.model_id = "indic-conformer-int8"
+    client = _with_speech(client_with(), SpeechService(FakeSpeechToText(), hindi_stt=ready), None)
+    assert client.get(INFO).json()["models"]["stt_hindi"] == "indic-conformer-int8"
+
+    client = _with_speech(
+        client_with(), SpeechService(FakeSpeechToText(), hindi_stt=UnloadedSpeechToText()), None
+    )
+    assert client.get(INFO).json()["models"]["stt_hindi"] is None

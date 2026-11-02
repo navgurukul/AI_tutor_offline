@@ -7,6 +7,7 @@ import { animalOf } from '../../../shared/utils/animals';
 import { useProfileStore } from '../../profiles/profileStore';
 import ChatSidebar from '../components/ChatSidebar';
 import MessageComposer from '../components/MessageComposer';
+import LanguageControl from '../components/LanguageControl';
 import MessageList from '../components/MessageList';
 import VoiceControl from '../components/VoiceControl';
 import { useChatStore } from '../chatStore';
@@ -23,6 +24,7 @@ export default function ChatPage() {
     error,
     retryAllowed,
     voiceSettings,
+    language,
     speakingId,
     spokenWord,
     openChat,
@@ -31,6 +33,7 @@ export default function ChatPage() {
     speak,
     stopSpeaking,
     setVoiceSettings,
+    setLanguage,
   } = useChatStore();
 
   const navigate = useNavigate();
@@ -102,11 +105,13 @@ export default function ChatPage() {
               <PanelLeftOpen aria-hidden="true" />
             </IconButton>
           )}
+          <LanguageControl language={language} onLanguage={setLanguage} />
           <VoiceControl
             voiceOn={voiceSettings.voiceOn}
             speed={voiceSettings.speed}
             onVoice={(voiceOn) => setVoiceSettings({ voiceOn })}
             onSpeed={(speed) => setVoiceSettings({ speed })}
+            silent={language === 'hi-IN'}
           />
         </div>
 
@@ -137,6 +142,7 @@ export default function ChatPage() {
           profileName={activeProfile.name}
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
+          language={language}
         />
       </main>
 

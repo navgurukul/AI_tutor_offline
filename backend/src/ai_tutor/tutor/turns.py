@@ -12,6 +12,8 @@ Every turn that starts leaves one TurnRecord, timings and sizes only, through th
 in 01 §5.1, so the model health check counts toward the wait. A turn whose `run` never begins,
 as when its client went away first, is recorded as cancelled when the next question replaces
 it, or at `close`.
+
+A turn in Hindi runs the same way, in English, with translation on either side (hindi.py).
 """
 
 import asyncio
@@ -27,7 +29,13 @@ from datetime import datetime
 from typing import Any, Literal
 
 from ai_tutor.common import logs, machine
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TurnInProgress, TutorError
+from ai_tutor.common.errors import (
+    ModelTimeout,
+    ModelUnavailable,
+    TranslationUnavailable,
+    TurnInProgress,
+    TutorError,
+)
 from ai_tutor.common.ids import new_id
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.telemetry import (
@@ -40,10 +48,19 @@ from ai_tutor.common.telemetry import (
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
+from ai_tutor.translation import Translator
 from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
+from ai_tutor.tutor.hindi import (
+    NOT_IN_BOOKS_HI,
+    Glossary,
+    HindiAnswer,
+    has_devanagari,
+    is_hindi,
+    sounds_hindi,
+)
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
-from ai_tutor.tutor.prompts import TemplateSet, build_messages
-from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
+from ai_tutor.tutor.prompts import TemplateSet, build_messages, question_to_english_messages
+from ai_tutor.tutor.records import DEFAULT_LANGUAGE, InputMode, PastTurn, Session, now
 from ai_tutor.tutor.sessions import SessionService
 
 logger = logging.getLogger(__name__)
@@ -56,6 +73,12 @@ NOT_IN_BOOKS = (
     "I couldn’t find this in your Class {grade} books. "
     "Try asking it another way, or ask your teacher."
 )
+NO_TRANSLATION = (
+    "Hindi isn't ready on this laptop yet. You can ask in English for now.",
+    "Restart the AI Tutor while connected to the internet, so it can finish downloading.",
+)
+# A question is short, and its translation shorter than a typical answer's first sentence.
+_QUESTION_TO_ENGLISH_MAX_TOKENS = 80
 # How many earlier questions are looked through for the topic a follow-up is about.
 _TOPIC_LOOKBACK = 6
 
@@ -111,6 +134,7 @@ class TurnStarted:
     class_level: int
     model: str
     created_at: datetime
+    language: str = DEFAULT_LANGUAGE
 
 
 @dataclass(frozen=True)
@@ -156,12 +180,15 @@ class TurnService:
         sessions: SessionService,
         policy: TurnPolicy,
         turn_log: TurnLog | None = None,
+        translator: Translator | None = None,
     ) -> None:
         self._chat = chat
         self._knowledge = knowledge
         self._sessions = sessions
         self._policy = policy
         self._turn_log = turn_log or NoTurnLog()
+        self._translator = translator
+        self._glossary = Glossary.load()
         self._templates = TemplateSet.load(policy.prompts.template_set)
         self._gate = asyncio.Lock()
         self._claimed: str | None = None  # the turn start() accepted and run() has not begun
@@ -177,17 +204,19 @@ class TurnService:
         question: str,
         input_mode: InputMode = "text",
         subject: str | None = None,
+        language: str | None = None,
     ) -> AcceptedTurn:
         """Accepts a question if the profile (and the session, when given) exists, no turn is
         running and the model is up.
 
-        Without a `session_id` it starts a new session, in `subject` if given, once the question
-        is accepted, so a refused first question leaves no empty session behind. `subject` on a
-        question to an existing session searches that one question in it; None keeps the
-        session's subject, which may itself be None: any subject.
+        Without a `session_id` it starts a new session, in `subject` and `language` if given,
+        once the question is accepted, so a refused first question leaves no empty session
+        behind. `subject` on a question to an existing session searches that one question in it;
+        None keeps the session's subject, which may itself be None: any subject. `language`
+        works the same way: None keeps the session's.
 
-        Raises ProfileNotFound, SessionNotFound, TurnInProgress or ModelUnavailable otherwise,
-        before anything has streamed.
+        Raises ProfileNotFound, SessionNotFound, TranslationUnavailable, TurnInProgress or
+        ModelUnavailable otherwise, before anything has streamed.
         """
         received = time.perf_counter()
         logs.profile_id.set(profile_id)
@@ -198,6 +227,9 @@ class TurnService:
                 existing = None
             else:
                 existing = self._sessions.get(profile_id, session_id)
+            language = language or (existing.language if existing else DEFAULT_LANGUAGE)
+            if is_hindi(language):
+                self._check_translation()
             turn_id, health_ms = await self._claim()
         except TutorError as error:
             log_event(logger, "turn.refused", f"turn refused: {error.code}", code=error.code)
@@ -207,7 +239,7 @@ class TurnService:
         session: Session | None = existing
         try:
             if session is None:
-                session = self._sessions.create(profile_id, subject)
+                session = self._sessions.create(profile_id, subject, language)
             logs.session_id.set(session.session_id)
             past = PastTurn(
                 turn_id=turn_id,
@@ -220,6 +252,7 @@ class TurnService:
                 class_level=session.class_level,
                 model=self._chat.id,
                 created_at=now(),
+                language=language,
             )
             seq = self._sessions.add_turn(past)
         except BaseException:
@@ -239,6 +272,7 @@ class TurnService:
             question_chars=len(question),
             input_mode=input_mode,
             new_session=existing is None,
+            language=language,
         )
         turn = AcceptedTurn(
             turn_id, session, question, seq, past.created_at, received, accept_ms, past,
@@ -250,6 +284,13 @@ class TurnService:
     def close(self) -> None:
         """Records a turn still waiting for its answer to start. Call it at shutdown."""
         self._abandon()
+
+    def _check_translation(self) -> None:
+        if self._translator is None:
+            raise TranslationUnavailable(*NO_TRANSLATION)
+        health = self._translator.health()
+        if health.status == "unavailable":
+            raise TranslationUnavailable(health.detail or NO_TRANSLATION[0], health.hint)
 
     async def _claim(self) -> tuple[str, int]:
         if self._busy():
@@ -286,6 +327,8 @@ class TurnService:
             request: ChatRequest | None = None
             parts: list[str] = []
             sent: list[Passage] = []
+            hindi = is_hindi(past.language)
+            hindi_answer: HindiAnswer | None = None
             try:
                 yield TurnStarted(
                     turn.turn_id,
@@ -296,14 +339,20 @@ class TurnService:
                     past.class_level,
                     self._chat.id,
                     turn.created_at,
+                    past.language,
                 )
 
+                question = turn.question
+                if hindi:
+                    question = await self._question_in_english(turn, meter)
+                    past.question_en = question if question != turn.question else None
+
                 asked = time.perf_counter()
-                topic = self._topic(turn)
-                search = f"{topic.question} {turn.question}" if topic else turn.question
+                topic = self._topic(turn, question)
+                search = f"{topic.english_question} {question}" if topic else question
                 found = (
                     RetrievalResult((), 0)
-                    if _nothing_to_follow(turn.question, topic)
+                    if _nothing_to_follow(question, topic)
                     else await self._knowledge.retrieve(
                         RetrievalQuery(search, past.class_level, past.subject)
                     )
@@ -327,6 +376,9 @@ class TurnService:
 
                 if not sent:
                     answer = NOT_IN_BOOKS.format(grade=past.class_level)
+                    if hindi:
+                        past.answer_en = answer
+                        answer = NOT_IN_BOOKS_HI.format(grade=past.class_level)
                     meter.token()
                     parts.append(answer)
                     yield AnswerDelta(answer)
@@ -345,20 +397,21 @@ class TurnService:
                     ).items
                     if previous and previous[0].status == "completed" and previous[0].answer:
                         history = (
-                            f"Student: {previous[0].question}\n"
-                            f"Assistant: {previous[0].answer}"
+                            f"Student: {previous[0].english_question}\n"
+                            f"Assistant: {previous[0].english_answer}"
                         )
                 messages = build_messages(
                     self._templates,
                     grade=past.class_level,
                     subject=past.subject,
                     question=(
-                        f"Earlier question: {topic.question}\nFollow-up: {turn.question}"
+                        f"Earlier question: {topic.english_question}\nFollow-up: {question}"
                         if topic
-                        else turn.question
+                        else question
                     ),
                     excerpts=excerpts,
                     history=history,
+                    for_translation=hindi,
                 )
                 request = ChatRequest(
                     messages,
@@ -368,7 +421,13 @@ class TurnService:
                 meter.prompt(messages, building)
                 meter.history_msgs = 1 if history else 0
                 completed: Completed | None = None
-                async with aclosing(self._chat.stream(request)) as stream:
+                written = self._chat.stream(request)
+                if hindi:
+                    assert self._translator is not None  # start() checked
+                    hindi_answer = HindiAnswer(self._translator, self._glossary, question)
+                    meter.hindi_answer = hindi_answer
+                    written = hindi_answer.translate(written)
+                async with aclosing(written) as stream:
                     async for event in stream:
                         if isinstance(event, TextDelta):
                             meter.token()
@@ -397,13 +456,42 @@ class TurnService:
                 self._last_ended = time.perf_counter()
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 meter.fill(turn.past, "".join(parts), tuple(sent))
+                if hindi_answer is not None:
+                    turn.past.answer_en = hindi_answer.english or None
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and request is not None:
                     self._turn_log.capture(meter.capture(request, "".join(parts)))
 
-    def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
+    async def _question_in_english(self, turn: AcceptedTurn, meter: "_TurnMeter") -> str:
+        """The question as the search and the model read it. See hindi.py for who translates."""
+        started = time.perf_counter()
+        if has_devanagari(turn.question):
+            assert self._translator is not None  # start() checked
+            english = await self._translator.to_english(turn.question)
+        elif sounds_hindi(turn.question):
+            english = await self._ask_model_for_english(turn.question)
+        else:
+            return turn.question
+        meter.translated(english, started)
+        return english or turn.question
+
+    async def _ask_model_for_english(self, question: str) -> str:
+        request = ChatRequest(
+            question_to_english_messages(self._templates, question),
+            temperature=0.0,
+            max_tokens=_QUESTION_TO_ENGLISH_MAX_TOKENS,
+        )
+        parts: list[str] = []
+        async with aclosing(self._chat.stream(request)) as stream:
+            async for event in stream:
+                if isinstance(event, TextDelta):
+                    parts.append(event.text)
+        lines = "".join(parts).strip().splitlines()
+        return lines[0].strip(" \"'“”") if lines else ""
+
+    def _topic(self, turn: AcceptedTurn, question: str) -> PastTurn | None:
         """For a follow-up, the earlier turn it is about; None for a question of its own."""
-        if turn.seq <= 1 or not is_follow_up(turn.question):
+        if turn.seq <= 1 or not is_follow_up(question):
             return None
         offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
         try:
@@ -412,7 +500,7 @@ class TurnService:
             ).items
         except TutorError:
             return None  # searched as asked: worse excerpts, but still an answer
-        index = topic_question([past.question for past in earlier])
+        index = topic_question([past.english_question for past in earlier])
         return None if index is None else earlier[index]
 
     def _busy(self) -> bool:
@@ -465,6 +553,18 @@ class _TurnMeter:
         # The meter is made as run() begins: the gap since start() is the wait for the stream.
         self._run_started = time.perf_counter()
         self._prompt_sent: float | None = None
+        self._question_translate_ms: int | None = None
+        self.hindi_answer: HindiAnswer | None = None
+
+    def translated(self, english: str, started: float) -> None:
+        now = time.perf_counter()
+        self._question_translate_ms = _ms_since(started, now)
+        self._reached(
+            "translated",
+            now,
+            translate_ms=self._question_translate_ms,
+            english_chars=len(english),
+        )
 
     def retrieved(
         self,
@@ -607,6 +707,9 @@ class _TurnMeter:
             idle_s=self._idle_s,
             power=self._power,
             free_ram_mb=self._free_ram_mb,
+            language=self._turn.past.language,
+            question_translate_ms=self._question_translate_ms,
+            answer_translate_ms=self.hindi_answer.translate_ms if self.hindi_answer else None,
         )
 
     def capture(self, request: ChatRequest, answer: str) -> PromptCapture:
@@ -619,7 +722,8 @@ class _TurnMeter:
             messages=tuple((message.role, message.content) for message in request.messages),
             temperature=request.temperature,
             max_tokens=request.max_tokens,
-            answer=answer,
+            answer=self.hindi_answer.english if self.hindi_answer else answer,
+            translated_answer=answer if self.hindi_answer else None,
         )
 
     def _reached(self, stage: TurnStage, at: float, **fields: Any) -> None:

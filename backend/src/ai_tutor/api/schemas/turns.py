@@ -17,6 +17,7 @@ from ai_tutor.api.schemas.common import (
     InputMode,
     LibraryName,
     Subject,
+    TurnLanguage,
 )
 
 
@@ -27,6 +28,7 @@ class TurnCreate(BaseModel):
             "examples": [
                 {"question": "What is inertia?", "input_mode": "text"},
                 {"question": "What is inertia?", "input_mode": "text", "subject": "science"},
+                {"question": "जड़त्व क्या है?", "input_mode": "text", "language": "hi-IN"},
             ]
         },
     )
@@ -39,6 +41,12 @@ class TurnCreate(BaseModel):
         default=None,
         description="A new chat's subject; on an existing chat, this one question's. "
         "null, \"\" or leaving it out: the chat's own subject, or any subject.",
+    )
+    language: TurnLanguage | None = Field(
+        default=None,
+        description="A new chat's language; on an existing chat, this one question's. `hi-IN` "
+        "takes the question in Hindi, Hinglish or English and answers in Hindi. null or leaving "
+        "it out: the chat's own language, or `en-IN`.",
     )
 
 
@@ -76,6 +84,7 @@ class Turn(BaseModel):
     input_mode: InputMode
     subject: str | None = Field(description="What the question was searched in; None: any.")
     class_level: ClassLevel
+    language: str = Field(description="BCP 47 tag: what the answer is in.")
     status: Literal["streaming", "completed", "cancelled", "failed"]
     answer: str | None = Field(default=None, description="As far as it got, if it did not finish.")
     finish_reason: Literal["stop", "length"] | None = None
@@ -106,6 +115,7 @@ class TurnStartedEvent(BaseModel):  # turn.started
     new_session: bool = Field(description="The question started this chat.")
     model: str
     created_at: datetime
+    language: str = Field(description="BCP 47 tag: what the answer is in.")
 
 
 class RetrievalCompletedEvent(BaseModel):  # retrieval.completed

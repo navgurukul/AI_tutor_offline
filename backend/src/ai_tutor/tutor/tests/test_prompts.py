@@ -2,7 +2,12 @@
 
 import pytest
 
-from ai_tutor.tutor.prompts import TEMPLATES, TemplateSet, build_messages
+from ai_tutor.tutor.prompts import (
+    TEMPLATES,
+    TemplateSet,
+    build_messages,
+    question_to_english_messages,
+)
 
 EXCERPTS = "[1] Science, Class 9 - First Law of Motion - p. 116\nAn object remains at rest."
 PREAMBLE = "Retrieved textbook excerpts:"
@@ -25,6 +30,15 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
         "You are a patient, friendly, conversational teacher for a Class 9 student. "
         "Subject: Science. Use simple English"
     )
+
+
+def test_the_style_is_explanation_then_a_real_life_example_then_a_question() -> None:
+    [(_, system), _] = messages()
+
+    explanation = system.index("explain clearly what it is")
+    example = system.index("one real-life example")
+    question = system.index("one short question about the topic that makes them think further")
+    assert explanation < example < question
 
 
 def test_the_system_message_is_persona_then_preamble_then_excerpts() -> None:
@@ -91,3 +105,28 @@ def test_every_template_set_builds_the_messages(name: str) -> None:
     )
     assert [message.role for message in built] == ["system", "user"]
     assert EXCERPTS in built[0].content
+
+
+def test_the_question_to_translate_is_the_only_thing_the_model_is_given() -> None:
+    system, user = question_to_english_messages(POC, "Refraction kya hota hai?")
+
+    assert (system.role, user.role) == ("system", "user")
+    assert "English" in system.content
+    assert user.content == "Refraction kya hota hai?"
+
+
+def test_an_answer_for_translation_is_asked_for_in_plain_sentences_before_the_excerpts() -> None:
+    plain, translated = (
+        build_messages(
+            POC,
+            grade=9,
+            subject="science",
+            question="What is inertia?",
+            excerpts=EXCERPTS,
+            for_translation=for_translation,
+        )[0].content
+        for for_translation in (False, True)
+    )
+
+    assert POC.answer_for_translation not in plain
+    assert translated.index(POC.answer_for_translation) < translated.index(PREAMBLE)

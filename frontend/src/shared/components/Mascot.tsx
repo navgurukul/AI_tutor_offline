@@ -57,12 +57,13 @@ export default function Mascot({
 
   const speakingActive = Boolean(isSpeaking || speaking || pose === 'speaking')
   const effectivePose = speakingActive ? 'speaking' : pose
+  const effectiveMood = speakingActive ? 'idle' : mood
 
   const classes = [
     styles.mascot,
     tone === 'white' && styles.white,
     face && styles.faceOn,
-    mood !== 'idle' && styles[mood],
+    effectiveMood !== 'idle' && styles[effectiveMood],
     effectivePose !== 'none' && styles[effectivePose],
     speakingActive && styles.speaking,
     className,
@@ -97,21 +98,23 @@ export default function Mascot({
           <g className={styles.face}>
             <g className={styles.gaze} ref={eyes}>
               <g className={styles.worry}>
-                <g className={styles.eyesOpen}>
+                <g className={styles.eyesOpen} style={speakingActive ? { opacity: 1 } : undefined}>
                   <rect x="501" y="120" width="22" height="38" rx="11" fill="var(--ink)" />
                   <circle cx="508" cy="129" r="4" fill="var(--white)" />
                   <rect x="563" y="120" width="22" height="38" rx="11" fill="var(--ink)" />
                   <circle cx="570" cy="129" r="4" fill="var(--white)" />
                 </g>
               </g>
-              <path
-                className={styles.eyesHappy}
-                d="M499 144 Q512 124 525 144 M561 144 Q574 124 587 144"
-                fill="none"
-                stroke="var(--ink)"
-                strokeWidth="8"
-                strokeLinecap="round"
-              />
+              {!speakingActive && (
+                <path
+                  className={styles.eyesHappy}
+                  d="M499 144 Q512 124 525 144 M561 144 Q574 124 587 144"
+                  fill="none"
+                  stroke="var(--ink)"
+                  strokeWidth="8"
+                  strokeLinecap="round"
+                />
+              )}
             </g>
             <path className={styles.smile} d="M525 182 Q543 196 561 182" fill="none" stroke="var(--ink)" strokeWidth="7" strokeLinecap="round" />
             <path className={styles.grin} d="M522 178 Q543 210 564 178 Z" fill="var(--ink)" stroke="var(--ink)" strokeWidth="4" strokeLinejoin="round" />

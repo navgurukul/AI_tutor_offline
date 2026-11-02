@@ -186,7 +186,7 @@ export function MessageComposer({
           <Mascot
             tone="purple"
             face={true}
-            mood={isSpeaking ? 'happy' : 'idle'}
+            mood="idle"
             pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
             isSpeaking={isSpeaking}
             className={styles.mascotImg}
@@ -346,7 +346,7 @@ export function MessageComposer({
             <Mascot
               tone="purple"
               face={true}
-              mood={isSpeaking ? 'happy' : 'idle'}
+              mood="idle"
               pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
               isSpeaking={isSpeaking}
               className={styles.mascotImg}
@@ -412,7 +412,7 @@ export function MessageComposer({
             <Mascot
               tone="purple"
               face={true}
-              mood={isSpeaking ? 'happy' : 'idle'}
+              mood="idle"
               pose={isSpeaking ? 'speaking' : listening ? 'listening' : busy ? 'thinking' : 'none'}
               isSpeaking={isSpeaking}
               className={styles.mascotImg}

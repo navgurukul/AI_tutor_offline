@@ -263,6 +263,58 @@ describe('SpeechPipeline', () => {
     await expect(Promise.all(player.started.map((blob) => blob.text()))).resolves.toEqual(phrases);
   });
 
+  it('plays a long math response through the final chunk before finishing', async () => {
+    const response = [
+      'The expression $a^2 + b^2 = c^2$ relates the sides of a right triangle.',
+      'For numbers, $10^2 + 10^2 = 200$. A subscript such as x_i identifies a term.',
+      'Practice question: if x_i is 5, evaluate the expression and explain each step.',
+      'Refer to Chapter 3, page 42, and compare your answer with the worked example.',
+      ...Array.from({ length: 8 }, (_, index) =>
+        `Paragraph ${index + 1}: explain why the result follows from the previous step.`,
+      ),
+    ].join('\n\n');
+    const chunker = new SentenceChunker();
+    const expected = [...chunker.feed(response), ...chunker.flush()];
+    const finalPlayback = deferred<void>();
+    const synthesized: string[] = [];
+    const played: string[] = [];
+    let finalStarted = false;
+    let finished = false;
+    const player: SpeechPlayer = {
+      unlock() {},
+      async play(audio) {
+        const text = await audio.text();
+        played.push(text);
+        if (played.length === expected.length) {
+          finalStarted = true;
+          await finalPlayback.promise;
+        }
+      },
+    };
+    const pipeline = new SpeechPipeline({
+      player,
+      queueCapacity: 1,
+      textQueueCapacity: 1,
+      synthesize: async (text) => {
+        synthesized.push(text);
+        return new Blob([text]);
+      },
+    });
+
+    const pushing = pipeline.push(response);
+    const finishing = pushing.then(() => pipeline.finishResponse()).then(() => { finished = true; });
+    await vi.waitFor(() => expect(finalStarted).toBe(true));
+    expect(expected.length).toBeGreaterThan(10);
+    expect(synthesized).toEqual(expected);
+    expect(played).toEqual(expected);
+    expect(finished).toBe(false);
+    finalPlayback.resolve();
+    await finishing;
+    expect(finished).toBe(true);
+    await pipeline.close();
+    await pipeline.whenDrained();
+  });
+
   it('keeps answer intake independent of a stalled speech queue within the bounded response staging limit', async () => {
     const synthesis = deferred<Blob>();
     const pipeline = new SpeechPipeline({

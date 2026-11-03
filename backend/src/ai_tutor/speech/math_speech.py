@@ -35,39 +35,63 @@ _OPERATORS = {
     "<": "less than", ">": "greater than",
 }
 _DELIMITERS = (("$$", "$$"), (r"\[", r"\]"), (r"\(", r"\)"), ("$", "$"))
+_SUPERSCRIPTS = str.maketrans({
+    "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
+    "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "⁺": "+", "⁻": "-", "⁼": "=", "⁽": "(", "⁾": ")",
+})
+_SUPERSCRIPT_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾"
+_SUPERSCRIPT_RUN = re.compile(rf"(?<=[\w)\]])([{_SUPERSCRIPT_CHARS}]+)")
+_BARE_MATH_ATOM = r"(?:\\[A-Za-z]+|[A-Za-z]|\d+)(?:_\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?"
+_BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|leq|le|geq|ge|neq|approx|pm))"
+_BARE_MATH_EXPRESSION = re.compile(
+    rf"(?<![\w])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?![\w])"
+)
 
 
 def normalize_latex_for_speech(text: str) -> str:
-    """Speak supported delimited math naturally; leave an unsupported formula intact."""
-    if not any(marker in text for pair in _DELIMITERS for marker in pair):
-        return text
+    """Speak supported delimited or explicitly powered math; leave other text intact."""
+    text = _SUPERSCRIPT_RUN.sub(lambda match: "^{" + match[1].translate(_SUPERSCRIPTS) + "}", text)
 
     output: list[str] = []
     cursor = 0
-    while cursor < len(text):
-        opening = _next_opening(text, cursor)
-        if opening is None:
-            output.append(text[cursor:])
-            break
-        start, opener, closer = opening
-        output.append(text[cursor:start])
-        content_start = start + len(opener)
-        end = text.find(closer, content_start)
-        if end < 0:
-            output.append(text[start:])
-            break
-        source = text[start:end + len(closer)]
-        expression = text[content_start:end]
+    if any(marker in text for pair in _DELIMITERS for marker in pair):
+        while cursor < len(text):
+            opening = _next_opening(text, cursor)
+            if opening is None:
+                output.append(text[cursor:])
+                break
+            start, opener, closer = opening
+            output.append(text[cursor:start])
+            content_start = start + len(opener)
+            end = text.find(closer, content_start)
+            if end < 0:
+                output.append(text[start:])
+                break
+            source = text[start:end + len(closer)]
+            expression = text[content_start:end]
+            try:
+                spoken = _ExpressionParser(expression).parse()
+            except (ValueError, RecursionError):
+                spoken = None
+            output.append(spoken or source)
+            cursor = end + len(closer)
+        text = "".join(output)
+
+    return _normalize_bare_power_expressions(text)
+
+
+def _normalize_bare_power_expressions(text: str) -> str:
+    def speak(match: re.Match[str]) -> str:
+        expression = match.group("expression")
+        if "^" not in expression:
+            return expression
         try:
-            spoken = _ExpressionParser(expression).parse()
+            return _ExpressionParser(expression).parse()
         except (ValueError, RecursionError):
-            spoken = None
-        if spoken:
-            output.append(spoken)
-        else:
-            output.append(source)
-        cursor = end + len(closer)
-    return "".join(output)
+            return expression
+
+    return _BARE_MATH_EXPRESSION.sub(speak, text)
 
 
 def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
@@ -230,6 +254,10 @@ def _number(value: str) -> str:
     if number < 100 and number % 10:
         tens, ones = divmod(number, 10)
         return f"{_SMALL_NUMBERS[tens * 10]} {_DIGITS[str(ones)]}"
+    if number < 1000:
+        hundreds, remainder = divmod(number, 100)
+        words = f"{_DIGITS[str(hundreds)]} hundred"
+        return f"{words} {_number(str(remainder))}" if remainder else words
     return " ".join(_DIGITS[digit] for digit in value)
 
 

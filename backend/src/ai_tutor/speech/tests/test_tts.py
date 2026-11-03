@@ -66,6 +66,12 @@ def test_service_passes_normalized_text_to_provider() -> None:
         (r"\[\pi \geq \sigma\]", "pi greater than or equal to sigma"),
         (r"$x_1 + a_{ij}$", "x subscript one plus a subscript i j"),
         (r"$x^2 + y^3 + z^n$", "x squared plus y cubed plus z to the power of n"),
+        (r"a^2", "a squared"),
+        (r"a^2 + b^2 = c^2", "a squared plus b squared equals c squared"),
+        (r"10^2 + 10^2 = 200", "ten squared plus ten squared equals two hundred"),
+        ("a² + b² = c²", "a squared plus b squared equals c squared"),
+        ("10² + 10² = 200", "ten squared plus ten squared equals two hundred"),
+        ("a2", "a2"),
         (r"$\frac{1}{2}$", "one half"),
         (r"$\frac{a}{\frac{b}{c}}$", "a divided by b divided by c"),
         (r"$\sqrt{x} + \sqrt[3]{y}$", "square root of x plus third root of y"),
@@ -93,6 +99,22 @@ def test_service_keeps_original_latex_response_and_passes_speech_copy_to_provide
     assert source == r"The magnetic field is $$B = \frac{\mu_0 I}{2r}$$."
     assert provider.calls == [
         ("The magnetic field is B equals mu naught I divided by two r.", None)
+    ]
+
+
+def test_service_normalizes_superscripts_only_for_synthesis() -> None:
+    source = "The tutor shows a² + b² = c² and 10² + 10² = 200, while a2 is plain text."
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert source == "The tutor shows a² + b² = c² and 10² + 10² = 200, while a2 is plain text."
+    assert provider.calls == [
+        (
+            "The tutor shows a squared plus b squared equals c squared and ten squared plus "
+            "ten squared equals two hundred, while a2 is plain text.",
+            None,
+        )
     ]
 
 

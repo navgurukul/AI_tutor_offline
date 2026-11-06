@@ -74,6 +74,13 @@ def test_real_spicor_voice_runs_through_tutor_tts_pipeline(
         assert audio.getframerate() == 22050
         assert audio.getnframes() > 0
 
+    formula = "The formula is F_c = m * omega^2 * r."
+    formula_audio = client.post("/api/v1/speech/tts", json={"text": formula})
+    assert formula_audio.status_code == 200
+    with wave.open(io.BytesIO(formula_audio.content), "rb") as audio:
+        assert audio.getframerate() == 22050
+        assert audio.getnframes() > 0
+
     # A second request exercises reuse of the already-loaded Piper voice.
     second = client.post(
         "/api/v1/speech/tts",

@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import re
+import logging
+
+_logger = logging.getLogger(__name__)
 
 _GREEK = {
     "alpha": "alpha", "beta": "beta", "gamma": "gamma", "delta": "delta",
     "epsilon": "epsilon", "theta": "theta", "lambda": "lambda", "mu": "mu",
     "pi": "pi", "rho": "rho", "sigma": "sigma", "tau": "tau", "omega": "omega",
+    "Phi": "Phi", "phi": "phi",
 }
 _COMMANDS = {
     "times": "times", "cdot": "times", "leq": "less than or equal to",
     "le": "less than or equal to", "geq": "greater than or equal to",
     "ge": "greater than or equal to", "neq": "not equal to", "approx": "approximately equals",
     "pm": "plus or minus", "infty": "infinity",
+    "dots": "dot dot dot", "ldots": "dot dot dot", "cdots": "dot dot dot",
+    "quad": "space", "qquad": "space",
 }
 _DIGITS = {
     "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
@@ -32,6 +38,8 @@ _ORDINALS = {
 }
 _OPERATORS = {
     "=": "equals", "+": "plus", "-": "minus", "/": "divided by",
+    "*": "times",
+    "×": "times", "÷": "divided by",
     "<": "less than", ">": "greater than",
 }
 _DELIMITERS = (("$$", "$$"), (r"\[", r"\]"), (r"\(", r"\)"), ("$", "$"))
@@ -42,16 +50,17 @@ _SUPERSCRIPTS = str.maketrans({
 })
 _SUPERSCRIPT_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾"
 _SUPERSCRIPT_RUN = re.compile(rf"(?<=[\w)\]])([{_SUPERSCRIPT_CHARS}]+)")
-_BARE_MATH_ATOM = r"(?:\\[A-Za-z]+|[A-Za-z]|\d+)(?:_\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?"
+_BARE_MATH_ATOM = r"(?:[A-Za-z]|\d+(?:\.\d+)?)(?:_\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?"
 _BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|leq|le|geq|ge|neq|approx|pm))"
 _BARE_MATH_EXPRESSION = re.compile(
-    rf"(?<![\w])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?![\w])"
+    rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?![\w.])"
 )
 
 
 def normalize_latex_for_speech(text: str) -> str:
     """Speak supported delimited or explicitly powered math; leave other text intact."""
     text = _SUPERSCRIPT_RUN.sub(lambda match: "^{" + match[1].translate(_SUPERSCRIPTS) + "}", text)
+    text = _normalize_unicode_math(text)
 
     output: list[str] = []
     cursor = 0
@@ -66,19 +75,144 @@ def normalize_latex_for_speech(text: str) -> str:
             content_start = start + len(opener)
             end = text.find(closer, content_start)
             if end < 0:
-                output.append(text[start:])
+                output.append(_safe_latex_fallback(text[start + len(opener):]))
                 break
             source = text[start:end + len(closer)]
             expression = text[content_start:end]
             try:
                 spoken = _ExpressionParser(expression).parse()
             except (ValueError, RecursionError):
-                spoken = None
-            output.append(spoken or source)
+                spoken = _safe_latex_fallback(expression)
+                _logger.warning(
+                    "Unsupported LaTeX expression in speech normalization: %s",
+                    expression,
+                    exc_info=False,
+                )
+            output.append(spoken)
             cursor = end + len(closer)
         text = "".join(output)
 
-    return _normalize_bare_power_expressions(text)
+    return _normalize_bare_math(text)
+
+
+def _safe_latex_fallback(expression: str) -> str:
+    """Remove LaTeX formatting while preserving readable mathematical words and values."""
+    result = expression
+
+    def replace_command(match: re.Match[str]) -> str:
+        command = match.group("command")
+        argument = match.group("argument") or ""
+        if command in _GREEK:
+            return _GREEK[command] + (" " + argument if argument else "")
+        if command in _COMMANDS:
+            return _COMMANDS[command]
+        if command in {"left", "right", ",", ";", ":", "!", "quad", "qquad", ","}:
+            return " "
+        if command == "text":
+            return argument
+        if argument:
+            return argument
+        return command.replace("_", " ").replace("-", " ")
+
+    result = re.sub(
+        r"\\(?P<command>[A-Za-z]+)\{(?P<argument>[^{}]*)\}",
+        replace_command,
+        result,
+    )
+    result = re.sub(r"\\(?P<command>[A-Za-z]+)", replace_command, result)
+    result = re.sub(r"[_^]\{([^{}]*)\}", r" \1 ", result)
+    result = result.replace("{", " ").replace("}", " ")
+    result = result.replace("×", " times ").replace("÷", " divided by ")
+    result = result.replace("*", " times ").replace("/", " divided by ")
+    result = result.replace("=", " equals ")
+    result = re.sub(r"\s+", " ", result).strip()
+    return result or "math expression"
+
+
+def _normalize_unicode_math(text: str) -> str:
+    text = text.replace("4π", "four π")
+    text = text.replace("ε₀", " epsilon_0 ").replace("epsilon₀", " epsilon subscript naught ")
+    replacements = {
+        "ω": "\\omega",
+        "Ω": "\\Omega",
+        "π": "\\pi",
+        "μ": "\\mu",
+        "Φ": "\\Phi",
+        "φ": "\\phi",
+    }
+    for symbol, command in replacements.items():
+        text = text.replace(symbol, command)
+    text = re.sub(r"(?<=\w)(\\(?:omega|Omega|pi|mu|phi|Phi))(?=\w|\d|\^|$)", r" \1 ", text)
+    text = re.sub(r"(?<=\\omega)(?=\^)", "", text)
+    return text
+
+
+def _normalize_bare_math(text: str) -> str:
+    """Normalize unwrapped math without changing surrounding prose."""
+    nested_power = re.compile(r"[A-Za-z0-9]+\^\{[^{}]*\{[^{}]*\}[^{}]*\}")
+    text = nested_power.sub(
+        lambda match: _speak_formula(match.group(0)),
+        text,
+    )
+    arithmetic = re.compile(
+        r"(?<![\w^])\d+(?:\s*[×÷*/+\-]\s*\d+)+(?:\s*=\s*\d+(?:\s*[×÷*/+\-]\s*\d+)*)?(?![\w^])"
+    )
+    text = arithmetic.sub(
+        lambda match: _speak_formula(match.group(0)),
+        text,
+    )
+    formula = re.compile(r"(?<![A-Za-z])(F_c|Fc)\s*=[^,\n.]*")
+    text = formula.sub(
+        lambda match: _speak_formula(match.group(0).replace("Fc", "F_c", 1)),
+        text,
+    )
+    text = _normalize_bare_power_expressions(text)
+    if not any(marker in text for marker in ("\\", "_", "^")) and "=" not in text:
+        return text
+    if "\\" not in text and "_" not in text and "^" not in text:
+        return text
+    clauses = re.split(r"(,\s*which means\s+|\s+which means\s+)", text, flags=re.I)
+    output: list[str] = []
+    for index, clause in enumerate(clauses):
+        if index % 2:
+            output.append(clause)
+            continue
+        prefix = ""
+        candidate = clause
+        labeled = re.match(
+            r"^(?P<prefix>.*?(?:derive this )?(?:formula|equation|expression)\s*(?:is|:)\s*|.*?:\s*)",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        if labeled and re.search(r"\\|[_^=]", clause[labeled.end():]):
+            prefix = labeled.group("prefix")
+            candidate = clause[len(prefix):]
+        else:
+            command = re.search(r"\\[A-Za-z]+", clause)
+            equation_prefix = clause[: command.start()].strip() if command else ""
+            if (
+                command
+                and equation_prefix
+                and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", equation_prefix)
+                and "=" not in equation_prefix
+                and "_" not in equation_prefix
+            ):
+                prefix = clause[: command.start()]
+                candidate = clause[command.start():]
+        try:
+            bare_candidate = candidate.strip()
+            spoken = _ExpressionParser(bare_candidate).parse() if bare_candidate else candidate
+        except (ValueError, RecursionError):
+            spoken = candidate
+        output.append(prefix + spoken)
+    return "".join(output)
+
+
+def _speak_formula(formula: str) -> str:
+    try:
+        return _ExpressionParser(formula.strip()).parse()
+    except (ValueError, RecursionError):
+        return formula
 
 
 def _normalize_bare_power_expressions(text: str) -> str:
@@ -100,7 +234,14 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         position = text.find(opener, start)
         while position >= 0:
             # A currency value such as $12.50 is not inline math.
-            if opener == "$" and re.match(r"\$\d+(?:,\d{3})*(?:\.\d+)?(?![\d$])", text[position:]):
+            if opener == "$" and (currency_match := re.match(
+                r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,.;:!?)]|\Z)",
+                text[position:],
+            )) and (
+                currency_match.start(1) >= 0
+                and text.find(closer, position + len(opener)) >= 0
+                and text.find(closer, position + len(opener)) < len(text)
+            ):
                 position = text.find(opener, position + 1)
                 continue
             if text.find(closer, position + len(opener)) >= 0:
@@ -140,6 +281,11 @@ class _ExpressionParser:
             elif char.isdigit():
                 parts.append(_number(self._read_number()))
             elif char.isalpha():
+                greek = next((word for word in _GREEK if self.source.startswith(word, self.index)), None)
+                if greek:
+                    parts.append(_GREEK[greek])
+                    self.index += len(greek)
+                    continue
                 parts.append(char)
                 self.index += 1
             elif char in "()[],:;.!?":
@@ -183,6 +329,8 @@ class _ExpressionParser:
                 ordinal = _ORDINALS.get(degree, f"{degree}th")
                 return _join([ordinal, "root of", radicand])
             return _join(["square root of", radicand])
+        if command == "text":
+            return self._text_argument()
         # Leave unknown commands intact by making the whole delimited expression fall back.
         self.index = start
         raise ValueError(f"unsupported LaTeX command: {command}")
@@ -192,8 +340,13 @@ class _ExpressionParser:
         self.index += 1
         value = self._argument()
         if marker == "_":
+            if base.endswith("F") and value.lower() == "c":
+                return "subscript c"
+            if base.endswith(r"\epsilon") or base.endswith(r"\mu"):
+                if value in {"0", "zero"}:
+                    return "naught"
             if value == "0" or value == "zero":
-                return "naught" if base.endswith(r"\mu") else "subscript zero"
+                return "subscript zero"
             return _join(["subscript", value])
         if value == "two":
             return "squared"
@@ -210,15 +363,53 @@ class _ExpressionParser:
             return self._group()
         if self.source[self.index] == "\\":
             return self._command()
+        if self.source[self.index] == "(":
+            return self._parenthesized()
         if self.source[self.index].isdigit():
             return _number(self._read_number())
         value = self.source[self.index]
         self.index += 1
         return value
 
+    def _parenthesized(self) -> str:
+        if self.source[self.index] != "(":
+            raise ValueError("expected a parenthesis")
+        self.index += 1
+        value = self.parse(stop=")")
+        if self.index >= len(self.source):
+            raise ValueError("unclosed parenthesis")
+        self.index += 1
+        return _join(["(", value, ")"])
+
+    def _text_argument(self) -> str:
+        while self.index < len(self.source) and self.source[self.index].isspace():
+            self.index += 1
+        if self.index >= len(self.source) or self.source[self.index] != "{":
+            raise ValueError("missing text argument")
+        start = self.index + 1
+        depth = 1
+        self.index = start
+        while self.index < len(self.source):
+            if self.source[self.index] == "{":
+                depth += 1
+            elif self.source[self.index] == "}":
+                depth -= 1
+                if depth == 0:
+                    value = self.source[start:self.index]
+                    self.index += 1
+                    return value
+            self.index += 1
+        raise ValueError("unclosed text argument")
+
     def _group(self) -> str:
         if self.source[self.index] != "{":
             raise ValueError("expected a group")
+        closing = self.source.find("}", self.index + 1)
+        if closing >= 0 and not self.source[self.index + 1:closing].strip().isdigit():
+            raw = self.source[self.index + 1:closing]
+            if re.fullmatch(r"[A-Za-z]+", raw) and raw == "eff":
+                self.index = closing + 1
+                return raw
         self.index += 1
         value = self.parse(stop="}")
         if self.index >= len(self.source):
@@ -240,12 +431,55 @@ class _ExpressionParser:
 
     def _read_number(self) -> str:
         start = self.index
+        if self.source[self.index] in "+-":
+            self.index += 1
         while self.index < len(self.source) and self.source[self.index].isdigit():
             self.index += 1
+        if self.index < len(self.source) and self.source[self.index] == ".":
+            self.index += 1
+            while self.index < len(self.source) and self.source[self.index].isdigit():
+                self.index += 1
+        if (
+            self.index < len(self.source)
+            and self.source[self.index] in "eE"
+            and self.index + 1 < len(self.source)
+        ):
+            exponent_start = self.index
+            self.index += 1
+            if self.source[self.index] in "+-":
+                self.index += 1
+            exponent_digits = self.index
+            while self.index < len(self.source) and self.source[self.index].isdigit():
+                self.index += 1
+            if exponent_digits == self.index:
+                self.index = exponent_start
         return self.source[start:self.index]
 
 
 def _number(value: str) -> str:
+    if re.fullmatch(r"[+-]?\d+\.\d+", value):
+        sign = "negative " if value.startswith("-") else ""
+        if value.startswith("+"):
+            value = value[1:]
+        whole, decimal = value.lstrip("-").split(".", 1)
+        return _join([
+            sign.rstrip(),
+            _integer_number(whole),
+            "point",
+            _digits_number(decimal),
+        ])
+    if re.fullmatch(r"[+-]?\d+(?:[eE][+-]?\d+)?", value) and ("e" in value.lower()):
+        sign = "-" if value.startswith("-") else ""
+        coefficient, exponent = re.split(r"[eE]", value.lstrip(sign))
+        return _join([("negative " if sign else ""), _number(coefficient), "times ten to the power of", _number(exponent)])
+    if value.startswith("-"):
+        return "negative " + _integer_number(value[1:])
+    if value.startswith("+"):
+        return _integer_number(value[1:])
+    return _integer_number(value)
+
+
+def _integer_number(value: str) -> str:
     number = int(value)
     if number < 10:
         return _DIGITS[value]
@@ -253,11 +487,15 @@ def _number(value: str) -> str:
         return _SMALL_NUMBERS[number]
     if number < 100 and number % 10:
         tens, ones = divmod(number, 10)
-        return f"{_SMALL_NUMBERS[tens * 10]} {_DIGITS[str(ones)]}"
+        return f"{_SMALL_NUMBERS[tens * 10]}-{_DIGITS[str(ones)]}"
     if number < 1000:
         hundreds, remainder = divmod(number, 100)
         words = f"{_DIGITS[str(hundreds)]} hundred"
         return f"{words} {_number(str(remainder))}" if remainder else words
+    return " ".join(_DIGITS[digit] for digit in value)
+
+
+def _digits_number(value: str) -> str:
     return " ".join(_DIGITS[digit] for digit in value)
 
 

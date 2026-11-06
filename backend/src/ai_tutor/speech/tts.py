@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+import html
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
@@ -99,6 +100,9 @@ class TtsService:
 
 def normalize_speech_text(text: str) -> str:
     """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
+    text = html.unescape(text)
+    text = text.replace("\\\\", "\\")
+    text = text.replace("&times;", "×").replace("&divide;", "÷")
     # Links keep their label, while code spans and fences keep the enclosed text.
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"```[^\n]*\n?", "", text)
@@ -107,17 +111,79 @@ def normalize_speech_text(text: str) -> str:
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text)
-    text = re.sub(r"(?m)^\s*(?:[-+*]|\d+[.)])\s+", "", text)
+    text = re.sub(r"(?m)^\s*(?:[*-]{1,3}\s+)+", "", text)
+    text = re.sub(r"(?m)^\s*(?:\d+[.)])\s+", "", text)
     text = re.sub(r"(?<!\S)#{1,6}(?=\s|$)", "", text)
+    text = re.sub(r"(?<=\w)\s*\*\s*(?=\w)", " * ", text)
+    text = re.sub(r"\bFc(?=\s*=)", "F_c", text)
     # Paired emphasis/strike delimiters, then any orphaned Markdown markers.
     text = re.sub(r"(?<!\w)(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
     text = text.replace("**", "").replace("~~", "")
     text = normalize_latex_for_speech(text)
+    text = text.replace("×", " times ").replace("÷", " divided by ").replace("·", " times ")
+    # Markdown chunks can arrive without their closing delimiter. Remove any formatting
+    # stars that survived normalization; supported mathematical stars are normalized first.
+    text = re.sub(r"(?<!\w)\*(?!\w)|(?<=\w)\*(?![\w\s])", "", text)
+    text = text.replace("*", "")
     # Dollar signs used as math delimiters are omitted. Currency keeps its value and unit.
-    text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", r"\1 dollars", text)
+    def currency(match: re.Match[str]) -> str:
+        amount = match.group(1).replace(",", "")
+        if "." in amount:
+            dollars, cents = amount.split(".", 1)
+            return f"{dollars}.{cents} dollars"
+        return f"{normalize_latex_for_speech(amount)} dollars"
+
+    text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", currency, text)
     text = text.replace("$", "")
+    text = text.replace("\\epsilon subscript zero", "epsilon naught")
+    text = text.replace("epsilon subscript zero", "epsilon naught")
+    text = re.sub(r"\\+[A-Za-z]+\{([^{}]*)\}", r"\1", text)
+    text = text.replace("\\", "")
     text = _remove_emoji_sequences(text)
+    text = _paragraph_breaks(text)
+    text = re.sub(r"\n+", " ", text)
     return " ".join(text.split())
+
+
+def normalize_speech_segments(text: str) -> list[dict[str, str]]:
+    """Split source math from surrounding text while preserving normalized SPICOR units."""
+    formatted = re.sub(r"\\\[([\s\S]*?)\\\]", r"$$\1$$", text)
+    formatted = re.sub(r"\\\((.*?)\\\)", r"$\1$", formatted)
+    pattern = re.compile(r"\$\$([\s\S]*?)\$\$|\$([^$\n]*?)\$", re.DOTALL)
+    segments: list[dict[str, str]] = []
+    cursor = 0
+    for match in pattern.finditer(formatted):
+        if match.start() > cursor:
+            visible = formatted[cursor:match.start()]
+            normalized = normalize_speech_text(visible)
+            if normalized:
+                segments.append({"kind": "text", "visible": visible.strip(), "spoken": normalized})
+        source = match.group(0)
+        normalized = normalize_speech_text(source)
+        if normalized:
+            segments.append({"kind": "formula", "visible": source, "spoken": normalized})
+        cursor = match.end()
+    if cursor < len(formatted):
+        visible = formatted[cursor:]
+        normalized = normalize_speech_text(visible)
+        if normalized:
+            segments.append({"kind": "text", "visible": visible.strip(), "spoken": normalized})
+    return segments
+
+
+def _paragraph_breaks(text: str) -> str:
+    paragraphs = re.split(r"\n\s*\n", text)
+    output: list[str] = []
+    for paragraph in paragraphs:
+        stripped = paragraph.strip()
+        if not stripped:
+            continue
+        if output:
+            previous = output[-1].rstrip()
+            separator = "" if previous.endswith((".", "?", "!")) else "."
+            output[-1] = previous + separator
+        output.append(stripped)
+    return " ".join(output)
 
 
 def _remove_emoji_sequences(text: str) -> str:
@@ -211,6 +277,9 @@ def _first_speakable_boundary(text: str, minimum: int, maximum: int) -> int | No
     for index, char in enumerate(text[:maximum]):
         end = index + 1
         if char in ".?!" and end >= minimum and (end == len(text) or text[end].isspace()):
+            prefix = text[:end]
+            if prefix.count("$") % 2 != 0 or prefix.count("{") != prefix.count("}"):
+                continue
             return end
     if len(text) < maximum:
         return None

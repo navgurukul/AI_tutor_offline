@@ -81,6 +81,19 @@ describe('SentenceChunker', () => {
     expect(chunker.feed('This final phrase is not yet complete')).toEqual([]);
     expect(chunker.flush()).toEqual(['This final phrase is not yet complete']);
   });
+
+  it('keeps a formula together when dollar delimiters arrive across fragments', () => {
+    const chunker = new SentenceChunker();
+    const chunks = [
+      ...chunker.feed('The formula is $\\frac{1}{C_{'),
+      ...chunker.feed('eff}} = \\frac{1}{C_1}$ remains useful.'),
+      ...chunker.flush(),
+    ];
+
+    expect(chunks).toEqual([
+      'The formula is $\\frac{1}{C_{eff}} = \\frac{1}{C_1}$ remains useful.',
+    ]);
+  });
 });
 
 describe('BoundedQueue', () => {
@@ -388,5 +401,22 @@ describe('SpeechPipeline', () => {
       { turnId: 'turn-1', chunkId: 1, text: sentence1, durationMs: 1000 },
       { turnId: 'turn-1', chunkId: 2, text: sentence2, durationMs: 1000 },
     ]);
+  });
+
+  it('reports completion after all queued chunks finish', async () => {
+    let completions = 0;
+    const pipeline = new SpeechPipeline({
+      player: new FakePlayer(),
+      queueCapacity: 4,
+      onPlaybackComplete: () => { completions += 1; },
+      synthesize: async (text) => new Blob([text]),
+    });
+
+    await pipeline.push(`${sentence1} ${sentence2}`);
+    await pipeline.finishResponse();
+    await pipeline.close();
+    await pipeline.whenDrained();
+
+    expect(completions).toBe(1);
   });
 });

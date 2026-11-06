@@ -5,7 +5,7 @@ import { ApiError, toProblem } from '../../api/http';
 import type { Problem, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
-import { countAnswerWords } from '../../shared/utils/answerText';
+import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
 
@@ -264,14 +264,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setSpokenWord(-1);
   };
 
+  useEffect(() => stopSpeaking, []);
+
   /** Offline Piper speech for one answer, as on dev (useTurn): text is split into sentences,
    * each synthesized by the backend and played in order while the answer is still streaming.
    * A new answer owns playback, so whatever is still playing stops. */
   const startSpeech = (messageId: string): SpeechPipeline => {
     stopSpeaking();
     let nextWord = 0;
+    const pipelinePlayer = new BrowserAudioPlayer();
     const pipeline = new SpeechPipeline({
-      player: new BrowserAudioPlayer(),
+      player: pipelinePlayer,
       speed: voiceSettings.speed === 'slow' ? 0.85 : 1.0,
       onMetric: (metric) => {
         if (!import.meta.env.DEV) return;
@@ -292,22 +295,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const startWord = nextWord;
         nextWord += words;
         stopTicker();
-        const started = performance.now();
         setSpeakingId(messageId);
+        // SPICOR does not expose word timestamps, so this distributes visible
+        // words across each clip as a playback-position-based estimate only.
         const follow = () => {
-          const elapsed = performance.now() - started;
-          // Past the end of this clip with no next one started: the voice has finished.
-          if (elapsed > chunk.durationMs + 300) {
-            stopTicker();
-            setSpeakingId(null);
-            setSpokenWord(-1);
-            return;
-          }
-          const progress = chunk.durationMs > 0 ? elapsed / chunk.durationMs : 1;
-          setSpokenWord(startWord + Math.max(0, Math.min(words - 1, Math.floor(progress * words))));
+          if (pipelinePlayer.isPlaying?.() === false) return;
+          const position = pipelinePlayer.getPlaybackPositionMs?.() ?? 0;
+          const highlighted = chunk.segments?.length
+            ? playbackSegmentIndex(startWord, chunk.segments, chunk.durationMs, position)
+            : startWord;
+          setSpokenWord(highlighted);
         };
         follow();
         tickerRef.current = window.setInterval(follow, 80);
+      },
+      onPlaybackComplete: () => {
+        if (speechRef.current !== pipeline) return;
+        stopTicker();
+        speechRef.current = null;
+        setSpeakingId(null);
+        setSpokenWord(-1);
       },
     });
     speechRef.current = pipeline;
@@ -330,10 +337,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       .then(() => pipeline.finishResponse())
       .catch(() => {
         // Fallback to standardized Web Speech synthesis with Indian English voice
+        pipeline.cancel();
+        if (speechRef.current === pipeline) speechRef.current = null;
+        let fallbackActive = true;
         void speakText(message.text, {
           rate,
-          onStart: () => setSpeakingId(message.id),
+          onStart: () => {
+            if (fallbackActive) setSpeakingId(message.id);
+          },
           onEnd: () => {
+            if (!fallbackActive) return;
+            fallbackActive = false;
             setSpeakingId(null);
             setSpokenWord(-1);
           },
@@ -510,6 +524,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.completed') {
           accumulatedText = event.data.answer;
           showAnswer();
+          if (event.data.finish_reason === 'length') {
+            setError({
+              type: 'urn:ai-tutor:error:answer-length-limit',
+              title: 'Answer reached its generation limit',
+              status: 200,
+              code: 'ANSWER_LENGTH_LIMIT',
+              detail: 'The tutor reached its output-token limit. The partial answer is preserved; ask for the remaining section to continue.',
+            });
+          }
         } else if (event.type === 'error') {
           setError(event.data);
         }

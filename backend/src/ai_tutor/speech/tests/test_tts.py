@@ -1,7 +1,103 @@
 import pytest
 
 from ai_tutor.speech import AudioClip, SpeechUnavailable, TextChunker, TtsService, Voice
-from ai_tutor.speech.tts import normalize_speech_text
+from ai_tutor.speech.tts import normalize_speech_segments, normalize_speech_text
+
+
+def test_normalize_speech_segments_preserves_formula_and_prose_order() -> None:
+    segments = normalize_speech_segments(
+        "The formula is $F_c = \\frac{mv^2}{r}$ and then the explanation."
+    )
+    assert [segment["kind"] for segment in segments] == ["text", "formula", "text"]
+    assert segments[1]["spoken"] == "F subscript c equals m v squared divided by r"
+    assert segments[2]["spoken"] == "and then the explanation."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("6×6=36", "six times six equals thirty-six"),
+        ("6 * 6 = 36", "six times six equals thirty-six"),
+        ("72/3=24", "seventy-two divided by three equals twenty-four"),
+        ("v²", "v squared"),
+        ("F_c", "f subscript c"),
+        ("mω²r", "m omega squared r"),
+        (r"\frac{mv²}{r}", "m v squared divided by r"),
+        ("4πε₀", "four pi epsilon naught"),
+    ],
+)
+def test_required_symbol_pronunciation(source: str, expected: str) -> None:
+    assert normalize_speech_text(source).lower() == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("6×6=36", "six times six equals thirty-six"),
+        (r"$6\times6=36$", "six times six equals thirty-six"),
+        (r"\(6\times6=36\)", "six times six equals thirty-six"),
+        (r"\[F_c=\frac{mv^2}{r}\]", "F subscript c equals m v squared divided by r"),
+        (r"\epsilon_0", "epsilon naught"),
+        (r"\mu_0", "mu naught"),
+        (r"\Phi_E", "Phi subscript E"),
+        ("C_{eff}", "C subscript eff"),
+        (r"8.85\times10^{-12}", "eight point eight five times ten to the power of minus twelve"),
+        (r"2\times(2)^2\times3=24", "two times ( two ) squared times three equals twenty-four"),
+    ],
+)
+def test_common_math_speech(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            r"Derive this formula: $F_c = \frac{m(\omega r)^2}{r} = m\omega^2r$",
+            (
+                "Derive this formula: F subscript c equals m ( omega r ) squared divided by r "
+                "equals m omega squared r"
+            ),
+        ),
+        (
+            r"Derive this formula: $$V = \frac{1}{4\pi\epsilon_0} \cdot \frac{q}{r}$$",
+            (
+                "Derive this formula: V equals one divided by four pi epsilon naught "
+                "times q divided by r"
+            ),
+        ),
+        (
+            r"Derive this formula: $\Phi_E = \frac{q}{4\pi\epsilon_0}$",
+            "Derive this formula: Phi subscript E equals q divided by four pi epsilon naught",
+        ),
+        (
+            r"Derive this formula: $\frac{1}{C_{eff}} = 1$",
+            "Derive this formula: one divided by C subscript eff equals one",
+        ),
+        (
+            r"Derive this formula: C_{eff} = 1\,\mu\text{F}",
+            "Derive this formula: C subscript eff equals one mu F",
+        ),
+        (
+            r"Derive this formula: $$\frac{1}{C_{eff}} = \frac{1}{C_1} + \frac{1}{C_2} + \dots + \frac{1}{C_n}$$",
+            (
+                "Derive this formula: one divided by C subscript eff equals one divided by "
+                "C subscript one plus one divided by C subscript two plus dot dot dot "
+                "plus one divided by C subscript n"
+            ),
+        ),
+    ],
+)
+def test_reported_formula_prefixes(source: str, expected: str) -> None:
+    spoken = normalize_speech_text(source)
+    assert spoken == expected
+    assert "\\" not in spoken
+    assert "$" not in spoken
+
+
+def test_dollar_signs_in_ordinary_prose_are_preserved() -> None:
+    source = "The price is $12.50, not $20!"
+    assert normalize_speech_text(source) == "The price is 12.50 dollars, not 20 dollars!"
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
 
 
@@ -37,7 +133,7 @@ def test_service_rejects_empty_text(text: str) -> None:
         ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = 2: print(x)"),
         (
             "It costs $12.50; solve $x + 2 * 3 = 5$.",
-            "It costs 12.50 dollars; solve x + 2 * 3 = 5.",
+            "It costs 12.50 dollars; solve x plus two times three equals five.",
         ),
         ("(Hello, world!) That's ordinary English.", "(Hello, world!) That's ordinary English."),
         ("", ""),
@@ -55,6 +151,64 @@ def test_service_passes_normalized_text_to_provider() -> None:
     TtsService(provider).synthesize("**Photosynthesis** is the process.")
 
     assert provider.calls == [("Photosynthesis is the process.", None)]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("6×6=36", "six times six equals thirty-six"),
+        ("36×2=72", "thirty-six times two equals seventy-two"),
+        ("72÷3=24", "seventy-two divided by three equals twenty-four"),
+        ("$6\\times 6=36$", "six times six equals thirty-six"),
+        ("$$6\\times 6=36$$", "six times six equals thirty-six"),
+        ("$50", "50 dollars"),
+    ],
+)
+def test_math_and_currency_normalization(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_calculation_steps_and_explanations_have_sentence_pauses() -> None:
+    source = (
+        "Let's use your numbers.\n\n"
+        "Mass is 2 kilograms. Velocity is 6 metres per second. Radius is 3 metres.\n\n"
+        "Step 1. Square the velocity. $6\\times6=36$.\n\n"
+        "Step 2. Multiply by mass. $36\\times2=72$.\n\n"
+        "Step 3. Divide by radius. $72/3=24$.\n\n"
+        "Therefore, the centripetal force is 24 newtons."
+    )
+
+    assert normalize_speech_text(source) == (
+        "Let's use your numbers. Mass is 2 kilograms. Velocity is 6 metres per second. "
+        "Radius is 3 metres. Step 1. Square the velocity. six times six equals thirty-six. "
+        "Step 2. Multiply by mass. thirty-six times two equals seventy-two. Step 3. "
+        "Divide by radius. seventy-two divided by three equals twenty-four. Therefore, "
+        "the centripetal force is 24 newtons."
+    )
+
+
+def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
+    chunker = TextChunker(min_chunk_chars=16, max_chunk_chars=180)
+    fragments = [
+        "Step 1. Square the ",
+        "velocity. $6\\times",
+        "6=36$.\n\n",
+        "Step 2. Multiply by mass",
+        ". $36\\times2=72$. ",
+        "Therefore, $50 is a currency example.",
+    ]
+
+    chunks = chunker.consume(fragments)
+    provider = FakeTextToSpeech()
+    service = TtsService(provider)
+    for chunk in chunks:
+        service.synthesize(chunk)
+
+    spoken = " ".join(call[0] for call in provider.calls)
+    assert "six times six equals thirty-six" in spoken
+    assert "thirty-six times two equals seventy-two" in spoken
+    assert "$" not in spoken
+    assert "50 dollars" in spoken
 
 
 @pytest.mark.parametrize(
@@ -82,12 +236,142 @@ def test_service_passes_normalized_text_to_provider() -> None:
         ),
         (r"$x \leq 3$ and $y \neq 0$", "x less than or equal to three and y not equal to zero"),
         (r"$u \times v \approx 0$", "u times v approximately equals zero"),
-        (r"$\unknown{x}$", r"\unknown{x}"),
+        (r"$\unknown{x}$", "x"),
         ("Ordinary text, 12 cm.", "Ordinary text, 12 cm."),
     ],
 )
 def test_normalize_latex_for_speech(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            r"F_c = \frac{m(\omega r)^2}{r} = m\omega^2r",
+            "F subscript c equals m ( omega r ) squared divided by r equals m omega squared r",
+        ),
+        (
+            r"V = \frac{1}{4\pi\epsilon_0} \cdot \frac{q}{r}",
+            "V equals one divided by four pi epsilon naught times q divided by r",
+        ),
+        (
+            r"\Phi_E = \frac{q}{4\pi\epsilon_0}",
+            "Phi subscript E equals q divided by four pi epsilon naught",
+        ),
+        (
+            r"\frac{1}{C_{eff}} = 1, which means C_{eff} = 1\,\mu\text{F}.",
+            "one divided by C subscript eff equals one, which means C subscript eff equals one mu F .",
+        ),
+        (
+            r"\frac{1}{C_{eff}} = \frac{1}{C_1} + \frac{1}{C_2} + \dots + \frac{1}{C_n}",
+            (
+                "one divided by C subscript eff equals one divided by C subscript one plus "
+                "one divided by C subscript two plus dot dot dot plus one divided by C subscript n"
+            ),
+        ),
+        (
+            r"Derive this formula: \frac{1}{C_{eff}} = \frac{1}{C_1} + \frac{1}{C_2}",
+            (
+                "Derive this formula: one divided by C subscript eff equals one divided by "
+                "C subscript one plus one divided by C subscript two"
+            ),
+        ),
+        (
+            r"$\Phi_E = \frac{q}{r}$ and $$V = \frac{1}{C_{eff}}$$.",
+            "Phi subscript E equals q divided by r and V equals one divided by C subscript eff.",
+        ),
+    ],
+)
+def test_normalize_reported_spicor_formulas(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_spicor_exact_markdown_formula_response_and_provider_input() -> None:
+    source = (
+        "**The formula you provided, Fc = m * omega^2 * r, breaks down into four key parts:**\n"
+        "*** F is the centripetal force (how hard we need to pull).**\n"
+        "*** m is the mass of the object (heavier things need more force to spin).**\n"
+        "*** omega is the angular velocity, which measures how fast the object spins around its center.**\n"
+        "*** r is the radius, or the distance from the center of rotation to the object.**"
+    )
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert source.startswith("**The formula you provided")
+    assert provider.calls == [(
+        "The formula you provided, F subscript c equals m times omega squared times r, "
+        "breaks down into four key parts: F is the centripetal force "
+        "(how hard we need to pull). m is the mass of the object "
+        "(heavier things need more force to spin). omega is the angular velocity, "
+        "which measures how fast the object spins around its center. r is the radius, "
+        "or the distance from the center of rotation to the object.",
+        None,
+    )]
+
+
+def test_spicor_exact_response_across_fragmented_stream_chunks() -> None:
+    source = (
+        "**The formula you provided, Fc = m * omega^2 * r, breaks down into four key parts:**\n"
+        "*** F is the centripetal force (how hard we need to pull).**\n"
+        "*** m is the mass of the object (heavier things need more force to spin).**"
+    )
+    chunker = TextChunker(min_chunk_chars=16, max_chunk_chars=180)
+    fragments = [
+        source[:37],
+        source[37:83],
+        source[83:],
+    ]
+    chunks = chunker.consume(fragments)
+    provider = FakeTextToSpeech()
+    service = TtsService(provider)
+
+    for chunk in chunks:
+        service.synthesize(chunk)
+
+    spoken = " ".join(call[0] for call in provider.calls)
+    assert "asterisk" not in spoken
+    assert "*" not in spoken
+    assert "F subscript c equals m times omega squared times r" in spoken
+    assert "centripetal force" in spoken
+    assert "mass of the object" in spoken
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "F_c = m * omega^2 * r",
+            "F subscript c equals m times omega squared times r",
+        ),
+        (
+            "F_c = mv^2 / r",
+            "F subscript c equals m v squared divided by r",
+        ),
+        ("Fc written as plain text", "Fc written as plain text"),
+        ("F_{c}", "F subscript c"),
+        (r"$F_c$", "F subscript c"),
+    ],
+)
+def test_normalize_centripetal_force_variable_forms(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_reported_formula_survives_fragmented_stream_chunks() -> None:
+    formula = r"$\frac{1}{C_{eff}} = \frac{1}{C_1} + \frac{1}{C_2}$"
+    chunker = TextChunker(min_chunk_chars=5, max_chunk_chars=180)
+    chunks = chunker.consume([
+        r"$\frac{1}{C_{",
+        r"eff}} = \frac{1}{C_1}",
+        r" + \frac{1}{C_2}$",
+    ])
+
+    spoken = [normalize_speech_text(chunk) for chunk in chunks]
+    assert spoken == [
+        "one divided by C subscript eff equals one divided by C subscript one plus "
+        "one divided by C subscript two"
+    ]
 
 
 def test_service_keeps_original_latex_response_and_passes_speech_copy_to_provider() -> None:
@@ -155,7 +439,7 @@ def test_normalizer_preserves_math_currency_and_text_presentation_marks() -> Non
     source = "© 2025 Example™; x ≤ 3, 2 × 4 = 8; cost is $12.50 or ₹5."
 
     assert normalize_speech_text(source) == (
-        "© 2025 Example™; x ≤ 3, 2 × 4 = 8; cost is 12.50 dollars or ₹5."
+        "© 2025 Example™; x ≤ 3, two times four equals eight; cost is 12.50 dollars or ₹5."
     )
     assert normalize_speech_text("© ® ™ ©️ ®️ ™️") == "© ® ™"
 
@@ -213,7 +497,7 @@ def test_normalizer_preserves_markdown_paragraphs_numbers_units_and_technical_te
     )
 
     assert normalize_speech_text(source) == (
-        "Evaporation Riya measured 5 mL of water at 27 °C. "
+        "Evaporation. Riya measured 5 mL of water at 27 °C. "
         "Use v = d / t; a DNA molecule contains instructions."
     )
 

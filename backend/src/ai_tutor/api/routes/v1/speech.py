@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import urllib.parse
 import wave
 from typing import cast
 
@@ -15,7 +16,7 @@ from ai_tutor.api import stubs
 from ai_tutor.api.routes.v1.speech_stream import stream_router
 from ai_tutor.api.schemas.speech import Transcript, TtsRequest, Voice, VoiceList
 from ai_tutor.speech import SpeechStreamBusy
-from ai_tutor.speech.tts import SpeechUnavailable, TtsService
+from ai_tutor.speech.tts import SpeechUnavailable, TtsService, normalize_speech_segments
 
 router = APIRouter(prefix="/speech", tags=["speech"])
 router.include_router(stream_router)
@@ -137,6 +138,11 @@ async def synthesize(body: TtsRequest, request: Request) -> Response:
         "X-Audio-Duration-Ms": str(round(duration_ms)),
         "X-Synthesis-Ms": str(round(result.duration_ms)),
     }
+    segments = normalize_speech_segments(body.text)
+    if segments:
+        headers["X-Speech-Segments"] = urllib.parse.quote(
+            json.dumps(segments, separators=(",", ":"))
+        )
     return Response(wav_data, media_type="audio/wav", headers=headers)
 
 

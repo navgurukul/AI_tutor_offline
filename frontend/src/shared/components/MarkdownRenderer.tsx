@@ -38,10 +38,17 @@ export function renderChunkedMessage(
     // If the part is Math (starts with $): Render it directly using lightweight ReactMarkdown (do not increment word index)
     if (part.startsWith('$')) {
       const isBlock = part.startsWith('$$');
+      const currentIndex = globalWordIndex++;
+      const isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
+      const isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
+      let cls = `${styles.word} word ${isBlock ? styles.blockMath : styles.inlineMath}`;
+      if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
+      else if (isPast) cls += ` ${styles.said} said`;
       return (
         <span
           key={`math-${partIndex}`}
-          className={isBlock ? styles.blockMath : styles.inlineMath}
+          className={cls}
+          data-word-index={currentIndex}
         >
           <ReactMarkdown
             remarkPlugins={[remarkMath]}
@@ -100,6 +107,7 @@ export function renderChunkedMessage(
                         <span
                           key={currentIndex !== undefined ? currentIndex : `m-${wordIndex}`}
                           className={cls}
+                          data-word-index={currentIndex}
                         >
                           {wordContent}{' '}
                         </span>

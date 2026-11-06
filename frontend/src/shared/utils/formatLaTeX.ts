@@ -10,7 +10,7 @@
  */
 export function formatLaTeXDelimiters(text: string): string {
   if (!text) return '';
-  return text
+  const formatted = text
     // Replace \[ and \\[ with $$
     .replace(/(?:\\\\|\\)\[/g, () => '$$')
     // Replace \] and \\] with $$
@@ -19,4 +19,21 @@ export function formatLaTeXDelimiters(text: string): string {
     .replace(/(?:\\\\|\\)\(/g, () => '$')
     // Replace \) and \\) with $
     .replace(/(?:\\\\|\\)\)/g, () => '$');
+  return formatBareVariableScripts(formatted);
+}
+
+function formatBareVariableScripts(text: string): string {
+  const mathRanges: Array<[number, number]> = [];
+  const mathPattern = /\$\$[\s\S]*?\$\$|\$[^$\n]*?\$/g;
+  for (const match of text.matchAll(mathPattern)) {
+    mathRanges.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
+  }
+  return text.replace(
+    /(?<![\w\\])([A-Za-z])_((?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))(?![\w])/g,
+    (match, variable: string, script: string, offset: number) => {
+      if (mathRanges.some(([start, end]) => offset > start && offset < end)) return match;
+      const cleanScript = script.replace(/[{}]/g, '');
+      return `$${variable}_${cleanScript}$`;
+    },
+  );
 }

@@ -43,6 +43,8 @@ export default function TutorAnswer({
       style={{ '--blocks': Math.min(blocks.length, 6) } as CSSProperties}
       aria-label="Tutor's answer"
       data-inspect="TutorAnswer"
+      data-answer-start="true"
+      data-speaking={speaking ? 'true' : undefined}
     >
       <div className={body}>
         <MarkdownRenderer

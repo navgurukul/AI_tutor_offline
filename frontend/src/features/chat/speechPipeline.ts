@@ -4,6 +4,8 @@ export interface SpeechPlayer {
   unlock(): void;
   /** `onSourceStart` gets when the clip started and how long it plays for. */
   play(audio: Blob, onSourceStart?: (timestampMs: number, durationMs: number) => void): Promise<void>;
+  getPlaybackPositionMs?(): number;
+  isPlaying?(): boolean;
   close?(): void;
 }
 
@@ -13,6 +15,18 @@ export interface SpokenChunk {
   chunkId: number;
   text: string;
   durationMs: number;
+  segments?: SpeechSegment[];
+}
+
+export interface SpeechSegment {
+  kind: 'text' | 'formula';
+  visible: string;
+  spoken: string;
+}
+
+export interface SynthesizedSpeech {
+  audio: Blob;
+  segments?: SpeechSegment[];
 }
 
 export type SpeechMetricName =
@@ -23,7 +37,6 @@ export type SpeechMetricName =
   | 'playback_start'
   | 'audio_source_start'
   | 'audio_queue_depth'
-  | 'speech_chunk_dropped'
   | 'tts_error'
   | 'playback_error';
 
@@ -37,13 +50,21 @@ export interface SpeechMetric {
 
 interface SpeechPipelineOptions {
   player: SpeechPlayer;
+  /** Audio waiting room; text uses a larger bounded staging queue. */
   queueCapacity?: number;
+  /** Override the bounded text staging capacity (primarily for queue tests). */
+  textQueueCapacity?: number;
   /** Piper's speaking rate: 1 is normal, lower is slower. */
   speed?: number;
-  synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob>;
+  synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob | SynthesizedSpeech>;
   onMetric?: (metric: SpeechMetric) => void;
   onChunkStart?: (chunk: SpokenChunk) => void;
+  onPlaybackComplete?: () => void;
 }
+
+// Tutor responses are capped at 400 generated tokens. This bounded staging queue holds that
+// response while the two-item audio queue is paced by playback, without delaying SSE rendering.
+const DEFAULT_TEXT_QUEUE_CAPACITY = 1024;
 
 /** Converts progressive answer text into bounded, ordered TTS synthesis and playback. */
 export class SpeechPipeline {
@@ -54,20 +75,24 @@ export class SpeechPipeline {
     chunkId: number;
     text: string;
     audio: Blob;
+    segments?: SpeechSegment[];
   }>;
-  private readonly synthesize: (text: string, turnId: string, chunkId: number) => Promise<Blob>;
+  private readonly synthesize: (text: string, turnId: string, chunkId: number) => Promise<Blob | SynthesizedSpeech>;
   private readonly onMetric?: (metric: SpeechMetric) => void;
   private nextChunkId = 1;
   private turnId = 'unknown';
   private sawText = false;
   private sawSpeakableChunk = false;
   private closed = false;
+  private settledThrough = 0;
+  private readonly settledChunks = new Set<number>();
+  private readonly settlementWaiters: Array<{ target: number; resolve: () => void }> = [];
+  private responseFinished = false;
   private readonly drained: Promise<void>;
 
   constructor(private readonly options: SpeechPipelineOptions) {
-    const capacity = options.queueCapacity ?? 2;
-    this.textQueue = new BoundedQueue(capacity);
-    this.audioQueue = new BoundedQueue(capacity);
+    this.textQueue = new BoundedQueue(options.textQueueCapacity ?? DEFAULT_TEXT_QUEUE_CAPACITY);
+    this.audioQueue = new BoundedQueue(options.queueCapacity ?? 2);
     const speed = options.speed ?? 1;
     this.synthesize =
       options.synthesize ?? ((text, turnId, chunkId) => synthesizeSpeech(text, turnId, chunkId, speed));
@@ -90,6 +115,9 @@ export class SpeechPipeline {
     this.nextChunkId = 1;
     this.sawText = false;
     this.sawSpeakableChunk = false;
+    this.settledThrough = 0;
+    this.settledChunks.clear();
+    this.responseFinished = false;
   }
 
   /** Adds a streamed delta without delaying its text rendering for speech. */
@@ -104,27 +132,34 @@ export class SpeechPipeline {
 
   /** Ends one answer while keeping the bounded workers ready for a follow-up response. */
   async finishResponse(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || this.responseFinished) return;
+    this.responseFinished = true;
     await this.enqueue(this.chunker.flush());
+    this.textQueue.close();
+    await this.waitUntilSettled(this.nextChunkId - 1);
   }
 
   /** Closes the workers when the tutor screen is removed. */
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) {
+      await this.drained;
+      return;
+    }
+    await this.finishResponse();
     this.closed = true;
-    await this.enqueue(this.chunker.flush());
-    this.textQueue.close();
     try {
       this.options.player.close?.();
     } catch {
       // Cleanup errors must not escape into conversation teardown.
     }
+    await this.drained;
   }
 
   /** Stops queued or in-flight playback when the turn is stopped or superseded. */
   cancel(): void {
     if (this.closed) return;
     this.closed = true;
+    this.resolveSettlementWaiters();
     this.textQueue.discard();
     this.audioQueue.discard();
     this.textQueue.close();
@@ -148,9 +183,8 @@ export class SpeechPipeline {
         this.sawSpeakableChunk = true;
         this.metric('first_speakable_chunk', this.turnId, id);
       }
-      if (!this.textQueue.offer({ turnId: this.turnId, chunkId: id, text })) {
-        this.metric('speech_chunk_dropped', this.turnId, id);
-      }
+      const accepted = await this.textQueue.put({ turnId: this.turnId, chunkId: id, text });
+      if (!accepted) return;
     }
   }
 
@@ -162,13 +196,16 @@ export class SpeechPipeline {
         if (!chunk) break;
         this.metric('tts_start', chunk.turnId, chunk.chunkId);
         try {
-          const audio = await this.synthesize(chunk.text, chunk.turnId, chunk.chunkId);
+          const result = await this.synthesize(chunk.text, chunk.turnId, chunk.chunkId);
+          const audio = result instanceof Blob ? result : result.audio;
+          const segments = result instanceof Blob ? undefined : result.segments;
           this.metric('audio_ready', chunk.turnId, chunk.chunkId);
           await this.audioQueue.put({
             turnId: chunk.turnId,
             chunkId: chunk.chunkId,
             text: chunk.text,
             audio,
+            segments,
           });
           this.metric(
             'audio_queue_depth',
@@ -179,6 +216,7 @@ export class SpeechPipeline {
         } catch {
           // A failed phrase is skipped without changing the tutor's text stream.
           this.metric('tts_error', chunk.turnId, chunk.chunkId);
+          this.settle(chunk.chunkId);
         }
       }
     } finally {
@@ -188,27 +226,55 @@ export class SpeechPipeline {
   }
 
   private async playAudio(): Promise<void> {
-    for (;;) {
-      const chunk = await this.audioQueue.take();
-      if (!chunk) return;
-      this.metric('playback_start', chunk.turnId, chunk.chunkId);
-      try {
-        await this.options.player.play(chunk.audio, (at, durationMs) => {
-          this.metric('audio_source_start', chunk.turnId, chunk.chunkId, undefined, at);
-          try {
-            this.options.onChunkStart?.({
-              turnId: chunk.turnId,
-              chunkId: chunk.chunkId,
-              text: chunk.text,
-              durationMs,
-            });
-          } catch {
-            // Following the voice on screen must never affect speech.
-          }
-        });
-      } catch {
-        // Browser audio failures are isolated from the response and later chunks.
-        this.metric('playback_error', chunk.turnId, chunk.chunkId);
+    try {
+      for (;;) {
+        const chunk = await this.audioQueue.take();
+        if (!chunk) return;
+        this.metric('playback_start', chunk.turnId, chunk.chunkId);
+        try {
+          await this.options.player.play(chunk.audio, (at, durationMs) => {
+            this.metric('audio_source_start', chunk.turnId, chunk.chunkId, undefined, at);
+            try {
+              this.options.onChunkStart?.({
+                turnId: chunk.turnId,
+                chunkId: chunk.chunkId,
+                text: chunk.text,
+                durationMs,
+                segments: chunk.segments,
+              });
+            } catch {
+              // Following the voice on screen must never affect speech.
+            }
+          });
+        } catch {
+          // Browser audio failures are isolated from the response and later chunks.
+          this.metric('playback_error', chunk.turnId, chunk.chunkId);
+        } finally {
+          this.settle(chunk.chunkId);
+        }
+      }
+    } finally {
+      this.options.onPlaybackComplete?.();
+    }
+  }
+
+  private async waitUntilSettled(target: number): Promise<void> {
+    if (this.closed || target <= this.settledThrough) return;
+    await new Promise<void>((resolve) => this.settlementWaiters.push({ target, resolve }));
+  }
+
+  private settle(chunkId: number): void {
+    this.settledChunks.add(chunkId);
+    while (this.settledChunks.delete(this.settledThrough + 1)) this.settledThrough += 1;
+    this.resolveSettlementWaiters();
+  }
+
+  private resolveSettlementWaiters(): void {
+    for (let index = this.settlementWaiters.length - 1; index >= 0; index -= 1) {
+      const waiter = this.settlementWaiters[index];
+      if (this.closed || (waiter && waiter.target <= this.settledThrough)) {
+        this.settlementWaiters.splice(index, 1);
+        waiter?.resolve();
       }
     }
   }
@@ -349,6 +415,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
   private context: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
   private disposed = false;
+  private sourceStartedAtSeconds = 0;
 
   unlock(): void {
     if (this.disposed || typeof window === 'undefined' || !window.AudioContext) return;
@@ -377,12 +444,22 @@ export class BrowserAudioPlayer implements SpeechPlayer {
       };
       try {
         source.start();
+        this.sourceStartedAtSeconds = context.currentTime;
         onSourceStart?.(performance.now(), (buffer.duration || 0) * 1000);
       } catch (error) {
         if (this.source === source) this.source = null;
         reject(error);
       }
     });
+  }
+
+  getPlaybackPositionMs(): number {
+    if (!this.context || !this.source) return 0;
+    return Math.max(0, (this.context.currentTime - this.sourceStartedAtSeconds) * 1000);
+  }
+
+  isPlaying(): boolean {
+    return Boolean(this.source && this.context?.state === 'running');
   }
 
   close(): void {
@@ -405,7 +482,7 @@ async function synthesizeSpeech(
   turnId: string,
   chunkId: number,
   speed: number,
-): Promise<Blob> {
+): Promise<SynthesizedSpeech> {
   const response = await send('/api/v1/speech/tts', {
     method: 'POST',
     headers: {
@@ -416,7 +493,17 @@ async function synthesizeSpeech(
     },
     body: JSON.stringify({ text, speed }),
   });
-  return response.blob();
+  const audio = await response.blob();
+  const encodedSegments = response.headers.get('X-Speech-Segments');
+  let segments: SpeechSegment[] | undefined;
+  if (encodedSegments) {
+    try {
+      segments = JSON.parse(decodeURIComponent(encodedSegments)) as SpeechSegment[];
+    } catch {
+      segments = undefined;
+    }
+  }
+  return { audio, segments };
 }
 
 function normalizeWhitespace(text: string): string {
@@ -433,6 +520,15 @@ function firstSpeakableBoundary(text: string, minimum: number, maximum: number):
       end >= minimum &&
       (end === text.length || /\s/.test(text[end] ?? ''))
     ) {
+      const prefix = text.slice(0, end);
+      if (
+        (prefix.match(/\$/g)?.length ?? 0) % 2 !== 0 ||
+        prefix.includes('\\(') !== prefix.includes('\\)') ||
+        prefix.includes('\\[') !== prefix.includes('\\]') ||
+        (prefix.match(/\{/g)?.length ?? 0) !== (prefix.match(/\}/g)?.length ?? 0)
+      ) {
+        continue;
+      }
       return end;
     }
   }

@@ -54,6 +54,25 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: 
     assert "Hello there." not in record.getMessage()
 
 
+def test_tts_api_removes_emoji_and_preserves_following_question() -> None:
+    source = (
+        "Physics is the study of how the universe works, especially how things move and change. "
+        "It helps us understand everything from why the sky is blue to how our bodies grow. "
+        "Think of it as a big toolbox that scientists use to explore nature's hidden rules! "
+        "🌍✨ Would you like to try a simple activity or quiz yourself on this topic?"
+    )
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post("/api/v1/speech/tts", json={"text": source})
+
+    assert response.status_code == 200
+    spoken = provider.calls[0][0]
+    assert spoken.endswith("Would you like to try a simple activity or quiz yourself on this topic?")
+    assert "🌍" not in spoken and "✨" not in spoken
+    assert " earth " not in f" {spoken.lower()} " and "sparkles" not in spoken.lower()
+
+
 def test_tts_api_logs_failure_without_request_text(caplog: Any) -> None:
     private_text = "Keep this tutor sentence private."
     provider = FakeTextToSpeech(failure=RuntimeError("provider unavailable"))

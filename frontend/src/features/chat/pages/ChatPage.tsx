@@ -111,6 +111,7 @@ export default function ChatPage() {
         </div>
 
         <MessageList
+          conversationId={activeChatId}
           messages={messages}
           thinking={thinking}
           error={error}

@@ -152,7 +152,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
     assert user == "What is inertia?"
     request = tutor.chat.requests[0]
-    assert (request.temperature, request.max_tokens) == (0.3, 400)
+    assert (request.temperature, request.max_tokens) == (0.3, 1600)
 
 
 async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
@@ -586,4 +586,4 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     assert quiet.log.captures == []
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
-    assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 400)
+    assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 1600)

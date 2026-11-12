@@ -13,6 +13,20 @@ import {
 const sentence1 = 'A wire makes a magnetic field.';
 const sentence2 = 'A compass needle turns near it.';
 const sentence3 = 'Reversing current reverses the field.';
+const electricFluxAnswer =
+  "Hello! That's a great question about electricity and magnetism. Let's start with **electric flux**: imagine water flowing through a bucket; if you cover it with a net, the amount of water passing through depends on how much of the net is submerged. Similarly, electric flux measures how strongly an electric field passes through a surface area. Now, let's talk about **capacitance**. Think of a capacitor as two plates separated by a gap; it stores electrical energy like a bucket holding water. The amount of charge it can store depends on its size and the material between the plates. The main difference is that electric flux relates to how much field passes through a surface, while capacitance measures how much charge a device can hold. Both are important concepts in understanding how electricity interacts with space! How does this help you visualize these ideas better?";
+const electricFluxChunks = [
+  "Hello! That's a great question about electricity and magnetism.",
+  "Let's start with **electric flux**:",
+  'imagine water flowing through a bucket; if you cover it with a net, the amount of water passing through depends on how much of the net is submerged.',
+  'Similarly, electric flux measures how strongly an electric field passes through a surface area.',
+  "Now, let's talk about **capacitance**.",
+  'Think of a capacitor as two plates separated by a gap; it stores electrical energy like a bucket holding water.',
+  'The amount of charge it can store depends on its size and the material between the plates.',
+  'The main difference is that electric flux relates to how much field passes through a surface, while capacitance measures how much charge a device can hold.',
+  'Both are important concepts in understanding how electricity interacts with space!',
+  'How does this help you visualize these ideas better?',
+];
 
 class FakePlayer implements SpeechPlayer {
   readonly clips: Blob[] = [];
@@ -27,6 +41,20 @@ class FakePlayer implements SpeechPlayer {
     if (this.failure) throw this.failure;
     this.clips.push(audio);
     onSourceStart?.(performance.now(), 1000);
+  }
+}
+
+class GatedPlayer implements SpeechPlayer {
+  readonly started: Blob[] = [];
+  readonly gates: Array<ReturnType<typeof deferred<void>>> = [];
+
+  unlock(): void {}
+
+  async play(audio: Blob): Promise<void> {
+    this.started.push(audio);
+    const gate = deferred<void>();
+    this.gates.push(gate);
+    await gate.promise;
   }
 }
 
@@ -52,6 +80,19 @@ describe('SentenceChunker', () => {
     const chunker = new SentenceChunker();
     expect(chunker.feed('This final phrase is not yet complete')).toEqual([]);
     expect(chunker.flush()).toEqual(['This final phrase is not yet complete']);
+  });
+
+  it('keeps a formula together when dollar delimiters arrive across fragments', () => {
+    const chunker = new SentenceChunker();
+    const chunks = [
+      ...chunker.feed('The formula is $\\frac{1}{C_{'),
+      ...chunker.feed('eff}} = \\frac{1}{C_1}$ remains useful.'),
+      ...chunker.flush(),
+    ];
+
+    expect(chunks).toEqual([
+      'The formula is $\\frac{1}{C_{eff}} = \\frac{1}{C_1}$ remains useful.',
+    ]);
   });
 });
 
@@ -206,26 +247,139 @@ describe('SpeechPipeline', () => {
     expect(metrics.map(({ name }) => name)).toContain('playback_error');
   });
 
-  it('keeps text intake non-blocking when the speech queue is full', async () => {
-    const player = new FakePlayer();
-    const synthesis = deferred<Blob>();
-    const metrics: SpeechMetric[] = [];
+  it('synthesizes and plays all ten FIFO chunks with a full text queue and slow audio consumer', async () => {
+    const phrases = electricFluxChunks;
+    const player = new GatedPlayer();
+    const synthesized: string[] = [];
     const pipeline = new SpeechPipeline({
       player,
       queueCapacity: 1,
-      onMetric: (metric) => metrics.push(metric),
-      synthesize: () => synthesis.promise,
+      textQueueCapacity: 1,
+      synthesize: async (text) => {
+        synthesized.push(text);
+        return new Blob([text]);
+      },
     });
 
-    await pipeline.push(`${sentence1} ${sentence2}`);
-    await vi.waitFor(() => expect(metrics.some(({ name }) => name === 'tts_start')).toBe(true));
-    await expect(pipeline.push(` ${sentence3}`)).resolves.toBeUndefined();
-    expect(metrics.some(({ name }) => name === 'speech_chunk_dropped')).toBe(true);
+    const pushing = pipeline.push(electricFluxAnswer);
+    const finishing = pushing.then(() => pipeline.finishResponse());
+    for (let index = 0; index < phrases.length; index += 1) {
+      await vi.waitFor(() => expect(player.started.length).toBeGreaterThan(index));
+      expect(player.started.length).toBeLessThanOrEqual(index + 1);
+      player.gates[index]?.resolve();
+    }
+    await pushing;
+    await finishing;
+    await pipeline.close();
 
+    expect(synthesized).toEqual(phrases);
+    await expect(Promise.all(player.started.map((blob) => blob.text()))).resolves.toEqual(phrases);
+  });
+
+  it('plays a long math response through the final chunk before finishing', async () => {
+    const response = [
+      'The expression $a^2 + b^2 = c^2$ relates the sides of a right triangle.',
+      'For numbers, $10^2 + 10^2 = 200$. A subscript such as x_i identifies a term.',
+      'Practice question: if x_i is 5, evaluate the expression and explain each step.',
+      'Refer to Chapter 3, page 42, and compare your answer with the worked example.',
+      ...Array.from({ length: 8 }, (_, index) =>
+        `Paragraph ${index + 1}: explain why the result follows from the previous step.`,
+      ),
+    ].join('\n\n');
+    const chunker = new SentenceChunker();
+    const expected = [...chunker.feed(response), ...chunker.flush()];
+    const finalPlayback = deferred<void>();
+    const synthesized: string[] = [];
+    const played: string[] = [];
+    let finalStarted = false;
+    let finished = false;
+    const player: SpeechPlayer = {
+      unlock() {},
+      async play(audio) {
+        const text = await audio.text();
+        played.push(text);
+        if (played.length === expected.length) {
+          finalStarted = true;
+          await finalPlayback.promise;
+        }
+      },
+    };
+    const pipeline = new SpeechPipeline({
+      player,
+      queueCapacity: 1,
+      textQueueCapacity: 1,
+      synthesize: async (text) => {
+        synthesized.push(text);
+        return new Blob([text]);
+      },
+    });
+
+    const pushing = pipeline.push(response);
+    const finishing = pushing.then(() => pipeline.finishResponse()).then(() => { finished = true; });
+    await vi.waitFor(() => expect(finalStarted).toBe(true));
+    expect(expected.length).toBeGreaterThan(10);
+    expect(synthesized).toEqual(expected);
+    expect(played).toEqual(expected);
+    expect(finished).toBe(false);
+    finalPlayback.resolve();
+    await finishing;
+    expect(finished).toBe(true);
+    await pipeline.close();
+    await pipeline.whenDrained();
+  });
+
+  it('keeps answer intake independent of a stalled speech queue within the bounded response staging limit', async () => {
+    const synthesis = deferred<Blob>();
+    const pipeline = new SpeechPipeline({
+      player: new FakePlayer(),
+      queueCapacity: 1,
+      synthesize: () => synthesis.promise,
+    });
+    const longAnswer = Array.from({ length: 10 }, (_, index) => `Sentence number ${index + 1} explains the concept.`).join(' ');
+
+    await expect(pipeline.push(longAnswer)).resolves.toBeUndefined();
     synthesis.resolve(new Blob(['wav']));
     await pipeline.finishResponse();
     await pipeline.close();
-    await pipeline.whenDrained();
+  });
+
+  it('releases a producer waiting on a full text queue when cancelled', async () => {
+    const synthesis = deferred<Blob>();
+    const pipeline = new SpeechPipeline({
+      player: new FakePlayer(),
+      textQueueCapacity: 1,
+      synthesize: () => synthesis.promise,
+    });
+    let pushed = false;
+    const pushing = pipeline.push(`${sentence1} ${sentence2} ${sentence3}`).then(() => { pushed = true; });
+
+    await vi.waitFor(() => expect(pushed).toBe(false));
+    pipeline.cancel();
+    await expect(pushing).resolves.toBeUndefined();
+    synthesis.resolve(new Blob(['wav']));
+    await expect(pipeline.whenDrained()).resolves.toBeUndefined();
+  });
+
+  it('does not complete a response until every accepted chunk finishes playback', async () => {
+    const player = new GatedPlayer();
+    const pipeline = new SpeechPipeline({
+      player,
+      queueCapacity: 4,
+      textQueueCapacity: 4,
+      synthesize: async (text) => new Blob([text]),
+    });
+    await pipeline.push(`${sentence1} ${sentence2} ${sentence3}`);
+    let finished = false;
+    const finishing = pipeline.finishResponse().then(() => { finished = true; });
+
+    for (let index = 0; index < 3; index += 1) {
+      await vi.waitFor(() => expect(player.started.length).toBeGreaterThan(index));
+      expect(finished).toBe(false);
+      player.gates[index]?.resolve();
+    }
+    await finishing;
+    expect(finished).toBe(true);
+    await pipeline.close();
   });
 
   it('reports each clip with its text and length as it starts playing', async () => {
@@ -247,5 +401,22 @@ describe('SpeechPipeline', () => {
       { turnId: 'turn-1', chunkId: 1, text: sentence1, durationMs: 1000 },
       { turnId: 'turn-1', chunkId: 2, text: sentence2, durationMs: 1000 },
     ]);
+  });
+
+  it('reports completion after all queued chunks finish', async () => {
+    let completions = 0;
+    const pipeline = new SpeechPipeline({
+      player: new FakePlayer(),
+      queueCapacity: 4,
+      onPlaybackComplete: () => { completions += 1; },
+      synthesize: async (text) => new Blob([text]),
+    });
+
+    await pipeline.push(`${sentence1} ${sentence2}`);
+    await pipeline.finishResponse();
+    await pipeline.close();
+    await pipeline.whenDrained();
+
+    expect(completions).toBe(1);
   });
 });

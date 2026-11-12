@@ -45,24 +45,17 @@ describe('MarkdownRenderer component', () => {
     }).not.toThrow();
   });
 
-  it('highlights spoken words on text nodes using activeWordIndex while leaving math untouched', () => {
+  it('highlights visible prose and math with a single word sequence', () => {
     const raw = 'The formula is $F = ma$ right now.';
-    // Text words: "The" (0), "formula" (1), "is" (2), math node bypassed, "right" (3), "now." (4)
-    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} activeWordIndex={1} />);
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} activeWordIndex={3} />);
     expect(html).toContain('speaking');
     expect(html).toContain('said');
     expect(html).toContain('now');
     expect(html).toContain('bg-purple-200');
 
-    // "formula" is index 1, so it should have the 'now' and 'bg-purple-200' class
-    expect(html).toMatch(/<span class="[^"]*now[^"]*bg-purple-200[^"]*">formula\s*<\/span>/);
-
-    // "The" is index 0 (< 1), so it should have the 'said' class
-    expect(html).toMatch(/<span class="[^"]*said[^"]*">The\s*<\/span>/);
-
-    // Math node should remain intact with class="katex" and NOT be wrapped in word span
+    expect(html).toMatch(/<span class="[^"]*said[^"]*"[^>]*data-word-index="0"[^>]*>The\s*<\/span>/);
     expect(html).toContain('class="katex"');
-    expect(html).not.toMatch(/<span class="[^"]*word[^"]*"><span class="katex">/);
+    expect(html).toMatch(/class="[^"]*now[^"]*bg-purple-200[^"]*"[^>]*data-word-index="3"/);
   });
 
   it('forces inline rendering for inline math chunks without block-level p tags', () => {
@@ -72,5 +65,20 @@ describe('MarkdownRenderer component', () => {
     // Ensure math chunks do NOT render inside block <p> tags
     expect(html).not.toMatch(/<p[^>]*>.*class="katex".*<\/p>/);
   });
-});
 
+  it.each([
+    ['F_c = m * omega^2 * r', 'F_c'],
+    ['F_c = mv^2 / r', 'F_c'],
+    ['Fc written as plain text', 'Fc'],
+    ['F_{c}', 'F_{c}'],
+  ])('renders the Fc variable form without treating c as multiplication: %s', (raw, visible) => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    expect(html).toContain(visible.replace(/[{}_]/g, (character) =>
+      character === '_' ? '_' : character === '{' ? '' : '',
+    ));
+    if (raw.startsWith('F_')) {
+      expect(html).toContain('class="katex"');
+      expect(html).not.toContain('F<span');
+    }
+  });
+});

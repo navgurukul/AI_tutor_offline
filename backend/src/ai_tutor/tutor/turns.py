@@ -67,7 +67,7 @@ _START_WITHIN_S = 10.0
 @dataclass(frozen=True)
 class GenerationSettings:
     temperature: float = 0.3
-    max_tokens: int = 400  # a cap, not a target: each character costs about 15 ms to write
+    max_tokens: int = 1600  # permits a complete multi-section Class 11 explanation
 
 
 @dataclass(frozen=True)

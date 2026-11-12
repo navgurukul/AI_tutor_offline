@@ -1,16 +1,20 @@
-"""Platform-neutral configuration for a locally provisioned Piper voice."""
+"""Platform-neutral configuration for the locally provisioned SPICOR Piper voice."""
 
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 
+_MODEL_FILENAME = "model.onnx"
+_CONFIG_FILENAME = "model.onnx.json"
+
+
 @dataclass(frozen=True)
 class PiperConfig:
     model_path: Path
     config_path: Path
-    voice_id: str = "en_IN-indian_accent_60"
-    voice_name: str = "Indian English"
+    voice_id: str = "en_IN-spicor"
+    voice_name: str = "SPICOR Indian English"
     language: str = "en-IN"
 
     def __post_init__(self) -> None:
@@ -25,16 +29,12 @@ class PiperConfig:
 
     @classmethod
     def from_environment(cls) -> "PiperConfig":
-        """Read local asset paths, defaulting to the backend's packaged model directory."""
+        """Load the sole configured voice, allowing only its installation directory to vary."""
         backend_dir = Path(__file__).resolve().parents[5]
-        model_dir = Path(os.environ.get("AI_TUTOR_TTS_MODEL_DIR", backend_dir / "models/tts"))
-        model_path = Path(os.environ.get("AI_TUTOR_TTS_MODEL_PATH", model_dir / "model.onnx"))
+        model_dir = Path(
+            os.environ.get("AI_TUTOR_TTS_MODEL_DIR", backend_dir / "models" / "tts-spicor")
+        )
         return cls(
-            model_path=model_path,
-            config_path=Path(
-                os.environ.get("AI_TUTOR_TTS_CONFIG_PATH", model_path.with_suffix(".json"))
-            ),
-            voice_id=os.environ.get("AI_TUTOR_TTS_VOICE_ID", "en_IN-indian_accent_60"),
-            voice_name=os.environ.get("AI_TUTOR_TTS_VOICE_NAME", "Indian English"),
-            language=os.environ.get("AI_TUTOR_TTS_LANGUAGE", "en-IN"),
+            model_path=model_dir / _MODEL_FILENAME,
+            config_path=model_dir / _CONFIG_FILENAME,
         )

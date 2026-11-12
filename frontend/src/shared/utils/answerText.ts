@@ -2,6 +2,7 @@
 // "## " for a heading, "### " for a sub-heading, "- " for a list item and
 // **two stars** around a key term. The screen and the voice both read it
 // through here, so they agree on which word is which.
+import { formatLaTeXDelimiters } from './formatLaTeX';
 
 export type Piece = {
   text: string
@@ -58,8 +59,68 @@ export function parseAnswer(text: string): Block[] {
 // (## headings, - list items, **terms**) are not words. The voice uses it to
 // follow along on screen.
 export function countAnswerWords(text: string): number {
-  return text
+  const visibleText = formatLaTeXDelimiters(text)
+    .replace(/\$\$[\s\S]*?\$\$/g, ' formula ')
+    .replace(/\$[^$\n]*?\$/g, ' formula ');
+  return visibleText
     .split(/\s+/)
     .filter((token) => token !== '' && !/^(#{1,6}|-)$/.test(token) && token.replace(/\*\*/g, '') !== '')
     .length
+}
+
+/** Estimates a visible answer word from a clip's actual playback position. */
+export function playbackWordIndex(wordCount: number, durationMs: number, positionMs: number): number {
+  if (wordCount <= 0) return -1;
+  if (durationMs <= 0 || positionMs >= durationMs) return wordCount - 1;
+  const progress = Math.max(0, positionMs) / durationMs;
+  return Math.min(wordCount - 1, Math.floor(progress * wordCount));
+}
+
+export type SpeechSegment = {
+  kind: 'text' | 'formula';
+  visible: string;
+  spoken: string;
+}
+
+/** Maps actual normalized-SPICOR playback time onto the answer's rendered segments. */
+export function playbackSegmentIndex(
+  startWord: number,
+  segments: SpeechSegment[],
+  durationMs: number,
+  positionMs: number,
+): number {
+  if (!segments.length) return startWord;
+  const weighted = segments.map((segment) => {
+    const visibleWeight = segment.kind === 'formula'
+      ? 1
+      : segment.visible.split(/\s+/).filter(Boolean).length;
+    return {
+      ...segment,
+      spokenWeight: segment.spoken.split(/\s+/).filter(Boolean).length,
+      visibleWeight: Math.max(1, visibleWeight),
+    };
+  });
+  const total = weighted.reduce((sum, segment) => sum + segment.spokenWeight, 0);
+  if (total <= 0 || durationMs <= 0) return startWord;
+
+  const progress = Math.max(0, Math.min(positionMs / durationMs, 1));
+  const elapsedSpeech = progress * total;
+  let cursor = startWord;
+  let spokenCursor = 0;
+  for (const segment of weighted) {
+    const end = spokenCursor + segment.spokenWeight;
+    if (elapsedSpeech < end || end === total) {
+      if (segment.kind === 'formula') return cursor;
+      const localProgress = segment.spokenWeight
+        ? Math.max(0, Math.min((elapsedSpeech - spokenCursor) / segment.spokenWeight, 1))
+        : 0;
+      return Math.min(
+        cursor + segment.visibleWeight - 1,
+        cursor + Math.floor(localProgress * segment.visibleWeight),
+      );
+    }
+    cursor += segment.visibleWeight;
+    spokenCursor = end;
+  }
+  return Math.min(cursor - 1, startWord);
 }

@@ -338,22 +338,24 @@ while offline: the install fails and Canary takes over.
 
 ### Offline Piper text-to-speech
 
-Tutor answers are spoken with the local Piper `en_IN-indian_accent_60` voice. From `backend/`,
-install the optional runtime and provision the matching `model.onnx` and `model.json` files with:
+The AI Tutor uses the SPICOR Indian English Piper voice on macOS and in the Windows installer.
+The existing Piper provider loads `model.onnx` with its matching `model.onnx.json` from
+`backend/models/tts-spicor/` during local development and `models/tts-spicor/` in the installer.
+Provisioning uses the fixed revision and SHA-256 hashes in `packaging/pins/tts-model.json`.
+Synthesis runs locally after provisioning and does not download model files at startup.
+
+From `backend/`, provision the pinned SPICOR model with:
 
 ```bash
 uv sync --all-extras --group dev
 uv run python -m ai_tutor.tools.fetch_tts_model
 ```
 
-The command downloads the pinned files only when missing, verifies their SHA-256 hashes, and
-stores them where Piper is configured to load them. It needs network access on first setup; after
-that, Piper loads the local files offline and backend startup never downloads the model. The model
-directory is ignored by Git. Override the directory with
-`AI_TUTOR_TTS_MODEL_DIR`, or set `AI_TUTOR_TTS_MODEL_PATH` and `AI_TUTOR_TTS_CONFIG_PATH`
-individually. Existing files with failed integrity checks are left untouched; move those files
-aside and rerun the command. Interrupted downloads remove their temporary files and can be retried.
-TTS failures are reported in development speech metrics while tutor text remains available.
+The command verifies the pinned files and downloads them when missing. It needs network access for
+first-time setup; inference itself uses the local model. `AI_TUTOR_TTS_MODEL_DIR` may be set when
+the SPICOR pair is installed outside the development default directory. The provider loads the
+model once and reuses it for requests. TTS failures are reported in development speech metrics
+while tutor text remains available.
 
 On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
 profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run

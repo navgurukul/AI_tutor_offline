@@ -81,6 +81,22 @@ def test_real_spicor_voice_runs_through_tutor_tts_pipeline(
         assert audio.getframerate() == 22050
         assert audio.getnframes() > 0
 
+    normalization_examples = (
+        "Pages 10-12. Class 2023-24. 15 - 8. 1500. "
+        "On 15/08/1947. Phone: 98765 43210. "
+        "Photosynthesis makes glucose. The variable is called rate_constant. "
+        r"Line one\\ line two. The expression is x_i + \alpha."
+    )
+    normalization_audio = client.post(
+        "/api/v1/speech/tts", json={"text": normalization_examples}
+    )
+    assert normalization_audio.status_code == 200
+    assert normalization_audio.headers["content-type"] == "audio/wav"
+    with wave.open(io.BytesIO(normalization_audio.content), "rb") as audio:
+        assert audio.getframerate() == 22050
+        assert audio.getnframes() > 0
+        assert audio.getnchannels() == 1
+
     # A second request exercises reuse of the already-loaded Piper voice.
     second = client.post(
         "/api/v1/speech/tts",

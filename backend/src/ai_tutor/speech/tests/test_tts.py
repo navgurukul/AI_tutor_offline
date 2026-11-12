@@ -52,6 +52,91 @@ def test_common_math_speech(source: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("Photosynthesis makes glucose. The variable is called rate_constant",
+         "Photosynthesis makes glucose. The variable is called rate_constant"),
+        (r"Line one\\ line two", "Line one line two"),
+        ("The variable x_i satisfies x_i + 1 = 2.",
+         "The variable x subscript i satisfies x subscript i plus one equals two."),
+        (r"The value of x_i is \frac{1}{2}.",
+         "The value of x subscript i is one half ."),
+        (r"\alpha + \frac{1}{2} = \beta", "alpha plus one half equals beta"),
+        ("a² + b³ = c⁴", "a squared plus b cubed equals c to the power of four"),
+    ],
+)
+def test_math_spans_do_not_consume_surrounding_prose(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("08", "eight"),
+        ("05", "five"),
+        ("0005", "five"),
+        ("08 + 5 = 13", "eight plus five equals thirteen"),
+        (r"$\frac{08}$", "eight"),
+        ("15/08/1947", "fifteenth of August, nineteen forty-seven"),
+        ("08/05/1947", "eighth of May, nineteen forty-seven"),
+        ("15-08-1947", "fifteenth of August, nineteen forty-seven"),
+    ],
+)
+def test_leading_zero_numbers_dates_and_malformed_math(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("2020-2025", "twenty twenty to twenty twenty-five"),
+        ("2025 - 2020", "two thousand twenty-five minus two thousand twenty"),
+        ("100-200", "one hundred to two hundred"),
+        ("100 - 200", "one hundred minus two hundred"),
+        ("1999-2000", "nineteen ninety-nine to two thousand"),
+        ("1999 - 2000", "one thousand nine hundred ninety-nine minus two thousand"),
+        ("98765-43210", "nine eight seven six five, four three two one zero"),
+        ("The years were 2020-2025.", "The years were twenty twenty to twenty twenty-five."),
+        ("Subtract 2025 - 2020 from the result.",
+         "Subtract two thousand twenty-five minus two thousand twenty from the result."),
+        ("Pages 100-200 include examples.",
+         "Pages one hundred to two hundred include examples."),
+        ("Call 98765-43210 today.",
+         "Call nine eight seven six five, four three two one zero today."),
+        ("pages 10-12", "pages ten to twelve"),
+        ("class 2023-24", "class twenty twenty-three to twenty-four"),
+        ("15 - 8", "fifteen minus eight"),
+        ("1500", "one thousand five hundred"),
+        ("Phone: 98765 43210",
+         "Phone: nine eight seven six five, four three two one zero"),
+        ("Phone 9876543210",
+         "Phone nine eight seven, six five four, three two one zero"),
+        ("98765-43210", "nine eight seven six five, four three two one zero"),
+    ],
+)
+def test_context_aware_number_normalization(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        r"The malformed formula is $\frac{08}$.",
+        r"An unsupported formula is $\unknown{08}$.",
+    ],
+)
+def test_malformed_math_does_not_abort_tts_request(source: str) -> None:
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert provider.call_count == 1
+    assert provider.calls[0][0]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
         (
             r"Derive this formula: $F_c = \frac{m(\omega r)^2}{r} = m\omega^2r$",
             (

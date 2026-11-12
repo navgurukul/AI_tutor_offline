@@ -131,7 +131,7 @@ def normalize_speech_text(text: str) -> str:
         if "." in amount:
             dollars, cents = amount.split(".", 1)
             return f"{dollars}.{cents} dollars"
-        return f"{normalize_latex_for_speech(amount)} dollars"
+        return f"{amount} dollars"
 
     text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", currency, text)
     text = text.replace("$", "")

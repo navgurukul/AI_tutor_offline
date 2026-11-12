@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import re
 import logging
+import re
+from datetime import date
 
 _logger = logging.getLogger(__name__)
 
@@ -34,8 +35,15 @@ _SMALL_NUMBERS = {
 _ORDINALS = {
     "one": "first", "two": "second", "three": "third", "four": "fourth",
     "five": "fifth", "six": "sixth", "seven": "seventh", "eight": "eighth",
-    "nine": "ninth", "ten": "tenth",
+    "nine": "ninth", "ten": "tenth", "eleven": "eleventh", "twelve": "twelfth",
+    "thirteen": "thirteenth", "fourteen": "fourteenth", "fifteen": "fifteenth",
+    "sixteen": "sixteenth", "seventeen": "seventeenth", "eighteen": "eighteenth",
+    "nineteen": "nineteenth", "twenty": "twentieth", "thirty": "thirtieth",
 }
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
 _OPERATORS = {
     "=": "equals", "+": "plus", "-": "minus", "/": "divided by",
     "*": "times",
@@ -53,7 +61,7 @@ _SUPERSCRIPT_RUN = re.compile(rf"(?<=[\w)\]])([{_SUPERSCRIPT_CHARS}]+)")
 _BARE_MATH_ATOM = r"(?:[A-Za-z]|\d+(?:\.\d+)?)(?:_\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?"
 _BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|leq|le|geq|ge|neq|approx|pm))"
 _BARE_MATH_EXPRESSION = re.compile(
-    rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?![\w.])"
+    rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?!\w|\.\d)"
 )
 
 
@@ -77,7 +85,6 @@ def normalize_latex_for_speech(text: str) -> str:
             if end < 0:
                 output.append(_safe_latex_fallback(text[start + len(opener):]))
                 break
-            source = text[start:end + len(closer)]
             expression = text[content_start:end]
             try:
                 spoken = _ExpressionParser(expression).parse()
@@ -149,6 +156,10 @@ def _normalize_unicode_math(text: str) -> str:
 
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
+    text = _normalize_dates(text)
+    text = _normalize_phone_numbers(text)
+    text = _normalize_numeric_ranges(text)
+
     nested_power = re.compile(r"[A-Za-z0-9]+\^\{[^{}]*\{[^{}]*\}[^{}]*\}")
     text = nested_power.sub(
         lambda match: _speak_formula(match.group(0)),
@@ -167,10 +178,12 @@ def _normalize_bare_math(text: str) -> str:
         text,
     )
     text = _normalize_bare_power_expressions(text)
-    if not any(marker in text for marker in ("\\", "_", "^")) and "=" not in text:
+    text = _BARE_MATH_EXPRESSION.sub(_speak_bare_expression, text)
+    if "\\" not in text:
+        if re.fullmatch(r"\s*\d+\s*", text):
+            return _integer_number(text.strip())
         return text
-    if "\\" not in text and "_" not in text and "^" not in text:
-        return text
+
     clauses = re.split(r"(,\s*which means\s+|\s+which means\s+)", text, flags=re.I)
     output: list[str] = []
     for index, clause in enumerate(clauses):
@@ -178,7 +191,9 @@ def _normalize_bare_math(text: str) -> str:
             output.append(clause)
             continue
         prefix = ""
+        suffix = ""
         candidate = clause
+        command = re.search(r"\\[A-Za-z]+", clause)
         labeled = re.match(
             r"^(?P<prefix>.*?(?:derive this )?(?:formula|equation|expression)\s*(?:is|:)\s*|.*?:\s*)",
             clause,
@@ -188,24 +203,187 @@ def _normalize_bare_math(text: str) -> str:
             prefix = labeled.group("prefix")
             candidate = clause[len(prefix):]
         else:
-            command = re.search(r"\\[A-Za-z]+", clause)
             equation_prefix = clause[: command.start()].strip() if command else ""
             if (
                 command
                 and equation_prefix
                 and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", equation_prefix)
                 and "=" not in equation_prefix
-                and "_" not in equation_prefix
             ):
                 prefix = clause[: command.start()]
                 candidate = clause[command.start():]
+
+        if command:
+            candidate, suffix = _split_latex_expression(candidate)
+        if not command and not (labeled and re.search(r"\\|[_^=]", candidate)):
+            output.append(clause)
+            continue
         try:
             bare_candidate = candidate.strip()
             spoken = _ExpressionParser(bare_candidate).parse() if bare_candidate else candidate
         except (ValueError, RecursionError):
             spoken = candidate
-        output.append(prefix + spoken)
+        output.append(prefix + spoken + suffix)
     return "".join(output)
+
+
+def _speak_bare_expression(match: re.Match[str]) -> str:
+    expression = match.group("expression")
+    if not any(marker in expression for marker in "_^"):
+        return expression
+    preceding = match.string[:match.start()]
+    if preceding.rfind("{") > preceding.rfind("}"):
+        return expression
+    following = match.string[match.end():]
+    if re.match(r"\s*(?:[=+*/<>-]\s*)?\\", following):
+        return expression
+    return _speak_formula(expression)
+
+
+def _split_latex_expression(candidate: str) -> tuple[str, str]:
+    boundary = re.search(
+        r"\s+(?:and|but|so|then|because|therefore|which|the|this|that|it|we|you|"
+        r"as|of|in|on|to|is|are|was|were|has|have|with|for|called|named|"
+        r"represents|denotes|equals|where|when|while)\b",
+        candidate,
+        flags=re.IGNORECASE,
+    )
+    if boundary:
+        return candidate[:boundary.start()], candidate[boundary.start():]
+    return candidate, ""
+
+
+def _normalize_dates(text: str) -> str:
+    def speak(day: str, month: str, year: str) -> str:
+        try:
+            day_number, month_number, year_number = int(day), int(month), int(year)
+            date(year_number, month_number, day_number)
+        except (ValueError, OverflowError):
+            return f"{day}/{month}/{year}"
+        return (
+            f"{_ordinal_number(day_number)} of {_MONTHS[month_number - 1]}, "
+            f"{_year_number(year_number)}"
+        )
+
+    text = re.sub(
+        r"(?<!\d)(?P<day>\d{1,2})/(?P<month>\d{1,2})/(?P<year>\d{4})(?!\d)",
+        lambda match: speak(match["day"], match["month"], match["year"]),
+        text,
+    )
+    text = re.sub(
+        r"(?<!\d)(?P<year>\d{4})-(?P<month>\d{1,2})-(?P<day>\d{1,2})(?!\d)",
+        lambda match: speak(match["day"], match["month"], match["year"]),
+        text,
+    )
+    text = re.sub(
+        r"(?<!\d)(?P<day>\d{1,2})-(?P<month>\d{1,2})-(?P<year>\d{4})(?!\d)",
+        lambda match: speak(match["day"], match["month"], match["year"]),
+        text,
+    )
+    return text
+
+
+def _normalize_phone_numbers(text: str) -> str:
+    pattern = re.compile(r"(?<!\w)(?P<number>\+?\d(?:[\s().-]*\d){6,14})(?!\w)")
+
+    def speak(match: re.Match[str]) -> str:
+        value = match["number"]
+        digits = re.sub(r"\D", "", value)
+        groups = re.findall(r"\d+", value)
+        prefix = text[max(0, match.start() - 24):match.start()]
+        phone_context = re.search(
+            r"(?:phone|mobile|telephone|call|contact)(?:\s+number)?\s*(?::|is)?\s*$",
+            prefix,
+            flags=re.IGNORECASE,
+        )
+        common_groups = len(digits) == 10 and len(groups) in {1, 2, 3}
+        if not phone_context and not value.startswith("+") and not common_groups:
+            return value
+        if len(groups) == 1 and len(digits) == 10:
+            groups = [digits[:3], digits[3:6], digits[6:]]
+        return ", ".join(_digits_number(group) for group in groups)
+
+    return pattern.sub(speak, text)
+
+
+def _normalize_numeric_ranges(text: str) -> str:
+    pattern = re.compile(
+        r"(?<![\w/])(?P<start>\d+)(?P<before>\s*)(?P<dash>[-–])"
+        r"(?P<after>\s*)(?P<end>\d+)(?![\w/])"
+    )
+
+    def speak(match: re.Match[str]) -> str:
+        start, end = match["start"], match["end"]
+        before, after = match["before"], match["after"]
+        prefix = text[max(0, match.start() - 32):match.start()]
+        if len(start) > 15 or len(end) > 15:
+            return match.group(0)
+        contextual_range = bool(
+            re.search(
+                r"(?:pages?|pp\.?|chapters?|classes?|grades?|school year|academic year|"
+                r"years?|from|between)\s*$",
+                prefix,
+                flags=re.IGNORECASE,
+            )
+        )
+        start_number, end_number = int(start), int(end)
+        is_year_range = (
+            len(start) == 4
+            and 1000 <= start_number <= 2999
+            and len(end) in {2, 4}
+            and not before
+            and not after
+        )
+        is_range = is_year_range or contextual_range or (
+            not before and not after and end_number > start_number
+        )
+        if not is_range:
+            return f"{_integer_number(start)} minus {_integer_number(end)}"
+
+        if is_year_range:
+            left = _year_number(start_number)
+            if len(end) == 2:
+                right = (
+                    _year_number((start_number // 100) * 100 + end_number)
+                    if end_number == 0
+                    else _integer_number(end)
+                )
+            else:
+                right = _year_number(end_number)
+        else:
+            left = _integer_number(start)
+            right = _integer_number(end)
+        return f"{left} to {right}"
+
+    return pattern.sub(speak, text)
+
+
+def _ordinal_number(value: int) -> str:
+    cardinal = _integer_number(str(value))
+    if cardinal in _ORDINALS:
+        return _ORDINALS[cardinal]
+    tens, ones = divmod(value, 10)
+    if tens * 10 in {20, 30} and ones:
+        return f"{_SMALL_NUMBERS[tens * 10]}-{_ORDINALS[_DIGITS[str(ones)]]}"
+    return cardinal + "th"
+
+
+def _year_number(value: int) -> str:
+    if 1000 <= value < 2000:
+        century, remainder = divmod(value, 100)
+        prefix = _integer_number(str(century))
+        if remainder == 0:
+            return f"{prefix} hundred"
+        if remainder < 10:
+            return f"{prefix} oh {_integer_number(str(remainder))}"
+        return f"{prefix} {_integer_number(str(remainder))}"
+    if value == 2000:
+        return "two thousand"
+    if 2001 <= value <= 2009:
+        return f"two thousand {_integer_number(str(value % 100))}"
+    if 2010 <= value <= 2099:
+        return f"twenty {_integer_number(str(value % 100))}"
+    return _integer_number(str(value))
 
 
 def _speak_formula(formula: str) -> str:
@@ -480,9 +658,14 @@ def _number(value: str) -> str:
 
 
 def _integer_number(value: str) -> str:
-    number = int(value)
+    if not value.isascii() or not value.isdigit():
+        return value
+    normalized = value.lstrip("0") or "0"
+    if len(normalized) > 15:
+        return _digits_number(normalized)
+    number = int(normalized)
     if number < 10:
-        return _DIGITS[value]
+        return _DIGITS[normalized]
     if number in _SMALL_NUMBERS:
         return _SMALL_NUMBERS[number]
     if number < 100 and number % 10:
@@ -492,7 +675,17 @@ def _integer_number(value: str) -> str:
         hundreds, remainder = divmod(number, 100)
         words = f"{_DIGITS[str(hundreds)]} hundred"
         return f"{words} {_number(str(remainder))}" if remainder else words
-    return " ".join(_DIGITS[digit] for digit in value)
+    for scale, name in (
+        (1_000_000_000_000, "trillion"),
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+        (1_000, "thousand"),
+    ):
+        if number >= scale:
+            whole, remainder = divmod(number, scale)
+            words = f"{_integer_number(str(whole))} {name}"
+            return f"{words} {_integer_number(str(remainder))}" if remainder else words
+    return normalized
 
 
 def _digits_number(value: str) -> str:

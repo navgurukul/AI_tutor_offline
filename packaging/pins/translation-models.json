@@ -1,11 +1,11 @@
 {
   "_comment": "The two Hindi translation models a laptop downloads on its first start, built from HPLT's Marian weights by ai_tutor.tools.fetch_translation_models. backend/tools/payload/build_payload.py lists them in config/models.json; every file is checked against these sizes and SHA-256.",
-  "_note": "revision is the commit of `upstream` that holds the converted files, and stays null until they are published (packaging/installer/README.md, Publishing the translation models). While it is null, the fetch command builds them from `source` on a development machine, and the payload build stops, since a laptop would have nothing to download.",
+  "_note": "revision is the commit of `upstream` that holds the converted files, and stays null until they are published (packaging/installer/README.md, Publishing the translation models). While it is null, the fetch command builds them from `source` on a development machine, and the payload build stops, since a laptop would have nothing to download. upstream is a personal account for the test builds, until the files move to navgurukul-ai.",
   "model_id": "hplt-opus-hindi-english-ct2-int8",
   "license": "CC-BY-4.0",
   "attribution": "Translation models from the High Performance Language Technologies project (HPLT, https://hplt-project.org), HPLT MT release v1.0, licensed under CC BY 4.0.",
-  "upstream": "https://huggingface.co/navgurukul-ai/hplt-opus-hindi-english-ct2-int8",
-  "revision": null,
+  "upstream": "https://huggingface.co/mayurNG/hplt-opus-hindi-english-ct2-int8",
+  "revision": "11f1930bf02545d1b2b6f2c8950734f3f22252d6",
   "converter": {
     "package": "ctranslate2",
     "version": "4.8.4",

@@ -11,8 +11,7 @@ type Props = {
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
   source?: { label: string; detail: string }
-  // The model that wrote it. Shown to developers only: which model answers, online or on the
-  // laptop, is not yet decided for students.
+  // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
   model?: string
   speaking?: boolean
   // While speaking: the word the voice is on, counted through the whole
@@ -41,7 +40,7 @@ export default function TutorAnswer({
   fresh = false,
 }: Props) {
   const blocks = useMemo(() => text.split(/\n{2,}/), [text])
-  const writer = import.meta.env.DEV ? answeredBy(model) : null
+  const writer = answeredBy(model)
   const hasActions = onHearAgain || onExplainSimpler
   const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking} speaking` : `text weight-medium ${styles.body}`
   return (
@@ -64,7 +63,7 @@ export default function TutorAnswer({
       {source && <SourceLine label={source.label} detail={source.detail} />}
 
       {writer && (
-        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy">
+        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy" title={model}>
           <Cpu aria-hidden="true" />
           Answered by {writer}
         </p>

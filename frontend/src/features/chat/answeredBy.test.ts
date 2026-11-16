@@ -4,11 +4,11 @@ import { answeredBy } from './answeredBy';
 
 describe('answeredBy', () => {
   it('names DeepSeek as online', () => {
-    expect(answeredBy('openai_compat:deepseek-flash')).toBe('DeepSeek · online (deepseek-flash)');
+    expect(answeredBy('openai_compat:deepseek-flash')).toBe('DeepSeek · online');
   });
 
-  it('names Ollama as on this laptop, keeping the tag', () => {
-    expect(answeredBy('ollama:qwen3.5:2b-q4_K_M')).toBe('Ollama · on this laptop (qwen3.5:2b-q4_K_M)');
+  it('names Ollama as on this laptop', () => {
+    expect(answeredBy('ollama:qwen3.5:2b-q4_K_M')).toBe('Ollama · on this laptop');
   });
 
   it('shows nothing for the hybrid id or no id', () => {

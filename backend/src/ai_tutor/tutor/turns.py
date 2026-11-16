@@ -43,7 +43,7 @@ from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDel
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
-from ai_tutor.tutor.prompts import TemplateSet, build_messages
+from ai_tutor.tutor.prompts import TemplateSet, build_messages, system_prefix
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
 from ai_tutor.tutor.sessions import SessionService
 
@@ -64,11 +64,15 @@ _TOPIC_LOOKBACK = 6
 # never starts, and must not keep the tutor busy for good.
 _START_WITHIN_S = 10.0
 
+# How long a prime is trusted after it was last primed or used (TurnService._prime). Ollama
+# drops its checkpoints when it unloads or restarts the model, which the API cannot see.
+_PRIME_FRESH_S = 10 * 60
+
 
 @dataclass(frozen=True)
 class GenerationSettings:
     temperature: float = 0.3
-    max_tokens: int = 400  # a cap, not a target: each character costs about 15 ms to write
+    max_tokens: int = 1600  # permits a complete multi-section Class 11 explanation
 
 
 @dataclass(frozen=True)
@@ -198,6 +202,13 @@ class TurnService:
         # That turn once accepted, with its context, so its record carries its own request's ids.
         self._waiting: tuple[AcceptedTurn, contextvars.Context] | None = None
         self._last_ended: float | None = None  # time.perf_counter() when the last turn ended
+        # The system prefix the engine was last primed with; a question that starts with it
+        # keeps it primed. _can_prime turns False once the engine says it cannot be primed.
+        self._primed: str | None = None
+        self._primed_at = -math.inf  # time.perf_counter() when it was last primed or used
+        self._can_prime = True
+        self._priming: tuple[str, asyncio.Task[None]] | None = None  # the prime being sent
+        self._prime_tasks: set[asyncio.Task[None]] = set()
 
     async def start(
         self,
@@ -393,6 +404,16 @@ class TurnService:
                     online_messages=online.request.messages if online else None,
                 )
                 meter.history_msgs = local.history_msgs
+                # The first question in this class and subject reads its prefix in two parts,
+                # which costs about what one would; the next ones read only their own text. When
+                # the online model answers, the local one is primed beside it, not before it.
+                prefix = system_prefix(
+                    self._templates, grade=past.class_level, subject=past.subject
+                )
+                if await self._chat.online_ready():
+                    self._prime_soon(prefix)
+                else:
+                    await self._prime(prefix)
                 completed: Completed | None = None
                 async with aclosing(self._chat.stream(request)) as stream:
                     async for event in stream:
@@ -435,6 +456,69 @@ class TurnService:
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and used is not None:
                     self._turn_log.capture(meter.capture(used.request, "".join(parts)))
+
+    async def prime(self, profile_id: str) -> None:
+        """Primes the engine for a new chat of this profile, so its first question is read as
+        quickly as the next ones. Does nothing while a turn runs, or when the engine cannot be
+        primed. Raises ProfileNotFound."""
+        grade = self._sessions.class_level(profile_id)
+        if self._busy():
+            return
+        await self._prime(system_prefix(self._templates, grade=grade, subject=None))
+
+    def _prime_soon(self, prefix: str) -> None:
+        """Primes in the background: the answer does not wait for it."""
+        if self._can_prime and not self._fresh(prefix):
+            self._start_prime(prefix)
+
+    async def _prime(self, prefix: str) -> None:
+        """Primes the engine with `prefix` unless it was primed with it lately. A prime already
+        being sent with it is waited for rather than sent again."""
+        if not self._can_prime:
+            return
+        if self._fresh(prefix):
+            self._primed_at = time.perf_counter()
+            return
+        # Shielded: a stopped answer does not cut the prime off halfway.
+        await asyncio.shield(self._start_prime(prefix))
+
+    def _fresh(self, prefix: str) -> bool:
+        return prefix == self._primed and time.perf_counter() - self._primed_at < _PRIME_FRESH_S
+
+    def _start_prime(self, prefix: str) -> "asyncio.Task[None]":
+        if self._priming is not None and self._priming[0] == prefix and not self._priming[1].done():
+            return self._priming[1]
+        task = asyncio.create_task(self._send_prime(prefix))
+        self._priming = (prefix, task)
+        self._prime_tasks.add(task)  # held until done, so it is not garbage-collected mid-way
+        task.add_done_callback(self._prime_tasks.discard)
+        return task
+
+    async def _send_prime(self, prefix: str) -> None:
+        started = time.perf_counter()
+        try:
+            primed = await self._chat.prime(prefix)
+        except TutorError as error:
+            self._primed = None
+            log_event(
+                logger,
+                "model.prime_failed",
+                f"The model was not primed: {error.detail}",
+                level=logging.WARNING,
+                code=error.code,
+            )
+            return
+        if not primed:
+            self._can_prime = False
+            return
+        self._primed, self._primed_at = prefix, time.perf_counter()
+        log_event(
+            logger,
+            "model.primed",
+            f"The model is primed in {_ms_since(started, self._primed_at)} ms",
+            prime_ms=_ms_since(started, self._primed_at),
+            prefix_chars=len(prefix),
+        )
 
     def _passages(
         self, policy: TurnPolicy, found: RetrievalResult, search: str, reuse: Mapping[str, str]

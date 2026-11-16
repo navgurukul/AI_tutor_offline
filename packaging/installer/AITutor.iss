@@ -601,7 +601,7 @@ begin
   { Privacy: say before installing where questions go when there is internet (D2). }
   Top := AddNotice(Top, 'Online answers: when this laptop has internet, students'' questions, ' +
     'with the textbook passages they need, go through NavGurukul''s server to DeepSeek, an AI ' +
-    'service that stores data in China. Without internet, the AI Tutor answers on this laptop.');
+    'service. Without internet, the AI Tutor answers on this laptop.');
 #endif
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');

@@ -68,6 +68,10 @@ class SessionService:
         """Raises ProfileNotFound if there is no such profile."""
         self._store.profile(profile_id)
 
+    def class_level(self, profile_id: str) -> int:
+        """The profile's class. Raises ProfileNotFound if there is no such profile."""
+        return self._store.profile(profile_id).class_level
+
     def list(self, profile_id: str, limit: int, offset: int = 0) -> Page[Session]:
         """Most recently active first."""
         return self._store.sessions(profile_id, limit, offset)

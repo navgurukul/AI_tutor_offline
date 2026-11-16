@@ -345,10 +345,10 @@ def written(dest: str, data: bytes) -> dict:
 
 
 def tts_group() -> dict:
-    """The Piper voice, where AI_TUTOR_TTS_MODEL_DIR points: models\\tts."""
+    """The pinned SPICOR Piper voice, where AI_TUTOR_TTS_MODEL_DIR points."""
     pin = json.loads((PINS / "tts-model.json").read_text(encoding="utf-8"))
     return {"id": "tts", "label": "the voice", "files": [
-        model_file(hugging_face(pin["upstream"], pin["revision"], asset["path"]), f"tts/{name}",
+        model_file(hugging_face(pin["upstream"], pin["revision"], asset["path"]), f"tts-spicor/{name}",
                    asset["size"], asset["sha256"])
         for name, asset in pin["files"].items()]}
 

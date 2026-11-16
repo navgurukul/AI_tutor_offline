@@ -70,6 +70,18 @@ class ChatModel(Protocol):
         """Loads the model so the first question does not pay for it."""
         ...
 
+    async def prime(self, system_prefix: str) -> bool:
+        """Reads the start of a system message ahead of the question, so each request whose
+        system message starts with it reads only the rest. False when the engine cannot keep
+        it, and then nothing was sent."""
+        ...
+
+    async def online_ready(self) -> bool:
+        """True when the next question will go to a model that does not run on the laptop (a
+        hybrid model's online one), as far as can be told without asking it. A prime then runs
+        beside the answer instead of before it."""
+        ...
+
     async def health(self) -> ComponentHealth: ...
 
     def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:

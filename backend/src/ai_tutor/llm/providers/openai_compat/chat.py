@@ -99,6 +99,12 @@ class OpenAICompatChatModel:
     async def warm(self) -> None:
         """Nothing to load: the model runs on the provider's servers."""
 
+    async def prime(self, system_prefix: str) -> bool:
+        return False  # the provider caches prompts itself
+
+    async def online_ready(self) -> bool:
+        return self._api_key is not None
+
     async def health(self) -> ComponentHealth:
         # No request: health is checked before every question, and the online model's
         # reachability shows on the answer's own request.

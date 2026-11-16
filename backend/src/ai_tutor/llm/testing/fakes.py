@@ -48,10 +48,21 @@ class FakeChatModel:
         self.requests: list[ChatRequest] = []
         self.streams_opened = 0
         self.streams_closed = 0
+        self.online = False  # plays a model that does not run on the laptop
+        self.primed: list[str] = []  # each system prefix it was primed with, in order
 
     async def warm(self) -> None:
         if not self.available:
             raise ModelUnavailable(*UNAVAILABLE)
+
+    async def prime(self, system_prefix: str) -> bool:
+        if not self.available:
+            raise ModelUnavailable(*UNAVAILABLE)
+        self.primed.append(system_prefix)
+        return True
+
+    async def online_ready(self) -> bool:
+        return self.online and self.available
 
     async def health(self) -> ComponentHealth:
         if not self.available:

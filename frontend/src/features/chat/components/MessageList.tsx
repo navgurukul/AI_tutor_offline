@@ -7,8 +7,10 @@ import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
 import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
+import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
 
 interface MessageListProps {
+  conversationId?: string | null;
   messages: ChatMessage[];
   thinking: ThinkingState | null;
   error: Problem | null;
@@ -25,6 +27,7 @@ interface MessageListProps {
 }
 
 export function MessageList({
+  conversationId = null,
   messages,
   thinking,
   error,
@@ -36,26 +39,153 @@ export function MessageList({
   onStopSpeaking,
   onExplainSimpler,
   onRetry,
-  hearing = false,
-  transcript = '',
+  hearing: _hearing = false,
+  transcript: _transcript = '',
 }: MessageListProps) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const autoScrollAllowedRef = useRef(true);
+  const previousConversationId = useRef(conversationId);
+  const previousMessageCount = useRef(messages.length);
+  const previousLayoutState = useRef(`${thinking?.steps.length ?? 0}:${Boolean(error)}`);
+  const ttsFollowEnabledRef = useRef(true);
+  const followingScrollUntilRef = useRef(0);
+  const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
+  const ttsScrollTargetRef = useRef<number | null>(null);
+
   // Messages already there when this chat opened don't animate in.
   const [known] = useState(() => new Set(messages.map((message) => message.id)));
   const perchOn = messages.findLast((message) => message.role === 'student')?.id;
 
-  useEffect(() => {
-    if (scrollerRef.current) {
-      scrollerRef.current.scrollTop = scrollerRef.current.scrollHeight;
+  const isGenerating = busy;
+  const lastMessage = messages.at(-1);
+
+  // Handle manual scroll detection
+  const handleScroll = () => {
+    const container = chatContainerRef.current;
+    if (!container) return;
+    if (performance.now() < followingScrollUntilRef.current) return;
+    if (ttsScrollAnimatorRef.current?.isAnimating()) return;
+    if (speakingId) {
+      const wasFollowing = ttsFollowEnabledRef.current;
+      ttsFollowEnabledRef.current = false;
+
+      const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
+      if (activeWord) {
+        const containerRect = container.getBoundingClientRect();
+        const wordRect = activeWord.getBoundingClientRect();
+        const decision = spokenWordScrollResult({
+          containerTop: containerRect.top,
+          containerHeight: containerRect.height,
+          wordTop: wordRect.top,
+          wordHeight: wordRect.height,
+        });
+        if (!wasFollowing && !decision.shouldScroll) ttsFollowEnabledRef.current = true;
+      }
+      return;
     }
-  }, [messages.length, thinking?.steps.length, error, hearing, transcript]);
+    const isAtBottom = container.scrollHeight - container.scrollTop <= container.clientHeight + 50;
+    if (!isAtBottom) {
+      autoScrollAllowedRef.current = false;
+    } else {
+      autoScrollAllowedRef.current = true;
+    }
+  };
+
+  const suspendTtsForManualScroll = () => {
+    if (!speakingId) return;
+    ttsScrollAnimatorRef.current?.cancel();
+    followingScrollUntilRef.current = 0;
+    ttsFollowEnabledRef.current = false;
+    ttsScrollTargetRef.current = null;
+  };
+
+  useEffect(() => {
+    ttsFollowEnabledRef.current = true;
+    ttsScrollTargetRef.current = null;
+    if (!speakingId) {
+      ttsScrollAnimatorRef.current?.cancel();
+      followingScrollUntilRef.current = 0;
+    }
+  }, [speakingId]);
+
+  useEffect(() => {
+    if (!speakingId || spokenWord < 0) return;
+    const timeout = window.setTimeout(() => {
+      const container = chatContainerRef.current;
+      if (!container || !ttsFollowEnabledRef.current) return;
+      const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
+      if (!activeWord) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const wordRect = activeWord.getBoundingClientRect();
+      const decision = spokenWordScrollResult({
+        containerTop: containerRect.top,
+        containerHeight: containerRect.height,
+        wordTop: wordRect.top,
+        wordHeight: wordRect.height,
+      });
+      if (!decision.shouldScroll) return;
+
+      const target = container.scrollTop + decision.scrollDelta;
+      if (!shouldUpdateTtsScroll(ttsScrollTargetRef.current, target)) return;
+      ttsScrollTargetRef.current = target;
+      followingScrollUntilRef.current = performance.now() + 1200;
+      const reducedMotion = typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      ttsScrollAnimatorRef.current ??= new TtsScrollAnimator();
+      ttsScrollAnimatorRef.current.moveTo(container, target, reducedMotion);
+    }, 120);
+    return () => window.clearTimeout(timeout);
+  }, [speakingId, spokenWord]);
+
+  useEffect(() => () => ttsScrollAnimatorRef.current?.cancel(), []);
+
+  useEffect(() => {
+    const container = chatContainerRef.current;
+    if (!container) return;
+    const conversationChanged = previousConversationId.current !== conversationId;
+    const messageCountChanged = previousMessageCount.current !== messages.length;
+    const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}`;
+    const layoutStateChanged = previousLayoutState.current !== layoutState;
+    const target = messageListScrollTarget({
+      conversationChanged,
+      messageCountChanged,
+      layoutStateChanged,
+      lastMessageRole: lastMessage?.role,
+      generating: isGenerating,
+      userScrolledAway: !autoScrollAllowedRef.current,
+    });
+
+    if (target === 'answer-start') {
+      container.querySelector('[data-answer-start="true"]')?.scrollIntoView({ block: 'start' });
+    } else if (target === 'bottom') {
+      container.scrollTop = container.scrollHeight;
+    }
+
+    if (conversationChanged || (messageCountChanged && lastMessage?.role === 'student')) {
+      autoScrollAllowedRef.current = true;
+    }
+    previousConversationId.current = conversationId;
+    previousMessageCount.current = messages.length;
+    previousLayoutState.current = layoutState;
+  }, [conversationId, messages.length, thinking?.steps.length, error, isGenerating, lastMessage?.role]);
 
   if (messages.length === 0) {
     return null;
   }
 
   return (
-    <div className={styles.scroller} ref={scrollerRef}>
+    <div
+      className={styles.scroller}
+      ref={chatContainerRef}
+      onScroll={handleScroll}
+      onWheel={suspendTtsForManualScroll}
+      onTouchStart={suspendTtsForManualScroll}
+      onPointerDown={suspendTtsForManualScroll}
+    >
       <div className={styles.column} role="log" aria-label="Conversation">
         {messages.map((message) =>
           message.role === 'student' ? (
@@ -95,6 +225,8 @@ export function MessageList({
             {error.detail || 'Something went wrong.'}
           </StatusBanner>
         )}
+
+        <div ref={messagesEndRef} />
       </div>
     </div>
   );

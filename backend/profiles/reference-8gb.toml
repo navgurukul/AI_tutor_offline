@@ -44,10 +44,14 @@ model      = "qwen3.5:2b-q4_K_M"        # D-1; must match packaging/pins/runtime
 num_ctx    = 4096
 keep_alive = -1                         # stay loaded while the app runs; closing it frees the RAM
 think      = false
+# Qwen's chat format before the system text: the tutor primes Ollama with each prompt's fixed
+# start, so a question reads only its excerpts and itself. Remove it for a model with another
+# chat format.
+prime_prompt = "<|im_start|>system\n{prefix}"
 
 [generation]
 temperature = 0.3
-max_tokens  = 400
+max_tokens  = 1600
 
 # What DeepSeek is asked instead, when the hybrid model's online model answers: it does not run on
 # the laptop, so a longer prompt costs the student no time (llm/ports.py ChatRequest.online). Each
@@ -56,7 +60,7 @@ max_tokens  = 400
 # Both evals called DeepSeek directly and did not set thinking; re-check them through the
 # gateway, with thinking disabled, before quoting them for students' laptops.
 [generation.online]
-max_tokens = 600
+max_tokens = 1600              # as long as the local model's, so a long answer is not cut online
 
 [knowledge_base]
 provider     = "local"

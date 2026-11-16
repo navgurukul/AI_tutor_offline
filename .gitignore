@@ -28,6 +28,7 @@ htmlcov/
 
 # Node / frontend
 node_modules/
+.pnpm-store/
 frontend/dist/
 frontend/test-results/
 frontend/playwright-report/

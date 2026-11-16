@@ -182,6 +182,15 @@
   transform: rotate(-8deg);
 }
 
+:is(.mascot.speaking, .speaking) .eyesOpen {
+  opacity: 1 !important;
+}
+
+:is(.mascot.speaking, .speaking) .eyesHappy {
+  opacity: 0 !important;
+  display: none !important;
+}
+
 :is(.mascot.speaking, .speaking) .smile,
 :is(.mascot.speaking, .speaking) .grin {
   opacity: 0 !important;

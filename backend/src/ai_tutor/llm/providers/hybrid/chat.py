@@ -108,6 +108,15 @@ class HybridChatModel:
         # The local model stays loaded, so an answer without internet starts as fast as one with.
         await self._fallback.warm()
 
+    async def prime(self, system_prefix: str) -> bool:
+        # Only the local model reads its prompts on the laptop.
+        return await self._fallback.prime(system_prefix)
+
+    async def online_ready(self) -> bool:
+        """The online model is set up and not skipped after a failure. It can still fail before
+        its first word; the local model then answers."""
+        return self._primary_due() and (await self._primary.health()).status != "unavailable"
+
     async def health(self) -> ComponentHealth:
         fallback = await self._fallback.health()
         if fallback.status != "unavailable" or not self._primary_due():

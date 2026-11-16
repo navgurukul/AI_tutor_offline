@@ -25,6 +25,12 @@ const TURN_EVENTS = new Set<string>([
   'error',
 ]);
 
+/** Gets the model ready for the student's next new chat, so its first answer starts as quickly
+ * as the next ones. Resolves once the model is ready. */
+export async function primeTutor(profileId: string): Promise<void> {
+  await send(`/api/v2/profiles/${profileId}/prime`, { method: 'POST' });
+}
+
 /** Asks a question and yields the answer's events as they arrive. Abort `signal` to stop it. */
 export async function* askQuestion(
   profileId: string,

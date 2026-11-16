@@ -156,7 +156,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
     assert user == "What is inertia?"
     request = tutor.chat.requests[0]
-    assert (request.temperature, request.max_tokens) == (0.3, 400)
+    assert (request.temperature, request.max_tokens) == (0.3, 1600)
 
 
 async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
@@ -615,7 +615,7 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     assert quiet.log.captures == []
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
-    assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 400)
+    assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 1600)
 
 
 SECOND_LAW = replace(
@@ -680,7 +680,7 @@ async def test_the_online_prompt_has_its_own_templates_passages_history_and_limi
     assert online_system.count("Student: ") == 2
     assert online_user == "What is mass?"
     assert (request.online.temperature, request.online.max_tokens) == (0.5, 600)
-    assert (request.temperature, request.max_tokens) == (0.3, 400)
+    assert (request.temperature, request.max_tokens) == (0.3, 1600)
 
 
 async def test_an_online_answer_is_recorded_with_the_prompt_the_online_model_read() -> None:
@@ -735,7 +735,7 @@ async def test_a_local_answer_is_recorded_with_the_local_prompt() -> None:
 
     record = tutor.log.records[-1]
     assert (record.template_set, record.passages_read) == ("poc-v1", 1)
-    assert tutor.log.captures[0].max_tokens == 400
+    assert tutor.log.captures[0].max_tokens == 1600
 
 
 @pytest.mark.parametrize(
@@ -745,3 +745,94 @@ async def test_a_local_answer_is_recorded_with_the_local_prompt() -> None:
 def test_context_settings_out_of_range_are_refused(settings: dict[str, int], message: str) -> None:
     with pytest.raises(ProfileError, match=message):
         ContextSettings(**settings)
+
+
+async def test_a_question_reads_a_prefix_its_system_message_starts_with() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+
+    system, _ = tutor.sent()
+    (prefix,) = tutor.chat.primed
+    assert system.startswith(prefix)
+    assert prefix.endswith("<textbook_excerpts>\n")
+    assert "Subject: Science." in prefix
+
+
+async def test_the_next_questions_in_the_same_class_and_subject_do_not_prime_again() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+    await tutor.ask("What is mass?")
+
+    assert len(tutor.chat.primed) == 1
+
+
+async def test_opening_the_tutor_primes_the_class_without_a_subject() -> None:
+    tutor = Tutor()
+
+    await tutor.service.prime(tutor.profile.profile_id)
+    await tutor.service.prime(tutor.profile.profile_id)  # still fresh: not sent again
+
+    (prefix,) = tutor.chat.primed
+    assert prefix.startswith("You are a friendly, patient, conversational teacher for a Class 9")
+    assert "Subject:" not in prefix
+
+
+async def test_priming_an_unknown_profile_is_refused() -> None:
+    with pytest.raises(ProfileNotFound):
+        await Tutor().service.prime("0" * 32)
+
+
+async def test_when_the_online_model_answers_the_prime_does_not_hold_up_the_answer() -> None:
+    chat = FakeChatModel(REPLY)
+    chat.online = True
+    released = asyncio.Event()
+
+    async def slow_prime(prefix: str) -> bool:
+        await released.wait()
+        chat.primed.append(prefix)
+        return True
+
+    chat.prime = slow_prime  # type: ignore[method-assign]
+    tutor = Tutor(chat)
+
+    events = await asyncio.wait_for(tutor.ask("What is inertia?"), timeout=2)
+
+    assert isinstance(events[-1], AnswerFinished)
+    assert chat.primed == []  # the answer finished while the prime was still being read
+    released.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert len(chat.primed) == 1
+
+
+async def test_a_model_that_cannot_be_primed_is_not_asked_again() -> None:
+    chat = FakeChatModel(REPLY)
+    asked: list[str] = []
+
+    async def cannot(prefix: str) -> bool:
+        asked.append(prefix)
+        return False
+
+    chat.prime = cannot  # type: ignore[method-assign]
+    tutor = Tutor(chat)
+
+    await tutor.ask("What is inertia?")
+    await tutor.service.prime(tutor.profile.profile_id)
+
+    assert len(asked) == 1
+
+
+async def test_a_failed_prime_still_answers(caplog: pytest.LogCaptureFixture) -> None:
+    chat = FakeChatModel(REPLY)
+
+    async def down(prefix: str) -> bool:
+        raise ModelUnavailable("down", "try again")
+
+    chat.prime = down  # type: ignore[method-assign]
+
+    events = await Tutor(chat).ask("What is inertia?")
+
+    assert isinstance(events[-1], AnswerFinished)
+    assert "The model was not primed: down" in caplog.text

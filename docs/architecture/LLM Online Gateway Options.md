@@ -1,6 +1,36 @@
 # Online LLM for the AI Tutor: Cloudflare Workers or our Supabase
 
-*Status: proposal for decision · October 2026*
+*Status: decided, 16 Nov 2026: **Supabase**, in a project of its own. This replaces the
+recommendation in sections 1 and 6, which chose Cloudflare. The decision record is ADR-0013 in
+`AI Tutor Architecture.md`; sections 2–5 are kept as the comparison it was made from.*
+
+## 0. Decision (16 Nov 2026)
+
+The gateway is built on **Supabase Edge Functions** (`supabase/`), in a Supabase project of its own,
+not Ella's. Why it changed from Cloudflare, and what that choice still needs:
+
+| Supabase's drawback (section 5) | Where it stands |
+|---|---|
+| Free projects pause after a week of low activity | **Open.** The gateway project must be on Pro before release (D-11 in the architecture doc). A paused gateway does not break the tutor: every laptop answers with Ollama until it is restored |
+| Blast radius: tutor traffic shares quotas with other apps | Gone: the gateway has a project of its own |
+| Rate limits and analytics must be built | Built (`supabase/migrations`): each answer reserves its tokens against the laptop's and all laptops' daily limits in one atomic call before DeepSeek is asked; stopped answers are charged an estimate; 6 questions a minute and 2 answers at once per laptop; new laptops per hour capped. Usage is plain SQL (`supabase/README.md`) |
+
+What decided it: a database. Reserving tokens atomically, and usage per laptop and per day, are a
+few lines of SQL in Postgres; on Cloudflare they need D1 or KV and more code.
+
+How the build differs from this document's plan:
+
+- **No per-school or per-project tokens (requirement 2).** There are no schools or accounts:
+  anyone with the installer registers a laptop, and the token says only that it registered.
+  Cost is bounded by the limits above instead. Per-organisation codes wait until there are
+  organisations to give them to.
+- **Requirement 7 is not met yet.** The gateway stores no question or answer text, but it keeps
+  each laptop's computer name and the public IP of every answer. Section 8's question 1 is still
+  open, and is now a release blocker (D-10). The installer tells the person installing where
+  questions go.
+- **The first-word timeout is 6 s, not 4 s** (28 Oct 2026 eval: 4 s let 1 in 20 answers fall back).
+  A failure keeps the online model off for as long as it says (until UTC midnight for a used-up
+  daily limit, an hour for a refused token, not at all for a question too long), else 60 s.
 
 ## 1. Summary
 
@@ -20,9 +50,10 @@ We compared two places to host that gateway:
 | **Main risk** | A new platform for the team | Free projects pause after a week of inactivity |
 | **Best when** | We want a light, shared AI gateway for many projects | We want usage records and school accounts in a database we already run |
 
-**Recommendation: Cloudflare Workers with Cloudflare AI Gateway.** The one exception: choose
-**Supabase** if our existing project is on a paid plan *and* we want per-school usage reports in
-its database from day one. Section 6 explains the reasoning.
+**Recommendation (October 2026): Cloudflare Workers with Cloudflare AI Gateway.** The one
+exception: choose **Supabase** if our existing project is on a paid plan *and* we want per-school
+usage reports in its database from day one. Section 6 explains the reasoning. *Replaced by
+section 0: the gateway is on Supabase.*
 
 The app is built so this choice can change later. The tutor only knows a gateway URL and a token,
 so moving between the two is a configuration change, not a rebuild.
@@ -137,7 +168,9 @@ requests to DeepSeek.
 | Our Supabase project is on **Pro**, and we want per-school usage and billing tables now | **Supabase**, in a separate project or with clear quotas |
 | We need user logins (teachers or students) soon | **Supabase** |
 
-### Our choice: Cloudflare Workers + AI Gateway
+### Our choice in October 2026: Cloudflare Workers + AI Gateway
+
+*Replaced on 16 Nov 2026 by section 0: Supabase.*
 
 1. **The job is narrow.** We forward requests and hide a key. We don't need a database for that,
    and Cloudflare gives analytics and rate limits without building them.
@@ -220,7 +253,8 @@ reads `chat_model.fallback.model`.
    laptop keeps its own token, so one laptop can be turned off without affecting the rest.
 2. Pilot in one or two schools. Compare answer quality, speed and cost against Ollama-only.
 3. Update the architecture document. The app is no longer "no network at runtime": it is
-   "works fully offline, and uses the network when present".
+   "works fully offline, and uses the network when present". *Done 16 Nov 2026: ADR-0013, 01 and
+   09.*
 
 ## 8. Open decisions before rollout
 
@@ -229,7 +263,7 @@ reads `chat_model.fallback.model`.
    People's Republic of China. The API's own terms are less clear on location and retention. For
    a product used by minors, this needs a decision from NavGurukul leadership, and perhaps the
    schools, before rollout. Options:
-   - accept it and tell schools,
+   - accept it and tell schools (the installer now tells whoever installs it),
    - send no student names or profile data, only the question (recommended in any case), or
    - route through a provider that hosts DeepSeek's open models elsewhere.
 2. **Should students see which model answered?** For example, a small "online" indicator.

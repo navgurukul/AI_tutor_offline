@@ -8,16 +8,22 @@
 //
 // and its openai_compat client posts to <base_url>/chat/completions.
 //
-// Every answer streams through unchanged. On the way past, the last event's token counts are
-// read and recorded against the laptop, and the laptop's daily total is checked before the
-// next question. A refusal here makes the tutor answer with Ollama instead.
+// Before DeepSeek is asked, the most the answer can cost (the question plus max_tokens) is
+// reserved against the laptop's daily limit and the one for all laptops together, in one
+// database call that also limits questions per minute and answers at once (tutor_reserve).
+// Every answer streams through unchanged. When it ends, the reservation is swapped for the
+// last event's token counts, or for an estimate if it ended without them (tutor_settle). A
+// refusal here makes the tutor answer with Ollama instead.
 //
 // One file with no local imports, so it can also be pasted into the dashboard's editor.
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 // Supabase's runtime: keeps the function alive for work after the response has been sent.
-declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
+// Supabase's hosted runtime has it; edge-runtime run locally may not.
+const edgeRuntime = (globalThis as {
+  EdgeRuntime?: { waitUntil?(promise: Promise<unknown>): void };
+}).EdgeRuntime;
 
 const DEEPSEEK_URL = Deno.env.get("DEEPSEEK_BASE_URL") ?? "https://api.deepseek.com";
 // The laptop's choice of model is ignored: every answer comes from this one.
@@ -49,9 +55,11 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Errors in the OpenAI shape, which the tutor's openai_compat client logs.
-function errorReply(status: number, message: string): Response {
-  return Response.json({ error: { message } }, { status });
+// Errors in the OpenAI shape, which the tutor's openai_compat client logs. retryAfterS, sent as
+// Retry-After, is how long the laptop's hybrid model then answers with Ollama without asking.
+function errorReply(status: number, message: string, retryAfterS?: number): Response {
+  const headers = retryAfterS === undefined ? undefined : { "Retry-After": String(retryAfterS) };
+  return Response.json({ error: { message } }, { status, headers });
 }
 
 function bearerToken(req: Request): string | null {
@@ -92,21 +100,6 @@ Deno.serve(async (req) => {
   if (device === "error") return errorReply(503, "the gateway could not check the token");
   if (!device) return errorReply(401, "token refused");
 
-  const { data: today, error: todayError } = await db
-    .rpc("tutor_today", { p_device_id: device.device_id })
-    .single<{ device_tokens: number; all_tokens: number; all_limit: number }>();
-  if (todayError) {
-    console.error("tutor-llm: daily usage lookup failed", todayError.message);
-    return errorReply(503, "the gateway could not check today's usage");
-  }
-  if (today.device_tokens >= device.daily_token_limit) {
-    return errorReply(429, "this laptop has used today's online answers");
-  }
-  if (today.all_tokens >= today.all_limit) {
-    console.warn(`tutor-llm: all laptops together reached today's ${today.all_limit} tokens`);
-    return errorReply(429, "the online answers for today are used up");
-  }
-
   let body: { messages?: unknown; temperature?: unknown; max_tokens?: unknown };
   try {
     body = await req.json();
@@ -117,9 +110,60 @@ Deno.serve(async (req) => {
   if (!Array.isArray(messages) || messages.length === 0) {
     return errorReply(400, "messages is required");
   }
-  if (JSON.stringify(messages).length > MAX_PROMPT_CHARS) {
+  const promptChars = JSON.stringify(messages).length;
+  if (promptChars > MAX_PROMPT_CHARS) {
     return errorReply(413, "the question is too long for the online model");
   }
+  const maxTokens = Math.min(
+    typeof body.max_tokens === "number" && body.max_tokens > 0 ? body.max_tokens : MAX_TOKENS,
+    MAX_TOKENS,
+  );
+
+  // Held against the limits before DeepSeek is asked: the most this answer can cost.
+  const promptEstimate = tokensFor(promptChars);
+  const reserved = promptEstimate + maxTokens;
+  const { data: reservation, error: reserveError } = await db
+    .rpc("tutor_reserve", {
+      p_device_id: device.device_id,
+      p_model: MODEL,
+      p_tokens: reserved,
+      p_ip: ip,
+    })
+    .single<{ verdict: string; usage_id: number | null }>();
+  if (reserveError) {
+    console.error("tutor-llm: reserving tokens failed", reserveError.message);
+    return errorReply(503, "the gateway could not check today's usage");
+  }
+  if (reservation.verdict !== "ok" || reservation.usage_id === null) {
+    if (reservation.verdict === "all_limit") {
+      console.warn("tutor-llm: all laptops together reached today's limit");
+    }
+    return errorReply(
+      429,
+      REFUSALS[reservation.verdict] ?? "the online model is not available now",
+      retryAfter(reservation.verdict),
+    );
+  }
+  const usageId = reservation.usage_id;
+
+  // Every answer ends once, however it ends: with DeepSeek's counts, or with an estimate of
+  // the question and of the text that reached the laptop.
+  const usage = new UsageReader();
+  let firstByteMs: number | null = null;
+  let settled = false;
+  const settle = (failed = false) => {
+    if (settled) return;
+    settled = true;
+    if (failed) {
+      settleUsage(db, usageId, "upstream_error", 0, null, firstByteMs);
+    } else if (usage.usage) {
+      const counted = (usage.usage.prompt_tokens ?? 0) + (usage.usage.completion_tokens ?? 0);
+      settleUsage(db, usageId, "ok", counted, usage.usage, firstByteMs);
+    } else {
+      const estimate = promptEstimate + tokensFor(usage.streamedChars);
+      settleUsage(db, usageId, "cancelled", estimate, null, firstByteMs);
+    }
+  };
 
   const started = performance.now();
   let upstream: Response;
@@ -136,53 +180,103 @@ Deno.serve(async (req) => {
         thinking: { type: THINKING },
         stream: true,
         stream_options: { include_usage: true },
-        max_tokens: Math.min(
-          typeof body.max_tokens === "number" ? body.max_tokens : MAX_TOKENS,
-          MAX_TOKENS,
-        ),
+        max_tokens: maxTokens,
         ...(typeof body.temperature === "number" ? { temperature: body.temperature } : {}),
       }),
       // The student stopping the answer closes this request, which stops DeepSeek too.
       signal: req.signal,
     });
   } catch (error) {
+    // Stopped by the laptop while DeepSeek was being asked: DeepSeek may have billed the
+    // question, so it is charged. Not reachable: nothing was billed.
+    if (req.signal.aborted) {
+      settle();
+      return errorReply(499, "the laptop closed the request");
+    }
     console.error("tutor-llm: DeepSeek not reachable", String(error));
+    settle(true);
     return errorReply(502, "the online model is not reachable");
   }
-  const firstByteMs = Math.round(performance.now() - started);
+  firstByteMs = Math.round(performance.now() - started);
 
   if (!upstream.ok || !upstream.body) {
     // DeepSeek's own status stays here: a 401 means our key, not the laptop's token.
     const detail = upstream.body ? (await upstream.text()).slice(0, 300) : "";
     console.error(`tutor-llm: DeepSeek answered ${upstream.status}`, detail);
-    record(db, device.device_id, null, firstByteMs, "upstream_error", ip);
-    return errorReply(upstream.status === 429 ? 429 : 502, "the online model could not answer");
+    settle(true);
+    // DeepSeek's own Retry-After, if it sent one, is passed on.
+    const header = upstream.headers.get("Retry-After");
+    const wait = header ? Number(header) : NaN;
+    return errorReply(
+      upstream.status === 429 ? 429 : 502,
+      "the online model could not answer",
+      upstream.status === 429 && Number.isFinite(wait) && wait >= 0 ? wait : undefined,
+    );
   }
 
-  const usage = new UsageReader();
-  // The answer ends once: with its token counts, or with the laptop closing the connection.
-  let ended = false;
-  const end = () => {
-    if (ended) return;
-    ended = true;
-    record(db, device.device_id, usage.usage, firstByteMs, usage.usage ? "ok" : "cancelled", ip);
-  };
-  const passThrough = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      controller.enqueue(chunk);
-      usage.read(chunk);
+  // Read by hand rather than piped, so that every way the answer can end reaches settle: it
+  // finishes, DeepSeek breaks off, or the laptop goes away.
+  const reader = upstream.body.getReader();
+  const passThrough = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        controller.error(error);
+        settle();
+        return;
+      }
+      if (chunk.done) {
+        controller.close();
+        settle();
+        return;
+      }
+      usage.read(chunk.value);
+      controller.enqueue(chunk.value);
     },
-    flush: end,
+    cancel(reason) {
+      settle();
+      return reader.cancel(reason);
+    },
   });
-  req.signal.addEventListener("abort", end);
+  req.signal.addEventListener("abort", () => settle());
 
-  return new Response(upstream.body.pipeThrough(passThrough), {
+  return new Response(passThrough, {
     headers: {
       "Content-Type": upstream.headers.get("Content-Type") ?? "text/event-stream",
       "Cache-Control": "no-cache",
     },
   });
 });
+
+// What the laptop is told when tutor_reserve says no. Any of them makes it answer with Ollama.
+const REFUSALS: Record<string, string> = {
+  busy: "this laptop already has an answer on the way",
+  too_fast: "this laptop is asking too many questions a minute",
+  device_limit: "this laptop has used today's online answers",
+  all_limit: "the online answers for today are used up",
+};
+
+// Seconds until asking again can work: the daily limits reset at UTC midnight.
+function retryAfter(verdict: string): number | undefined {
+  if (verdict === "device_limit" || verdict === "all_limit") {
+    const now = new Date();
+    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    return Math.ceil((midnight - now.getTime()) / 1000);
+  }
+  if (verdict === "busy") return 10; // the answer under way is done by then, or stopped
+  if (verdict === "too_fast") return 60;
+  return undefined;
+}
+
+// Tokens for text DeepSeek did not count for us. English runs about 4 characters a token and
+// Hindi fewer; 3 keeps the estimate on the high side of most of what the tutor sends.
+const CHARS_PER_TOKEN = 3;
+
+function tokensFor(chars: number): number {
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
 
 async function findDevice(
   db: ReturnType<typeof database>,
@@ -208,9 +302,11 @@ interface Usage {
   prompt_cache_hit_tokens?: number;
 }
 
-// Reads the server-sent events going past for the one that carries the token counts.
+// Reads the server-sent events going past: the one that carries the token counts, and how
+// much text has gone to the laptop, for an answer that ends without them.
 class UsageReader {
   usage: Usage | null = null;
+  streamedChars = 0;
   #decoder = new TextDecoder();
   #pending = "";
 
@@ -225,6 +321,10 @@ class UsageReader {
       try {
         const event = JSON.parse(data);
         if (event && typeof event.usage === "object" && event.usage) this.usage = event.usage;
+        const delta = event?.choices?.[0]?.delta;
+        for (const text of [delta?.content, delta?.reasoning_content]) {
+          if (typeof text === "string") this.streamedChars += text.length;
+        }
       } catch {
         // Not ours to judge: the laptop reads the same event and reports it.
       }
@@ -233,26 +333,25 @@ class UsageReader {
 }
 
 // Once per answer, after the response: the laptop does not wait for it.
-function record(
+function settleUsage(
   db: ReturnType<typeof database>,
-  deviceId: string,
-  usage: Usage | null,
-  firstByteMs: number,
+  usageId: number,
   status: "ok" | "cancelled" | "upstream_error",
-  ip: string | null,
+  chargedTokens: number,
+  usage: Usage | null,
+  firstByteMs: number | null,
 ): void {
-  const work = Promise.resolve(db.rpc("tutor_record_usage", {
-    p_device_id: deviceId,
-    p_model: MODEL,
+  const work = Promise.resolve(db.rpc("tutor_settle", {
+    p_usage_id: usageId,
+    p_status: status,
+    p_charged_tokens: chargedTokens,
     p_prompt_tokens: usage?.prompt_tokens ?? null,
     p_completion_tokens: usage?.completion_tokens ?? null,
     p_cache_hit_tokens: usage?.prompt_cache_hit_tokens ?? null,
     p_first_byte_ms: firstByteMs,
-    p_status: status,
-    p_ip: ip,
   }))
     .then(({ error }) => {
       if (error) console.error("tutor-llm: recording usage failed", error.message);
     });
-  EdgeRuntime.waitUntil(work);
+  edgeRuntime?.waitUntil?.(work);
 }

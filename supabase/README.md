@@ -8,13 +8,14 @@ secret.
 ```
 Setup ── computer name + laptop id ──▶ tutor-enroll ──▶ token for this laptop (stored on the laptop)
 Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streamed back unchanged
-                              └─ records tokens per laptop in tutor_usage
+                              ├─ before: reserves the most the answer can cost (tutor_reserve)
+                              └─ after: swaps it for what it cost (tutor_settle)
 ```
 
 | Path | What it is |
 |---|---|
-| `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops |
-| `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, the laptop's daily limit and the limit for all laptops together, forces the model, caps `max_tokens`, streams DeepSeek's answer, records its token counts and the public IP it was asked from |
+| `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
+| `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
@@ -50,7 +51,8 @@ The same, without the CLI:
 
 1. **Tables.** SQL Editor → New query → paste all of
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
-   `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`).
+   `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
+   `20261116120000_tutor_reserve_tokens.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
@@ -85,10 +87,20 @@ The limits are in the Table Editor, and take effect on the next question; no red
 | `tutor_settings` | `global_daily_token_limit` | 5,000,000 | All laptops together, per UTC day |
 | `tutor_settings` | `max_new_devices_per_hour` | 30 | New registrations per hour |
 | `tutor_settings` | `default_daily_token_limit` | 200,000 | A new laptop's daily limit |
+| `tutor_settings` | `max_questions_per_minute` | 6 | Questions one laptop may ask per minute |
+| `tutor_settings` | `max_open_answers_per_device` | 2 | Answers of one laptop streaming at once |
+| `tutor_settings` | `open_answer_seconds` | 120 | How long an answer whose end was never heard counts as streaming |
 | `tutor_devices` | `daily_token_limit` | from the above | One laptop's daily limit |
 
+Every answer reserves the most it can cost (its question, at about 3 characters a token, plus
+`max_tokens`) before DeepSeek is asked, so questions sent at the same moment cannot all slip
+under a limit. When it ends, the reservation becomes what DeepSeek counted. An answer the
+laptop stopped before DeepSeek's counts arrived is charged an estimate (the question plus the
+text sent so far), not 0, and one whose end the gateway never heard about keeps its whole
+reservation. A laptop near its limit is refused a long question it might not fit.
+
 Past a limit the laptop answers with Ollama until the next UTC day. Turning a laptop off stops
-its token at once:
+its tokens at once, and it gets no new one by registering again:
 
 ```sql
 update tutor_devices set enabled = false where label = 'DESKTOP-4F2K9';

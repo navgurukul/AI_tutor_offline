@@ -1,5 +1,7 @@
 """The hybrid model on two fake models: when the online one answers, and when the local one does."""
 
+import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import replace
 
@@ -90,6 +92,22 @@ async def test_after_a_failure_the_online_model_is_skipped_until_the_cooldown_en
     primary.fail_after_words = None  # back online
     clock.now = 61.0
     assert await answer(model) == (ONLINE_REPLY, primary.id)
+
+
+async def test_an_online_answer_with_no_words_gives_way_to_the_local_one() -> None:
+    # DeepSeek's content filter, or DeepSeek too busy: finished, with nothing to read.
+    clock = Clock()
+    primary, fallback = online(), local()
+    primary.reply = ""
+    model = hybrid(primary, fallback, clock)
+
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    assert fallback.requests == [REQUEST]
+    assert primary.streams_closed == 1
+
+    clock.now = 30.0
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    assert len(primary.requests) == 1  # in its cooldown, like any other failure
 
 
 async def test_an_online_model_with_no_token_is_skipped_without_trying() -> None:
@@ -215,3 +233,74 @@ async def test_offline_the_local_model_reads_the_local_prompt() -> None:
     assert fallback.requests == [REQUEST]  # without the online prompt
     completed = events[-1]
     assert isinstance(completed, Completed) and not completed.online
+
+
+class Refusing(FakeChatModel):
+    """An online model whose every answer is refused before its first word, saying when to
+    ask again, as the gateway's 413 and 429 replies do."""
+
+    def __init__(self, retry_after_s: float | None) -> None:
+        super().__init__(ONLINE_REPLY)
+        self.id = "openai_compat:deepseek-flash"
+        self.retry_after_s = retry_after_s
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        self.requests.append(request)
+        error = ModelUnavailable("refused")
+        error.retry_after_s = self.retry_after_s
+        raise error
+        yield  # an async generator, like every model's stream
+
+
+async def test_a_question_too_long_for_the_online_model_does_not_pause_it() -> None:
+    primary, fallback = Refusing(retry_after_s=0.0), local()
+    model = hybrid(primary, fallback)
+
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    await answer(model)
+    assert len(primary.requests) == 2  # the next question tried it again at once
+
+
+async def test_a_failure_that_says_when_to_ask_again_pauses_that_long() -> None:
+    clock = Clock()
+    primary, fallback = Refusing(retry_after_s=3600.0), local()  # a used-up daily limit
+    model = hybrid(primary, fallback, clock)
+    await answer(model)
+
+    clock.now = 61.0  # past cooldown_s, short of the hour
+    await answer(model)
+    assert len(primary.requests) == 1
+
+    clock.now = 3601.0
+    await answer(model)
+    assert len(primary.requests) == 2
+
+
+class Stalling(FakeChatModel):
+    """Two words, then nothing: a connection that stays open with no more of the answer."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        self.requests.append(request)
+        try:
+            yield TextDelta("Inertia")
+            yield TextDelta(" is")
+            await asyncio.sleep(60)
+        finally:
+            self.streams_closed += 1
+
+
+async def test_an_online_answer_that_stalls_between_words_ends_with_a_timeout() -> None:
+    clock = Clock()
+    primary, fallback = Stalling(ONLINE_REPLY), local()
+    settings = HybridSettings(first_token_timeout_s=1.0, cooldown_s=60.0, word_timeout_s=0.05)
+    model = HybridChatModel(primary, fallback, settings, clock=clock)
+
+    words: list[str] = []
+    with pytest.raises(ModelTimeout):
+        async for event in model.stream(REQUEST):
+            if isinstance(event, TextDelta):
+                words.append(event.text)
+
+    assert "".join(words) == "Inertia is"
+    assert primary.streams_closed == 1
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)  # in its cooldown

@@ -36,7 +36,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
-from ai_tutor.tutor.turns import AcceptedTurn
+from ai_tutor.tutor.turns import AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
 INERTIA = Passage(
@@ -705,6 +705,27 @@ async def test_an_online_answer_is_recorded_with_the_prompt_the_online_model_rea
     profile_id, session_id = tutor.profile.profile_id, tutor.session.session_id
     stored = tutor.sessions.turn(profile_id, session_id, finished.turn_id)
     assert len(stored.sources) == 2
+
+
+async def test_deepseek_reads_its_own_template_set_and_ollama_keeps_the_short_one() -> None:
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY),
+        passages=(INERTIA, SECOND_LAW),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.messages[0].content.startswith(
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
+    )
+    online_system = request.online.messages[0].content
+    assert online_system.startswith("You are a friendly, patient and knowledgeable AI teacher")
+    assert "The student is in Class 9. Subject: Science." in online_system
+    assert tutor.log.records[-1].template_set == "deepseek-v1"
 
 
 async def test_a_local_answer_is_recorded_with_the_local_prompt() -> None:

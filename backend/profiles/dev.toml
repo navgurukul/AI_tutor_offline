@@ -22,7 +22,10 @@ preload = true
 provider              = "hybrid"
 first_token_timeout_s = 6.0     # the online model's first word, or Ollama answers; 4 s let 1 in 20
                                 # DeepSeek answers fall back (28 Oct 2026 eval: slowest start 6.6 s)
-cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it
+cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it,
+                                # unless the failure says how long (a used-up daily limit: until
+                                # UTC midnight; a refused token: an hour; a question too long: 0)
+word_timeout_s        = 10.0    # once it has started, the longest gap between two words
 
 [chat_model.primary]
 provider = "openai_compat"
@@ -31,6 +34,8 @@ provider = "openai_compat"
 base_url    = "https://api.deepseek.com"
 model       = "deepseek-flash"
 api_key_env = "AITUTOR_LLM_API_KEY"
+thinking    = "disabled"        # as the gateway enforces: a developer calling DeepSeek directly
+                                # gets the same answers, and the same timings, as a laptop
 
 [chat_model.fallback]
 provider   = "ollama"
@@ -48,6 +53,8 @@ max_tokens  = 400
 # the laptop, so a longer prompt costs the student no time (llm/ports.py ChatRequest.online). Each
 # [*.online] section names only what differs from the section above it. The 28 Oct 2026 eval
 # graded this 2.0/2.0 for correctness and groundedness, against 1.8 with Ollama's prompt.
+# Both evals called DeepSeek directly and did not set thinking; re-check them through the
+# gateway, with thinking disabled, before quoting them for students' laptops.
 [generation.online]
 max_tokens = 600
 
@@ -72,6 +79,11 @@ history_turns     = 3
 
 [prompts]
 template_set = "poc-v1"
+
+# DeepSeek's own wording: longer and more detailed, which costs a model off the laptop no time.
+# Ollama keeps poc-v1, short enough for a 2B model on the laptop's CPU to answer quickly.
+[prompts.online]
+template_set = "deepseek-v1"
 
 [logging]
 level           = "INFO"

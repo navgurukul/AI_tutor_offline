@@ -16,6 +16,7 @@ from typing import Any, Literal
 import httpx
 
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TutorError
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm.ports import (
@@ -42,6 +43,10 @@ NOT_REACHABLE = (
 STOPPED_RESPONDING = ("The online AI model stopped responding.", "Please ask again.")
 COULD_NOT_ANSWER = ("The online AI model couldn't answer that.", "Please ask again.")
 
+# A refused token stays refused until the launcher registers the laptop again, which takes
+# effect at the next start: asking every minute would only add a refusal to every question.
+TOKEN_REFUSED_RETRY_S = 3600.0
+
 
 @dataclass(frozen=True)
 class OpenAICompatSettings:
@@ -53,12 +58,18 @@ class OpenAICompatSettings:
     connect_timeout_s: float = 5.0
     # The longest wait between two parts of the answer.
     read_timeout_s: float = 60.0
+    # DeepSeek's thinking before it answers: "enabled", "disabled", or "" to send nothing and
+    # leave it to the provider. NavGurukul's gateway enforces its own setting whatever is sent;
+    # sending the same here makes DeepSeek called directly (dev.toml) behave like the gateway.
+    thinking: str = ""
 
 
 def create_chat_model(
     settings: Mapping[str, Any], ctx: ProviderContext
 ) -> "OpenAICompatChatModel":
     read = read_settings(OpenAICompatSettings, settings, ctx.section)
+    if read.thinking not in ("", "enabled", "disabled"):
+        raise ProfileError(f'{ctx.section}.thinking: expected "enabled", "disabled" or ""')
     return OpenAICompatChatModel(read, os.environ.get(read.api_key_env) or None)
 
 
@@ -107,6 +118,8 @@ class OpenAICompatChatModel:
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
         }
+        if self._settings.thinking:
+            payload["thinking"] = {"type": self._settings.thinking}
         finish: str | None = None
         usage: Mapping[str, Any] = {}
         try:
@@ -115,7 +128,9 @@ class OpenAICompatChatModel:
             async with self._client.stream("POST", "chat/completions", json=payload) as response:
                 if response.is_error:
                     await response.aread()
-                    raise self._refused(response.status_code, response.text)
+                    raise self._refused(
+                        response.status_code, response.text, response.headers.get("retry-after")
+                    )
                 async for line in response.aiter_lines():
                     data = _event_data(line)
                     if data is None:
@@ -138,6 +153,9 @@ class OpenAICompatChatModel:
         if finish is None:
             logger.warning("%s's stream ended without a finish reason", self.id)
             raise ModelUnavailable(*COULD_NOT_ANSWER)
+        if finish not in ("stop", "length"):
+            # content_filter or insufficient_system_resource, often with no text at all.
+            logger.warning("%s finished with %s", self.id, finish)
         reason: Literal["stop", "length"] = "length" if finish == "length" else "stop"
         yield Completed(_usage(usage), reason)
 
@@ -154,17 +172,32 @@ class OpenAICompatChatModel:
         logger.warning("%s request failed: %r", self.id, error)
         return ModelUnavailable(*NOT_REACHABLE)
 
-    def _refused(self, status: int, body: str) -> TutorError:
+    def _refused(self, status: int, body: str, retry_after: str | None) -> TutorError:
         why = {
             401: "the token was refused",
             402: "the account has no balance left",
             403: "the token was refused",
+            413: "the question was too long",
             429: "too many requests",
         }.get(status, "the request failed")
         logger.warning("%s answered %s (%s): %s", self.id, status, why, body[:200])
+        error = ModelUnavailable(*(NOT_SET_UP if status in (401, 403) else COULD_NOT_ANSWER))
         if status in (401, 403):
-            return ModelUnavailable(*NOT_SET_UP)
-        return ModelUnavailable(*COULD_NOT_ANSWER)
+            error.retry_after_s = TOKEN_REFUSED_RETRY_S
+        elif status == 413:
+            error.retry_after_s = 0.0  # this question's own: the next one may be fine
+        else:
+            error.retry_after_s = _seconds(retry_after)
+        return error
+
+
+def _seconds(retry_after: str | None) -> float | None:
+    """A Retry-After header in seconds; None when it is missing or an HTTP date."""
+    try:
+        seconds = float(retry_after) if retry_after else None
+    except ValueError:
+        return None
+    return seconds if seconds is not None and seconds >= 0 else None
 
 
 def _event_data(line: str) -> str | None:

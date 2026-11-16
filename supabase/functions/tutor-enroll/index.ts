@@ -4,12 +4,19 @@
 //   {"install_id": "...", "label": "DESKTOP-4F2K9"}   (the computer's name)
 //   → 200 {"token": "tut_..."}
 //
+//   GET /functions/v1/tutor-enroll   with  Authorization: Bearer tut_...
+//   → 200 the token works, 401 the gateway does not know it, 403 its laptop was turned off
+//
+// The launcher checks its token once a day with the GET and registers again on a 401, as after
+// the database was reset.
+//
 // Anyone with the installer can register, so registering is limited instead: so many new
 // laptops an hour (tutor_settings), and each laptop's own daily limit in tutor-llm.
 //
 // install_id is the same for every Windows user of a laptop, so registering the same install_id
 // again adds a token and updates its name: each user's token keeps working, and the laptop keeps
-// one usage history and one daily limit. A laptop that was turned off stays off. The token is
+// one usage history and one daily limit. A laptop that was turned off stays off: it gets a 403
+// and no new token. The token is
 // returned once and only its SHA-256 is stored, in tutor_device_tokens.
 //
 // The public IP the request came from (the school's router or a phone's hotspot, not the
@@ -59,7 +66,8 @@ function errorReply(status: number, message: string): Response {
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== "POST") return errorReply(405, "POST only");
+  if (req.method === "GET") return checkToken(req);
+  if (req.method !== "POST") return errorReply(405, "GET or POST only");
 
   let body: { install_id?: unknown; label?: unknown };
   try {
@@ -78,10 +86,14 @@ Deno.serve(async (req) => {
   const db = database();
   const { data: existing, error: lookupError } = await db
     .from("tutor_devices")
-    .select("device_id")
+    .select("device_id, enabled")
     .eq("install_id", install_id)
     .maybeSingle();
   if (lookupError) return failed("device lookup", lookupError.message);
+  if (existing && !existing.enabled) {
+    console.warn(`tutor-enroll: ${install_id} is turned off; no new token`);
+    return errorReply(403, "this laptop is turned off for online answers");
+  }
 
   const token = newDeviceToken();
   const tokenHash = await sha256Hex(token);
@@ -141,4 +153,21 @@ Deno.serve(async (req) => {
 function failed(step: string, message: string): Response {
   console.error(`tutor-enroll: ${step} failed`, message);
   return errorReply(500, "could not register, try again later");
+}
+
+// Whether a laptop's token still works, without spending anything: the launcher's daily check.
+async function checkToken(req: Request): Promise<Response> {
+  const match = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i);
+  if (!match) return errorReply(401, "missing token");
+  const { data, error } = await database()
+    .from("tutor_device_tokens")
+    .select("tutor_devices!inner(enabled)")
+    .eq("token_hash", await sha256Hex(match[1]))
+    .maybeSingle<{ tutor_devices: { enabled: boolean } }>();
+  if (error) return failed("token lookup", error.message);
+  if (!data) return errorReply(401, "token refused");
+  if (!data.tutor_devices.enabled) {
+    return errorReply(403, "this laptop is turned off for online answers");
+  }
+  return Response.json({ ok: true });
 }

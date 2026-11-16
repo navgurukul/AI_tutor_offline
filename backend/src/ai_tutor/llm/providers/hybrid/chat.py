@@ -2,13 +2,17 @@
 
 `primary` is the online model (DeepSeek through the AI gateway); `fallback` the local one
 (Ollama). Each question tries the online model first. If it fails before its first word, which
-happens when there is no internet, the gateway is down, the token is refused or the first word
-takes longer than `first_token_timeout_s`, the local model answers the same question. The online
-model is then skipped for `cooldown_s`, so an offline laptop does not wait on it for every
-question, and tried again after that.
+happens when there is no internet, the gateway is down, the token is refused, the first word
+takes longer than `first_token_timeout_s` or the answer ends with no words at all (DeepSeek's
+content filter, or DeepSeek too busy), the local model answers the same question. The online
+model is then skipped for a while, so an offline laptop does not wait on it for every question,
+and tried again after that. How long depends on the failure: as long as the online model's
+error says (`TutorError.retry_after_s`: none for a question too long for it, until UTC midnight
+for a used-up daily limit, an hour for a refused token), or `cooldown_s` when it does not say.
 
-Words already shown cannot be taken back, so a failure after the first word ends that answer
-with its error, and the next question goes to the local model.
+Words already shown cannot be taken back, so a failure after the first word, or a gap of more
+than `word_timeout_s` between two words, ends that answer with its error, and the next question
+goes to the local model.
 
     [chat_model]
     provider = "hybrid"
@@ -31,7 +35,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ai_tutor.common.errors import TutorError
+from ai_tutor.common.errors import ModelTimeout, TutorError
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
@@ -46,8 +50,17 @@ logger = logging.getLogger(__name__)
 class HybridSettings:
     # The online model's first word must arrive within this, or the local model answers.
     first_token_timeout_s: float = 4.0
-    # After the online model fails, the local model answers for this long without trying it.
+    # After the online model fails, the local model answers for this long without trying it,
+    # unless the failure says how long itself (TutorError.retry_after_s).
     cooldown_s: float = 60.0
+    # Once the online answer has started, the longest gap between two of its words before it
+    # is given up on; the read timeout under it is a minute.
+    word_timeout_s: float = 10.0
+
+
+# The longest any failure keeps the online model off, whatever a server's Retry-After says.
+LONGEST_PAUSE_S = 24 * 3600.0
+STALLED = ("The online AI model stopped in the middle of the answer.", "Please ask again.")
 
 
 def create_chat_model(settings: Mapping[str, Any], ctx: ProviderContext) -> "HybridChatModel":
@@ -110,24 +123,44 @@ class HybridChatModel:
         if self._primary_due() and (await self._primary.health()).status != "unavailable":
             online = request.online is not None
             primary = self._primary.stream(request.online or local_request)
+            first: ChatEvent | None = None
             try:
                 async with asyncio.timeout(self._settings.first_token_timeout_s):
                     first = await anext(primary)
             except (TutorError, TimeoutError, StopAsyncIteration) as error:
                 await primary.aclose()
-                self._primary_failed(error, before_first_word=True)
+                self._primary_failed(_reason(error), self._pause(error), before_first_word=True)
             except BaseException:
                 await primary.aclose()
                 raise
             else:
+                if isinstance(first, Completed):
+                    # It finished before its first word (DeepSeek's content filter, or DeepSeek
+                    # too busy): nothing for the student to read, so the local model answers
+                    # rather than a blank answer being shown.
+                    await primary.aclose()
+                    self._primary_failed(
+                        "EMPTY_ANSWER", self._settings.cooldown_s, before_first_word=True
+                    )
+                    first = None
+            if first is not None:
                 self._primary_answered()
                 async with aclosing(primary):
                     try:
                         yield _answered_by(first, self._primary.id, online=online)
-                        async for event in primary:
+                        while True:
+                            try:
+                                async with asyncio.timeout(self._settings.word_timeout_s):
+                                    event = await anext(primary)
+                            except StopAsyncIteration:
+                                break
+                            except TimeoutError:
+                                raise ModelTimeout(*STALLED) from None
                             yield _answered_by(event, self._primary.id, online=online)
                     except TutorError as error:
-                        self._primary_failed(error, before_first_word=False)
+                        self._primary_failed(
+                            _reason(error), self._pause(error), before_first_word=False
+                        )
                         raise
                 return
         async with aclosing(self._fallback.stream(local_request)) as fallback:
@@ -143,24 +176,25 @@ class HybridChatModel:
     def _primary_due(self) -> bool:
         return self._clock() >= self._skip_primary_until
 
-    def _primary_failed(self, error: BaseException, *, before_first_word: bool) -> None:
-        self._skip_primary_until = self._clock() + self._settings.cooldown_s
-        if isinstance(error, TutorError):
-            reason = error.code
-        elif isinstance(error, TimeoutError):
-            reason = "FIRST_WORD_TIMEOUT"
-        else:
-            reason = "NO_ANSWER"
+    def _pause(self, error: BaseException) -> float:
+        """How long the online model is skipped after this failure."""
+        if isinstance(error, TutorError) and error.retry_after_s is not None:
+            return min(error.retry_after_s, LONGEST_PAUSE_S)
+        return self._settings.cooldown_s
+
+    def _primary_failed(self, reason: str, pause_s: float, *, before_first_word: bool) -> None:
+        self._skip_primary_until = self._clock() + pause_s
         self._primary_failing = True
+        skipped = f"for the next {pause_s:g} s" if pause_s > 0 else "for this question only"
         log_event(
             logger,
             "llm.online_failed",
-            f"{self._primary.id} failed ({reason}); {self._fallback.id} answers for the next "
-            f"{self._settings.cooldown_s:g} s",
+            f"{self._primary.id} failed ({reason}); {self._fallback.id} answers {skipped}",
             level=logging.WARNING,
             chat_model=self._primary.id,
             code=reason,
             before_first_word=before_first_word,
+            pause_s=pause_s,
         )
 
     def _primary_answered(self) -> None:
@@ -170,6 +204,15 @@ class HybridChatModel:
                 logger, "llm.online_back", f"{self._primary.id} answers again",
                 chat_model=self._primary.id,
             )
+
+
+def _reason(error: BaseException) -> str:
+    """The code the failure is logged under."""
+    if isinstance(error, TutorError):
+        return error.code
+    if isinstance(error, TimeoutError):
+        return "FIRST_WORD_TIMEOUT"
+    return "NO_ANSWER"
 
 
 def _answered_by(event: ChatEvent, model_id: str, *, online: bool = False) -> ChatEvent:

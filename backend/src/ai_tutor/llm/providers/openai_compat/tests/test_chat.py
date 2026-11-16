@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext
 from ai_tutor.llm import ChatEvent, ChatMessage, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.llm.providers.openai_compat import (
@@ -182,3 +183,50 @@ def test_the_factory_reads_the_token_from_the_named_variable(
 
     assert model.id == f"openai_compat:{MODEL}"
     assert model._api_key == "from-env"
+
+
+def refusing(status: int, **headers: str) -> Handler:
+    return lambda _: httpx.Response(status, json={"error": {"message": "no"}}, headers=headers)
+
+
+async def refusal(handler: Handler) -> ModelUnavailable:
+    with pytest.raises(ModelUnavailable) as caught:
+        await collect(model_with(handler))
+    return caught.value
+
+
+async def test_a_question_too_long_says_to_ask_again_at_once() -> None:
+    assert (await refusal(refusing(413))).retry_after_s == 0.0
+
+
+async def test_a_refusal_with_retry_after_says_when_to_ask_again() -> None:
+    assert (await refusal(refusing(429, **{"Retry-After": "5400"}))).retry_after_s == 5400.0
+    assert (await refusal(refusing(429))).retry_after_s is None
+    date = "Wed, 21 Oct 2026 07:28:00 GMT"
+    assert (await refusal(refusing(429, **{"Retry-After": date}))).retry_after_s is None
+
+
+async def test_a_refused_token_is_not_asked_again_for_an_hour() -> None:
+    assert (await refusal(refusing(401))).retry_after_s == 3600.0
+
+
+@pytest.mark.parametrize(("thinking", "sent"), [("disabled", {"type": "disabled"}), ("", None)])
+async def test_thinking_is_sent_only_when_the_profile_names_it(
+    thinking: str, sent: dict[str, str] | None
+) -> None:
+    payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, content=sse(word("Inertia", "stop"), "[DONE]"))
+
+    await collect(model_with(handler, thinking=thinking))
+
+    assert payloads[0].get("thinking") == sent
+
+
+def test_the_factory_refuses_an_unknown_thinking_value() -> None:
+    settings = {"base_url": BASE_URL, "model": MODEL, "thinking": "off"}
+
+    with pytest.raises(ProfileError, match="thinking"):
+        create_chat_model(settings, ProviderContext("chat_model.primary"))

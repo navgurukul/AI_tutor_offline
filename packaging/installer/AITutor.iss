@@ -271,6 +271,21 @@ begin
   Result := Top + Line.Height + ScaleY(6);
 end;
 
+{ A line to read rather than a check: a blue "i" in place of the tick. }
+function AddNotice(Top: Integer; Text: String): Integer;
+var
+  Mark, Line: TNewStaticText;
+begin
+  Mark := AddLabel(StartPage, Top, 'i');
+  Mark.Width := ScaleX(16);
+  Mark.Font.Style := [fsBold];
+  Mark.Font.Color := $C06000;
+  Line := AddLabel(StartPage, Top, Text);
+  Line.Left := ScaleX(20);
+  Line.Width := StartPage.SurfaceWidth - ScaleX(20);
+  Result := Top + Line.Height + ScaleY(6);
+end;
+
 #ifdef Lite
 { A path as typed or pasted: no quotes, outer spaces or trailing backslash. }
 function Clean(Path: String): String;
@@ -558,9 +573,15 @@ begin
   CreatePathsPage;
   AfterID := PathsPage.ID;
 #endif
+#if LlmGateway != ""
+  StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
+    'Ask questions about your textbooks, by voice or text. After its first start, the AI ' +
+    'Tutor works without internet, and answers better when it has internet.');
+#else
   StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
     'Ask questions about your textbooks, by voice or text. Everything runs on this laptop: ' +
     'after its first start, the AI Tutor works without internet.');
+#endif
 
   Heading := AddLabel(StartPage, 0, 'This laptop');
   Heading.Font.Style := [fsBold];
@@ -576,6 +597,12 @@ begin
 #endif
   Top := AddCheck(Top, True, 'AI models: ' + GB({#ModelsMB}) + ' to download, once, the first ' +
     'time the AI Tutor starts. It needs internet then, and carries on if it is interrupted.');
+#if LlmGateway != ""
+  { Privacy: say before installing where questions go when there is internet (D2). }
+  Top := AddNotice(Top, 'Online answers: when this laptop has internet, students'' questions, ' +
+    'with the textbook passages they need, go through NavGurukul''s server to DeepSeek, an AI ' +
+    'service that stores data in China. Without internet, the AI Tutor answers on this laptop.');
+#endif
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
   SiteIdEdit := TNewEdit.Create(StartPage);

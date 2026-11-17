@@ -5,6 +5,10 @@ class TutorError(Exception):
     code = "INTERNAL"
     status = 503
     title = "Something went wrong"
+    # When asking again can help: None for no idea, 0 for at once (the failure was this
+    # request's own), or seconds, as a server's Retry-After says. The hybrid model waits this
+    # long before trying its online model again.
+    retry_after_s: float | None = None
 
     def __init__(
         self, code: str, detail: str, *, hint: str | None = None,

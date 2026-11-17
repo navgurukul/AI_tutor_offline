@@ -72,6 +72,7 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
 
     started, retrieval, completed = events[0][2], events[1][2], events[-1][2]
     assert started["model"] == "fake:scripted"
+    assert completed["model"] == "fake:scripted"
     assert (started["profile_id"], started["session_id"], started["seq"]) == (
         profile_id,
         session_id,
@@ -90,7 +91,8 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
 
 
 def test_emojis_survive_sse_completed_answer_and_stored_turn(client_with: Any) -> None:
-    reply = "Hello! 👋 Welcome to the lesson. ⚡ Today we will learn about energy. 🚀"
+    # Not opening with "Hello!", which the tutor drops from an answer to a question.
+    reply = "👋 Welcome to the lesson. ⚡ Today we will learn about energy. 🚀"
     client = client_with(reply=reply)
     profile_id = new_profile(client)
     session_id = start_session(client, profile_id)
@@ -222,7 +224,9 @@ def test_a_failure_mid_answer_ends_the_stream_with_an_error_event(
 
     events = parse_events(ask(client, new_profile(client), None, "What is inertia?").text)
 
-    assert [name for _, name, _ in events][-3:] == ["answer.delta", "answer.delta", "error"]
+    assert [name for _, name, _ in events][-2:] == ["answer.delta", "error"]
+    shown = "".join(data["text"] for _, name, data in events if name == "answer.delta")
+    assert shown == "Inertia is"  # the words before the failure, then the error
     assert events[-1][2]["code"] == "LLM_TIMEOUT"
 
 

@@ -362,12 +362,13 @@ class SqliteTutorStore:
             with self._write() as conn:
                 conn.execute(
                     "UPDATE turns SET status = ?, answer = ?, finish_reason = ?, error_code = ?, "
-                    "sources = ?, prompt_tokens = ?, completion_tokens = ?, retrieval_ms = ?, "
-                    "prefill_ms = ?, ttft_ms = ?, total_ms = ?, completed_at = ? "
-                    "WHERE turn_id = ?",
+                    "sources = ?, model = ?, prompt_tokens = ?, completion_tokens = ?, "
+                    "retrieval_ms = ?, prefill_ms = ?, ttft_ms = ?, total_ms = ?, "
+                    "completed_at = ? WHERE turn_id = ?",
                     (
                         turn.status, turn.answer, turn.finish_reason, turn.error_code,
-                        _sources_json(turn.sources), turn.prompt_tokens, turn.completion_tokens,
+                        _sources_json(turn.sources), turn.model, turn.prompt_tokens,
+                        turn.completion_tokens,
                         turn.retrieval_ms, turn.prefill_ms, turn.ttft_ms, turn.total_ms,
                         _iso_or_none(turn.completed_at), turn.turn_id,
                     ),

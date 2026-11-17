@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
-import { askQuestion } from '../../api/endpoints/turns';
+import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
 import type { Problem, Session, Source, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
@@ -51,6 +51,7 @@ function turnMessages(turn: Turn): ChatMessage[] {
       text: turn.answer,
       source: first ? formatSource(first) : undefined,
       rawSources: turn.sources,
+      model: turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
   }
@@ -218,6 +219,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     stopSpeaking();
     if (activeProfile) void refreshSessions(activeProfile.id);
   }, [activeProfile?.id]);
+
+  // The model reads the start every prompt shares once, for this student's class, so the first
+  // answer starts as quickly as the next ones. Only a speed-up: failures are ignored.
+  useEffect(() => {
+    if (activeProfile) primeTutor(activeProfile.id).catch(() => {});
+  }, [activeProfile?.id, activeProfile?.classNum]);
 
   const setVoiceSettings = (update: Partial<VoiceSettings>) => {
     setVoiceSettingsState((prev) => ({ ...prev, ...update }));
@@ -413,6 +420,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let accumulatedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
+    let answeredBy: string | undefined;
 
     const showAnswer = () => {
       const answer: ChatMessage = {
@@ -421,6 +429,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         text: accumulatedText,
         source: retrievedSource,
         rawSources,
+        model: answeredBy,
         at: Date.now(),
       };
       updateMessages(chatKey, (list) =>
@@ -523,6 +532,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           showAnswer();
         } else if (event.type === 'answer.completed') {
           accumulatedText = event.data.answer;
+          answeredBy = event.data.model;
           showAnswer();
           if (event.data.finish_reason === 'length') {
             setError({

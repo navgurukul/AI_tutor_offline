@@ -204,6 +204,7 @@ export function MessageList({
               text={message.text}
               source={message.source}
               fresh={!known.has(message.id)}
+              model={message.model}
               speaking={message.id === speakingId}
               spokenWord={spokenWord}
               onHearAgain={onSpeak ? () => onSpeak(message) : undefined}

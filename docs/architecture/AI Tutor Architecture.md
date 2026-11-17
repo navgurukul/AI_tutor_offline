@@ -35,6 +35,7 @@ The architecture of the production offline AI Tutor in one file: the overview an
   - [ADR-0010 · Engines are providers behind ports, chosen by a profile](#adr-0010--engines-are-providers-behind-ports-chosen-by-a-profile)
   - [ADR-0011 · A new repository: backend and frontend at the root, the backend split by component](#adr-0011--a-new-repository-backend-and-frontend-at-the-root-the-backend-split-by-component)
   - [ADR-0012 · Chrome's on-device recognizer first, Sherpa as the fallback](#adr-0012--chromes-on-device-recognizer-first-sherpa-as-the-fallback)
+  - [ADR-0013 · An optional online model: DeepSeek through a Supabase gateway, Ollama as the fallback](#adr-0013--an-optional-online-model-deepseek-through-a-supabase-gateway-ollama-as-the-fallback)
 - [Architecture pack changelog](#architecture-pack-changelog)
 - [API contract (openapi.yaml)](#api-contract-openapiyaml)
 
@@ -206,7 +207,9 @@ Replace roles with names once the team is staffed.
 A CBSE student in Class 8–12 asks a question about their textbook, by voice or by typing.
 The tutor finds the relevant passages in the textbook and explains the answer in plain
 language, on screen and aloud in an Indian English voice. Everything runs on the student's
-school laptop with no internet connection.
+school laptop with no internet connection. When the laptop does have internet, a better model,
+DeepSeek, writes the answers through NavGurukul's gateway; without it, the laptop's own model
+does, with no step from the student (ADR-0013).
 
 ### 2. Scope of version 1
 
@@ -227,7 +230,7 @@ code but not part of the v1 API.
 
 | Constraint | Consequence for the design |
 |---|---|
-| **No internet at runtime**; at install, often only a slow, shared connection | The installer carries the program and the textbook library. The models (about 2.5 GB) download once, on the first start, from their pinned sources: resumable, and checked against pinned SHA-256s (08 §9.7). After that nothing goes over the network: no CDN at runtime, no telemetry upload. A laptop that never has internet gets the models folder copied in. *Changed 27 Oct 2026: every model used to ship inside the installer.* |
+| **No internet at runtime**; at install, often only a slow, shared connection | The installer carries the program and the textbook library. The models (about 2.5 GB) download once, on the first start, from their pinned sources: resumable, and checked against pinned SHA-256s (08 §9.7). After that nothing goes over the network: no CDN at runtime, no telemetry upload. A laptop that never has internet gets the models folder copied in. *Changed 27 Oct 2026: every model used to ship inside the installer.* Internet, when it happens to be there, is used only for optional online answers (ADR-0013): nothing depends on it. *Changed 16 Nov 2026.* |
 | **8 GB laptops with ~1.4–2.9 GiB actually free** (measured: 2.9 GiB free when Ollama starts, 18 Sep; 1.4 GiB free when the chat model loaded in the qwen3.5 run, `docs/experiments/EXP-qwen35-target-run.md`) | Memory is the tightest budget in the system (§5). Every resident model must be accounted for. |
 | **4 CPU cores shared by everything** | The language model is CPU-bound. Speech, retrieval and ingestion must not compete with it during a turn (02 §6). |
 | **School IT has admin rights only at install time** | Updates must apply without admin: executables in Program Files, everything mutable in ProgramData (08). Test builds install per user and need no admin at all (08 §9). |
@@ -300,11 +303,11 @@ tower, loading speech models on first use, or a shorter keep-alive for the embed
 
 | Quality | Requirement |
 |---|---|
-| Offline | No network call leaves the laptop at runtime. A test blocks all non-loopback sockets (10 §3). |
+| Offline | Everything works with no network. The one network call at runtime is the optional online model (ADR-0013): it is tried only when the laptop is registered, and any failure falls back to Ollama on the same question. Tests block all non-loopback sockets and use fake models (10 §3). |
 | Groundedness | Release gate on the CBSE gold set: no regression from the last release, zero contradictions (10 §6). |
 | Graceful degradation | No library → the tutor says it cannot find the answer. No speech models → text only. A slow or missing model → a clear status message, never a blank screen. |
 | Updatability | A code-only update is ~156 KB packed (measured) and applies without admin rights. |
-| Privacy | No student data leaves the laptop. History is local and can be cleared (09). |
+| Privacy | History is local and can be cleared (09). The one exception: with internet, the question, its textbook passages and the last few turns go to DeepSeek through the gateway (09 §4.1, D-10). |
 | Accessibility | Every spoken answer is also on screen. Large tap targets, keyboard operable, readable at 1280×800. |
 
 ### 6. Containers
@@ -3012,8 +3015,10 @@ token and the shutdown route, and the build id in the version.
 | Installed software and models | A tampered model or update could say anything to a child |
 | The curated corpus | Wrong or altered content teaches wrong things |
 
-The design has no accounts, no server and no network traffic at runtime. That removes most of the
-usual attack surface. What remains is the local API and its inputs (a browser can be steered into
+The design has no accounts and, offline, no network traffic at runtime. That removes most of the
+usual attack surface. The optional online model (ADR-0013) adds one: NavGurukul's gateway on
+Supabase, the DeepSeek key it holds, each laptop's token, and students' questions on their way to
+DeepSeek (T17–T23). What remains is the local API and its inputs (a browser can be steered into
 calling it), the update channel, and the shared laptop itself.
 
 ### 2. Threats and controls
@@ -3036,6 +3041,13 @@ calling it), the update channel, and the shared laptop itself.
 | T14 | A web page calls the launcher's control routes to stop the tutor or read its activity | `/internal/*` require a 256-bit token generated at each launch and passed only through the backend's environment; 404 without it (12 §7) | **New** |
 | T15 | Endpoint protection blocks or flags the launcher | No PowerShell at runtime (the POC ran it with `-ExecutionPolicy Bypass`); `AITutor.exe` is Authenticode-signed (D-8) | **New** |
 | T16 | Orphaned processes keep memory and ports after a crash | Every child process runs in the launcher's Job Object, which Windows closes with the launcher | **New** |
+| T17 | The DeepSeek API key leaks and someone spends our balance | The key is only a Supabase secret of the gateway project: never on a laptop, in the installer or in Git. A DeepSeek account used only by the gateway, with a low prepaid balance, no auto-recharge and a spend alert | Secret: in code. **Account, balance and alert: open** |
+| T18 | Anyone with the installer registers laptops, or scripts the gateway, to spend our balance or to use it as a free DeepSeek | Each answer reserves its most possible cost against the laptop's daily limit and the one for all laptops, in one atomic database call, before DeepSeek is asked; a stopped answer is charged an estimate, never 0; per laptop 6 questions a minute and 2 answers at once; `max_tokens` and prompt size capped; new laptops per hour capped (`supabase/README.md`). The gateway still forwards the caller's own messages | In code. **Per-IP registration limits and an atomic registration check: open (M4)**. Open proxy: accepted, bounded by the limits |
+| T19 | A laptop's token is copied off it | The token is in that Windows user's `online.json`, readable by them. It can spend only that laptop's daily limit. Turning the laptop off (`tutor_devices.enabled`) stops all its tokens, and it gets no new one by registering again | Accepted |
+| T20 | Students' questions are read on their way to DeepSeek | HTTPS from the laptop to Supabase and from Supabase to DeepSeek. The gateway stores no question or answer text, only counts and timings | In code |
+| T21 | DeepSeek keeps students' questions, on servers in China | The installer says so before installing (gateway builds only). No student name goes in the prompt: only the class and subject, the question, its textbook passages and the last few turns. Sign-off is D-10 | **Open: release blocker** |
+| T22 | What the gateway stores identifies a student: the computer name, often a student's own name, and the public IP of every answer | Requirement 7 of the gateway decision allows counts and timings only | **Open (D-10): stop storing computer names; keep IPs only as long as the limits need them** |
+| T23 | The gateway is down, paused or out of balance | Every failure before the first word falls back to Ollama on the same question; the laptop then skips the online model for as long as the failure says (UTC midnight for a used-up limit, an hour for a refused token) or 60 s. The gateway project must be on Supabase Pro, which never pauses (D-11) | Fallback: in code. **Plan: open** |
 
 ### 3. HTTP hardening
 
@@ -3064,9 +3076,14 @@ is CORS (same origin only). The POC already turns off the docs and CORS when pac
 | Microphone audio | Memory only, one utterance | Seconds | Nobody: never written to disk |
 | Books a student added | `user-library.db`, `state\uploads` | Until deleted | Anyone using that laptop |
 | Timing CSVs | `logs\` | 90 days | Support, through the logs bundle. No text, no identity. |
+| Online questions: the class and subject, the question, its textbook passages, the last few turns | Sent, when the laptop is online, through the gateway to DeepSeek | Not on the gateway. At DeepSeek, as its policy says: servers in China | DeepSeek |
+| Laptop registration: computer name, laptop id (a hash of Windows' MachineGuid), public IP | Gateway database, `tutor_devices` | Until deleted by hand | NavGurukul's gateway admins |
+| Per online answer: token counts, timings, public IP | Gateway database, `tutor_usage`, `tutor_daily_usage` | Until deleted by hand (no purge yet) | Same |
+| The laptop's gateway token | `online.json` in the data folder | Until the laptop registers again | That Windows user |
 
-Nothing is sent anywhere. There is no analytics, no crash reporting service, and no update check
-that phones home. Updates arrive only by someone copying a package into the inbox.
+Offline, nothing is sent anywhere. There is no analytics, no crash reporting service, and no
+update check that phones home. Updates arrive only by someone copying a package into the inbox.
+The one thing that leaves the laptop is the optional online model's traffic above (ADR-0013).
 
 #### 4.2 Shared laptops
 
@@ -3082,9 +3099,11 @@ decision D-4. Per-student profiles would mean storing identity, which v1 avoids.
 #### 4.3 Children's data
 
 Users are minors. India's Digital Personal Data Protection Act, 2023 sets stricter rules for
-children's personal data, including verifiable parental consent. Because nothing leaves the
-laptop, no identity is collected, and history can be cleared, exposure is low by design. **Legal
-review must confirm this before the pilot.** The STT evaluation recordings (04 §5.3) are the one
+children's personal data, including verifiable parental consent. Offline, nothing leaves the
+laptop, no identity is collected, and history can be cleared, so exposure is low by design. The
+online model changes this: students' questions go to DeepSeek, in China, and the gateway keeps
+computer names and IPs (T21, T22). **Leadership and legal must sign off on the online model (D-10),
+and legal review must confirm the rest, before the pilot.** The STT evaluation recordings (04 §5.3) are the one
 place we collect children's voices: they need written consent from a parent or guardian and are
 stored only in the project's evaluation store, never on student laptops.
 
@@ -3336,6 +3355,8 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 | D-6 | Minimum hardware | 4 cores + 8 GB only; also dual-core with a smaller model | Fleet survey, M0 baseline | Product + AI lead | End of M0 |
 | D-7 | Skip the model when nothing is found | Canned reply; always ask the model | Latency against small-talk handling | Product | M1 |
 | D-8 | Launcher language and code signing | Go (proposed in ADR-0009), C#/.NET, Python; the organisation's code-signing certificate | ADR-0009 review; certificate lead time is weeks | Packaging + management | Language by end of M0; certificate requested in M0 |
+| D-10 | Students' questions to DeepSeek (stored in China) | Accept, and say so (the installer does, 16 Nov 2026); a provider that hosts DeepSeek's open models elsewhere; online answers off by default. With any of them: stop storing computer names, and keep IPs only as long as the limits need them | DPDP Act review, leadership | Leadership + legal | **Before release** (blocker) |
+| D-11 | Supabase plan for the gateway project | Pro (never pauses; 2 M function calls a month); Free (pauses after a week of low activity, 500,000 calls a month) | ADR-0013, expected laptops and questions a day | Management | Before release |
 | D-9 | Follow-up handling | None (v1 today: every question alone); search with and without the last turn's search and keep the closer result; replay earlier turns exactly as they went, so a cache-reusing model reads only the new message | Retrieval on exp004's pronoun threads and on topic switches, answer quality on a 1.5B model, follow-up first-word time on the reference laptop (05 §2) | AI lead | M1 |
 
 ### 6. Risks
@@ -3352,6 +3373,7 @@ The new repository ports the POC's code (07 §6). Fix these on the way; none sho
 | R-8 | A Chrome or Edge update changes app-window or audio behaviour | Low | Medium | Nightly end-to-end run on the reference laptop with the current browsers; Edge as fallback |
 | R-9 | Much of the fleet is below the proposed minimum | Medium | High | D-6, fleet survey before the pilot |
 | R-10 | A new executable is blocked by SmartScreen or antivirus on school laptops | Medium | High | Authenticode signing (D-8); submit `AITutor.exe` to Microsoft for analysis before the pilot; test on a school's standard image |
+| R-12 | Online answers are switched off for everyone: the daily token limit for all laptops is used up, by real use or by abuse, or the gateway is paused | Medium | Medium | Ollama answers on its own; limits per laptop and per minute (T18); size the global limit to the budget; Supabase Pro (D-11) |
 | R-11 | The ports are too generic, so engine features are lost, or leak engine details, so swaps stop being cheap | Medium | Medium | Capabilities and per-provider settings (14 §2); a second implementation of every port early (14 §10); ports change only when two providers need it |
 
 ## 12 · Launcher and process supervisor
@@ -4881,7 +4903,9 @@ deliberately, because of open output bugs on Intel Iris Xe), on port 11435.
 - **llama.cpp's `llama-server` directly.** More control and one less layer. Deferred: more
   packaging work for no measured gain yet.
 - **onnxruntime-genai.** Fewer suitable models, and less tested by the team.
-- **A cloud model.** Not allowed: the product must work with no internet.
+- **A cloud model.** Not allowed as the only model: the product must work with no internet.
+  *Amended by ADR-0013 (16 Nov 2026):* an online model may answer when there is internet, with
+  Ollama still the model that always works.
 
 ### ADR-0004 · SQLite + sqlite-vec, flat search partitioned by grade
 
@@ -5355,6 +5379,67 @@ Chrome's code, and Chrome 155 on a Mac (16 Oct 2026), show how the pack behaves:
 - **A button or settings page to install the pack.** Rejected: one more step for students, and the
   pack would still be `downloadable` after every Chrome restart until someone pressed it.
 
+### ADR-0013 · An optional online model: DeepSeek through a Supabase gateway, Ollama as the fallback
+
+**Status:** Accepted in code (`feature/model-switch`); the privacy sign-off (D-10) and the Supabase
+plan (D-11) are open · **Date:** 16 Nov 2026 · Amends ADR-0003's "a cloud model: not allowed", 01
+§3 and §5.3; replaces the recommendation in `docs/architecture/LLM Online Gateway Options.md`
+
+#### Context
+
+qwen3.5:2b on a laptop's CPU is the best model that fits (D-1), and it answers less well than a
+large model. Many laptops have internet at least some of the time. The 28 Oct 2026 eval graded
+DeepSeek 2.0/2.0 for correctness and groundedness against 1.8 for Ollama's prompt, though that eval
+called DeepSeek directly, not through the gateway. The DeepSeek key cannot ship in the installer:
+anyone with a copy could read it.
+
+`LLM Online Gateway Options.md` compared Cloudflare Workers and Supabase for the gateway and
+recommended Cloudflare, unless the Supabase project is on a paid plan and per-laptop usage tables
+are wanted from the start.
+
+#### Decision
+
+- **The chat model is `hybrid`** (`llm/providers/hybrid`): DeepSeek through the gateway first,
+  Ollama otherwise. Any failure before the first word, including an answer with no words, makes
+  Ollama answer the same question. The online model is then skipped for as long as the failure
+  says, or 60 s. A gap of more than 10 s between words ends an online answer.
+- **The gateway is two Supabase Edge Functions** (`supabase/`, in a project of its own, not
+  Ella's): `tutor-enroll` registers laptops and checks tokens, `tutor-llm` relays to DeepSeek. A
+  Postgres database is what made Supabase the choice: an answer's tokens are reserved and its
+  limits checked in one atomic call, and usage per laptop and per day is plain SQL.
+- **Laptops register themselves**, under the computer's name and a hash of Windows' MachineGuid.
+  There are no accounts and no school codes: anyone with the installer can register. The token
+  says only that a laptop registered, so cost is bounded by limits, not by who may call (T18).
+- **The launcher registers in the background**, checks its token once a day, and registers again
+  when the gateway's URL changes or the token is refused.
+- **Requests are the same in development and production:** the profile sends `thinking =
+  "disabled"`, and the gateway enforces its own model, thinking setting and `max_tokens` whatever
+  is sent.
+
+#### Consequences
+
+- The product still works fully offline. With internet, it makes network calls at runtime, and
+  students' questions leave the laptop (09 §4.1, T20–T22). This needs leadership's sign-off before
+  release (D-10). The installer says where questions go before installing.
+- The gateway project must be on Supabase Pro (D-11): a Free project pauses after a week of low
+  activity, and every laptop would answer with Ollama until someone restores it.
+- Rate limits are ours to build and to keep working (`supabase/migrations`), where Cloudflare's AI
+  Gateway would have given some of them.
+- Someone must own the gateway: the DeepSeek account and its alert, the limits, registrations,
+  and turning laptops off.
+- Per-school or per-organisation codes (the review's D6) wait until there are organisations to
+  give them to. They would replace per-IP limits and allow per-organisation reports.
+
+#### Alternatives considered
+
+- **Cloudflare Workers and AI Gateway** (the earlier recommendation). Always on, cheaper, with
+  rate limiting built in. Not chosen: no database for atomic reservations and per-laptop usage,
+  and a platform new to the team. Laptops know only a URL, so moving later is a configuration
+  change and a new registration (the launcher re-registers when the URL changes).
+- **The DeepSeek key in the installer.** Rejected: anyone could read it and spend the balance.
+- **Ollama only.** Kept as the fallback, and as the whole product for a laptop that never has
+  internet or is never registered.
+
 ## Architecture pack changelog
 
 Versions follow the rules in [README § Working on this pack](#working-on-this-pack): 0.x
@@ -5363,6 +5448,14 @@ while any document is a draft, 1.0 when everything is reviewed.
 ### Unreleased
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
+
+- **ADR-0013, new: an optional online model.** DeepSeek answers through a Supabase gateway when the
+  laptop has internet, and Ollama otherwise. 01 §1, §3 and §5.3 no longer say "no network at
+  runtime"; ADR-0003's "a cloud model: not allowed" is amended. 09 has threats T17–T23 (the
+  DeepSeek key, abuse of the gateway, a laptop's token, questions in transit and at DeepSeek,
+  what the gateway stores, the gateway being down), four new rows in §4.1, and a changed §4.3.
+  11 §5 has D-10 (the privacy sign-off, a release blocker) and D-11 (the Supabase plan), and §6
+  has R-12. The code had moved past the docs, which still said "no network call at runtime".
 
 - **08 §9 · Test builds install per user, and download the models on the first start.** Setup
   now needs no administrator rights: the program goes in `%LOCALAPPDATA%\Programs\AITutor-Test`,

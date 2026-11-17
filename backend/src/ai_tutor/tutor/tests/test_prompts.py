@@ -22,7 +22,7 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
     [(_, system), _] = messages()
 
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student. "
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
         "Subject: Science. Use simple English"
     )
 
@@ -30,7 +30,7 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
 def test_the_system_message_is_persona_then_preamble_then_excerpts() -> None:
     [(_, system), _] = messages()
 
-    assert system.index("UNDERSTAND FIRST") < system.index(PREAMBLE)
+    assert system.index("FIRST, understand") < system.index(PREAMBLE)
     assert system.index(PREAMBLE) < system.index(EXCERPTS)
 
 
@@ -91,3 +91,39 @@ def test_every_template_set_builds_the_messages(name: str) -> None:
     )
     assert [message.role for message in built] == ["system", "user"]
     assert EXCERPTS in built[0].content
+
+
+DEEPSEEK = TemplateSet.load("deepseek-v1")
+
+
+def deepseek_system(grade: int = 9, subject: str | None = "science") -> str:
+    built = build_messages(
+        DEEPSEEK, grade=grade, subject=subject, question="Why?", excerpts=EXCERPTS
+    )
+    return built[0].content
+
+
+def test_deepseek_names_the_class_and_subject_last_before_the_excerpts() -> None:
+    system = deepseek_system()
+
+    instructions = system.split(PREAMBLE)[0].rstrip()
+    assert instructions.endswith("The student is in Class 9. Subject: Science.")
+
+
+def test_deepseek_starts_the_same_for_every_class_and_subject() -> None:
+    """The class and subject come last, so DeepSeek's prompt cache reuses the long fixed part
+    for every student, and the cached tokens are billed at its lower rate."""
+    first = deepseek_system(grade=9, subject="science")
+    second = deepseek_system(grade=12, subject="mathematics")
+
+    fixed = first.split("The student is in Class")[0]
+    assert len(fixed) > 3000
+    assert second.startswith(fixed)
+
+
+def test_deepseek_without_a_subject_drops_only_the_subject_sentence() -> None:
+    system = deepseek_system(subject=None)
+
+    assert "Subject:" not in system
+    assert "The student is in Class 9.\n" in system
+    assert "Behave like a good human teacher" in system

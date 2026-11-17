@@ -84,6 +84,11 @@ jobs:
       # tester browses to. Both download the speech models and E5 (unless lite finds one).
       - name: Compile the installers
         shell: pwsh
+        # The online model's gateway (supabase/functions), public. Setup registers each laptop
+        # under its name for its own token, so no token is built in. Unset, the installers answer with
+        # Ollama only.
+        env:
+          AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
@@ -92,7 +97,8 @@ jobs:
           foreach ($variant in "online", "lite") {
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
-              "/DOutputDir=$PWD\build\installer\$variant")
+              "/DOutputDir=$PWD\build\installer\$variant",
+              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
             } else {

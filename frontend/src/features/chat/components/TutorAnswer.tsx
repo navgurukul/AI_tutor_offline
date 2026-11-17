@@ -1,6 +1,8 @@
+import { Cpu } from 'lucide-react';
 import { useMemo, type CSSProperties } from 'react';
 import Button from '../../../shared/components/Button';
 import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
+import { answeredBy } from '../answeredBy';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -9,6 +11,8 @@ type Props = {
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
   source?: { label: string; detail: string }
+  // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
+  model?: string
   speaking?: boolean
   // While speaking: the word the voice is on, counted through the whole
   // answer from 0. Before the first word it is -1.
@@ -26,6 +30,7 @@ type Props = {
 export default function TutorAnswer({
   text,
   source,
+  model,
   speaking = false,
   spokenWord = -1,
   onHearAgain,
@@ -35,6 +40,7 @@ export default function TutorAnswer({
   fresh = false,
 }: Props) {
   const blocks = useMemo(() => text.split(/\n{2,}/), [text])
+  const writer = answeredBy(model)
   const hasActions = onHearAgain || onExplainSimpler
   const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking} speaking` : `text weight-medium ${styles.body}`
   return (
@@ -55,6 +61,13 @@ export default function TutorAnswer({
       </div>
 
       {source && <SourceLine label={source.label} detail={source.detail} />}
+
+      {writer && (
+        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy" title={model}>
+          <Cpu aria-hidden="true" />
+          Answered by {writer}
+        </p>
+      )}
 
       {hasActions && (
         <div className={styles.actions}>

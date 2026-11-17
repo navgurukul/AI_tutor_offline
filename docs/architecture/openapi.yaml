@@ -1090,13 +1090,18 @@ components:
 
     AnswerCompletedEvent:
       type: object
-      required: [turn_id, answer, finish_reason, usage, timings]
+      required: [turn_id, answer, finish_reason, usage, timings, model]
       properties:
         turn_id: { $ref: '#/components/schemas/HexId' }
         answer: { type: string }
         finish_reason: { type: string, enum: [stop, length] }
         usage: { $ref: '#/components/schemas/Usage' }
         timings: { $ref: '#/components/schemas/TurnTimings' }
+        model:
+          type: string
+          description: >-
+            The model that wrote the answer, such as openai_compat:deepseek-flash online or
+            ollama:qwen3.5:2b-q4_K_M on the laptop.
 
     Transcript:
       type: object

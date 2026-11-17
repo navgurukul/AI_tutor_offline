@@ -52,6 +52,19 @@ _ANSWER_RESPONSES: dict[int | str, dict[str, object]] = {
 
 
 @router.post(
+    "/prime",
+    status_code=204,
+    operation_id="primeTutor",
+    responses={404: {"description": "PROFILE_NOT_FOUND"}},
+)
+async def prime(profile_id: HexIdPath, turns: Turns) -> None:
+    """Gets the model ready for this student's next new chat, so its first answer starts as
+    soon as the next ones do. The app sends it when a student opens the tutor; it returns once
+    the model is ready, and does nothing while an answer is being written."""
+    await turns.prime(profile_id)
+
+
+@router.post(
     "/turns", operation_id="askInNewSession", response_model=None, responses=_ANSWER_RESPONSES
 )
 async def ask_in_new_session(
@@ -187,6 +200,7 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                     ttft_ms=event.timings.ttft_ms,
                     total_ms=event.timings.total_ms,
                 ),
+                model=event.model,
             )
         case _:
             assert_never(event)

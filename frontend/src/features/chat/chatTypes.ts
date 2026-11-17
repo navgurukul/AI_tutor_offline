@@ -14,6 +14,8 @@ export interface ChatMessage {
   text: string;
   source?: ChatSource;
   rawSources?: Source[];
+  // The model that wrote a tutor answer, such as "ollama:qwen3.5:2b-q4_K_M".
+  model?: string;
   small?: boolean;
   about?: string;
   plain?: boolean;

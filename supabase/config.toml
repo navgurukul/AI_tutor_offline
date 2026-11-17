@@ -1,0 +1,10 @@
+# The AI Tutor's online gateway on Supabase: see README.md here. Settings left out keep the
+# Supabase CLI's defaults.
+project_id = "ai-tutor-gateway"
+
+# Laptops send their own token from tutor-enroll, not a Supabase JWT: each function checks it.
+[functions.tutor-llm]
+verify_jwt = false
+
+[functions.tutor-enroll]
+verify_jwt = false

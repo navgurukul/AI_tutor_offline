@@ -8,8 +8,10 @@ import { useProfileStore } from '../../profiles/profileStore';
 import ChatSidebar from '../components/ChatSidebar';
 import MessageComposer from '../components/MessageComposer';
 import MessageList from '../components/MessageList';
+import OnlineStatus from '../components/OnlineStatus';
 import VoiceControl from '../components/VoiceControl';
 import { useChatStore } from '../chatStore';
+import { useOnline } from '../useOnline';
 import styles from './ChatPage.module.css';
 
 export default function ChatPage() {
@@ -32,6 +34,8 @@ export default function ChatPage() {
     stopSpeaking,
     setVoiceSettings,
   } = useChatStore();
+  // Asked again as each answer starts and ends, so a fallback to the laptop's model shows at once.
+  const online = useOnline(phase);
 
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -108,6 +112,7 @@ export default function ChatPage() {
             onVoice={(voiceOn) => setVoiceSettings({ voiceOn })}
             onSpeed={(speed) => setVoiceSettings({ speed })}
           />
+          <OnlineStatus state={online.state} onToggle={online.setEnabled} />
         </div>
 
         <MessageList

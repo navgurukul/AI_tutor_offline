@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -91,6 +92,18 @@ CREATE_NO_WINDOW = 0x08000000
 
 log = logging.getLogger("launcher")
 
+# The online model's gateway (supabase/functions), such as
+# https://<project-ref>.supabase.co/functions/v1. Public: what a laptop may do there depends on
+# the token it gets for itself by registering.
+GATEWAY = str(SETTINGS.get("llm_gateway", "")).rstrip("/")
+# This laptop's id, computer name and token for the gateway. In the data folder, not the
+# install: Setup may run without internet, so the launcher can finish registering on a later start.
+ONLINE = DATA / "config" / "online.json"
+ENROLL_TIMEOUT_S = 5
+# How long the backend's start waits for registering in the background to finish, so that a
+# laptop registered just now answers online from this start, not the next.
+ENROLL_WAIT_S = 3
+
 
 class LaunchError(Exception):
     """A problem the student is shown, in one sentence."""
@@ -142,9 +155,13 @@ def model_groups() -> list[models.Group]:
 
 def backend_env(control_token: str | None = None) -> dict[str, str]:
     """The process settings of 02 §8, and the token for its /internal/ routes (12 §7)."""
+    # The online model, once this laptop is enrolled; until then Ollama answers everything.
+    token = read_online().get("token")
     return {
         **os.environ,
         **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
+        **({"AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL": f"{GATEWAY}/tutor-llm",
+            "AITUTOR_LLM_API_KEY": token} if GATEWAY and token else {}),
         **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
@@ -167,6 +184,142 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- logging
+
+
+def read_online() -> dict[str, str]:
+    """online.json, or {} when it is missing, unreadable or not what the launcher wrote."""
+    try:
+        online = json.loads(ONLINE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return online if isinstance(online, dict) else {}
+
+
+def laptop_id() -> str | None:
+    """The same id for every Windows user and every reinstall of this laptop: a SHA-256 of
+    Windows' MachineGuid, so the gateway never sees an id other software also uses. It changes
+    only when Windows itself is reinstalled. None when it cannot be read, as off Windows."""
+    if not WINDOWS:
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            guid = str(winreg.QueryValueEx(key, "MachineGuid")[0]).strip().lower()
+    except OSError as error:
+        log.warning("could not read this laptop's MachineGuid: %s", error)
+        return None
+    if not guid:
+        return None
+    return hashlib.sha256(f"aitutor:{guid}".encode()).hexdigest()[:32]
+
+
+def enroll() -> bool:
+    """Registers this laptop for the online model (supabase/functions/tutor-enroll) and keeps
+    the token it gets. True when the laptop has one.
+
+    Nobody is asked anything: the laptop registers under its computer name and its laptop_id(),
+    so every Windows user of it counts as the same laptop. It registers again when either
+    changed, as from an earlier build's random id, and when the token is from another gateway
+    (one moved to a new Supabase project, say), which would refuse it. Without internet nothing
+    is lost: every start tries again until the laptop is registered.
+    """
+    online = read_online()
+    install_id = laptop_id() or online.get("install_id") or secrets.token_hex(16)
+    label = socket.gethostname()[:100] or "laptop"
+    if (online.get("install_id") != install_id or online.get("label") != label
+            or online.get("gateway") != GATEWAY):
+        online = {"install_id": install_id, "label": label, "gateway": GATEWAY}
+    if online.get("token") or not GATEWAY:
+        return bool(online.get("token"))
+    request = urllib.request.Request(
+        f"{GATEWAY}/tutor-enroll",
+        data=json.dumps({"install_id": online["install_id"], "label": online["label"]}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ENROLL_TIMEOUT_S) as response:
+            reply = json.load(response)
+        token = reply.get("token") if isinstance(reply, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError("the reply holds no token")
+        online["token"] = token
+        log.info("registered for online answers as %s", online["label"])
+    except urllib.error.HTTPError as error:
+        log.warning("registering for online answers refused (%s)", error.code)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        log.info("could not register for online answers yet: %s", error)
+    try:
+        write_online(online)
+    except OSError as error:
+        # The token is lost with it, and the next start registers again.
+        log.warning("could not save the online registration: %s", error)
+    return "token" in online
+
+
+def write_online(online: dict[str, str]) -> None:
+    # Whole or not at all: check_token() writes while the start may be reading it.
+    ONLINE.parent.mkdir(parents=True, exist_ok=True)
+    partial = ONLINE.with_suffix(".tmp")
+    partial.write_text(json.dumps(online, indent=2), encoding="utf-8")
+    os.replace(partial, ONLINE)
+
+
+def check_token() -> None:
+    """Asks the gateway, at most once a day, whether this laptop's token still works, and
+    registers again when it does not: after the gateway's database was reset, the token is
+    unknown there, and the online model would refuse it forever. The new token is used from the
+    next start. A laptop that was turned off on the gateway stays off: it is not registered
+    again. In the background, so a slow or missing network never holds up the start."""
+    online = read_online()
+    token = online.get("token")
+    if not GATEWAY or not token:
+        return
+    today = time.strftime("%Y-%m-%d")
+    if online.get("token_checked") == today:
+        return
+    request = urllib.request.Request(
+        f"{GATEWAY}/tutor-enroll", headers={"Authorization": f"Bearer {token}"}, method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ENROLL_TIMEOUT_S):
+            pass
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            log.warning("the gateway no longer knows this laptop's token; registering again")
+            online.pop("token", None)
+            write_online(online)
+            enroll()
+            online = read_online()
+        elif error.code == 403:
+            log.warning("this laptop is turned off for online answers on the gateway")
+        else:
+            log.info("could not check the online token (%s)", error.code)
+            return
+    except (urllib.error.URLError, OSError) as error:
+        log.info("could not check the online token: %s", error)
+        return
+    online["token_checked"] = today
+    write_online(online)
+
+
+def set_up_online_in_background() -> threading.Thread:
+    """Registers this laptop if it is not yet (enroll) and checks its token (check_token), off
+    the start: without internet a DNS lookup alone can hang for 10-15 s, beyond any timeout,
+    and the splash must not wait for it. Online answers are optional, so nothing that goes wrong
+    here stops the AI Tutor: Ollama answers until it works."""
+    def set_up() -> None:
+        try:
+            enroll()
+            check_token()
+        except Exception:
+            log.exception("setting up online answers failed; Ollama answers everything")
+
+    thread = threading.Thread(target=set_up, name="online-setup", daemon=True)
+    thread.start()
+    return thread
 
 
 def setup_logging() -> None:
@@ -410,6 +563,8 @@ class Stack:
         self.stopping = threading.Event()
         # Only the backend learns it, through its environment, so no web page can stop it.
         self.control_token = secrets.token_urlsafe(32)
+        # Registering for online answers, in the background (set_up_online_in_background).
+        self.online_setup: threading.Thread | None = None
 
     def spawn(self, args: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen[bytes]:
         if self.stopping.is_set():  # a child started now would miss the closed job object
@@ -437,6 +592,10 @@ class Stack:
         )
 
     def start_backend(self) -> None:
+        if self.online_setup is not None:
+            # The backend reads the token once, as it starts: give a registration under way a
+            # moment to finish. Past it, the token is used from the next start.
+            self.online_setup.join(ENROLL_WAIT_S)
         process = self.spawn(
             [str(python_exe()), "-m", "ai_tutor.api.serve"], backend_env(self.control_token),
             "backend.stdio.log",
@@ -804,6 +963,9 @@ def run(no_browser: bool) -> int:
             open_window(browser)
         return 0
     stack = Stack()
+    # Registers the laptop if it is not yet, and checks its token once a day, while the splash
+    # shows: a network with no internet must not hold up the start.
+    stack.online_setup = set_up_online_in_background()
     # Ctrl+C or a polite kill still stops the children; on Windows the job object covers the rest.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
@@ -913,7 +1075,8 @@ def check_ollama(with_chat_model: bool) -> list[str]:
     if not with_chat_model:
         return []
     profile = tomllib.loads((APP / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8"))
-    name, _, tag = profile["chat_model"]["model"].partition(":")
+    chat_model = profile["chat_model"]
+    name, _, tag = chat_model.get("fallback", chat_model)["model"].partition(":")
     store = ollama_models()
     manifests = (store / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
                  store / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
@@ -933,7 +1096,16 @@ def main() -> int:
                              "the exit code says how it went")
     parser.add_argument("--no-browser", action="store_true",
                         help="start the tutor without a window or splash, for support and tests")
+    parser.add_argument("--enroll", action="store_true",
+                        help="register this laptop for the online model, then exit")
     args = parser.parse_args()
+    if args.enroll:
+        setup_logging()
+        try:
+            enroll()
+        except Exception:
+            log.exception("registering for online answers failed")
+        return 0  # without internet now, the launcher registers on a later start
     if args.download_models:
         return download_models()
     return check(args.models) if args.check else run(args.no_browser)

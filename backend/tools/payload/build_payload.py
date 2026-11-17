@@ -14,9 +14,9 @@ the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writ
     python\\          CPython 3.12 for Windows, with every locked wheel in Lib\\site-packages, and
                      the Visual C++ runtime DLLs beside python.exe (no admin rights to install it)
     ollama\\          ollama.exe and its CPU runners
-    web\\             the built UI, served by tutor-api
+    web\\             the built UI, served by tutor-api (on the first start, by the launcher)
     profiles\\        reference-8gb.toml
-    launcher\\        aitutor_launcher.py, aitutor_models.py and the icon
+    launcher\\        aitutor_launcher.py, aitutor_models.py, aitutor_setup.py and the icon
     config\\          build.json (what went in), expected-files.json (for --check), models.json
                      (what the laptop downloads) and models.ini (its sizes, for Setup)
     library\\         user-library.db, the textbook library the installer puts in the data
@@ -64,6 +64,7 @@ EXPECTED_FILES = (
     "web/index.html",
     "launcher/aitutor_launcher.py",
     "launcher/aitutor_models.py",
+    "launcher/aitutor_setup.py",
     "launcher/aitutor.ico",
     "config/models.json",
 )

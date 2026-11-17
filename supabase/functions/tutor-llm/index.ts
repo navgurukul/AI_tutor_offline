@@ -31,7 +31,7 @@ const MODEL = Deno.env.get("TUTOR_LLM_MODEL") ?? "deepseek-flash";
 // deepseek-flash thinks before answering unless told not to. Its thinking is billed and shows
 // nothing to the student, and the tutor waits only 4 s for the first word, so it is off.
 const THINKING = Deno.env.get("TUTOR_LLM_THINKING") === "enabled" ? "enabled" : "disabled";
-const MAX_TOKENS = envInt("TUTOR_LLM_MAX_TOKENS", 1024);
+const MAX_TOKENS = envInt("TUTOR_LLM_MAX_TOKENS", 1600);
 // The question, the textbook passages and the conversation so far, in characters.
 const MAX_PROMPT_CHARS = envInt("TUTOR_LLM_MAX_PROMPT_CHARS", 48000);
 

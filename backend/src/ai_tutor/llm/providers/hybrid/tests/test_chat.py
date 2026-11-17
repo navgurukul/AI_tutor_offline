@@ -304,3 +304,29 @@ async def test_an_online_answer_that_stalls_between_words_ends_with_a_timeout() 
     assert "".join(words) == "Inertia is"
     assert primary.streams_closed == 1
     assert await answer(model) == (LOCAL_REPLY, fallback.id)  # in its cooldown
+
+
+async def test_switched_off_the_local_model_answers_and_the_online_one_is_never_asked() -> None:
+    primary, fallback = online(), local()
+    model = hybrid(primary, fallback)
+
+    model.set_online_enabled(False)
+
+    assert await answer(model) == (LOCAL_REPLY, fallback.id)
+    assert primary.requests == []
+    assert not await model.online_ready()
+    assert model.online_enabled is False
+
+
+async def test_switched_back_on_the_online_model_answers_at_once_despite_an_earlier_pause() -> None:
+    clock = Clock()
+    primary, fallback = online(fail_after_words=0), local()
+    model = hybrid(primary, fallback, clock)
+    await answer(model)  # fails online: paused for the cooldown
+    primary.fail_after_words = None
+
+    model.set_online_enabled(False)
+    model.set_online_enabled(True)
+
+    assert await model.online_ready()
+    assert await answer(model) == (ONLINE_REPLY, primary.id)

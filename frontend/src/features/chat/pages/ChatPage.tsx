@@ -112,7 +112,7 @@ export default function ChatPage() {
             onVoice={(voiceOn) => setVoiceSettings({ voiceOn })}
             onSpeed={(speed) => setVoiceSettings({ speed })}
           />
-          <OnlineStatus online={online} />
+          <OnlineStatus state={online.state} onToggle={online.setEnabled} />
         </div>
 
         <MessageList

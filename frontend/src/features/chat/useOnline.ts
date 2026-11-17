@@ -1,17 +1,28 @@
-import { useEffect, useState } from 'react';
-import { getOnline } from '../../api/endpoints/online';
+import { useCallback, useEffect, useState } from 'react';
+import { getOnlineStatus, setOnlineSwitch, type OnlineStatus } from '../../api/endpoints/online';
 
 // How often the status is asked again while nothing happens.
 const POLL_MS = 15_000;
 
+export type OnlineState = {
+  switchable: boolean
+  // The switch is on.
+  enabled: boolean
+  // The next answer comes from the online model: switched on, a network, and the backend ready.
+  online: boolean
+}
+
 /**
- * Online when the browser has a network and the backend says the online model will answer the
- * next question: it is set up, and not paused after a failure. Null until the first answer.
- * Asked again every 15 s, when the network comes or goes, and whenever `refresh` changes (after
- * each answer, so a fallback to the laptop's model shows at once).
+ * The Online/Offline switch and whether answers come from the online model now. Null until the
+ * first answer from the backend. Asked again every 15 s, when the network comes or goes, and
+ * whenever `refresh` changes (after each answer, so a fallback to the laptop's model shows at
+ * once). `setEnabled` flips the switch.
  */
-export function useOnline(refresh: unknown): boolean | null {
-  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+export function useOnline(refresh: unknown): {
+  state: OnlineState | null
+  setEnabled: (enabled: boolean) => void
+} {
+  const [status, setStatus] = useState<OnlineStatus | null>(null);
   const [networkUp, setNetworkUp] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   );
@@ -19,12 +30,12 @@ export function useOnline(refresh: unknown): boolean | null {
   useEffect(() => {
     let cancelled = false;
     const check = () => {
-      getOnline()
-        .then((online) => {
-          if (!cancelled) setBackendOnline(online);
+      getOnlineStatus()
+        .then((next) => {
+          if (!cancelled) setStatus(next);
         })
         .catch(() => {
-          if (!cancelled) setBackendOnline(false);
+          if (!cancelled) setStatus((last) => (last ? { ...last, online: false } : null));
         });
     };
     const up = () => {
@@ -44,6 +55,20 @@ export function useOnline(refresh: unknown): boolean | null {
     };
   }, [refresh]);
 
-  if (!networkUp) return false;
-  return backendOnline;
+  const setEnabled = useCallback((enabled: boolean) => {
+    // Shown at once; the backend's answer then confirms it.
+    setStatus((last) => (last ? { ...last, enabled, online: enabled && last.online } : last));
+    setOnlineSwitch(enabled)
+      .then(setStatus)
+      .catch(() => {
+        getOnlineStatus().then(setStatus).catch(() => undefined);
+      });
+  }, []);
+
+  const state = status && {
+    switchable: status.switchable,
+    enabled: status.enabled,
+    online: status.enabled && status.online && networkUp,
+  };
+  return { state, setEnabled };
 }

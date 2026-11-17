@@ -103,6 +103,27 @@ class HybridChatModel:
         self._clock = clock
         self._skip_primary_until = -math.inf
         self._primary_failing = False
+        # The app's Online/Offline switch: off, the local model answers every question and the
+        # online one is never asked.
+        self._online_enabled = True
+
+    @property
+    def online_enabled(self) -> bool:
+        return self._online_enabled
+
+    def set_online_enabled(self, enabled: bool) -> None:
+        if enabled and not self._online_enabled:
+            # Switched back on: the next question tries the online model at once, rather than
+            # waiting out a pause from a failure before it was switched off.
+            self._skip_primary_until = -math.inf
+        if enabled != self._online_enabled:
+            log_event(
+                logger,
+                "llm.online_switched",
+                f"Online answers switched {'on' if enabled else 'off'}",
+                online_enabled=enabled,
+            )
+        self._online_enabled = enabled
 
     async def warm(self) -> None:
         # The local model stays loaded, so an answer without internet starts as fast as one with.
@@ -183,7 +204,7 @@ class HybridChatModel:
             await self._fallback.aclose()
 
     def _primary_due(self) -> bool:
-        return self._clock() >= self._skip_primary_until
+        return self._online_enabled and self._clock() >= self._skip_primary_until
 
     def _pause(self, error: BaseException) -> float:
         """How long the online model is skipped after this failure."""

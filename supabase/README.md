@@ -70,7 +70,7 @@ Optional secrets, with their defaults:
 |---|---|---|
 | `TUTOR_LLM_MODEL` | `deepseek-flash` | The only model laptops get |
 | `TUTOR_LLM_THINKING` | `disabled` | `enabled` lets DeepSeek think before answering: slower and more tokens |
-| `TUTOR_LLM_MAX_TOKENS` | `1024` | Longest answer |
+| `TUTOR_LLM_MAX_TOKENS` | `1600` | Longest answer; the same as the laptop's own limit, so online answers are not cut shorter than offline ones |
 | `TUTOR_LLM_MAX_PROMPT_CHARS` | `48000` | Longest question with its passages and history |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | |
 

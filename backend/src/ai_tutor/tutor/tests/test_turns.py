@@ -374,7 +374,7 @@ async def test_a_failure_mid_answer_raises_after_the_words_so_far() -> None:
             if isinstance(event, AnswerDelta):
                 words.append(event.text)
 
-    assert words == ["Inertia", " is"]
+    assert "".join(words) == "Inertia is"
     await tutor.start("Why?")  # the gate is free again
 
 
@@ -836,3 +836,14 @@ async def test_a_failed_prime_still_answers(caplog: pytest.LogCaptureFixture) ->
 
     assert isinstance(events[-1], AnswerFinished)
     assert "The model was not primed: down" in caplog.text
+
+
+async def test_great_question_is_dropped_from_what_is_shown_and_stored() -> None:
+    tutor = Tutor(chat=FakeChatModel("Great question! " + REPLY))
+
+    events = await tutor.ask("What is inertia?")
+
+    shown = "".join(event.text for event in events if isinstance(event, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert shown == finished.answer == REPLY

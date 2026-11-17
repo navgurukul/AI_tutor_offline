@@ -42,6 +42,7 @@ from ai_tutor.common.telemetry import (
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
+from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.passages import format_excerpts, prompt_passages
 from ai_tutor.tutor.prompts import TemplateSet, build_messages, system_prefix
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
@@ -415,14 +416,34 @@ class TurnService:
                 else:
                     await self._prime(prefix)
                 completed: Completed | None = None
-                async with aclosing(self._chat.stream(request)) as stream:
-                    async for event in stream:
-                        if isinstance(event, TextDelta):
-                            meter.token()
-                            parts.append(event.text)
-                            yield AnswerDelta(event.text)
-                        else:
-                            completed = event
+                # "Great question!" and the like are dropped before the student sees or hears
+                # them (tutor/openers.py); the first word of any other answer is not held back.
+                opener = OpenerFilter(turn.question)
+                try:
+                    async with aclosing(self._chat.stream(request)) as stream:
+                        async for event in stream:
+                            if isinstance(event, TextDelta):
+                                if text := opener.feed(event.text):
+                                    meter.token()
+                                    parts.append(text)
+                                    yield AnswerDelta(text)
+                            else:
+                                completed = event
+                except TutorError:
+                    # The words so far still reach the student before the error does.
+                    if text := opener.flush():
+                        meter.token()
+                        parts.append(text)
+                        yield AnswerDelta(text)
+                    raise
+                if text := opener.flush():
+                    meter.token()
+                    parts.append(text)
+                    yield AnswerDelta(text)
+                if opener.removed:
+                    log_event(
+                        logger, "turn.opener_dropped", removed_chars=len(opener.removed)
+                    )
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 

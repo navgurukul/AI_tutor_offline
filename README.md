@@ -245,7 +245,8 @@ Push a tag such as `installer-0.1.0-test1`, and the **Installers** workflow
   without admin rights; `-lite.exe` reuses the Ollama and chat model the POC installed. Test builds
   install beside the POC without changing it.
 - `AITutor-Setup-<version>-<commit>-macos.pkg` (Apple silicon) and `-macos-intel.pkg` (Intel)
-  install the same on a Mac with macOS 14 or later.
+  install the same on a Mac with macOS 14 or later, also for one user without an administrator's
+  password.
 
 None carries the models: the first start downloads them. Building by hand, testing on the laptop
 and each build's known limits are in [`packaging/installer/README.md`](packaging/installer/README.md)

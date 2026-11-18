@@ -26,8 +26,9 @@ outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNC
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
 
 The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
-python/bin/python3. Its launcher.json, written by the payload build, puts the data folder in
-/Users/Shared. macOS has no job objects, so the children are stopped on the way out instead, and
+python/bin/python3, installed for one user in ~/Applications. Its launcher.json, written by the
+payload build, names the install, so the data folder is ~/Library/Application Support/AITutor-Test.
+macOS has no job objects, so the children are stopped on the way out instead, and
 whatever a force quit left running is stopped at the next start.
 """
 

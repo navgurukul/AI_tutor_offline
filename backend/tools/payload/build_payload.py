@@ -28,8 +28,9 @@ the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writ
 
 A Mac payload has the same folders, with python/bin/python3 and python/lib/python3.12, the macOS
 Ollama, no Visual C++ runtime (the crt step does nothing), and a config/launcher.json, which on
-Windows Setup writes: the data folder, shared by every user of the Mac, and the online model's
-gateway (AITUTOR_LLM_GATEWAY, when set). Its models download on the first start too.
+Windows Setup writes: the install's name, which names the data folder (~/Library/Application
+Support/AITutor-Test, per user, as %LOCALAPPDATA% is on Windows), and the online model's gateway
+(AITUTOR_LLM_GATEWAY, when set). Its models download on the first start too.
 
 Steps, in order (--only and --skip take these names):
     python crt ollama packages web models library app manifest
@@ -63,8 +64,6 @@ WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-versi
 # uv's names for each Mac's CPU; Ollama needs macOS 14.
 MACOS_PLATFORMS = {"macos": "aarch64-apple-darwin", "macos-intel": "x86_64-apple-darwin"}
 MACOS_MIN = "14.0"
-# Where the Mac app keeps the models and what students write, for every user of the Mac.
-MACOS_DATA_DIR = "/Users/Shared/AITutor-Test"
 # Mach-O CPU types, for checking every binary a Mac payload carries.
 CPU_TYPES = {"macos": 0x0100000C, "macos-intel": 0x01000007}  # arm64, x86_64
 
@@ -601,10 +600,10 @@ def step_app(payload: Path, cache: Path) -> None:
     config = payload / "config"
     config.mkdir(exist_ok=True)
     if Target.macos():
-        # Windows Setup writes this at install time; a Mac's .pkg has no such step, and its data
-        # folder is always the same. The gateway is public (see the Windows workflow).
-        settings = {"name": "AITutor-Test", "data_dir": MACOS_DATA_DIR,
-                    "llm_gateway": os.environ.get("AITUTOR_LLM_GATEWAY", "")}
+        # Windows Setup writes this at install time; a Mac's .pkg has no such step. The name
+        # gives the data folder, ~/Library/Application Support/AITutor-Test, for whoever
+        # installed it. The gateway is public (see the Windows workflow).
+        settings = {"name": "AITutor-Test", "llm_gateway": os.environ.get("AITUTOR_LLM_GATEWAY", "")}
         (config / "launcher.json").write_text(json.dumps(settings, indent=2) + "\n",
                                               encoding="utf-8")
     else:
@@ -662,14 +661,6 @@ def step_manifest(payload: Path, cache: Path) -> None:
         text=True, capture_output=True, check=False)  # a few unparsable files are expected
     failures = [line for line in compiled.stdout.splitlines() if "Error" in line]
     log(f"compiled .pyc files ({len(failures)} source files could not be compiled, left as .py)")
-
-    if Target.macos():
-        # The .pkg installs every file as root, and the app runs as the student, so each file
-        # must be readable by all. Some tools write their files owner-only.
-        for path in [payload, *payload.rglob("*")]:
-            if not path.is_symlink():
-                mode = path.stat().st_mode
-                path.chmod(mode | (0o555 if path.is_dir() or mode & 0o100 else 0o444))
 
     missing = [relative for relative in Target.expected_files() if not (payload / relative).is_file()]
     if missing:

@@ -9,8 +9,8 @@ carries on where it stopped if it is interrupted.
 | | |
 |---|---|
 | **Needs** | macOS 14 Sonoma or later, which Ollama needs. `-macos.pkg` needs Apple silicon (M1 or later); `-macos-intel.pkg` needs an Intel Mac, such as a 2019 or 2020 one on macOS 26 Tahoe, the last macOS for Intel. Internet on the first start. |
-| **Installs** | `/Applications/AI Tutor (test build).app`, with the program inside it. Needs an administrator's password. |
-| **Data** | `/Users/Shared/AITutor-Test`: the downloaded models, the textbook library, students' books and history, and the logs, shared by every user of the Mac |
+| **Installs** | For the user who runs it, like the Windows installer, with no administrator's password: `~/Applications/AI Tutor (test build).app`, with the program inside it |
+| **Data** | `~/Library/Application Support/AITutor-Test`: the downloaded models, the textbook library, the student's books and history, and the logs |
 
 Like the Windows build, this is a **test build** for internal testing. It is unsigned and not
 notarized.
@@ -51,10 +51,19 @@ model, as the workflow does; unset, Ollama answers everything.
 2. macOS says it cannot verify the developer, since the build is unsigned. Click **Done**, then
    open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to
    the installer's name. On macOS 14 you can instead Control-click the `.pkg` and choose **Open**.
-3. Go through the installer. At the end it checks that the bundled Python and Ollama run; if that
-   fails, the install fails and `/Users/Shared/AITutor-Test/logs/launcher.log` says why.
-4. Open **AI Tutor (test build)** from Applications or Launchpad. The first start downloads the
-   models before the tutor opens; closing it keeps what arrived for next time.
+3. Go through the installer. It installs for you only and asks for no password. At the end it
+   checks that the bundled Python and Ollama run; if that fails, the install fails and
+   `~/Library/Application Support/AITutor-Test/logs/launcher.log` says why.
+4. Open **AI Tutor (test build)** from Launchpad, Spotlight, or the Applications folder in your
+   home folder. The first start downloads the models before the tutor opens; closing it keeps
+   what arrived for next time.
+
+From a script, with no window: `installer -pkg <file>.pkg -target CurrentUserHomeDirectory`, run
+as the user it is for (no `sudo`).
+
+A Mac that has an earlier test build, which installed in `/Applications` for every user, keeps
+it until it is deleted (with an administrator's password). Delete it first, so Launchpad shows
+one AI Tutor; its data in `/Users/Shared/AITutor-Test` is not used any more.
 
 The app opens the tutor in a Chrome or Edge app window when either is installed, and closing that
 window stops the tutor. Without them it opens in the default browser (Safari) and shows a small
@@ -63,32 +72,34 @@ Safari or Chrome asks once for the microphone.
 
 ## What the installer does
 
-- **preinstall** removes an earlier `AI Tutor (test build).app`, so no file from an older build
-  lingers. Data in `/Users/Shared/AITutor-Test` is never touched.
-- The package copies the app to `/Applications`. Files an installer copies are not quarantined,
+The installer runs everything as the user installing it, never as root.
+
+- **preinstall** removes an earlier `~/Applications/AI Tutor (test build).app`, so no file from
+  an older build lingers. Data in `~/Library/Application Support/AITutor-Test` is never touched.
+- The package copies the app to `~/Applications`. Files an installer copies are not quarantined,
   which is why this is a `.pkg` rather than a `.dmg`: from a downloaded disk image, Gatekeeper
   would stop the bundled `python3` and `ollama` one by one.
-- **postinstall** creates `/Users/Shared/AITutor-Test/{data,logs}`, copies the textbook library
-  there unless one is already there (it holds students' own books too), runs the launcher's
-  `--check`, and makes the folder writable for every user.
+- **postinstall** creates `~/Library/Application Support/AITutor-Test/{data,logs}`, copies the
+  textbook library there unless one is already there (it holds students' own books too), and
+  runs the launcher's `--check`.
 
 To start again with the library this build carries, quit the app, delete
-`/Users/Shared/AITutor-Test/data/user-library.db`, and run the installer again.
+`~/Library/Application Support/AITutor-Test/data/user-library.db`, and run the installer again.
 
 ## Uninstall
 
+As the user who installed it, with no password:
+
 ```bash
-sudo rm -rf "/Applications/AI Tutor (test build).app"
-sudo pkgutil --forget org.navgurukul.aitutor.test
-# and, to remove the models, students' data and the logs too:
-sudo rm -rf /Users/Shared/AITutor-Test "$HOME/Library/Application Support/AITutor-Test"
+rm -rf "$HOME/Applications/AI Tutor (test build).app"
+pkgutil --volume "$HOME" --forget org.navgurukul.aitutor.test
+# and, to remove the models, the student's data and the logs too:
+rm -rf "$HOME/Library/Application Support/AITutor-Test"
 ```
 
 ## Differences from the Windows build
 
 - One variant, the online one. There is no lite `.pkg`.
-- It installs for every user of the Mac, with an administrator's password, where the Windows
-  installer installs for one user without admin rights.
 - Ollama uses the Mac's GPU (Metal) on Apple silicon. On an Intel Mac it runs on the CPU, like
   the Windows build, so answers are slower.
 - macOS has no job objects. Quitting stops Ollama and tutor-api; if the app is force quit, the

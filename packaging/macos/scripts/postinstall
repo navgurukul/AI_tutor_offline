@@ -1,10 +1,11 @@
 #!/bin/sh
-# Runs as root after the app is copied: makes the shared data folder, puts the textbook library
-# in it, and checks the bundled Python and Ollama really run, so a broken install fails here
-# rather than in front of a student. Mirrors the Windows installer.
+# Runs after the app is copied, as the user who installs it ($2 is their home), with no admin
+# rights: makes their data folder, puts the textbook library in it, and checks the bundled Python
+# and Ollama really run, so a broken install fails here rather than in front of a student.
+# Mirrors the Windows installer, which installs per user too.
 set -eu
-app="${3%/}/Applications/AI Tutor (test build).app"
-data="/Users/Shared/AITutor-Test"
+app="${2%/}/Applications/AI Tutor (test build).app"
+data="${2%/}/Library/Application Support/AITutor-Test"  # the launcher's own default
 here="$(cd "$(dirname "$0")" && pwd)"
 
 mkdir -p "$data/data" "$data/logs"
@@ -23,12 +24,8 @@ if [ -f "$here/user-library.db" ]; then
 fi
 
 status=0
-"$app/Contents/Resources/app/python/bin/python3" \
+AITUTOR_DATA_DIR="$data" "$app/Contents/Resources/app/python/bin/python3" \
   "$app/Contents/Resources/app/launcher/aitutor_launcher.py" --check || status=$?
-
-# Everything a student's session writes, writable by every user of the Mac (the check above
-# ran as root and may have created files in it).
-chmod -R a+rwX "$data"
 
 if [ "$status" -ne 0 ]; then
   echo "the AI Tutor check failed; see $data/logs/launcher.log" >&2

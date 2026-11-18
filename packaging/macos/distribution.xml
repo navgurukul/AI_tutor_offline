@@ -2,11 +2,13 @@
 <!-- The installer's front: one package, for the payload's CPU (arm64, or x86_64 for an Intel Mac)
      and macOS 14 or later (Ollama's minimum),
      and a warning, not a refusal, below 8 GB, like the Windows installer's laptop check.
+     Installs for the current user only, in ~/Applications, so it never asks for an administrator's
+     password: the Windows installer installs per user too.
      build_pkg.sh fills in the @...@ values. -->
 <installer-gui-script minSpecVersion="2">
   <title>@DISPLAY_NAME@ @VERSION@ (@BUILD_ID@)</title>
-  <options customize="never" require-scripts="false" hostArchitectures="@ARCH@" rootVolumeOnly="true"/>
-  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <options customize="never" require-scripts="false" hostArchitectures="@ARCH@"/>
+  <domains enable_localSystem="false" enable_currentUserHome="true" enable_anywhere="false"/>
   <allowed-os-versions>
     <os-version min="@MACOS_MIN@"/>
   </allowed-os-versions>

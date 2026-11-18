@@ -5,10 +5,11 @@
 #
 #   packaging/macos/build_pkg.sh build/payload-macos build/installer/macos
 #
-# The pkg installs "AI Tutor (test build).app" in /Applications with the whole payload inside
-# it (Python, Ollama and the UI), and its postinstall puts the textbook library in
-# /Users/Shared/AITutor-Test and runs the launcher's --check. It carries no models: as on
-# Windows, the first start downloads them into /Users/Shared/AITutor-Test/models. Files an
+# The pkg installs for the current user only, with no administrator's password, as the Windows
+# installer does: "AI Tutor (test build).app" in ~/Applications with the whole payload inside it
+# (Python, Ollama and the UI). Its postinstall, which runs as that user, puts the textbook library
+# in ~/Library/Application Support/AITutor-Test and runs the launcher's --check. It carries no
+# models: as on Windows, the first start downloads them into that folder's models/. Files an
 # installer copies are not quarantined, which is why this is a .pkg and not a .dmg: the bundled
 # python3 and ollama would otherwise each be stopped by Gatekeeper.
 #
@@ -100,7 +101,7 @@ if [[ -d "$resources/app/library" ]]; then
 fi
 rm -rf "$resources/app/redist"
 xattr -cr "$app" 2>/dev/null || true
-# Installed as root, run as the student: every file readable by all, every folder openable.
+# Every file readable and every folder openable, whatever modes the build tools left.
 chmod -R a+rX "$app"
 unreadable="$(find "$app" ! -perm -a+r -print -quit)"
 [[ -z "$unreadable" ]] || { echo "Students could not read $unreadable." >&2; exit 1; }
@@ -108,7 +109,7 @@ install -m 755 "$here/scripts/preinstall" "$here/scripts/postinstall" "$work/scr
 
 echo "==> Component package"
 pkgbuild --analyze --root "$work/root" "$work/component.plist"
-# Install exactly at /Applications, even if another copy of the bundle id exists elsewhere.
+# Install exactly at ~/Applications, even if another copy of the bundle id exists elsewhere.
 plutil -replace 0.BundleIsRelocatable -bool NO "$work/component.plist"
 pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
   --identifier "$identifier" --version "$version" --install-location / \

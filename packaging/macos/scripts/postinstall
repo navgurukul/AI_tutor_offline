@@ -27,6 +27,14 @@ status=0
 AITUTOR_DATA_DIR="$data" "$app/Contents/Resources/app/python/bin/python3" \
   "$app/Contents/Resources/app/launcher/aitutor_launcher.py" --check || status=$?
 
+# `installer -target CurrentUserHomeDirectory` runs this as the user (tested: uid 502, no sudo).
+# Should some route ever run it as root, what it made must still be the user's, or the app could
+# not write its models, logs or library.
+owner="$(stat -f %Su "${2%/}")"
+if [ "$(id -u)" -eq 0 ] && [ "$owner" != root ]; then
+  chown -R "$owner" "$data" "$app"
+fi
+
 if [ "$status" -ne 0 ]; then
   echo "the AI Tutor check failed; see $data/logs/launcher.log" >&2
   exit "$status"

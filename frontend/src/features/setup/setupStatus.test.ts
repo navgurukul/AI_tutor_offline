@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatTimeLeft,
   percentDone,
+  pollSetup,
   retryText,
   type SetupStatus,
 } from './setupStatus'
@@ -58,5 +59,31 @@ describe('the setup page', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
     await expect(fetchSetupStatus()).resolves.toBeNull()
+  })
+
+  it('opens the app only once tutor-api answers /health', async () => {
+    // statusAnswer and healthAnswer: a Response, or null for a refused connection.
+    const answer = (statusAnswer: Response | null, healthAnswer: Response | null) =>
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        const response = url === '/health' ? healthAnswer : statusAnswer
+        if (!response) throw new TypeError('Failed to fetch')
+        return response
+      }))
+    const ok = () => new Response('{"status": "ok"}', { status: 200 })
+    const notFound = () => new Response('{}', { status: 404 })
+
+    answer(new Response(JSON.stringify(DOWNLOADING), { status: 200 }), notFound())
+    await expect(pollSetup(false)).resolves.toEqual({ next: 'setup', status: DOWNLOADING })
+
+    // The launcher's server has just stopped and tutor-api is not up: not the app yet.
+    answer(null, null)
+    await expect(pollSetup(false)).resolves.toEqual({ next: 'wait' })
+    await expect(pollSetup(true)).resolves.toEqual({ next: 'wait' })
+
+    // tutor-api answers: the app at once, or a reload after the setup page.
+    answer(notFound(), ok())
+    await expect(pollSetup(false)).resolves.toEqual({ next: 'app' })
+    answer(notFound(), ok())
+    await expect(pollSetup(true)).resolves.toEqual({ next: 'reload' })
   })
 })

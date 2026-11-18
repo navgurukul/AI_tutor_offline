@@ -224,6 +224,8 @@ def step_python(payload: Path, cache: Path) -> None:
         tar.extractall(payload, filter="data")  # the archive's top folder is python/
     if not Target.python(payload).is_file():
         raise SystemExit(f"The Python archive has no {Target.python(payload).relative_to(payload)}.")
+    if Target.macos():
+        check_cpu(target)
     log(f"python {pin['version']} extracted")
 
 
@@ -327,6 +329,7 @@ def step_ollama_macos(payload: Path, cache: Path) -> None:
     for required in ("ollama", "llama-server"):
         if not (target / required).is_file():
             raise SystemExit(f"ollama {pin['version']}: {required} is missing; check 'drop' pins.")
+    check_cpu(target)
     log(f"ollama {pin['version']} for {Target.name}: kept {kept / 1e6:.0f} MB")
 
 
@@ -357,10 +360,7 @@ def step_packages(payload: Path, cache: Path) -> None:
     if any((site / name).exists() for name in forbidden):
         raise SystemExit("The runtime payload unexpectedly contains a PyTorch model dependency.")
     if Target.macos():
-        foreign = [p for p in site.rglob("*") if p.suffix in (".so", ".dylib", ".pyd")
-                   and not runs_on_this_cpu(p)]
-        if foreign:
-            raise SystemExit(f"Binaries that cannot load on {Target.name}, such as {foreign[0]}.")
+        check_cpu(site)
         if not (site / "sqlite_vec" / "vec0.dylib").is_file():
             raise SystemExit("sqlite-vec has no vec0.dylib: vector search would be dead on device.")
         log(f"packages installed: {sum(1 for _ in site.rglob('*.so'))} .so files")
@@ -373,15 +373,37 @@ def step_packages(payload: Path, cache: Path) -> None:
     log(f"packages installed: {sum(1 for _ in site.rglob('*.pyd'))} .pyd files")
 
 
+MACH_O_THIN = b"\xcf\xfa\xed\xfe"  # 64-bit Mach-O, little-endian
+MACH_O_UNIVERSAL = b"\xca\xfe\xba\xbe"  # big-endian slice table (also a Java class's magic)
+
+
+def check_cpu(folder: Path) -> None:
+    """Fails the build when any Mach-O file under folder (Python and its extension modules,
+    Ollama and its runners, by their content, not their names) has no code for the target CPU."""
+    foreign = [path for path in sorted(folder.rglob("*"))
+               if path.is_file() and not path.is_symlink() and mach_o(path)
+               and not runs_on_this_cpu(path)]
+    if foreign:
+        raise SystemExit(f"{len(foreign)} binaries cannot run on {Target.name}, such as {foreign[0]}.")
+
+
+def mach_o(path: Path) -> bool:
+    with path.open("rb") as binary:
+        header = binary.read(8)
+    if header[:4] == MACH_O_UNIVERSAL:  # a Java class has a version > 30 where a slice count is
+        return 0 < int.from_bytes(header[4:8], "big") < 30
+    return header[:4] == MACH_O_THIN
+
+
 def runs_on_this_cpu(path: Path) -> bool:
     """True for a Mach-O file with code for the target Mac's CPU: thin, or one slice of a
     universal file."""
     cpu = CPU_TYPES[Target.name]
     with path.open("rb") as binary:
         header = binary.read(8)
-        if header[:4] == b"\xcf\xfa\xed\xfe":  # 64-bit Mach-O, little-endian
+        if header[:4] == MACH_O_THIN:
             return int.from_bytes(header[4:8], "little") == cpu
-        if header[:4] == b"\xca\xfe\xba\xbe":  # universal: big-endian slice table
+        if header[:4] == MACH_O_UNIVERSAL:
             count = int.from_bytes(header[4:8], "big")
             slices = binary.read(20 * count)
             return any(int.from_bytes(slices[20 * i:20 * i + 4], "big") == cpu

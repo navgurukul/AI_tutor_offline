@@ -41,6 +41,22 @@ export async function tutorIsUp(): Promise<boolean> {
   }
 }
 
+export type PollResult =
+  | { next: 'setup'; status: SetupStatus }  // the launcher answers: show (or update) the page
+  | { next: 'app' }  // tutor-api answers and the page was never shown: the app as usual
+  | { next: 'reload' }  // the launcher handed over to tutor-api: load the app from it
+  | { next: 'wait' }  // neither answers yet: ask again
+
+/** One poll of the setup page. Only tutor-api's /health decides for the app: a status request
+ *  that fails or is refused can also mean the launcher's server has just stopped and tutor-api
+ *  is not up yet, and the app mounted then would find no API. */
+export async function pollSetup(shownSetup: boolean): Promise<PollResult> {
+  const status = await fetchSetupStatus().catch(() => null)
+  if (status) return { next: 'setup', status }
+  if (await tutorIsUp()) return shownSetup ? { next: 'reload' } : { next: 'app' }
+  return { next: 'wait' }
+}
+
 export function percentDone(status: SetupStatus): number {
   if (status.state === 'starting') return 100
   if (!status.total_bytes) return 0

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import SetupScreen from './SetupScreen'
-import { askToTryAgain, fetchSetupStatus, tutorIsUp, type SetupStatus, type SetupState } from './setupStatus'
+import { askToTryAgain, pollSetup, type SetupStatus, type SetupState } from './setupStatus'
 import styles from './SetupScreen.module.css'
 
 type Phase = { kind: 'asking' } | { kind: 'app' } | { kind: 'setup'; status: SetupStatus }
@@ -20,16 +20,18 @@ export default function SetupGate({ children }: { children: ReactNode }) {
     if (previewStatus()) return
     let stopped = false
     let timer = 0
-    const poll = async (first: boolean) => {
-      const status = await fetchSetupStatus().catch(() => null)
+    let shownSetup = false
+    const poll = async () => {
+      const result = await pollSetup(shownSetup)
       if (stopped) return
-      if (status) {
-        setPhase({ kind: 'setup', status })
-      } else if (first) {
-        setPhase({ kind: 'app' })  // tutor-api answers: the app as usual
+      if (result.next === 'setup') {
+        shownSetup = true
+        setPhase({ kind: 'setup', status: result.status })
+      } else if (result.next === 'app') {
+        setPhase({ kind: 'app' })
         return
-      } else if (await tutorIsUp()) {
-        window.location.reload()  // the launcher handed over: load the app from tutor-api
+      } else if (result.next === 'reload') {
+        window.location.reload()
         return
       } else {
         // Between the launcher's server stopping and tutor-api answering.
@@ -37,9 +39,9 @@ export default function SetupGate({ children }: { children: ReactNode }) {
           ? { kind: 'setup', status: { ...now.status, state: 'starting' } }
           : now)
       }
-      timer = window.setTimeout(() => void poll(false), POLL_MS)
+      timer = window.setTimeout(() => void poll(), POLL_MS)
     }
-    void poll(true)
+    void poll()
     return () => {
       stopped = true
       window.clearTimeout(timer)

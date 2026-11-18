@@ -11,7 +11,9 @@ standard library. What it keeps from 12:
 - Closing the app window stops everything and gives the memory back (8 GB laptops).
 
 The installer carries no models. The first start downloads them (aitutor_models.py) and shows
-how far it got; an interrupted download carries on where it stopped at the next start.
+how far it got in the app window itself, on a "Getting the AI Tutor ready" page that this
+launcher serves until tutor-api takes over the address (aitutor_setup.py), or in a small window
+without Chrome or Edge. An interrupted download carries on where it stopped at the next start.
 `--download-models` does the same with no window, for a script, or for Setup to run in the
 background. `--check` proves an installed copy works without starting it; the installer runs it.
 
@@ -54,6 +56,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import aitutor_models as models
+import aitutor_setup as setup
 
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
@@ -831,6 +834,16 @@ def size(count: int) -> str:
     return f"{count / 1024**3:.1f} GB" if count >= 1024**3 else f"{count / 1024**2:.0f} MB"
 
 
+def estimate_left(since: tuple[float, int] | None, report: models.Progress,
+                  now: float) -> float | None:
+    """Seconds still to go at the rate since `since`, a (time, bytes done) pair; None until
+    five seconds of it."""
+    started, done_then = since or (now, report.done)
+    if now - started >= 5 and report.done > done_then:
+        return (report.total - report.done) * (now - started) / (report.done - done_then)
+    return None
+
+
 def time_left(seconds: float) -> str:
     if seconds < 60:
         return "less than a minute left"
@@ -963,9 +976,8 @@ class Window(Quiet):
         if report.checking:
             return f"Checking {report.label}, already on this laptop…"
         line = f"{size(report.done)} of {size(report.total)}"
-        started, done_then = self.since or (now, report.done)
-        if now - started >= 5 and report.done > done_then:
-            left = (report.total - report.done) * (now - started) / (report.done - done_then)
+        left = estimate_left(self.since, report, now)
+        if left is not None:
             line += f", {time_left(left)}"
         line += f". Now downloading {report.label}."
         if report.trouble:
@@ -1000,6 +1012,42 @@ class Window(Quiet):
         self.cancelled.set()
         self.answered.set()
         self.root.destroy()
+
+
+class Page(Quiet):
+    """The start-up window as a page in the app's own window (aitutor_setup): what the small
+    window shows, handed to the page as JSON. Try again on the page answers ask_retry; closing
+    the app window cancels, as closing the small window does."""
+
+    def __init__(self, state: setup.SetupState) -> None:
+        super().__init__()
+        self.state = state
+        self.since: tuple[float, int] | None = None
+
+    def status(self, text: str) -> None:
+        super().status(text)
+        self.state.update(state="starting", message=text, trouble=None, seconds_left=None)
+
+    def progress(self, report: models.Progress) -> None:
+        now = time.monotonic()
+        if self.since is None or report.checking:
+            self.since = (now, report.done)
+        state = "checking" if report.checking else "retrying" if report.trouble else "downloading"
+        self.state.update(
+            state=state, done_bytes=report.done, total_bytes=report.total, item=report.label,
+            attempt=report.attempt, attempts=models.ATTEMPTS, trouble=report.trouble,
+            seconds_left=estimate_left(self.since, report, now), message=None,
+        )
+
+    def ask_retry(self, message: str) -> bool:
+        self.state.retry_asked.clear()
+        self.state.update(state="stopped", message=message, seconds_left=None)
+        while not self.state.retry_asked.wait(0.5):
+            if self.cancelled.is_set():
+                return False
+        self.since = None  # the time left is measured again from the new attempt
+        self.state.update(state="downloading", message=None, trouble=None)
+        return True
 
 
 def with_splash(work: Callable[[Quiet], None], downloading: bool) -> None:
@@ -1080,6 +1128,51 @@ def get_ready(stack: Stack, ui: Quiet) -> None:
     stack.start(ui.status)
 
 
+def setup_server(state: setup.SetupState) -> setup.SetupServer | None:
+    try:
+        return setup.SetupServer(state, APP / "web", API_PORT)
+    except OSError as error:
+        log.warning("cannot serve the setup page on port %s (%s); using the small window",
+                    API_PORT, error)
+        return None
+
+
+def get_ready_in_window(stack: Stack, browser: Path, state: setup.SetupState,
+                        server: setup.SetupServer) -> subprocess.Popen[bytes] | None:
+    """The first start, in the app window: it opens at once on the page that shows the download,
+    and becomes the app when the tutor has started, so the student never sees a second window.
+    Closing it cancels the download, as closing the small window does; what arrived is kept."""
+    page = Page(state)
+    server.start()
+    window = open_window(browser)
+    failure: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            get_models(page)
+            page.status("Starting the AI Tutor…")
+            server.stop()  # tutor-api takes the address; the page waits for its /health
+            stack.start(page.status)
+        except BaseException as error:  # noqa: BLE001 (raised again on the main thread)
+            failure.append(error)
+
+    worker = threading.Thread(target=work, name="get-ready", daemon=True)
+    worker.start()
+    profile = browser_profile()
+    while worker.is_alive():
+        worker.join(1)
+        if (not page.cancelled.is_set() and window is not None and window.poll() is not None
+                and not browser_still_open(profile)):
+            log.info("the window closed before the AI Tutor was ready")
+            page.cancelled.set()
+    server.stop()
+    if page.cancelled.is_set():
+        raise models.Cancelled()
+    if failure:
+        raise failure[0]
+    return window
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -1107,8 +1200,13 @@ def run(no_browser: bool) -> int:
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
-        with_splash(lambda ui: get_ready(stack, ui), downloading)
-        window = open_window(browser)
+        state = setup.SetupState()
+        server = setup_server(state) if downloading and browser is not None else None
+        if server is not None:
+            window = get_ready_in_window(stack, browser, state, server)
+        else:
+            with_splash(lambda ui: get_ready(stack, ui), downloading)
+            window = open_window(browser)
         wait_for_window_to_close(window)
         log.info("window closed")
         return 0

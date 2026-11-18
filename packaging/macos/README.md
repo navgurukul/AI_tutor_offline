@@ -25,7 +25,7 @@ git tag installer-0.1.0-test6
 git push origin installer-0.1.0-test6
 ```
 
-Each Mac installer builds on a runner with its CPU (`macos-14` for Apple silicon,
+Each Mac installer builds on a runner with its CPU (`macos-15` for Apple silicon,
 `macos-15-intel` for Intel), which also runs the payload's `--check`: every expected file, and the
 bundled Python loading sqlite-vec, ONNX Runtime and the speech libraries. They are uploaded as the
 artifacts `AITutor-Setup-<tag>-macos` and `AITutor-Setup-<tag>-macos-intel`.

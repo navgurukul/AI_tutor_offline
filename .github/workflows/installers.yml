@@ -132,7 +132,7 @@ jobs:
       matrix:
         include:
           - target: macos
-            runner: macos-14  # Apple silicon
+            runner: macos-15  # Apple silicon (macos-14 is no longer offered); the payload still targets macOS 14
           - target: macos-intel
             runner: macos-15-intel  # x86_64, so --check runs the Intel payload as a tester's Mac will
     runs-on: ${{ matrix.runner }}

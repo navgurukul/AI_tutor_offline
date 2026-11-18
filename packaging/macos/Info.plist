@@ -28,5 +28,9 @@
   <string>public.app-category.education</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <!-- The launcher starts Chrome or Edge as its own child, so macOS asks for the microphone on
+       this app's behalf, with this text; without it the request is refused. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The AI Tutor listens when you speak a question.</string>
 </dict>
 </plist>

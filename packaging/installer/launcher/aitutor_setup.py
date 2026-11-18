@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -67,13 +68,20 @@ class SetupState:
             return dict(self._status)
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    # HTTPServer sets SO_REUSEADDR, which on Windows lets a second socket bind a port another
+    # program is using: the bind would succeed and the port-taken fallback never happen. POSIX
+    # keeps it, so a quick restart can bind through the last run's TIME_WAIT.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class SetupServer:
     """Serves the setup page on 127.0.0.1 until stop(), which frees the port for tutor-api.
     Raises OSError when the port is taken, so the launcher can fall back to its own window."""
 
     def __init__(self, state: SetupState, web_dir: Path, port: int) -> None:
         handler = type("Handler", (_Handler,), {"state": state, "web_dir": web_dir.resolve()})
-        self._server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        self._server = _HTTPServer(("127.0.0.1", port), handler)
         self._server.daemon_threads = True
         self._thread: threading.Thread | None = None
 

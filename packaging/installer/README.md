@@ -28,7 +28,7 @@ git tag installer-0.2.0-test1
 git push origin installer-0.2.0-test1
 ```
 
-The **Windows installer** workflow (`.github/workflows/windows-installer.yml`) does the following:
+The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac installers too (see `packaging/macos/README.md`). For Windows it does the following:
 
 1. Tests the model downloader on Windows.
 2. Builds the payload once on a Windows runner.

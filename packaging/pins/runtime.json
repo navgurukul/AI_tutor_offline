@@ -1,5 +1,5 @@
 {
-  "_comment": "Every third-party file the Windows installer carries besides the Python wheels (which backend/uv.lock pins), and the chat and embedding models a laptop downloads on its first start (with the speech models in stt-canary-model.json and tts-model.json). backend/tools/payload/build_payload.py downloads each file it carries and checks its size and SHA-256, writes the models' addresses, sizes and SHA-256 into config/models.json for the laptop, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
+  "_comment": "Every third-party file the Windows and Mac installers carry (the Macs' Python and Ollama under macos and macos_intel) besides the Python wheels (which backend/uv.lock pins), and the chat and embedding models a laptop downloads on its first start (with the speech models in stt-canary-model.json and tts-model.json). backend/tools/payload/build_payload.py downloads each file it carries and checks its size and SHA-256, writes the models' addresses, sizes and SHA-256 into config/models.json for the laptop, and stops on any mismatch. Changing a model here means re-running the retrieval and latency evaluations.",
   "python": {
     "version": "3.12.15",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
@@ -41,6 +41,40 @@
       "config.json": {"size": 655, "sha256": "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959"},
       "model.onnx": {"source_path": "onnx/model.onnx", "size": 470268510, "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"},
       "tokenizer.json": {"size": 17082730, "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"}
+    }
+  },
+  "macos": {
+    "_note": "The Apple-silicon Mac payload (build_payload.py --target macos), for macOS 14 or later, which Ollama needs. The models above are shared with Windows.",
+    "python": {
+      "version": "3.12.15",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 25030095,
+      "sha256": "233f8e15255b3e1d1fd47ea5dd5230dfed803f371138e896e54d98c60ae19f6f"
+    },
+    "ollama": {
+      "version": "0.40.0",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.0/ollama-darwin.tgz",
+      "size": 167494179,
+      "sha256": "b490b4925a95c5f3dfcd889e566cf3dcd727848d59057fb00b03f1d6630326dc",
+      "drop": ["libggml*", "libllama*", "libmtmd*", "._*", "*/._*"],
+      "_note": "Must be the same version as the Windows Ollama: both read the same model store. A universal build: ollama and llama-server carry ggml and Metal for Apple silicon inside them, and the loose libggml, libllama and libmtmd files are x86_64 only, so they are dropped, with macOS's AppleDouble files. The mlx_metal folders stay."
+    }
+  },
+  "macos_intel": {
+    "_note": "The Intel Mac payload (build_payload.py --target macos-intel), for macOS 14 or later, which Ollama needs.",
+    "python": {
+      "version": "3.12.15",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 24751118,
+      "sha256": "fb3187d95334813b88940db0f1ca57b84cedfd552739c3a5771c3ea0e49988c9"
+    },
+    "ollama": {
+      "version": "0.40.0",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.0/ollama-darwin.tgz",
+      "size": 167494179,
+      "sha256": "b490b4925a95c5f3dfcd889e566cf3dcd727848d59057fb00b03f1d6630326dc",
+      "drop": ["mlx_metal_v*", "mlx_metal_v*/*", "._*", "*/._*"],
+      "_note": "The same universal download as macos.ollama. An Intel Mac runs on the CPU, with the loose libggml-cpu-<generation>, libggml, libllama and libmtmd files, so those stay and the Apple-GPU mlx_metal folders (about 420 MB) go."
     }
   },
   "inno_setup": {

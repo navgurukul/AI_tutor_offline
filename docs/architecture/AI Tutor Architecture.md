@@ -2183,7 +2183,7 @@ ai-tutor/
 │   ├── architecture/                       this pack, its ADRs and openapi.yaml
 │   └── experiments/                        measured experiments (EXP-*.md)
 ├── Taskfile.yml                            one command per job across backend, frontend and launcher
-└── .github/workflows/                      ci.yml, nightly.yml, release.yml; today windows-installer.yml (08 §9.2)
+└── .github/workflows/                      ci.yml, nightly.yml, release.yml; today installers.yml (08 §9.2)
 ```
 
 **Every component has the same shape**, so a reader who knows one knows them all:
@@ -2649,14 +2649,14 @@ proposed minimum; whether to support them with a smaller model is decision D-6.
 | Installer | `packaging/installer/AITutor.iss`, Inno Setup 6.6 or later (CI pins 6.7.3) | Compiled twice from one payload: **online** and **lite** (§9.3). One screen, then install. Runs as the signed-in user, never elevated, and carries no models. |
 | Interim launcher | `packaging/installer/launcher/aitutor_launcher.py` | Runs on the bundled `pythonw.exe`, standard library only. Downloads whatever models are missing, starts Ollama and tutor-api, opens the window, and stops everything when the window closes. Stands in for `AITutor.exe` (12). |
 | Model downloader | `packaging/installer/launcher/aitutor_models.py` | The launcher's first-start download: resumable, every file checked against its pinned SHA-256 (§9.7). Tested by `packaging/installer/tests/`. |
-| CI | `.github/workflows/windows-installer.yml` | Tests the downloader, then builds both variants on a `windows-latest` runner when a tag `installer-*` is pushed. |
+| CI | `.github/workflows/installers.yml` | Tests the downloader, then builds both Windows variants on a `windows-latest` runner, and the Apple-silicon and Intel Mac `.pkg` on Mac runners (`packaging/macos`), when a tag `installer-*` is pushed. |
 
 #### 9.2 Building the payload and the installers
 
 ```mermaid
 flowchart LR
   trigger["Push a tag installer-*<br/>or run from the Actions tab"] --> test
-  subgraph ci["windows-installer.yml · windows-latest runner"]
+  subgraph ci["installers.yml, windows job · windows-latest runner"]
     test["pytest packaging/installer/tests<br/>the model downloader"] --> restore
     restore["Restore the cache<br/>downloads<br/>keyed by packaging/pins/*.json"] --> build
     build["build_payload.py<br/>python → crt → ollama → packages → web<br/>→ models → library → app → manifest"] --> payload[("build/payload<br/>config/build.json · config/models.json")]

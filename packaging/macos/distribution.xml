@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer's front: one package, for the payload's CPU (arm64, or x86_64 for an Intel Mac)
+     and macOS 14 or later (Ollama's minimum),
+     and a warning, not a refusal, below 8 GB, like the Windows installer's laptop check.
+     build_pkg.sh fills in the @...@ values. -->
+<installer-gui-script minSpecVersion="2">
+  <title>@DISPLAY_NAME@ @VERSION@ (@BUILD_ID@)</title>
+  <options customize="never" require-scripts="false" hostArchitectures="@ARCH@" rootVolumeOnly="true"/>
+  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <allowed-os-versions>
+    <os-version min="@MACOS_MIN@"/>
+  </allowed-os-versions>
+  <installation-check script="laptopCheck()"/>
+  <script><![CDATA[
+function laptopCheck() {
+  // An "8 GB" Mac reports 8589934592 bytes.
+  if (system.sysctl('hw.memsize') < 7400 * 1048576) {
+    my.result.type = 'Warning';
+    my.result.title = 'Less memory than the AI Tutor is tested with';
+    my.result.message = 'The AI Tutor is tested on 8 GB. It will install, but answers may be slow.';
+    return false;
+  }
+  return true;
+}
+  ]]></script>
+  <choices-outline>
+    <line choice="default">
+      <line choice="org.navgurukul.aitutor.test"/>
+    </line>
+  </choices-outline>
+  <choice id="default"/>
+  <choice id="org.navgurukul.aitutor.test" visible="false">
+    <pkg-ref id="org.navgurukul.aitutor.test"/>
+  </choice>
+  <pkg-ref id="org.navgurukul.aitutor.test" version="@VERSION@" onConclusion="none">AITutor-component.pkg</pkg-ref>
+</installer-gui-script>

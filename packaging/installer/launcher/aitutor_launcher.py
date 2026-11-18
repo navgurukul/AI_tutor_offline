@@ -22,6 +22,11 @@ students' data, the logs and the downloaded models. A lite install points Ollama
 earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
 outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
+
+The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
+python/bin/python3. Its launcher.json, written by the payload build, puts the data folder in
+/Users/Shared. macOS has no job objects, so the children are stopped on the way out instead, and
+whatever a force quit left running is stopped at the next start.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from typing import BinaryIO
 import aitutor_models as models
 
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 APP = Path(__file__).resolve().parents[1]
 
 
@@ -422,6 +428,17 @@ class JobObject:
 def first_instance() -> bool:
     """False when another launcher is already running on this machine."""
     if not WINDOWS:
+        import fcntl
+
+        # flock, so the lock goes with the process however it ends, a force quit included.
+        DATA.mkdir(parents=True, exist_ok=True)
+        handle = (DATA / "launcher.lock").open("a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        first_instance.lock = handle  # type: ignore[attr-defined]
         return True
     import ctypes
 
@@ -544,10 +561,123 @@ def browser_still_open(profile: Path) -> bool:
     return True
 
 
+def stop_leftovers() -> None:
+    """macOS has no job objects: a launcher that was force quit leaves Ollama, its runner and
+    tutor-api running, holding the ports and gigabytes of memory. Only called with the launcher
+    lock held, so nothing else running from the app folder can be another launcher's."""
+    if not MACOS:
+        return
+    listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True,
+                            check=False).stdout
+    ours = f"{APP}/"
+    leftovers = []
+    for line in listed.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        if ours in command and pid_text.isdigit() and int(pid_text) != os.getpid():
+            leftovers.append(int(pid_text))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in leftovers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and any(alive(pid) for pid in leftovers):
+            time.sleep(0.5)
+    if leftovers:
+        log.warning("stopped %d processes an earlier run left behind: %s", len(leftovers), leftovers)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def close_window(profile: Path) -> None:
+    """Closes the tutor's own browser window (its profile is ours alone), after a Quit."""
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        os.kill(int(os.readlink(profile / "SingletonLock").rsplit("-", 1)[1]), signal.SIGTERM)
+
+
+def watch_window_on_macos(window: subprocess.Popen[bytes]) -> bool:
+    """macOS sends Quit, from the Dock, the menu, or at log out, as an Apple event, which only an
+    event loop can answer: without one the app ignores Quit, and a force quit leaves Ollama and
+    tutor-api running. So a hidden Tk window runs that loop while the browser window is watched;
+    Quit stops the tutor as closing the window does, and closes the window too. Clicking the
+    Dock icon opens the window again. False when Tk cannot start."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.withdraw()
+    quit_asked: list[bool] = []
+
+    def quit_app() -> None:
+        quit_asked.append(True)
+        root.destroy()
+
+    def watch() -> None:
+        if window.poll() is None or browser_still_open(browser_profile()):
+            root.after(2000, watch)
+        else:
+            root.destroy()
+
+    root.createcommand("::tk::mac::Quit", quit_app)
+    root.createcommand("::tk::mac::ReopenApplication", lambda: open_window(find_browser()))
+    root.after(2000, watch)
+    root.mainloop()
+    if quit_asked:
+        log.info("quit from the Dock or the menu")
+        close_window(browser_profile())
+    return True
+
+
+def control_window() -> bool:
+    """On a Mac without Chrome or Edge the tutor opens in Safari, which cannot be watched, so a
+    small window keeps it running: it reopens the tutor, and closing it or quitting the app from
+    the Dock stops everything. False when Tk cannot show a window."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.title("AI Tutor")
+    root.resizable(False, False)
+    frame = tk.Frame(root, padx=24, pady=18)
+    frame.pack(fill="both", expand=True)
+    tk.Label(frame, text="AI Tutor is running", font=("Helvetica", 15, "bold")).pack(anchor="w")
+    tk.Label(frame, text="It opened in your browser. Close this window to stop it.").pack(
+        anchor="w", pady=(4, 12))
+    buttons = tk.Frame(frame)
+    buttons.pack(anchor="e")
+    tk.Button(buttons, text="Open AI Tutor", command=lambda: webbrowser.open(APP_URL)).pack(
+        side="left", padx=(0, 8))
+    tk.Button(buttons, text="Stop", command=root.destroy).pack(side="left")
+    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.createcommand("::tk::mac::Quit", root.destroy)  # Quit from the Dock or the menu
+    root.createcommand("::tk::mac::ReopenApplication", lambda: webbrowser.open(APP_URL))
+    root.mainloop()
+    return True
+
+
 def wait_for_window_to_close(window: subprocess.Popen[bytes] | None) -> None:
     if window is None:
+        if MACOS and control_window():
+            return
         # The default browser cannot be watched; stay up until signed out or killed.
         threading.Event().wait()
+    if MACOS and watch_window_on_macos(window):
+        return
     window.wait()
     while browser_still_open(browser_profile()):
         time.sleep(2)
@@ -957,7 +1087,10 @@ def run(no_browser: bool) -> int:
     setup_logging()
     log.info("launcher starting from %s", APP)
     browser = find_browser()
-    if not first_instance() or answers(f"{APP_URL}health"):
+    first = first_instance()
+    if first:
+        stop_leftovers()
+    if not first or answers(f"{APP_URL}health"):
         log.info("already running; opening another window")
         if not no_browser:
             open_window(browser)

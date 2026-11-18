@@ -1,0 +1,10 @@
+#!/bin/sh
+# An upgrade replaces the app whole, so no file from an older build lingers (the Windows
+# installer's [InstallDelete]). Students' data in /Users/Shared/AITutor-Test is never touched.
+set -eu
+app="${3%/}/Applications/AI Tutor (test build).app"
+if [ -d "$app" ]; then
+  echo "removing the previous $app"
+  rm -rf "$app"
+fi
+exit 0

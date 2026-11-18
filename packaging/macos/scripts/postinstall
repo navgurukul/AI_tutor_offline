@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs as root after the app is copied: makes the shared data folder, puts the textbook library
+# in it, and checks the bundled Python and Ollama really run, so a broken install fails here
+# rather than in front of a student. Mirrors the Windows installer.
+set -eu
+app="${3%/}/Applications/AI Tutor (test build).app"
+data="/Users/Shared/AITutor-Test"
+here="$(cd "$(dirname "$0")" && pwd)"
+
+mkdir -p "$data/data" "$data/logs"
+
+# The library is students' own books too, so an upgrade keeps the one already there. Delete
+# $data/data/user-library.db before installing to get the library this build carries.
+if [ -f "$here/user-library.db" ]; then
+  if [ -f "$data/data/user-library.db" ]; then
+    echo "keeping the existing textbook library in $data/data"
+  else
+    # A new library must not meet an old -wal file: SQLite would replay it over the new file.
+    rm -f "$data/data/user-library.db-wal" "$data/data/user-library.db-shm"
+    cp "$here/user-library.db" "$data/data/user-library.db"
+    echo "installed the textbook library in $data/data"
+  fi
+fi
+
+status=0
+"$app/Contents/Resources/app/python/bin/python3" \
+  "$app/Contents/Resources/app/launcher/aitutor_launcher.py" --check || status=$?
+
+# Everything a student's session writes, writable by every user of the Mac (the check above
+# ran as root and may have created files in it).
+chmod -R a+rwX "$data"
+
+if [ "$status" -ne 0 ]; then
+  echo "the AI Tutor check failed; see $data/logs/launcher.log" >&2
+  exit "$status"
+fi
+exit 0

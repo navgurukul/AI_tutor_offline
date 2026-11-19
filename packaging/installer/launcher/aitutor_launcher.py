@@ -11,7 +11,9 @@ standard library. What it keeps from 12:
 - Closing the app window stops everything and gives the memory back (8 GB laptops).
 
 The installer carries no models. The first start downloads them (aitutor_models.py) and shows
-how far it got; an interrupted download carries on where it stopped at the next start.
+how far it got in the app window itself, on a "Getting the AI Tutor ready" page that this
+launcher serves until tutor-api takes over the address (aitutor_setup.py), or in a small window
+without Chrome or Edge. An interrupted download carries on where it stopped at the next start.
 `--download-models` does the same with no window, for a script, or for Setup to run in the
 background. `--check` proves an installed copy works without starting it; the installer runs it.
 
@@ -22,6 +24,12 @@ students' data, the logs and the downloaded models. A lite install points Ollama
 earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
 outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
+
+The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
+python/bin/python3, installed for one user in ~/Applications. Its launcher.json, written by the
+payload build, names the install, so the data folder is ~/Library/Application Support/AITutor-Test.
+macOS has no job objects, so the children are stopped on the way out instead, and
+whatever a force quit left running is stopped at the next start.
 """
 
 from __future__ import annotations
@@ -49,8 +57,10 @@ from pathlib import Path
 from typing import BinaryIO
 
 import aitutor_models as models
+import aitutor_setup as setup
 
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 APP = Path(__file__).resolve().parents[1]
 
 
@@ -422,6 +432,17 @@ class JobObject:
 def first_instance() -> bool:
     """False when another launcher is already running on this machine."""
     if not WINDOWS:
+        import fcntl
+
+        # flock, so the lock goes with the process however it ends, a force quit included.
+        DATA.mkdir(parents=True, exist_ok=True)
+        handle = (DATA / "launcher.lock").open("a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        first_instance.lock = handle  # type: ignore[attr-defined]
         return True
     import ctypes
 
@@ -544,10 +565,123 @@ def browser_still_open(profile: Path) -> bool:
     return True
 
 
+def stop_leftovers() -> None:
+    """macOS has no job objects: a launcher that was force quit leaves Ollama, its runner and
+    tutor-api running, holding the ports and gigabytes of memory. Only called with the launcher
+    lock held, so nothing else running from the app folder can be another launcher's."""
+    if not MACOS:
+        return
+    listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True,
+                            check=False).stdout
+    ours = f"{APP}/"
+    leftovers = []
+    for line in listed.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        if ours in command and pid_text.isdigit() and int(pid_text) != os.getpid():
+            leftovers.append(int(pid_text))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in leftovers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and any(alive(pid) for pid in leftovers):
+            time.sleep(0.5)
+    if leftovers:
+        log.warning("stopped %d processes an earlier run left behind: %s", len(leftovers), leftovers)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def close_window(profile: Path) -> None:
+    """Closes the tutor's own browser window (its profile is ours alone), after a Quit."""
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        os.kill(int(os.readlink(profile / "SingletonLock").rsplit("-", 1)[1]), signal.SIGTERM)
+
+
+def watch_window_on_macos(window: subprocess.Popen[bytes]) -> bool:
+    """macOS sends Quit, from the Dock, the menu, or at log out, as an Apple event, which only an
+    event loop can answer: without one the app ignores Quit, and a force quit leaves Ollama and
+    tutor-api running. So a hidden Tk window runs that loop while the browser window is watched;
+    Quit stops the tutor as closing the window does, and closes the window too. Clicking the
+    Dock icon opens the window again. False when Tk cannot start."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.withdraw()
+    quit_asked: list[bool] = []
+
+    def quit_app() -> None:
+        quit_asked.append(True)
+        root.destroy()
+
+    def watch() -> None:
+        if window.poll() is None or browser_still_open(browser_profile()):
+            root.after(2000, watch)
+        else:
+            root.destroy()
+
+    root.createcommand("::tk::mac::Quit", quit_app)
+    root.createcommand("::tk::mac::ReopenApplication", lambda: open_window(find_browser()))
+    root.after(2000, watch)
+    root.mainloop()
+    if quit_asked:
+        log.info("quit from the Dock or the menu")
+        close_window(browser_profile())
+    return True
+
+
+def control_window() -> bool:
+    """On a Mac without Chrome or Edge the tutor opens in Safari, which cannot be watched, so a
+    small window keeps it running: it reopens the tutor, and closing it or quitting the app from
+    the Dock stops everything. False when Tk cannot show a window."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.title("AI Tutor")
+    root.resizable(False, False)
+    frame = tk.Frame(root, padx=24, pady=18)
+    frame.pack(fill="both", expand=True)
+    tk.Label(frame, text="AI Tutor is running", font=("Helvetica", 15, "bold")).pack(anchor="w")
+    tk.Label(frame, text="It opened in your browser. Close this window to stop it.").pack(
+        anchor="w", pady=(4, 12))
+    buttons = tk.Frame(frame)
+    buttons.pack(anchor="e")
+    tk.Button(buttons, text="Open AI Tutor", command=lambda: webbrowser.open(APP_URL)).pack(
+        side="left", padx=(0, 8))
+    tk.Button(buttons, text="Stop", command=root.destroy).pack(side="left")
+    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.createcommand("::tk::mac::Quit", root.destroy)  # Quit from the Dock or the menu
+    root.createcommand("::tk::mac::ReopenApplication", lambda: webbrowser.open(APP_URL))
+    root.mainloop()
+    return True
+
+
 def wait_for_window_to_close(window: subprocess.Popen[bytes] | None) -> None:
     if window is None:
+        if MACOS and control_window():
+            return
         # The default browser cannot be watched; stay up until signed out or killed.
         threading.Event().wait()
+    if MACOS and watch_window_on_macos(window):
+        return
     window.wait()
     while browser_still_open(browser_profile()):
         time.sleep(2)
@@ -701,6 +835,16 @@ def size(count: int) -> str:
     return f"{count / 1024**3:.1f} GB" if count >= 1024**3 else f"{count / 1024**2:.0f} MB"
 
 
+def estimate_left(since: tuple[float, int] | None, report: models.Progress,
+                  now: float) -> float | None:
+    """Seconds still to go at the rate since `since`, a (time, bytes done) pair; None until
+    five seconds of it."""
+    started, done_then = since or (now, report.done)
+    if now - started >= 5 and report.done > done_then:
+        return (report.total - report.done) * (now - started) / (report.done - done_then)
+    return None
+
+
 def time_left(seconds: float) -> str:
     if seconds < 60:
         return "less than a minute left"
@@ -833,9 +977,8 @@ class Window(Quiet):
         if report.checking:
             return f"Checking {report.label}, already on this laptop…"
         line = f"{size(report.done)} of {size(report.total)}"
-        started, done_then = self.since or (now, report.done)
-        if now - started >= 5 and report.done > done_then:
-            left = (report.total - report.done) * (now - started) / (report.done - done_then)
+        left = estimate_left(self.since, report, now)
+        if left is not None:
             line += f", {time_left(left)}"
         line += f". Now downloading {report.label}."
         if report.trouble:
@@ -870,6 +1013,42 @@ class Window(Quiet):
         self.cancelled.set()
         self.answered.set()
         self.root.destroy()
+
+
+class Page(Quiet):
+    """The start-up window as a page in the app's own window (aitutor_setup): what the small
+    window shows, handed to the page as JSON. Try again on the page answers ask_retry; closing
+    the app window cancels, as closing the small window does."""
+
+    def __init__(self, state: setup.SetupState) -> None:
+        super().__init__()
+        self.state = state
+        self.since: tuple[float, int] | None = None
+
+    def status(self, text: str) -> None:
+        super().status(text)
+        self.state.update(state="starting", message=text, trouble=None, seconds_left=None)
+
+    def progress(self, report: models.Progress) -> None:
+        now = time.monotonic()
+        if self.since is None or report.checking:
+            self.since = (now, report.done)
+        state = "checking" if report.checking else "retrying" if report.trouble else "downloading"
+        self.state.update(
+            state=state, done_bytes=report.done, total_bytes=report.total, item=report.label,
+            attempt=report.attempt, attempts=models.ATTEMPTS, trouble=report.trouble,
+            seconds_left=estimate_left(self.since, report, now), message=None,
+        )
+
+    def ask_retry(self, message: str) -> bool:
+        self.state.retry_asked.clear()
+        self.state.update(state="stopped", message=message, seconds_left=None)
+        while not self.state.retry_asked.wait(0.5):
+            if self.cancelled.is_set():
+                return False
+        self.since = None  # the time left is measured again from the new attempt
+        self.state.update(state="downloading", message=None, trouble=None)
+        return True
 
 
 def with_splash(work: Callable[[Quiet], None], downloading: bool) -> None:
@@ -950,6 +1129,51 @@ def get_ready(stack: Stack, ui: Quiet) -> None:
     stack.start(ui.status)
 
 
+def setup_server(state: setup.SetupState) -> setup.SetupServer | None:
+    try:
+        return setup.SetupServer(state, APP / "web", API_PORT)
+    except OSError as error:
+        log.warning("cannot serve the setup page on port %s (%s); using the small window",
+                    API_PORT, error)
+        return None
+
+
+def get_ready_in_window(stack: Stack, browser: Path, state: setup.SetupState,
+                        server: setup.SetupServer) -> subprocess.Popen[bytes] | None:
+    """The first start, in the app window: it opens at once on the page that shows the download,
+    and becomes the app when the tutor has started, so the student never sees a second window.
+    Closing it cancels the download, as closing the small window does; what arrived is kept."""
+    page = Page(state)
+    server.start()
+    window = open_window(browser)
+    failure: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            get_models(page)
+            page.status("Starting the AI Tutor…")
+            server.stop()  # tutor-api takes the address; the page waits for its /health
+            stack.start(page.status)
+        except BaseException as error:  # noqa: BLE001 (raised again on the main thread)
+            failure.append(error)
+
+    worker = threading.Thread(target=work, name="get-ready", daemon=True)
+    worker.start()
+    profile = browser_profile()
+    while worker.is_alive():
+        worker.join(1)
+        if (not page.cancelled.is_set() and window is not None and window.poll() is not None
+                and not browser_still_open(profile)):
+            log.info("the window closed before the AI Tutor was ready")
+            page.cancelled.set()
+    server.stop()
+    if page.cancelled.is_set():
+        raise models.Cancelled()
+    if failure:
+        raise failure[0]
+    return window
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -957,7 +1181,10 @@ def run(no_browser: bool) -> int:
     setup_logging()
     log.info("launcher starting from %s", APP)
     browser = find_browser()
-    if not first_instance() or answers(f"{APP_URL}health"):
+    first = first_instance()
+    if first:
+        stop_leftovers()
+    if not first or answers(f"{APP_URL}health"):
         log.info("already running; opening another window")
         if not no_browser:
             open_window(browser)
@@ -974,8 +1201,13 @@ def run(no_browser: bool) -> int:
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
-        with_splash(lambda ui: get_ready(stack, ui), downloading)
-        window = open_window(browser)
+        state = setup.SetupState()
+        server = setup_server(state) if downloading and browser is not None else None
+        if server is not None:
+            window = get_ready_in_window(stack, browser, state, server)
+        else:
+            with_splash(lambda ui: get_ready(stack, ui), downloading)
+            window = open_window(browser)
         wait_for_window_to_close(window)
         log.info("window closed")
         return 0

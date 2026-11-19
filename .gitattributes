@@ -1,3 +1,5 @@
 # Shell scripts keep LF line endings, so Git Bash on Windows can run them (a CRLF checkout
 # makes bash stop with "$'\r': command not found").
 *.sh text eol=lf
+# The macOS installer's scripts have no extension, and a CRLF line stops them the same way.
+packaging/macos/scripts/* text eol=lf

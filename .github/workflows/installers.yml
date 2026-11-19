@@ -1,12 +1,15 @@
-# Builds the Windows test installers from one payload: online, AITutor-Setup-<version>-<commit>.exe,
-# and lite, the same name with -lite. Each is one .exe that installs without admin rights and
-# carries no models: the AI Tutor downloads them the first time it starts. Each is its own
-# artifact, so a tester downloads only the one they need.
+# Builds the test installers for every platform, from one tag, as one run's artifacts:
+#   windows      AITutor-Setup-<version>-<commit>.exe (online) and -lite.exe, from one payload.
+#                Each installs without admin rights. Only the Inno Setup compile needs Windows.
+#   macos        AITutor-Setup-<version>-<commit>-macos.pkg, Apple silicon, on an Apple-silicon runner
+#   macos-intel  AITutor-Setup-<version>-<commit>-macos-intel.pkg, on an Intel runner
+# None carries models: the AI Tutor downloads them the first time it starts. Each installer is
+# its own artifact, so a tester downloads only the one they need, and one platform's build
+# failing still leaves the others'.
 #
 # Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
-# the Actions tab once this file is on the default branch. The payload build is portable; only the
-# Inno Setup compile needs Windows, which is why this runs on a Windows runner.
-name: Windows installer
+# the Actions tab once this file is on the default branch.
+name: Installers
 
 on:
   workflow_dispatch:
@@ -17,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  installer:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -122,3 +125,75 @@ jobs:
           path: build/installer/lite/*.exe
           retention-days: 14
           compression-level: 0
+
+  macos:
+    strategy:
+      fail-fast: false  # one Mac's build failing still leaves the other's installer
+      matrix:
+        include:
+          - target: macos
+            runner: macos-15  # Apple silicon (macos-14 is no longer offered); the payload still targets macOS 14
+          - target: macos-intel
+            runner: macos-15-intel  # x86_64, so --check runs the Intel payload as a tester's Mac will
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # The launcher and the downloads that resume a model download, on the Mac, where they run.
+      - name: Test the first-start model download
+        run: uv run --project backend --frozen pytest packaging/installer/tests -q
+
+      - uses: actions/cache/restore@v4
+        id: payload-cache
+        with:
+          path: build/cache/downloads
+          key: payload-downloads-${{ matrix.target }}-${{ hashFiles('packaging/pins/*.json') }}
+
+      # The Mac app has no Setup to write config/launcher.json, so the payload build writes it,
+      # with the online model's gateway (public; see the Windows job). Unset, Ollama answers.
+      - name: Build the payload
+        env:
+          GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
+          AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+        run: python backend/tools/payload/build_payload.py --target ${{ matrix.target }} --out build/payload
+
+      - uses: actions/cache/save@v4
+        if: steps.payload-cache.outputs.cache-hit != 'true'
+        with:
+          path: build/cache/downloads
+          key: ${{ steps.payload-cache.outputs.cache-primary-key }}
+
+      # What the pkg's postinstall runs on a Mac: every expected file, the bundled Python loading
+      # sqlite-vec, ONNX Runtime and the speech libraries, and the bundled Ollama running.
+      - name: Check the payload runs
+        run: AITUTOR_DATA_DIR="$RUNNER_TEMP/aitutor-data" build/payload/python/bin/python3 build/payload/launcher/aitutor_launcher.py --check
+
+      - name: Build the installer
+        run: packaging/macos/build_pkg.sh build/payload build/installer/macos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-Setup-${{ github.ref_name }}-${{ matrix.target }}
+          path: build/installer/macos/*.pkg
+          retention-days: 14
+          compression-level: 0  # the .pkg is already compressed

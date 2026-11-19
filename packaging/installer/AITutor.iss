@@ -22,7 +22,7 @@
 ;
 ; Build the payload first (backend/tools/payload/build_payload.py), then, on Windows:
 ;   ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=1d64d1c /DPayloadMB=600 AITutor.iss
-; .github/workflows/windows-installer.yml does both. Keep this file ASCII: ISCC reads it as ANSI,
+; .github/workflows/installers.yml does both. Keep this file ASCII: ISCC reads it as ANSI,
 ; and never start a line with # unless it is a preprocessor directive.
 
 #ifndef Payload

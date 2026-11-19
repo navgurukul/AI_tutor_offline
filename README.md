@@ -236,14 +236,21 @@ where it opens `C:\ProgramData\AITutor\logs`.
 You can also double-click the file and choose a logs folder (a parent folder works too). Chrome
 remembers the folder: if you allow it on every visit, the folder opens without asking next time.
 
-### Windows test installer
+### Test installers (Windows and Mac)
 
-`AITutor-Setup-<version>-<commit>.exe` installs everything on an offline Windows laptop: Python,
-Ollama, the models and the UI. To build one, push a tag such as `installer-0.1.0-test1`; the
-**Windows installer** workflow uploads the `.exe` and its `.bin`. A tag containing `lite` builds a
-smaller variant that reuses the Ollama and chat model the POC installed. Test builds install
-beside the POC without changing it. Building by hand, testing on the laptop and the build's
-known limits are in [`packaging/installer/README.md`](packaging/installer/README.md).
+Push a tag such as `installer-0.1.0-test1`, and the **Installers** workflow
+(`.github/workflows/installers.yml`) builds every platform's installer in one run:
+
+- `AITutor-Setup-<version>-<commit>.exe` installs Python, Ollama and the UI on a Windows laptop,
+  without admin rights; `-lite.exe` reuses the Ollama and chat model the POC installed. Test builds
+  install beside the POC without changing it.
+- `AITutor-Setup-<version>-<commit>-macos.pkg` (Apple silicon) and `-macos-intel.pkg` (Intel)
+  install the same on a Mac with macOS 14 or later, also for one user without an administrator's
+  password.
+
+None carries the models: the first start downloads them. Building by hand, testing on the laptop
+and each build's known limits are in [`packaging/installer/README.md`](packaging/installer/README.md)
+(Windows) and [`packaging/macos/README.md`](packaging/macos/README.md) (Mac).
 
 To run the installed app's start command against a checkout, with the UI from `pnpm build`:
 

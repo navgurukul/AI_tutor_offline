@@ -32,6 +32,7 @@ class FakeChatModel:
         delay_s: float = 0.0,
         available: bool = True,
         fail_after_words: int | None = None,
+        answers_online: bool = False,
     ) -> None:
         self.capabilities = ChatCapabilities(
             streaming=True,
@@ -49,6 +50,9 @@ class FakeChatModel:
         self.streams_opened = 0
         self.streams_closed = 0
         self.online = False  # plays a model that does not run on the laptop
+        # Its answers say they are the online model's, as a hybrid model's online answer does,
+        # so the tutor treats them as the online tutor's (a practice question is kept).
+        self.answers_online = answers_online
         self.primed: list[str] = []  # each system prefix it was primed with, in order
 
     async def warm(self) -> None:
@@ -85,7 +89,7 @@ class FakeChatModel:
             usage = UsageReport(
                 prompt, len(words), prefill_ms=None, generation_ms=None, load_ms=None
             )
-            yield Completed(usage, "stop")
+            yield Completed(usage, "stop", online=self.answers_online)
         finally:
             self.streams_closed += 1
 

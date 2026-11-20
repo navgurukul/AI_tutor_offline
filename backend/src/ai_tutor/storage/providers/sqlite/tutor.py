@@ -21,6 +21,7 @@ from threading import RLock
 from typing import Any, cast
 
 from ai_tutor.common.errors import (
+    AttemptNotFound,
     ProfileNameTaken,
     ProfileNotFound,
     SessionNotFound,
@@ -30,14 +31,18 @@ from ai_tutor.common.errors import (
 from ai_tutor.common.logs import log_event
 from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.records import (
+    ATTEMPT_NOT_FOUND,
     NAME_TAKEN,
     PROFILE_NOT_FOUND,
     SESSION_NOT_FOUND,
     TITLE_MAX_CHARS,
     TURN_NOT_FOUND,
     UNSET,
+    ExplainStyle,
     Page,
     PastTurn,
+    PracticeAttempt,
+    SelfCheck,
     Session,
     StudentProfile,
     Unset,
@@ -99,17 +104,73 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX idx_turns_profile_created ON turns(profile_id, created_at);
     """,
+    # 2: what the student told the tutor when it first met them
+    """
+    ALTER TABLE profiles ADD COLUMN interests TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE profiles ADD COLUMN explain_style TEXT
+        CHECK (explain_style IN ('short', 'steps'));
+    ALTER TABLE profiles ADD COLUMN onboarded_at TEXT;
+    """,
+    # 3: the student's answers to practice questions, apart from the conversation
+    """
+    CREATE TABLE practice_attempts (
+        attempt_id   TEXT PRIMARY KEY,
+        profile_id   TEXT NOT NULL REFERENCES profiles(profile_id) ON DELETE CASCADE,
+        session_id   TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        turn_id      TEXT NOT NULL REFERENCES turns(turn_id) ON DELETE CASCADE,
+        question     TEXT NOT NULL,
+        reply        TEXT NOT NULL,
+        outcome      TEXT NOT NULL CHECK (outcome IN ('right', 'shown')),
+        attempt      INTEGER NOT NULL CHECK (attempt >= 1),
+        self_check   TEXT CHECK (self_check IN ('got_it', 'missed')),
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT,
+        UNIQUE (turn_id, attempt)
+    );
+    CREATE INDEX idx_attempts_profile_created ON practice_attempts(profile_id, created_at);
+    """,
+    # 4: the curriculum concept of each turn and attempt. concept_progress and the practice item
+    # columns are no longer written (practice questions are the model's), but stay: migrations
+    # that ran on students' laptops are never changed.
+    """
+    ALTER TABLE turns ADD COLUMN concept_id TEXT;
+    ALTER TABLE turns ADD COLUMN practice_item_id TEXT;
+    ALTER TABLE practice_attempts ADD COLUMN concept_id TEXT;
+    ALTER TABLE practice_attempts ADD COLUMN item_id TEXT;
+    CREATE TABLE concept_progress (
+        profile_id    TEXT NOT NULL REFERENCES profiles(profile_id) ON DELETE CASCADE,
+        concept_id    TEXT NOT NULL,
+        taught        INTEGER NOT NULL DEFAULT 0,
+        proved_right  INTEGER NOT NULL DEFAULT 0,
+        had_it        INTEGER NOT NULL DEFAULT 0,
+        missed        INTEGER NOT NULL DEFAULT 0,
+        updated_at    TEXT NOT NULL,
+        PRIMARY KEY (profile_id, concept_id)
+    );
+    """,
+    # 5: study notes the online tutor learned from the student's own words
+    """
+    ALTER TABLE profiles ADD COLUMN notes TEXT NOT NULL DEFAULT '[]';
+    """,
 )
 
-_PROFILE_COLUMNS = "profile_id, name, class_level, avatar, created_at, updated_at"
+_PROFILE_COLUMNS = (
+    "profile_id, name, class_level, avatar, created_at, updated_at, "
+    "interests, explain_style, onboarded_at, notes"
+)
 _SESSION_COLUMNS = (
     "session_id, profile_id, class_level, subject, language, title, turn_count, "
     "created_at, updated_at"
 )
+_ATTEMPT_COLUMNS = (
+    "attempt_id, profile_id, session_id, turn_id, question, reply, outcome, attempt, "
+    "self_check, created_at, updated_at, concept_id, item_id"
+)
 _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
-    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at"
+    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, concept_id, "
+    "practice_item_id"
 )
 
 
@@ -207,10 +268,14 @@ class SqliteTutorStore:
         with self._write() as conn:
             try:
                 conn.execute(
-                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
+                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile.profile_id, profile.name, profile.class_level, profile.avatar,
                         _iso(profile.created_at), _iso(profile.updated_at),
+                        json.dumps(list(profile.interests), ensure_ascii=False),
+                        profile.explain_style, _iso_or_none(profile.onboarded_at),
+                        json.dumps(list(profile.notes), ensure_ascii=False),
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -241,9 +306,29 @@ class SqliteTutorStore:
         name: str | Unset = UNSET,
         class_level: int | Unset = UNSET,
         avatar: str | None | Unset = UNSET,
+        interests: tuple[str, ...] | Unset = UNSET,
+        explain_style: ExplainStyle | None | Unset = UNSET,
+        onboarded_at: datetime | None | Unset = UNSET,
+        notes: tuple[str, ...] | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile:
-        changes = _changes(name=name, class_level=class_level, avatar=avatar)
+        changes = _changes(
+            name=name,
+            class_level=class_level,
+            avatar=avatar,
+            interests=(
+                interests
+                if isinstance(interests, Unset)
+                else json.dumps(list(interests), ensure_ascii=False)
+            ),
+            explain_style=explain_style,
+            onboarded_at=(
+                onboarded_at if isinstance(onboarded_at, Unset) else _iso_or_none(onboarded_at)
+            ),
+            notes=(
+                notes if isinstance(notes, Unset) else json.dumps(list(notes), ensure_ascii=False)
+            ),
+        )
         with self._write() as conn:
             try:
                 updated = _update(
@@ -347,7 +432,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 22)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 24)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -364,13 +449,14 @@ class SqliteTutorStore:
                     "UPDATE turns SET status = ?, answer = ?, finish_reason = ?, error_code = ?, "
                     "sources = ?, model = ?, prompt_tokens = ?, completion_tokens = ?, "
                     "retrieval_ms = ?, prefill_ms = ?, ttft_ms = ?, total_ms = ?, "
-                    "completed_at = ? WHERE turn_id = ?",
+                    "completed_at = ?, concept_id = ?, practice_item_id = ? WHERE turn_id = ?",
                     (
                         turn.status, turn.answer, turn.finish_reason, turn.error_code,
                         _sources_json(turn.sources), turn.model, turn.prompt_tokens,
                         turn.completion_tokens,
                         turn.retrieval_ms, turn.prefill_ms, turn.ttft_ms, turn.total_ms,
-                        _iso_or_none(turn.completed_at), turn.turn_id,
+                        _iso_or_none(turn.completed_at), turn.concept_id,
+                        turn.practice_item_id, turn.turn_id,
                     ),
                 )
         except Exception:
@@ -408,6 +494,56 @@ class SqliteTutorStore:
                 (profile_id, limit + 1, offset),
             ).fetchall()
         return _page([_turn(row) for row in rows], limit)
+
+    # Practice attempts
+
+    def add_attempt(self, attempt: PracticeAttempt) -> int:
+        with self._write() as conn:
+            self._require_session(conn, attempt.profile_id, attempt.session_id)
+            number = cast(
+                int,
+                conn.execute(
+                    "SELECT COUNT(*) FROM practice_attempts WHERE turn_id = ?", (attempt.turn_id,)
+                ).fetchone()[0],
+            ) + 1
+            conn.execute(
+                f"INSERT INTO practice_attempts ({_ATTEMPT_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    attempt.attempt_id, attempt.profile_id, attempt.session_id, attempt.turn_id,
+                    attempt.question, attempt.reply, attempt.outcome, number,
+                    attempt.self_check, _iso(attempt.created_at),
+                    _iso_or_none(attempt.updated_at), attempt.concept_id, attempt.item_id,
+                ),
+            )
+        return number
+
+    def set_self_check(
+        self, profile_id: str, attempt_id: str, self_check: SelfCheck, updated_at: datetime
+    ) -> PracticeAttempt:
+        with self._write() as conn:
+            if not conn.execute(
+                "UPDATE practice_attempts SET self_check = ?, updated_at = ? "
+                "WHERE attempt_id = ? AND profile_id = ?",
+                (self_check, _iso(updated_at), attempt_id, profile_id),
+            ).rowcount:
+                self._require_profile(conn, profile_id)
+                raise AttemptNotFound(*ATTEMPT_NOT_FOUND)
+            row = conn.execute(
+                f"SELECT {_ATTEMPT_COLUMNS} FROM practice_attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+        return _attempt(row)
+
+    def attempts(self, profile_id: str, limit: int, offset: int) -> Page[PracticeAttempt]:
+        with self._read() as conn:
+            self._require_profile(conn, profile_id)
+            rows = conn.execute(
+                f"SELECT {_ATTEMPT_COLUMNS} FROM practice_attempts WHERE profile_id = ? "
+                "ORDER BY created_at DESC, attempt_id DESC LIMIT ? OFFSET ?",
+                (profile_id, limit + 1, offset),
+            ).fetchall()
+        return _page([_attempt(row) for row in rows], limit)
 
     # Ownership: tells "no such profile" from "no such session in it".
 
@@ -483,6 +619,10 @@ def _profile(row: sqlite3.Row) -> StudentProfile:
         avatar=row["avatar"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
+        interests=tuple(json.loads(row["interests"])),
+        explain_style=row["explain_style"],
+        onboarded_at=_time(row["onboarded_at"]),
+        notes=tuple(json.loads(row["notes"])),
     )
 
 
@@ -525,6 +665,8 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         ttft_ms=row["ttft_ms"],
         total_ms=row["total_ms"],
         completed_at=_time(row["completed_at"]),
+        concept_id=row["concept_id"],
+        practice_item_id=row["practice_item_id"],
     )
 
 
@@ -535,4 +677,23 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.finish_reason, turn.error_code, _sources_json(turn.sources), turn.model,
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
+        turn.concept_id, turn.practice_item_id,
+    )
+
+
+def _attempt(row: sqlite3.Row) -> PracticeAttempt:
+    return PracticeAttempt(
+        attempt_id=row["attempt_id"],
+        profile_id=row["profile_id"],
+        session_id=row["session_id"],
+        turn_id=row["turn_id"],
+        question=row["question"],
+        reply=row["reply"],
+        outcome=row["outcome"],
+        attempt=row["attempt"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+        self_check=row["self_check"],
+        updated_at=_time(row["updated_at"]),
+        concept_id=row["concept_id"],
+        item_id=row["item_id"],
     )

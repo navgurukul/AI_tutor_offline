@@ -22,8 +22,8 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
     [(_, system), _] = messages()
 
     assert system.startswith(
-        "You are a friendly, patient, conversational teacher for a Class 9 student. "
-        "Subject: Science. Use simple English"
+        "You are a friendly, patient AI teacher for a Class 9 CBSE student. "
+        "Subject: Science. Clear the student's doubt"
     )
 
 
@@ -126,4 +126,55 @@ def test_deepseek_without_a_subject_drops_only_the_subject_sentence() -> None:
 
     assert "Subject:" not in system
     assert "The student is in Class 9.\n" in system
-    assert "Behave like a good human teacher" in system
+    assert "10. SAFETY AND RELIABILITY" in system
+
+
+def test_what_the_student_told_the_tutor_reaches_both_models_after_the_excerpts() -> None:
+    from ai_tutor.tutor.prompts import student_context
+
+    told = student_context(("cricket", "cooking"), "steps", "en-IN")
+    online = TemplateSet.load("deepseek-v1")
+
+    for templates in (online, POC):
+        [(_, system), _] = [
+            (m.role, m.content)
+            for m in build_messages(
+                templates, grade=9, subject="science", question="Q", excerpts=EXCERPTS,
+                student=told,
+            )
+        ]
+        assert "Interests: cricket, cooking." in system
+        assert "Teaching style: Step by step" in system
+        assert "Preferred language: English" in system
+        # After the excerpts, so the start the engine is primed with is the same for everyone.
+        assert system.index(EXCERPTS) < system.index("<student>") < system.index("Latest")
+
+
+def test_a_student_who_told_nothing_adds_nothing() -> None:
+    from ai_tutor.tutor.prompts import student_context
+
+    told = student_context((), None, "en-IN")
+
+    assert (told.student, told.teaching_style, told.language) == ("", "not chosen", "English")
+
+
+def test_every_template_set_names_only_fields_a_turn_fills() -> None:
+    from ai_tutor.common.profile import ProfileError
+
+    for folder in TEMPLATES.iterdir():
+        if folder.is_dir():
+            TemplateSet.load(folder.name)  # raises on a field nothing fills
+
+    broken = TemplateSet("broken", "Class {grade}.", "{excerpts} {learning_objective}")
+    with pytest.raises(ProfileError, match="learning_objective"):
+        broken.check()
+
+
+def test_both_prompts_tell_the_model_never_to_mark_a_practice_answer() -> None:
+    for name in ("deepseek-v1", "poc-v1"):
+        system = TemplateSet.load(name).system
+
+        assert "do not say whether" in system.lower()
+    # Online the tutor teaches and asks; offline it answers the doubt and stops.
+    assert 'starting with "Practice question:"' in TemplateSet.load("deepseek-v1").system
+    assert "Do not ask the student a practice question" in TemplateSet.load("poc-v1").system

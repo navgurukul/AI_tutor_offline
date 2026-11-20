@@ -14,6 +14,7 @@ Losing them on restart costs one cache miss, so they are not stored.
 """
 
 from collections import OrderedDict
+from dataclasses import replace
 from threading import Lock
 
 from ai_tutor.common.ids import new_id
@@ -23,7 +24,11 @@ from ai_tutor.tutor.records import (
     UNSET,
     Page,
     PastTurn,
+    PracticeAttempt,
+    PracticeOutcome,
+    SelfCheck,
     Session,
+    StudentProfile,
     TutorStore,
     Unset,
     now,
@@ -67,6 +72,10 @@ class SessionService:
     def check_profile(self, profile_id: str) -> None:
         """Raises ProfileNotFound if there is no such profile."""
         self._store.profile(profile_id)
+
+    def profile(self, profile_id: str) -> StudentProfile:
+        """Raises ProfileNotFound if there is no such profile."""
+        return self._store.profile(profile_id)
 
     def class_level(self, profile_id: str) -> int:
         """The profile's class. Raises ProfileNotFound if there is no such profile."""
@@ -118,6 +127,35 @@ class SessionService:
     def profile_turns(self, profile_id: str, limit: int, offset: int = 0) -> Page[PastTurn]:
         """All the profile's turns across sessions, newest first."""
         return self._store.profile_turns(profile_id, limit, offset)
+
+    # Practice attempts
+
+    def add_attempt(
+        self,
+        profile_id: str,
+        session_id: str,
+        turn_id: str,
+        question: str,
+        reply: str,
+        outcome: PracticeOutcome,
+        concept_id: str | None = None,
+        item_id: str | None = None,
+    ) -> PracticeAttempt:
+        """Stores the student's answer to a turn's practice question. Raises SessionNotFound."""
+        attempt = PracticeAttempt(
+            new_id(), profile_id, session_id, turn_id, question, reply, outcome, 0, now(),
+            concept_id=concept_id, item_id=item_id,
+        )
+        number = self._store.add_attempt(attempt)
+        return replace(attempt, attempt=number)
+
+    def self_check(self, profile_id: str, attempt_id: str, check: SelfCheck) -> PracticeAttempt:
+        """What the student said once they saw the right answer. Raises AttemptNotFound."""
+        return self._store.set_self_check(profile_id, attempt_id, check, now())
+
+    def attempts(self, profile_id: str, limit: int, offset: int = 0) -> Page[PracticeAttempt]:
+        """The profile's practice attempts, newest first. Raises ProfileNotFound."""
+        return self._store.attempts(profile_id, limit, offset)
 
     # Used by TurnService
 

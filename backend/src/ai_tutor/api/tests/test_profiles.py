@@ -117,3 +117,79 @@ def test_an_unknown_or_malformed_profile_id(client: TestClient) -> None:
     assert unknown.status_code == 404
     assert unknown.json()["code"] == "PROFILE_NOT_FOUND"
     assert client.get(f"{PROFILES}/not-an-id").status_code == 422
+
+
+def test_interests_style_and_onboarding_are_set_by_a_patch(client: TestClient) -> None:
+    profile = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()
+    assert (profile["interests"], profile["explain_style"], profile["onboarded_at"]) == (
+        [], None, None,
+    )
+    url = f"{PROFILES}/{profile['profile_id']}"
+
+    updated = client.patch(
+        url, json={"interests": ["cricket", "Cricket", "cooking"], "explain_style": "short",
+                   "onboarded": True},
+    ).json()
+
+    assert updated["interests"] == ["cricket", "cooking"]
+    assert updated["explain_style"] == "short"
+    assert updated["onboarded_at"].endswith("Z")
+    assert updated["name"] == "Asha"
+    assert client.get(url).json() == updated
+
+
+def test_too_many_or_too_long_interests_or_an_unknown_style_are_refused(
+    client: TestClient,
+) -> None:
+    url = f"{PROFILES}/{client.post(PROFILES, json={'name': 'Asha', 'class': 9}).json()['profile_id']}"
+
+    for body in (
+        {"interests": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]},
+        {"interests": ["x" * 31]},
+        {"interests": None},
+        {"explain_style": "long"},
+        {"onboarded": None},
+    ):
+        assert client.patch(url, json=body).status_code == 422, body
+
+
+
+def test_a_profile_can_be_made_with_its_hobbies_and_style(client: TestClient) -> None:
+    both = client.post(
+        PROFILES,
+        json={"name": "Asha", "class": 9, "interests": ["football"], "explain_style": "short"},
+    ).json()
+    skipped = client.post(PROFILES, json={"name": "Ravi", "class": 9}).json()
+
+    assert (both["interests"], both["explain_style"]) == (["football"], "short")
+    assert both["onboarded_at"] is not None  # nothing left for the first chat to ask
+    assert (skipped["interests"], skipped["explain_style"], skipped["onboarded_at"]) == (
+        [], None, None,
+    )
+    assert both["notes"] == skipped["notes"] == []
+
+
+def test_a_study_note_can_be_forgotten(client: TestClient) -> None:
+    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
+    url = f"{PROFILES}/{profile_id}"
+
+    client.patch(url, json={"notes": ["finds fractions hard", "likes diagrams"]})
+    kept = client.patch(url, json={"notes": ["likes diagrams"]}).json()
+
+    assert kept["notes"] == ["likes diagrams"]
+    assert client.patch(url, json={"notes": None}).status_code == 422
+
+
+def test_a_first_chat_reply_is_read_and_saved(client: TestClient) -> None:
+    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
+    about = f"{PROFILES}/{profile_id}/about"
+
+    hobby = client.post(about, json={"asked": "interests", "reply": "I love cricket"}).json()
+    style = client.post(about, json={"asked": "style", "reply": "short and quick"}).json()
+    question = client.post(about, json={"asked": "interests", "reply": "What is inertia?"}).json()
+
+    assert (hobby["kind"], hobby["interests"]) == ("answer", ["cricket"])
+    assert (style["kind"], style["explain_style"]) == ("answer", "short")
+    assert style["profile"]["interests"] == ["cricket"]
+    assert question["kind"] == "question"
+    assert client.post(about, json={"asked": "age", "reply": "12"}).status_code == 422

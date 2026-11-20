@@ -1,6 +1,6 @@
-import { createProfile as createBackendProfile, listProfiles } from '../../api/endpoints/profiles';
-import type { Profile } from '../../api/types';
-import type { ClassNum, CreateProfileInput, UserProfile } from './profileTypes';
+import { createProfile as createBackendProfile, listProfiles, updateProfile } from '../../api/endpoints/profiles';
+import type { Profile, ProfileUpdate } from '../../api/types';
+import type { AboutMeInput, ClassNum, CreateProfileInput, UserProfile } from './profileTypes';
 
 /** The screens' profile, from the backend's (profile_id, class_level, avatar). */
 export function toUserProfile(profile: Profile): UserProfile {
@@ -10,6 +10,10 @@ export function toUserProfile(profile: Profile): UserProfile {
     animalId: profile.avatar ?? '',
     classNum: profile.class_level as ClassNum,
     createdAt: Date.parse(profile.created_at),
+    interests: profile.interests ?? [],
+    explainStyle: profile.explain_style ?? null,
+    onboarded: Boolean(profile.onboarded_at),
+    notes: profile.notes ?? [],
   };
 }
 
@@ -29,6 +33,30 @@ export async function createProfile(input: CreateProfileInput): Promise<UserProf
     name: input.name.trim(),
     class: input.classNum,
     avatar: input.animalId,
+    ...(input.interests?.length ? { interests: input.interests } : {}),
+    ...(input.explainStyle ? { explain_style: input.explainStyle } : {}),
   });
   return toUserProfile(created);
+}
+
+/** Saves what the student told the tutor about themselves, and that the getting-to-know-you
+ * chat is done, so it is not offered again. Skipping it saves nothing else. */
+export async function saveAboutMe(profileId: string, about: AboutMeInput | null): Promise<UserProfile> {
+  const updated = await updateProfile(
+    profileId,
+    about
+      ? {
+          interests: about.interests,
+          explain_style: about.explainStyle,
+          onboarded: true,
+          ...(about.notes ? { notes: about.notes } : {}),
+        }
+      : { onboarded: true },
+  );
+  return toUserProfile(updated);
+}
+
+/** Changes only the fields sent: an undo of something learned, or the first chat done. */
+export async function patchProfile(profileId: string, update: ProfileUpdate): Promise<UserProfile> {
+  return toUserProfile(await updateProfile(profileId, update));
 }

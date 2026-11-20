@@ -1,0 +1,428 @@
+"""Your turn: the student answers the practice question an answer ends with.
+
+A wrong verdict costs the app the student's trust, so there is no verdict unless code can prove
+it, and never a negative one:
+
+  right    only online, and only for a question with a short answer (a word, a number, a
+           choice). DeepSeek writes the answer key from the turn's own textbook pages; the key
+           is used only if its short answer is written in those pages and DeepSeek, asked again
+           on its own, gives the same short answer. Code then finds that short answer in the
+           student's reply; a reply that could say the opposite ("not the elephant", "cat or
+           elephant") is not marked.
+  none     everything else: open questions, no trusted key, a reply code cannot confirm, or
+           offline. The student sees the right answer (the key's, or the tutor explains it in a
+           turn of its own) and says themselves whether they had it.
+
+No model marks a student's answer, and the laptop's model never writes a key. Keys are kept in
+memory per turn; the student's attempts are stored (records.PracticeAttempt).
+"""
+
+import asyncio
+import json
+import logging
+import re
+from collections import OrderedDict
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from ai_tutor.common.logs import log_event
+from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, TextDelta
+from ai_tutor.rag.ports import Passage
+from ai_tutor.tutor.passages import _SENTENCE_END, _stems
+
+logger = logging.getLogger(__name__)
+
+_CALL_TIMEOUT_S = 15.0
+_MAX_SHORT_ANSWER_WORDS = 4  # a key's short answer
+_MAX_REPLY_WORDS = 6  # a student's reply code may mark right
+# Words that can turn naming the answer into its opposite ("not the elephant"), name two
+# choices at once ("cat or elephant"), or hedge: such a reply is never marked.
+_UNSURE = re.compile(
+    r"\b(?:not|no|never|nahi|nahin|isn't|isnt|doesn't|doesnt|don't|dont|or|neither|nor|"
+    r"maybe|perhaps|both|but|except|than)\b",
+    re.I,
+)
+_JSON = re.compile(r"\{.*\}", re.S)
+# "Practice question:", "**Quick Practice Question:**" and the like, at the start of a line.
+_PRACTICE = re.compile(
+    r"(?:^|\n)[ \t>*_#-]*(?:quick\s+)?practice\s+question\s*[:*_]*\s*:?[ \t*_]*", re.I
+)
+# An answer a small model gives away after its question: "(Short answer: at rest)",
+# "Answer: mass". Cut off, so the student never sees it.
+_GIVEN_AWAY = re.compile(
+    r"\s*[(\[]?\s*(?:short\s+|correct\s+|expected\s+)?answers?\s*[:=-].*$", re.I
+)
+
+_KEY = """You make the answer key for a practice question a tutor asked a Class {grade} student \
+in India. Use only the textbook excerpts and the tutor's answer.
+
+Reply with JSON only:
+{{"answer": "the correct answer in one or two very simple sentences",
+ "short_answer": "the one word, number or choice that answers it, written exactly as in the \
+textbook excerpts, or null if the question needs an explanation",
+ "hint": "one short hint that points to the idea to think about, without giving the answer"}}
+If the excerpts and the tutor's answer cannot answer the question, reply {{"answer": null}}."""
+
+_SOLVE = """Answer this practice question for a Class {grade} student in India, using only the \
+textbook excerpts and the tutor's answer.
+
+Reply with JSON only:
+{{"short_answer": "the one word, number or choice that answers it, or null if it needs an \
+explanation"}}"""
+
+
+@dataclass(frozen=True)
+class AnswerKey:
+    answer: str  # the right answer, as the student is shown it
+    short_answer: str | None  # set only when it is in the pages and was given twice
+    hint: str | None = None  # never one that names the short answer
+
+
+@dataclass(frozen=True)
+class Hint:
+    text: str
+    passage: Passage | None  # the textbook page it is from; None: from the answer key
+
+
+@dataclass(frozen=True)
+class Marking:
+    right: bool  # True only when code proved it; False is "no verdict", never "wrong"
+    answer: str | None  # the right answer to show; None: the tutor explains it in a turn
+
+
+def practice_question(answer: str) -> str | None:
+    """The practice question an answer ends with, as the student reads it; None if it has none.
+
+    It must be the answer's last paragraph, so a question quoted earlier is not taken for it.
+    """
+    found = list(_PRACTICE.finditer(answer))
+    if not found:
+        return None
+    rest = answer[found[-1].end() :].strip()
+    question = _GIVEN_AWAY.sub("", " ".join(rest.replace("*", "").split())).strip()
+    if not question or "\n\n" in rest or len(question) > 400 or "?" not in question:
+        return None
+    return question
+
+
+class PracticeFilter:
+    """Holds an answer's practice question back until the answer ends, then lets it through
+    without an answer a small model gave away after it ("(Short answer: at rest)"). Everything
+    before it streams as it comes, a few words behind, so the student never sees or hears the
+    answer to their own practice question."""
+
+    _LOOKBEHIND = 40  # held back in case "Practice question:" starts across two chunks
+
+    def __init__(self, *, cut: bool = True, about: frozenset[str] = frozenset()) -> None:
+        # Off for the turn that explains a practice question's answer: there the answer is the
+        # point, and it must not be cut.
+        self._cut = cut
+        # The topic's words (as passages._stems cuts them): a practice question with none of
+        # them is about something else, and is dropped. Empty: every question is kept.
+        self._about = about
+        self._pending = ""
+        self._said = ""  # what streamed before the question: the explanation it should test
+        self._holding = False
+        self.removed = ""  # what was cut, for the log
+        self.dropped = False  # the practice question was not about the turn, or not wanted
+        self.offline = False  # it was dropped because the laptop's model wrote it
+
+    def feed(self, text: str) -> str:
+        if not self._cut:
+            return text
+        self._pending += text
+        if self._holding:
+            return ""
+        found = _PRACTICE.search(self._pending)
+        if found:
+            self._holding = True
+            out, self._pending = self._pending[: found.start()], self._pending[found.start() :]
+        else:
+            cut = max(0, len(self._pending) - self._LOOKBEHIND)
+            out, self._pending = self._pending[:cut], self._pending[cut:]
+        self._said += out
+        return out
+
+    def flush(self, *, keep_question: bool = True) -> str:
+        """The rest of the answer. `keep_question=False` drops its practice question, as when
+        the laptop's model wrote one it was not asked for."""
+        text, self._pending = self._pending, ""
+        if not self._holding:
+            return text
+        cleaned = _GIVEN_AWAY.sub("", text).rstrip()
+        self.removed = text[len(cleaned) :].strip()
+        question = practice_question(cleaned)
+        if not keep_question:
+            self.dropped = self.offline = True
+            self.removed = cleaned.strip()
+            return ""
+        # About the turn: it shares a word with what was asked, the pages' headings, or the
+        # explanation just given ("its state at the top" after "a state of rest or motion").
+        about = self._about | _stems(self._said)
+        if question is not None and self._about and not (_stems(question) & about):
+            # Not about what the student asked: better no question than an unrelated one.
+            self.dropped, self.removed = True, cleaned.strip()
+            return ""
+        return cleaned
+
+
+def asked_in(question: str, answer: str) -> bool:
+    """`question` is the practice question of `answer` (spaces, case and stars aside)."""
+    asked = practice_question(answer)
+    return asked is not None and _plain(asked) == _plain(question)
+
+
+def proves_right(
+    reply: str, short_answer: str, question: str = "", accept: Sequence[str] = ()
+) -> bool:
+    """The reply names the short answer (or an accepted way of saying it) and cannot be read
+    any other way. For a choice ("forward or backward?"), a reply that also names another
+    choice is not marked: "forward and backward" names the answer too."""
+    if len(reply.split()) > _MAX_REPLY_WORDS or _UNSURE.search(reply):
+        return False
+    answers = [short_answer, *accept]
+    if not any(_mentions(reply, answer) for answer in answers):
+        return False
+    return not any(
+        _mentions(reply, other) and not any(_mentions(answer, other) for answer in answers)
+        for other in _choices(question)
+    )
+
+
+def _choices(question: str) -> list[str]:
+    """The choices a question offers, by their last word: "a cat or an elephant?" gives
+    ["cat", "elephant"]; "keep moving or stop?" gives ["moving", "stop"]."""
+    found = re.search(r"([a-z -]+?)\s+or\s+([a-z -]+?)\s*\?", question.lower())
+    if not found:
+        return []
+    return [side.split()[-1] for side in found.groups() if side.split()]
+
+
+class _TryAgain(Exception):
+    """No key this time (offline, or a call failed), but one may be made later."""
+
+
+class PracticeService:
+    def __init__(self, chat: ChatModel, *, cached_turns: int = 200) -> None:
+        self._chat = chat
+        self._cached_turns = cached_turns
+        self._keys: OrderedDict[str, asyncio.Task[AnswerKey | None]] = OrderedDict()
+
+    async def prepare(
+        self,
+        turn_id: str,
+        question: str,
+        tutor_answer: str,
+        passages: Sequence[Passage],
+        class_level: int,
+    ) -> AnswerKey | None:
+        """The turn's answer key, made once: None offline, or when the pages cannot answer it.
+        The app asks for it as the question appears, so the reply is marked at once."""
+        task = self._keys.get(turn_id)
+        if task is None:
+            task = asyncio.ensure_future(
+                self._make_key(question, tutor_answer, passages, class_level)
+            )
+            self._keys[turn_id] = task
+            while len(self._keys) > self._cached_turns:
+                self._keys.popitem(last=False)
+        self._keys.move_to_end(turn_id)
+        try:
+            return await asyncio.shield(task)
+        except _TryAgain:
+            # Offline, or DeepSeek failed this time: made again for the next reply. A key that
+            # could not be made from the pages is kept as None, so it is not paid for again.
+            if self._keys.get(turn_id) is task:
+                del self._keys[turn_id]
+            return None
+
+    async def mark(
+        self,
+        turn_id: str,
+        question: str,
+        tutor_answer: str,
+        passages: Sequence[Passage],
+        class_level: int,
+        reply: str,
+    ) -> Marking:
+        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level)
+        if key is None:
+            return Marking(right=False, answer=None)
+        right = key.short_answer is not None and proves_right(reply, key.short_answer, question)
+        log_event(logger, "practice.marked", right=right, short=key.short_answer is not None)
+        return Marking(right=right, answer=key.answer)
+
+    async def hint(
+        self,
+        turn_id: str,
+        question: str,
+        tutor_answer: str,
+        passages: Sequence[Passage],
+        class_level: int,
+    ) -> Hint | None:
+        """A hint that is right and on topic: the checked answer key's, online; otherwise the
+        sentence of the turn's own textbook pages closest to the question."""
+        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level)
+        if key is not None and key.hint:
+            return Hint(key.hint, None)
+        found = book_hint(question, passages)
+        return None if found is None else Hint(*found)
+
+    async def _make_key(
+        self, question: str, tutor_answer: str, passages: Sequence[Passage], class_level: int
+    ) -> AnswerKey | None:
+        online = getattr(self._chat, "online_model", None)
+        model = await online() if online is not None else None
+        if model is None:
+            raise _TryAgain
+        context = _context(question, tutor_answer, passages)
+        try:
+            written, solved = await asyncio.gather(
+                _ask_json(model, _KEY.format(grade=class_level), context, 250),
+                _ask_json(model, _SOLVE.format(grade=class_level), context, 60),
+            )
+        except Exception as error:
+            log_event(
+                logger, "practice.key_failed", reason=type(error).__name__,
+                level=logging.WARNING,
+            )
+            raise _TryAgain from error
+        answer = _text(written.get("answer")) if written else None
+        if not answer or answer.lower() in {"null", "none"}:
+            log_event(logger, "practice.key_refused", reason="NO_ANSWER")
+            return None
+        short = _short(written.get("short_answer")) if written else None
+        if short is not None:
+            reason = None
+            if not any(_mentions(p.text, short) for p in passages):
+                reason = "SHORT_ANSWER_NOT_IN_PAGES"
+            elif not _same_phrase(short, _short(solved.get("short_answer") if solved else None)):
+                reason = "ANSWERED_DIFFERENTLY"
+            if reason:
+                # The right answer is still shown, but nothing is marked right.
+                log_event(logger, "practice.short_answer_dropped", reason=reason)
+                short = None
+        hint = _text(written.get("hint")) if written else None
+        if hint and short and _mentions(hint, short):
+            log_event(logger, "practice.hint_dropped", reason="GIVES_THE_ANSWER")
+            hint = None
+        log_event(logger, "practice.key_made", short=short is not None, hint=hint is not None)
+        return AnswerKey(answer, short, hint)
+
+
+_HINT_MIN_CHARS = 30
+_HINT_MAX_CHARS = 220
+
+
+def book_hint(question: str, passages: Sequence[Passage]) -> tuple[str, Passage] | None:
+    """The sentence of the pages that shares most words with the question, as the book wrote
+    it; None if none shares any. Right by construction, and about the question."""
+    wanted = _stems(question)
+    best: tuple[int, int, str, Passage] | None = None
+    for passage in passages:
+        for sentence in _SENTENCE_END.split(" ".join(passage.text.split())):
+            sentence = sentence.strip()
+            if (
+                not _HINT_MIN_CHARS <= len(sentence) <= _HINT_MAX_CHARS
+                or "?" in sentence
+                or "…" in sentence
+                or not sentence[:1].isupper()
+            ):
+                continue
+            shared = len(_stems(sentence) & wanted)
+            # Most shared words first, then the shorter sentence.
+            if shared and (best is None or (shared, -len(sentence)) > (best[0], best[1])):
+                best = (shared, -len(sentence), sentence, passage)
+    return None if best is None else (best[2], best[3])
+
+
+def _context(question: str, tutor_answer: str, passages: Sequence[Passage]) -> str:
+    excerpts = "\n\n".join(f"[{i}] {p.text}" for i, p in enumerate(passages, 1))
+    return (
+        f"Textbook excerpts:\n{excerpts or '(none)'}\n\nThe tutor's answer:\n{tutor_answer}"
+        f"\n\nPractice question: {question}"
+    )
+
+
+async def _ask_json(
+    model: ChatModel, system: str, user: str, max_tokens: int
+) -> dict[str, object] | None:
+    request = ChatRequest(
+        [ChatMessage("system", system), ChatMessage("user", user)],
+        temperature=0.0,
+        max_tokens=max_tokens,
+    )
+    parts = []
+    async with asyncio.timeout(_CALL_TIMEOUT_S):
+        async for event in model.stream(request):
+            if isinstance(event, TextDelta):
+                parts.append(event.text)
+    found = _JSON.search("".join(parts))
+    if not found:
+        return None
+    try:
+        data = json.loads(found.group())
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        return None
+    text = " ".join(str(value).split())
+    return text or None
+
+
+def _short(value: object) -> str | None:
+    text = _text(value)
+    if not text or text.lower() in {"null", "none", "unknown"}:
+        return None
+    text = text.strip(".,;:!?\"'")
+    return text if 0 < len(text.split()) <= _MAX_SHORT_ANSWER_WORDS else None
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[*_`]", "", text).lower().split())
+
+
+def _forms(word: str) -> set[str]:
+    """The word and every singular it could be ("leaves": leave, leaf...)."""
+    word = re.sub(r"[^a-z0-9.]", "", word.lower())
+    found = {word}
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        found.add(word[:-1])
+    if len(word) > 4 and word.endswith("es"):
+        found.add(word[:-2])
+    if len(word) > 4 and word.endswith("ies"):
+        found.add(word[:-3] + "y")
+    if len(word) > 4 and word.endswith("ves"):
+        found |= {word[:-3] + "f", word[:-3] + "fe"}
+    return found
+
+
+def same_word(a: str, b: str) -> bool:
+    """The same word, ignoring case and a plural. Spelling must match: a slip is not proof."""
+    return bool(_forms(a) & _forms(b))
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", text.lower())
+
+
+def _same_phrase(a: str, b: str | None) -> bool:
+    """Two short answers say the same: "the elephant" and "Elephant"."""
+    return b is not None and (_mentions(a, b) and _mentions(b, a))
+
+
+def _mentions(text: str, answer: str) -> bool:
+    """`text` uses `answer` (or its singular or plural) as a whole word or phrase."""
+    words = _words(text)
+    wanted = [w for w in _words(answer) if w not in {"a", "an", "the"}]
+    if not wanted:
+        return False
+    size = len(wanted)
+    return any(
+        all(same_word(words[i + j], wanted[j]) for j in range(size))
+        for i in range(len(words) - size + 1)
+    )

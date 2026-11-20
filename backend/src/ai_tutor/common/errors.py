@@ -59,6 +59,12 @@ class TurnNotFound(_ConversationError):
     title = "Turn not found"
 
 
+class AttemptNotFound(_ConversationError):
+    code = "ATTEMPT_NOT_FOUND"
+    status = 404
+    title = "Practice answer not found"
+
+
 class TurnInProgress(_ConversationError):
     code = "TURN_IN_PROGRESS"
     status = 409

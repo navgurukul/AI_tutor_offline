@@ -1,9 +1,26 @@
 import { PanelLeftOpen } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { readAboutReply } from '../../../api/endpoints/profiles';
+import {
+  answerPractice,
+  learnFromTurn,
+  practiceHint,
+  selfCheckPractice,
+} from '../../../api/endpoints/sessions';
+import type { LearnedItem } from '../../../api/types';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
+import FirstChat, { type AboutAsked } from '../../practice/FirstChat';
+import GetToKnowYou from '../../practice/GetToKnowYou';
+import LearnedLine from '../../practice/LearnedLine';
+import LearnActions, { type Ask } from '../../practice/LearnActions';
+import MyPractice from '../../practice/MyPractice';
+import PracticeCard from '../../practice/PracticeCard';
+import { splitPractice } from '../../practice/practiceText';
+import WelcomeBack from '../../practice/WelcomeBack';
+import { WELCOME_BACK_AFTER_MS, placeIn } from '../../practice/learnText';
 import { useProfileStore } from '../../profiles/profileStore';
 import ChatSidebar from '../components/ChatSidebar';
 import MessageComposer from '../components/MessageComposer';
@@ -15,7 +32,8 @@ import { useOnline } from '../useOnline';
 import styles from './ChatPage.module.css';
 
 export default function ChatPage() {
-  const { activeProfile, setActiveProfile } = useProfileStore();
+  const { activeProfile, setActiveProfile, saveAbout, updateActive, applyProfile } =
+    useProfileStore();
   const {
     chats,
     activeChatId,
@@ -49,6 +67,55 @@ export default function ChatPage() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  // About me, opened from the sidebar to change the answers and what the tutor remembers.
+  const [editingAbout, setEditingAbout] = useState(false);
+  // What the online tutor learned from each answer's question, by answer, with an undo.
+  const [learned, setLearned] = useState<Record<string, LearnedItem[]>>({});
+  const learnAsked = useRef(new Set<string>());
+
+  const shown = activeChat?.messages ?? [];
+  const lastMessage = shown.at(-1);
+  const lastAnswer = lastMessage?.role === 'tutor' ? lastMessage : undefined;
+  // An answer from no textbook page ("not in your books") has nothing to build on.
+  const fromBooks = Boolean(lastAnswer?.rawSources?.length);
+  // Your turn: the practice question the latest answer ends with, once it is complete.
+  const practice =
+    phase === 'idle' && lastAnswer?.turnId && activeChatId
+      ? splitPractice(lastAnswer.text).question
+      : null;
+  // The student's practice answer the tutor is explaining (no verdict): after that answer,
+  // the student says whether they had it. `at` is the number of answers it appears at.
+  const [selfCheckFor, setSelfCheckFor] = useState<
+    { attemptId: string | null; at: number; reply: string } | null
+  >(null);
+  // My practice, opened from the sidebar or after a practice answer.
+  const [showPractice, setShowPractice] = useState(false);
+  const answerCount = shown.filter((message) => message.role === 'tutor').length;
+
+  // The answer key is made as the question appears, so the student's answer is marked at once.
+  useEffect(() => {
+    if (!activeProfile || !activeChatId || !practice || !lastAnswer?.turnId) return;
+    answerPractice(activeProfile.id, activeChatId, lastAnswer.turnId, practice).catch(() => {});
+  }, [activeProfile?.id, activeChatId, lastAnswer?.turnId, practice]);
+
+  // As an online answer ends, the tutor reads the student's question for what to remember
+  // ("I love football"), and the profile has it for the next questions. Offline it is not
+  // asked: the laptop's model is never used for it.
+  useEffect(() => {
+    const turnId = lastAnswer?.turnId;
+    if (phase !== 'idle' || !activeProfile || !activeChatId || !turnId || !lastAnswer?.live) return;
+    if (!lastAnswer.model?.startsWith('openai_compat:') || learnAsked.current.has(turnId)) return;
+    learnAsked.current.add(turnId);
+    const messageId = lastAnswer.id;
+    learnFromTurn(activeProfile.id, activeChatId, turnId)
+      .then((result) => {
+        applyProfile(result.profile);
+        if (result.learned.length) setLearned((now) => ({ ...now, [messageId]: result.learned }));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, activeProfile?.id, activeChatId, lastAnswer?.id, lastAnswer?.live]);
+
   if (!activeProfile) {
     return <Navigate to="/profiles" replace />;
   }
@@ -69,14 +136,29 @@ export default function ChatPage() {
     chats,
     activeChatId,
     onNewChat: () => {
+      setShowPractice(false);
       newChat();
       setDrawerOpen(false);
     },
     onOpenChat: (id: string) => {
+      setShowPractice(false);
       openChat(id);
       setDrawerOpen(false);
     },
     onSwitch: handleSwitch,
+    onPractice: activeProfile.onboarded
+      ? () => {
+          setShowPractice(true);
+          setEditingAbout(false);
+          setDrawerOpen(false);
+        }
+      : undefined,
+    onAboutMe: activeProfile.onboarded
+      ? () => {
+          setEditingAbout(true);
+          setDrawerOpen(false);
+        }
+      : undefined,
   };
 
   const messages = activeChat?.messages ?? [];
@@ -84,6 +166,100 @@ export default function ChatPage() {
 
   const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
+
+  // The first chat asks what the student skipped as the profile was made, once.
+  const firstChat = !activeProfile.onboarded && !editingAbout;
+  const toAsk: AboutAsked[] = [
+    ...(activeProfile.interests.length ? [] : (['interests'] as const)),
+    ...(activeProfile.explainStyle ? [] : (['style'] as const)),
+  ];
+  const gettingToKnow = firstChat || editingAbout;
+  const undoLearned = async (items: LearnedItem[]) => {
+    const said = (kind: LearnedItem['kind'], text: string) =>
+      items.some((item) => item.kind === kind && item.text.toLowerCase() === text.toLowerCase());
+    await updateActive({
+      interests: activeProfile.interests.filter((interest) => !said('interest', interest)),
+      notes: activeProfile.notes.filter((note) => !said('note', note)),
+    });
+  };
+  const askNext: Ask = (question, options) => void ask(question, 'text', options);
+  // Back after a break: the chat's last message is old, and nothing has been asked since.
+  const lastAt = lastMessage?.at ?? 0;
+  const welcomeBack =
+    activeChat && activeChatId && lastAt > 0 && Date.now() - lastAt > WELCOME_BACK_AFTER_MS;
+  const selfCheck =
+    selfCheckFor && selfCheckFor.at === answerCount
+      ? (gotIt: boolean) => {
+          if (selfCheckFor.attemptId) {
+            selfCheckPractice(activeProfile.id, selfCheckFor.attemptId, gotIt).catch(() => {});
+          }
+        }
+      : undefined;
+  const openPractice = () => setShowPractice(true);
+  const learnedHere = lastAnswer ? learned[lastAnswer.id] : undefined;
+  const footer = (
+    <>
+      {learnedHere && lastAnswer && (
+        <LearnedLine
+          key={`learned:${lastAnswer.id}`}
+          items={learnedHere}
+          busy={phase !== 'idle'}
+          onUndo={() => undoLearned(learnedHere)}
+        />
+      )}
+      {practice && lastAnswer?.turnId && activeChatId && (
+        <PracticeCard
+          // Each footer part has its own key: siblings sharing one are told apart by nothing,
+          // and React then adds a copy on every re-render (the card repeated, 20 Nov 2026).
+          key={`practice:${lastAnswer.id}`}
+          question={practice}
+          busy={phase !== 'idle'}
+          onAnswer={(reply) =>
+            answerPractice(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice, reply)
+          }
+          onExplain={(reply, attemptId) => {
+            // Shown in the chat as the student's answer, and stored; the backend never puts it
+            // to the model (asked to, a small model calls a wrong answer right). The tutor only
+            // explains the right answer, and the student compares.
+            setSelfCheckFor({ attemptId, at: answerCount + 1, reply });
+            void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true });
+          }}
+          onSelfCheck={(attemptId, gotIt) => {
+            selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
+          }}
+          onHint={() =>
+            practiceHint(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice)
+          }
+          onProgress={openPractice}
+        />
+      )}
+      {lastAnswer && fromBooks && (
+        <LearnActions
+          key={`actions:${lastAnswer.id}`}
+          interests={activeProfile.interests}
+          answerCount={answerCount - 1}
+          onAsk={askNext}
+          onSelfCheck={selfCheck}
+          reply={selfCheck ? selfCheckFor?.reply : undefined}
+          onProgress={openPractice}
+          hasPractice={Boolean(practice)}
+          busy={phase !== 'idle'}
+        />
+      )}
+      {welcomeBack && (
+        <WelcomeBack
+          name={activeProfile.name}
+          topic={activeChat.title}
+          place={placeIn(lastAnswer?.rawSources?.[0])}
+          lastUsed={lastAt}
+          onAsk={(question) => askNext(question, { keepPages: true })}
+          onNewChat={newChat}
+          busy={phase !== 'idle'}
+        />
+      )}
+    </>
+  );
+  const lastChat = isEmpty && chats[0] ? chats[0] : undefined;
 
   return (
     <div className={[styles.chat, arrive && styles.arriving].filter(Boolean).join(' ')}>
@@ -115,6 +291,51 @@ export default function ChatPage() {
           <OnlineStatus state={online.state} onToggle={online.setEnabled} />
         </div>
 
+        {showPractice && !gettingToKnow ? (
+          <MyPractice
+            profileId={activeProfile.id}
+            name={activeProfile.name}
+            onClose={() => setShowPractice(false)}
+          />
+        ) : editingAbout ? (
+          <GetToKnowYou
+            name={activeProfile.name}
+            voiceOn={voiceSettings.voiceOn}
+            initial={{
+              interests: activeProfile.interests,
+              explainStyle: activeProfile.explainStyle,
+              notes: activeProfile.notes,
+            }}
+            onCancel={() => setEditingAbout(false)}
+            onDone={async (about) => {
+              await saveAbout(about);
+              setEditingAbout(false);
+            }}
+          />
+        ) : firstChat ? (
+          <FirstChat
+            key={activeProfile.id}
+            name={activeProfile.name}
+            animal={animalOf(activeProfile.animalId)}
+            ask={toAsk}
+            voiceOn={voiceSettings.voiceOn}
+            isSpeaking={Boolean(speakingId)}
+            onStopSpeaking={stopSpeaking}
+            onRead={async (asked, reply) => {
+              const read = await readAboutReply(activeProfile.id, asked, reply);
+              applyProfile(read.profile);
+              return read;
+            }}
+            onDone={async () => {
+              await updateActive({ onboarded: true });
+            }}
+            onQuestion={async (text, inputMode) => {
+              await updateActive({ onboarded: true });
+              void ask(text, inputMode);
+            }}
+          />
+        ) : (
+        <>
         <MessageList
           conversationId={activeChatId}
           messages={messages}
@@ -126,13 +347,15 @@ export default function ChatPage() {
           animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
-          onExplainSimpler={() => void ask('Can you explain this simpler?')}
+          onExplainSimpler={() => void ask('Can you explain this simpler?', 'text', { keepPages: true })}
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
               void ask(last.text);
             }
           } : undefined}
+          footer={footer}
+          practiceFor={practice ? lastAnswer?.id : undefined}
         />
 
         <MessageComposer
@@ -143,7 +366,12 @@ export default function ChatPage() {
           profileName={activeProfile.name}
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
+          lastChat={
+            lastChat ? { title: lastChat.title, onOpen: () => openChat(lastChat.id) } : undefined
+          }
         />
+        </>
+        )}
       </main>
 
       <Drawer

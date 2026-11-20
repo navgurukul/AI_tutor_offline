@@ -1,0 +1,95 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { AboutReplyResult } from '../../api/types';
+import { InterestChoices, StyleChoices } from './AboutChoices';
+import FirstChat from './FirstChat';
+import GetToKnowYou from './GetToKnowYou';
+import LearnedLine, { learnedText } from './LearnedLine';
+
+const none = () => undefined;
+const done = () => Promise.resolve();
+const read = () => Promise.resolve({} as AboutReplyResult);
+
+const firstChat = (ask: ('interests' | 'style')[]) =>
+  renderToStaticMarkup(
+    <FirstChat
+      name="Asha"
+      ask={ask}
+      voiceOn={false}
+      onRead={read}
+      onDone={done}
+      onQuestion={done}
+    />,
+  );
+
+describe('FirstChat', () => {
+  it('asks what the student skipped as a plain question, with no options to tap', () => {
+    const html = firstChat(['interests', 'style']);
+    expect(html).toContain('Hi Asha! Before we start, what do you enjoy doing in your free time?');
+    // No hobby chips: the student types or speaks the answer.
+    expect(html).not.toContain('Football');
+    expect(html).not.toContain('What you enjoy');
+    expect(html).toContain('Skip for now');
+  });
+
+  it('asks only the style when the hobbies were given', () => {
+    const html = firstChat(['style']);
+    expect(html).toContain('do you like my answers short and quick, or step by step?');
+    expect(html).not.toContain('free time');
+  });
+});
+
+describe('LearnedLine', () => {
+  it('says what the tutor will remember, with an undo', () => {
+    const items = [
+      { kind: 'interest' as const, text: 'football' },
+      { kind: 'note' as const, text: 'finds fractions hard' },
+    ];
+    expect(learnedText(items)).toBe('you like football, finds fractions hard');
+    const html = renderToStaticMarkup(<LearnedLine items={items} onUndo={done} />);
+    expect(html).toContain('I’ll remember: you like football, finds fractions hard.');
+    expect(html).toContain('Undo');
+  });
+});
+
+describe('About me', () => {
+  it('lists what the tutor remembers, each one to forget', () => {
+    const html = renderToStaticMarkup(
+      <GetToKnowYou
+        name="Asha"
+        voiceOn={false}
+        initial={{ interests: ['cricket'], explainStyle: 'short', notes: ['finds fractions hard'] }}
+        onDone={done}
+        onCancel={none}
+      />,
+    );
+    expect(html).toContain('finds fractions hard');
+    expect(html).toContain('Forget: finds fractions hard');
+    expect(html).toContain('Save');
+  });
+
+  it('shows no remembered list when there is nothing', () => {
+    const html = renderToStaticMarkup(
+      <GetToKnowYou
+        name="Asha"
+        voiceOn={false}
+        initial={{ interests: [], explainStyle: null }}
+        onDone={done}
+        onCancel={none}
+      />,
+    );
+    expect(html).not.toContain('What I remember');
+  });
+});
+
+describe('AboutChoices', () => {
+  it('marks the hobbies and style picked, and keeps the typed ones', () => {
+    const interests = renderToStaticMarkup(
+      <InterestChoices picked={['football', 'chess']} onChange={none} />,
+    );
+    expect(interests).toMatch(/aria-pressed="true"[^>]*>.*Football/);
+    expect(interests).toContain('chess');
+    const style = renderToStaticMarkup(<StyleChoices value="steps" onPick={none} />);
+    expect(style).toMatch(/aria-pressed="true"[^>]*>🪜 Step by step/);
+  });
+});

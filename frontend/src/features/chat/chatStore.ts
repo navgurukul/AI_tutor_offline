@@ -47,6 +47,7 @@ function turnMessages(turn: Turn): ChatMessage[] {
     const [first] = turn.sources;
     messages.push({
       id: turn.turn_id,
+      turnId: turn.turn_id,
       role: 'tutor',
       text: turn.answer,
       source: first ? formatSource(first) : undefined,
@@ -80,6 +81,13 @@ const SESSION_START_UNCONFIRMED: Problem = {
   hint: 'Check chat history before asking this question again.',
 };
 
+export interface AskOptions {
+  // Answered from the pages of the question it follows, not searched again (the app's buttons).
+  keepPages?: boolean;
+  // The student's answer to the last practice question: the tutor explains, with no verdict.
+  practiceAnswer?: boolean;
+}
+
 export interface ChatStoreContextType {
   chats: ChatItem[];
   activeChatId: string | null;
@@ -93,7 +101,7 @@ export interface ChatStoreContextType {
   spokenWord: number;
   openChat: (id: string | null) => void;
   newChat: () => void;
-  ask: (question: string, inputMode?: 'text' | 'voice') => Promise<void>;
+  ask: (question: string, inputMode?: 'text' | 'voice', options?: AskOptions) => Promise<void>;
   stop: () => void;
   dismissError: () => void;
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
@@ -371,7 +379,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setThinking(null);
   };
 
-  const ask = async (question: string, inputMode: 'text' | 'voice' = 'text') => {
+  const ask = async (question: string, inputMode: 'text' | 'voice' = 'text', options: AskOptions = {}) => {
     const text = question.trim();
     if (!text || !activeProfile || phase !== 'idle' || submittingRef.current) return;
     const profileId = activeProfile.id;
@@ -396,14 +404,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
     updateMessages(chatKey, (list) => [...list, studentMsg]);
 
-    const isSimpler = text.toLowerCase().includes('simpler');
+    const isSimpler = text.toLowerCase().includes('simpler') || Boolean(options.keepPages);
     setPhase('thinking');
     setThinking({
       steps: [
         {
-          label: isSimpler
-            ? 'Putting it into simpler words'
-            : `Searching your Class ${activeProfile.classNum} books`,
+          label: options.practiceAnswer
+            ? 'Looking at your answer'
+            : isSimpler
+              ? text.toLowerCase().includes('simpler')
+                ? 'Putting it into simpler words'
+                : 'Working on it from the same pages'
+              : `Searching your Class ${activeProfile.classNum} books`,
           state: 'current',
           kind: isSimpler ? 'write' : 'search',
         },
@@ -421,15 +433,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
+    let turnId: string | undefined;
 
     const showAnswer = () => {
       const answer: ChatMessage = {
         id: tutorMsgId,
+        turnId,
         role: 'tutor',
         text: accumulatedText,
         source: retrievedSource,
         rawSources,
         model: answeredBy,
+        live: true,
         at: Date.now(),
       };
       updateMessages(chatKey, (list) =>
@@ -446,6 +461,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         {
           question: text,
           input_mode: inputMode,
+          keep_pages: Boolean(options.keepPages && sessionId),
+          practice_answer: Boolean(options.practiceAnswer && sessionId),
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },
@@ -467,6 +484,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             throw new Error('The tutor returned a session that does not match this chat.');
           }
           sawTurnStarted = true;
+          turnId = event.data.turn_id;
           if (!sessionId) {
             const newSessionId = event.data.session_id;
             sessionId = newSessionId;

@@ -133,3 +133,9 @@
   }
 }
 
+
+/* Above the profile: what the tutor knows about the student, to change it. */
+.aboutMe {
+  align-self: flex-start;
+  margin: 0 0 var(--space-xs) var(--space-xs);
+}

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
+import { splitPractice } from '../../practice/practiceText';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
@@ -24,6 +25,10 @@ interface MessageListProps {
   onRetry?: () => void;
   hearing?: boolean;
   transcript?: string;
+  // Under the conversation, once nothing is being answered: what the student can do next.
+  footer?: ReactNode;
+  // This answer's practice question is shown as its own card, so not in the answer too.
+  practiceFor?: string;
 }
 
 export function MessageList({
@@ -41,6 +46,8 @@ export function MessageList({
   onRetry,
   hearing: _hearing = false,
   transcript: _transcript = '',
+  footer,
+  practiceFor,
 }: MessageListProps) {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -201,7 +208,7 @@ export function MessageList({
           ) : (
             <TutorAnswer
               key={message.id}
-              text={message.text}
+              text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
               source={message.source}
               fresh={!known.has(message.id)}
               model={message.model}
@@ -214,6 +221,8 @@ export function MessageList({
             />
           ),
         )}
+
+        {!busy && !thinking && footer}
 
         {thinking && <ThinkingSteps steps={thinking.steps} slow={thinking.slow} />}
 

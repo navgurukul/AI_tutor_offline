@@ -3,9 +3,16 @@
 from fastapi import APIRouter, Request, Response
 
 from ai_tutor import tutor
-from ai_tutor.api.deps import Profiles
+from ai_tutor.api.deps import Learner, Profiles
 from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
-from ai_tutor.api.schemas.profiles import Profile, ProfileCreate, ProfileList, ProfileUpdate
+from ai_tutor.api.schemas.profiles import (
+    AboutReplyRequest,
+    AboutReplyResult,
+    Profile,
+    ProfileCreate,
+    ProfileList,
+    ProfileUpdate,
+)
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -19,7 +26,13 @@ router = APIRouter(prefix="/profiles", tags=["profiles"])
 async def create_profile(
     body: ProfileCreate, profiles: Profiles, request: Request, response: Response
 ) -> Profile:
-    profile = profiles.create(body.name, body.class_level, body.avatar)
+    profile = profiles.create(
+        body.name,
+        body.class_level,
+        body.avatar,
+        interests=body.interests,
+        explain_style=body.explain_style,
+    )
     response.headers["Location"] = request.url_for(
         "get_profile", profile_id=profile.profile_id
     ).path
@@ -44,7 +57,8 @@ async def get_profile(profile_id: HexIdPath, profiles: Profiles) -> Profile:
     responses={409: {"description": "PROFILE_NAME_TAKEN"}},
 )
 async def update_profile(profile_id: HexIdPath, body: ProfileUpdate, profiles: Profiles) -> Profile:
-    """Changes only the fields sent. A new class applies to chats started afterwards."""
+    """Changes only the fields sent. A new class applies to chats started afterwards; new
+    interests and style apply from the next question."""
     sent = body.model_fields_set
     profile = profiles.update(
         profile_id,
@@ -55,8 +69,38 @@ async def update_profile(profile_id: HexIdPath, body: ProfileUpdate, profiles: P
             else tutor.UNSET
         ),
         avatar=body.avatar if "avatar" in sent else tutor.UNSET,
+        interests=(
+            body.interests
+            if "interests" in sent and body.interests is not None
+            else tutor.UNSET
+        ),
+        explain_style=body.explain_style if "explain_style" in sent else tutor.UNSET,
+        onboarded=(
+            body.onboarded if "onboarded" in sent and body.onboarded is not None else tutor.UNSET
+        ),
+        notes=body.notes if "notes" in sent and body.notes is not None else tutor.UNSET,
     )
     return _profile(profile)
+
+
+@router.post(
+    "/{profile_id}/about",
+    operation_id="readAboutReply",
+    responses={404: {"description": "PROFILE_NOT_FOUND"}},
+)
+async def read_about_reply(
+    profile_id: HexIdPath, body: AboutReplyRequest, learner: Learner
+) -> AboutReplyResult:
+    """The student's reply to a question the first chat asked (what they enjoy, or how they
+    like things explained), read and saved. Code reads it first; the online model only when
+    code cannot. A study question instead comes back as `question`, for the app to ask."""
+    read, profile = await learner.read_about(profile_id, body.asked, body.reply)
+    return AboutReplyResult(
+        kind=read.kind,
+        interests=list(read.interests),
+        explain_style=read.explain_style,
+        profile=_profile(profile),
+    )
 
 
 @router.delete("/{profile_id}", status_code=204, operation_id="deleteProfile")
@@ -71,6 +115,10 @@ def _profile(profile: tutor.StudentProfile) -> Profile:
         name=profile.name,
         class_level=profile.class_level,
         avatar=profile.avatar,
+        interests=list(profile.interests),
+        explain_style=profile.explain_style,
+        onboarded_at=profile.onboarded_at,
+        notes=list(profile.notes),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )

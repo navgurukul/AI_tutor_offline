@@ -138,6 +138,12 @@ class HybridChatModel:
         its first word; the local model then answers."""
         return self._primary_due() and (await self._primary.health()).status != "unavailable"
 
+    async def online_model(self) -> ChatModel | None:
+        """The online model, when it may be asked now; None otherwise. For extras that must
+        never fall back to the laptop's model (Check me's questions). Their failures do not pause
+        the online model for answers."""
+        return self._primary if await self.online_ready() else None
+
     async def health(self) -> ComponentHealth:
         fallback = await self._fallback.health()
         if fallback.status != "unavailable" or not self._primary_due():

@@ -40,6 +40,16 @@ class TurnCreate(BaseModel):
         description="A new chat's subject; on an existing chat, this one question's. "
         "null, \"\" or leaving it out: the chat's own subject, or any subject.",
     )
+    keep_pages: bool = Field(
+        default=False,
+        description="Answer from the textbook pages of the question this one follows, without "
+        "searching again: for the app's buttons, such as an example from the student's hobby.",
+    )
+    practice_answer: bool = Field(
+        default=False,
+        description="The student's answer to the practice question of the last answer. The tutor "
+        "explains the right answer for them to compare, without saying right or wrong.",
+    )
 
 
 class Source(BaseModel):
@@ -126,3 +136,81 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
     usage: Usage
     timings: TurnTimings
     model: str = Field(description="The model that wrote the answer.")
+
+class PracticeRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "question": "Which has more inertia, a cat or an elephant?",
+                    "answer": "elephant",
+                }
+            ]
+        },
+    )
+
+    question: str = Field(
+        min_length=1, max_length=400, description="The practice question the answer ended with."
+    )
+    answer: str = Field(
+        default="", max_length=1000, description="The student's answer; empty to only prepare."
+    )
+
+
+class PracticeResult(BaseModel):
+    """How the student's answer went. There is never a verdict of wrong: `right` is true only
+    when code proved it against an answer key checked against the book, and otherwise the
+    student is shown the right answer and says themselves whether they had it."""
+
+    right: bool = Field(description="Proved right. False means no verdict, never wrong.")
+    answer: str | None = Field(
+        description="The right answer, to compare with. null: the app asks the tutor to "
+        "explain it instead (offline, or no answer key)."
+    )
+    attempt_id: HexId | None = Field(
+        description="The stored attempt, for the student's own check; null when only preparing."
+    )
+
+
+class SelfCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"got_it": True}]})
+
+    got_it: bool = Field(description="The student had it (true) or missed something (false).")
+
+
+class PracticeHint(BaseModel):
+    """A hint that is right and on topic: from the checked answer key online, otherwise a
+    sentence of the turn's own textbook pages."""
+
+    hint: str | None = Field(description="null: no hint can be given that is sure to be right.")
+    source: Source | None = Field(description="The textbook page the hint is from, if any.")
+
+
+class PracticeAttemptItem(BaseModel):
+    attempt_id: HexId
+    session_id: HexId
+    turn_id: HexId
+    question: str
+    reply: str = Field(description="What the student answered.")
+    outcome: Literal["right", "shown"] = Field(
+        description="`right`: proved right by code; `shown`: the right answer was shown."
+    )
+    self_check: Literal["got_it", "missed"] | None = Field(
+        description="What the student said once they saw the answer; null: not said."
+    )
+    attempt: int = Field(ge=1)
+    created_at: datetime
+
+
+class PracticeSummary(BaseModel):
+    answered: int = Field(ge=0, description="Practice questions answered.")
+    right: int = Field(ge=0, description="Proved right.")
+    had_it: int = Field(ge=0, description="The student said they had it.")
+    to_revise: int = Field(ge=0, description="The student said they missed something.")
+
+
+class PracticeHistory(BaseModel):
+    summary: PracticeSummary
+    attempts: list[PracticeAttemptItem]
+    has_more: bool

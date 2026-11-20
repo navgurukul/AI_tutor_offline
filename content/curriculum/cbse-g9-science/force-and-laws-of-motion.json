@@ -1,0 +1,338 @@
+{
+  "id": "cbse-g9-science-force-and-laws-of-motion",
+  "status": "draft: written from the NCERT text, needs a teacher's review",
+  "class": 9,
+  "subject": "science",
+  "chapter": "Force and Laws of Motion",
+  "book_id": "cbse-2026-g9-science-iesc109",
+  "concepts": [
+    {
+      "id": "force",
+      "name": "What a force is",
+      "objective": "Say what a force is and what it can do to an object.",
+      "match": [
+        {
+          "heading": "Force and Laws of Motion",
+          "pages": [
+            1,
+            1
+          ]
+        }
+      ],
+      "explanation": "A force is a push or a pull on an object. We cannot see a force, but we can see what it does. A force can make a resting object move, make a moving object faster or slower, change the direction it moves in, or change its shape.",
+      "example": "When you pull a drawer, it opens. When you squeeze a rubber ball, it changes shape. Both happen because of a force.",
+      "interest_examples": {
+        "cricket": "A batsman's bat pushes the ball. The ball changes its speed and direction because of that force.",
+        "football": "When you kick a football, your foot pushes it. The ball starts moving because of that force.",
+        "kabaddi": "When a raider pushes past a defender, the push is a force that can change how the defender moves."
+      },
+      "misconceptions": [
+        {
+          "wrong": "A force is something we can see.",
+          "right": "We cannot see a force. We only see its effects, like a change in motion or shape."
+        }
+      ],
+      "keywords": [
+        "what is force",
+        "what is a force",
+        "push or pull",
+        "push or a pull",
+        "effects of force",
+        "what can a force do"
+      ]
+    },
+    {
+      "id": "balanced-forces",
+      "name": "Balanced and unbalanced forces",
+      "objective": "Tell balanced forces from unbalanced forces, and say which one changes motion.",
+      "match": [
+        {
+          "heading": "F Fffforce",
+          "pages": [
+            1,
+            115
+          ]
+        },
+        {
+          "heading": "Ws Of Motion 115",
+          "pages": [
+            116,
+            116
+          ]
+        }
+      ],
+      "explanation": "When forces on an object are equal and opposite, they are balanced, and they do not change the object's state of rest or motion. When one force is bigger, the forces are unbalanced, and the object starts to move, speeds up, slows down or turns in the direction of the bigger force. Only an unbalanced force changes motion.",
+      "example": "If two friends pull a box from opposite sides with equal force, it does not move: the forces are balanced. If one pulls harder, the box moves towards that friend: the forces are unbalanced.",
+      "interest_examples": {
+        "kabaddi": "In a tug-of-war between two kabaddi teams pulling equally hard, the rope does not move: balanced forces. When one team pulls harder, the rope moves their way: unbalanced forces.",
+        "cricket": "A cricket ball resting on the ground has balanced forces on it, so it stays still until the bat gives it an unbalanced force.",
+        "football": "A football lying still has balanced forces on it. Your kick is an unbalanced force, so it starts to roll."
+      },
+      "misconceptions": [
+        {
+          "wrong": "A moving object needs a force all the time to keep moving.",
+          "right": "An object keeps moving at the same speed in a straight line when the forces on it are balanced. A force is needed only to change its motion. A bicycle slows down because friction is an unbalanced force against it."
+        },
+        {
+          "wrong": "Balanced forces make an object stop.",
+          "right": "Balanced forces do not change motion: a resting object stays at rest, and a moving object keeps moving at the same speed."
+        }
+      ],
+      "keywords": [
+        "balanced",
+        "unbalanced",
+        "net force",
+        "friction",
+        "keep moving",
+        "keeps moving",
+        "stop moving",
+        "stops moving"
+      ]
+    },
+    {
+      "id": "first-law",
+      "name": "Newton's first law of motion",
+      "objective": "State the first law and use it to explain everyday experiences.",
+      "match": [
+        {
+          "heading": "First Law of Motion",
+          "pages": [
+            116,
+            117
+          ]
+        }
+      ],
+      "explanation": "Newton's first law says: an object stays at rest, or keeps moving at the same speed in a straight line, unless an unbalanced force makes it change. No force is needed to keep an object moving steadily; a force is needed only to change its motion. Galileo showed this with a marble that rolls further and further as a slope is made flatter.",
+      "example": "When a bus brakes suddenly, your body keeps moving forward, so you lean forward. When a bus starts suddenly, your body tends to stay at rest, so you fall backwards.",
+      "interest_examples": {
+        "cricket": "After a batsman hits the ball along the ground, it would keep rolling for ever if there were no friction. Friction from the ground is what makes it stop.",
+        "football": "A football rolling on the grass slows down and stops because of friction, not because it 'runs out' of force.",
+        "kabaddi": "When a raider suddenly stops at the line, the body tends to keep moving forward. That is the first law at work."
+      },
+      "misconceptions": [
+        {
+          "wrong": "You cannot have motion without a force.",
+          "right": "An object can keep moving at a steady speed with no unbalanced force on it. A force is needed to start, stop, speed up, slow down or turn it."
+        },
+        {
+          "wrong": "A rolling ball stops on its own.",
+          "right": "A rolling ball stops because friction, an unbalanced force, acts against its motion."
+        }
+      ],
+      "keywords": [
+        "first law",
+        "law of inertia",
+        "frictionless",
+        "constant speed",
+        "constant velocity",
+        "uniform motion",
+        "brakes",
+        "sudden stop",
+        "starts suddenly",
+        "moving forever",
+        "keep moving forever"
+      ]
+    },
+    {
+      "id": "inertia-and-mass",
+      "name": "Inertia and mass",
+      "objective": "Explain inertia and say what the inertia of an object depends on.",
+      "match": [
+        {
+          "heading": "First Law of Motion",
+          "pages": [
+            118,
+            118
+          ]
+        },
+        {
+          "heading": "Inertia and Mass",
+          "pages": [
+            118,
+            118
+          ]
+        }
+      ],
+      "explanation": "Inertia is the natural tendency of an object to resist a change in its state of rest or motion. The more mass an object has, the more inertia it has: the mass of an object is a measure of its inertia. That is why the first law is also called the law of inertia.",
+      "example": "It is easier to push an empty box than a box full of books. The full box has more mass, so it has more inertia.",
+      "interest_examples": {
+        "football": "If you kick a football, it flies away. If you kick a stone of the same size just as hard, it hardly moves: the stone has more mass, so more inertia.",
+        "cricket": "A cricket ball is much easier to set moving than a heavy roller, because the roller has far more mass and so more inertia."
+      },
+      "misconceptions": [
+        {
+          "wrong": "Inertia depends on how fast an object moves.",
+          "right": "Inertia depends on mass. More mass means more inertia, whether the object is moving or at rest."
+        }
+      ],
+      "keywords": [
+        "inertia",
+        "heavier object",
+        "more massive",
+        "resist a change",
+        "resists change"
+      ]
+    },
+    {
+      "id": "momentum",
+      "name": "Momentum",
+      "objective": "Define momentum and say what it depends on.",
+      "match": [
+        {
+          "heading": "Inertia and Mass",
+          "pages": [
+            119,
+            119
+          ]
+        }
+      ],
+      "explanation": "Momentum is the product of an object's mass and its velocity: p = mv. It has the same direction as the velocity, and its SI unit is kilogram metre per second (kg m/s). A heavy object or a fast object has more momentum, which is why a moving truck or a fast bullet can do so much damage.",
+      "example": "A table tennis ball hitting you does not hurt, but a fast cricket ball can. The cricket ball has more mass and more velocity, so more momentum.",
+      "interest_examples": {
+        "cricket": "A fast bowler's ball has more momentum than a slow throw of the same ball, because its velocity is higher.",
+        "football": "A football kicked hard has more momentum than one rolled gently, because it moves faster.",
+        "cycling": "A loaded bicycle moving fast is harder to stop than an empty one moving slowly: it has more momentum."
+      },
+      "misconceptions": [
+        {
+          "wrong": "Momentum depends only on mass.",
+          "right": "Momentum depends on both mass and velocity: p = mv."
+        }
+      ],
+      "keywords": [
+        "momentum",
+        "mass and velocity",
+        "mass times velocity",
+        "p = mv",
+        "p=mv"
+      ]
+    },
+    {
+      "id": "second-law",
+      "name": "Newton's second law of motion",
+      "objective": "Use F = ma and explain why spreading a stop over more time reduces the force.",
+      "match": [
+        {
+          "heading": "Mathematical Formulation Of Second Law Of Motion",
+          "pages": [
+            119,
+            121
+          ]
+        }
+      ],
+      "explanation": "Newton's second law says the rate of change of momentum of an object is proportional to the unbalanced force on it. This gives F = ma: force equals mass times acceleration. The unit of force is the newton (N); 1 N gives a mass of 1 kg an acceleration of 1 m/s². Stopping something over a longer time needs a smaller force.",
+      "example": "A fielder pulls the hands back while catching a fast cricket ball. This makes the ball take longer to stop, so the force on the hands is smaller and it hurts less.",
+      "interest_examples": {
+        "cricket": "A fielder pulls the hands back while catching, so the ball takes longer to stop and the force on the hands is smaller.",
+        "karate": "A karate player strikes fast to break a slab: the hand's momentum changes in a very short time, so the force is large.",
+        "athletics": "High jumpers land on a cushioned or sand bed, so they take longer to stop and feel a smaller force."
+      },
+      "misconceptions": [
+        {
+          "wrong": "Stopping something quickly or slowly needs the same force.",
+          "right": "Stopping it over a longer time needs a smaller force, because the momentum changes more slowly."
+        }
+      ],
+      "keywords": [
+        "second law",
+        "f = ma",
+        "f=ma",
+        "rate of change of momentum",
+        "catch a ball",
+        "catching a ball",
+        "pull hands back",
+        "cushion"
+      ]
+    },
+    {
+      "id": "third-law",
+      "name": "Newton's third law of motion",
+      "objective": "State the third law and explain why action and reaction do not cancel.",
+      "match": [
+        {
+          "heading": "Third Law of Motion",
+          "pages": [
+            122,
+            122
+          ]
+        }
+      ],
+      "explanation": "Newton's third law says: when one object pushes or pulls on another, the second object pushes or pulls back on the first with a force that is equal in size and opposite in direction. These two forces act on two different objects, never on the same object, so they never cancel each other. Each object moves according to the forces acting on it.",
+      "example": "When you walk, your foot pushes the road backwards, and the road pushes your foot forwards with an equal force. That forward push from the road is what moves you.",
+      "interest_examples": {
+        "football": "When you kick a ball, your foot pushes the ball and the ball pushes your foot back equally. The push on the ball makes the ball move; the push on your foot acts on you, not on the ball.",
+        "cricket": "When a bat hits a ball, the ball pushes back on the bat just as hard. That is why you feel the hit in your hands.",
+        "kabaddi": "When two players collide in kabaddi, both feel hurt, because each one applies a force on the other."
+      },
+      "misconceptions": [
+        {
+          "wrong": "Action and reaction are equal and opposite, so they cancel and nothing moves.",
+          "right": "Action and reaction act on different objects, so they cannot cancel. Forces cancel only when they act on the same object."
+        },
+        {
+          "wrong": "Equal forces always give equal accelerations.",
+          "right": "The forces are equal, but each acts on an object with its own mass. A gun has more mass than its bullet, so the gun recoils slowly while the bullet moves very fast."
+        }
+      ],
+      "keywords": [
+        "third law",
+        "action and reaction",
+        "action reaction",
+        "pushes back",
+        "pull back",
+        "pulls back",
+        "pulls the horse",
+        "horse pulls",
+        "equal and opposite",
+        "reaction force",
+        "push the road",
+        "recoil of",
+        "forces cancel",
+        "cancel each other"
+      ]
+    },
+    {
+      "id": "conservation-of-momentum",
+      "name": "Conservation of momentum",
+      "objective": "State the law of conservation of momentum and use it for recoil and collisions.",
+      "match": [
+        {
+          "heading": "Conservation of Momentum",
+          "pages": [
+            123,
+            127
+          ]
+        },
+        {
+          "heading": "Conservation Laws",
+          "pages": [
+            127,
+            130
+          ]
+        }
+      ],
+      "explanation": "When no external force acts on a group of objects, their total momentum stays the same before and after they push on each other or collide. This is the law of conservation of momentum. It explains recoil: when a gun fires a bullet forward, the gun moves backward, so the total momentum is still zero.",
+      "example": "When a sailor jumps forward out of a rowing boat, the boat moves backward.",
+      "interest_examples": {
+        "football": "When two players running towards each other collide and hold on, they move together in the direction of the one who had more momentum.",
+        "cricket": "When a fast ball hits a stationary bat, some momentum passes to the bat: you feel it as a push in your hands.",
+        "kabaddi": "If a raider jumps forward off a small cart, the cart rolls backward, because the total momentum stays the same."
+      },
+      "misconceptions": [
+        {
+          "wrong": "Momentum is always conserved, whatever forces act.",
+          "right": "Total momentum is conserved only when no external unbalanced force acts on the objects."
+        }
+      ],
+      "keywords": [
+        "conservation of momentum",
+        "momentum is conserved",
+        "total momentum",
+        "recoil",
+        "collide",
+        "collision",
+        "collides"
+      ]
+    }
+  ]
+}

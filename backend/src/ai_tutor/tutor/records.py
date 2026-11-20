@@ -16,11 +16,21 @@ from typing import Final, Literal, Protocol
 from ai_tutor.rag.ports import Passage
 
 InputMode = Literal["voice", "text"]
+# How a student likes things explained, chosen when the tutor first meets them.
+ExplainStyle = Literal["short", "steps"]
 TurnState = Literal["streaming", "completed", "cancelled", "failed"]
 FinishReason = Literal["stop", "length"]
 
 MIN_CLASS, MAX_CLASS = 6, 12
 DEFAULT_LANGUAGE: Final = "en-IN"
+# What the tutor may remember of a student's interests: a few short words each. The app's
+# picker offers five; the rest are room for what the tutor learns from the chat.
+MAX_INTERESTS: Final = 8
+INTEREST_MAX_CHARS: Final = 30
+# Study notes the tutor learned from the chat ("finds fractions hard"): a few, short. The
+# oldest goes when a new one comes and the list is full.
+MAX_NOTES: Final = 6
+NOTE_MAX_CHARS: Final = 80
 TITLE_MAX_CHARS: Final = 120
 
 # (detail, hint) of the errors a student can meet.
@@ -52,6 +62,12 @@ class StudentProfile:
     avatar: str | None
     created_at: datetime
     updated_at: datetime
+    # What the student told the tutor: as the profile was made, in the first chat, or in passing
+    # in a question ("I love football"), which the online tutor learns (tutor/learning.py).
+    interests: tuple[str, ...] = ()  # hobbies, as they read: "cricket", "cooking"
+    explain_style: ExplainStyle | None = None
+    onboarded_at: datetime | None = None  # None: the first chat still asks what is missing
+    notes: tuple[str, ...] = ()  # study notes, oldest first: "finds fractions hard"
 
 
 @dataclass(frozen=True)
@@ -93,6 +109,34 @@ class PastTurn:
     ttft_ms: int | None = None
     total_ms: int | None = None
     completed_at: datetime | None = None
+    # The curriculum concept the turn taught, where a reviewed chapter covers it.
+    concept_id: str | None = None
+    practice_item_id: str | None = None  # unused: practice questions are the model's
+
+
+PracticeOutcome = Literal["right", "shown"]  # right: proved by code; shown: the answer was shown
+SelfCheck = Literal["got_it", "missed"]  # what the student said after seeing the answer
+ATTEMPT_NOT_FOUND = ("That answer is not in this conversation.", None)
+
+
+@dataclass(frozen=True)
+class PracticeAttempt:
+    """A student's answer to the practice question a turn's answer ended with. Kept apart from
+    the conversation, so what a student actually knows can be told from what they discussed."""
+
+    attempt_id: str
+    profile_id: str
+    session_id: str
+    turn_id: str  # the turn whose answer asked the question
+    question: str
+    reply: str
+    outcome: PracticeOutcome
+    attempt: int  # 1, 2, 3... for this turn's question
+    created_at: datetime
+    self_check: SelfCheck | None = None
+    updated_at: datetime | None = None
+    concept_id: str | None = None  # the curriculum concept the question was about
+    item_id: str | None = None  # unused: practice questions are the model's
 
 
 @dataclass(frozen=True)
@@ -120,6 +164,10 @@ class TutorStore(Protocol):
         name: str | Unset = UNSET,
         class_level: int | Unset = UNSET,
         avatar: str | None | Unset = UNSET,
+        interests: tuple[str, ...] | Unset = UNSET,
+        explain_style: ExplainStyle | None | Unset = UNSET,
+        onboarded_at: datetime | None | Unset = UNSET,
+        notes: tuple[str, ...] | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile: ...
     def delete_profile(self, profile_id: str) -> None: ...
@@ -154,6 +202,19 @@ class TutorStore(Protocol):
         ...
 
     def profile_turns(self, profile_id: str, limit: int, offset: int) -> Page[PastTurn]: ...
+
+    # Practice attempts
+    def add_attempt(self, attempt: PracticeAttempt) -> int:
+        """Numbers the attempt for its turn, stores it and returns its number."""
+        ...
+
+    def set_self_check(
+        self, profile_id: str, attempt_id: str, self_check: SelfCheck, updated_at: datetime
+    ) -> PracticeAttempt: ...  # AttemptNotFound
+
+    def attempts(self, profile_id: str, limit: int, offset: int) -> Page[PracticeAttempt]:
+        """The profile's attempts, newest first."""
+        ...
 
     def close(self) -> None: ...
 

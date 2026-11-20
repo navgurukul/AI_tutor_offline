@@ -39,12 +39,20 @@ from ai_tutor.common.telemetry import (
     TurnStage,
     TurnStatus,
 )
+from ai_tutor.curriculum import Curriculum, teaching_notes
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
-from ai_tutor.tutor.followups import is_follow_up, names_no_topic, topic_question
+from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.openers import OpenerFilter
-from ai_tutor.tutor.passages import format_excerpts, prompt_passages
-from ai_tutor.tutor.prompts import TemplateSet, build_messages, system_prefix
+from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
+from ai_tutor.tutor.practice import PracticeFilter, practice_question
+from ai_tutor.tutor.prompts import (
+    StudentContext,
+    TemplateSet,
+    build_messages,
+    student_context,
+    system_prefix,
+)
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
 from ai_tutor.tutor.sessions import SessionService
 
@@ -57,6 +65,15 @@ CUT_SHORT = ("The answer stopped before it was finished.", "Please ask again.")
 NOT_IN_BOOKS = (
     "I couldn’t find this in your Class {grade} books. "
     "Try asking it another way, or ask your teacher."
+)
+# Before the student's request for the answer to the last answer's practice question. The
+# model is never given the student's own answer: asked to, a small model calls a wrong answer
+# right. It only explains the right one, and the student compares it with theirs.
+PRACTICE_NOTE = (
+    "The student has answered the practice question at the end of your last answer, and wants "
+    "to see the right answer to compare with their own. Explain the correct answer to that "
+    "practice question simply, in two or three short sentences. Do not ask a new practice "
+    "question."
 )
 # How many earlier questions are looked through for the topic a follow-up is about.
 _TOPIC_LOOKBACK = 6
@@ -129,6 +146,10 @@ class AcceptedTurn:
     accept_ms: int
     past: PastTurn  # the stored turn, filled in as the turn runs and saved as it ends
     new_session: bool  # the session was created for this turn
+    # What the student told the tutor about themselves, as the prompt says it.
+    student: StudentContext = field(default_factory=StudentContext)
+    keep_pages: bool = False  # answered from the pages of the question it follows, unsearched
+    practice_answer: bool = False  # the student's answer to the last practice question
 
 
 @dataclass(frozen=True)
@@ -187,8 +208,10 @@ class TurnService:
         sessions: SessionService,
         policy: TurnPolicy,
         turn_log: TurnLog | None = None,
+        curriculum: Curriculum | None = None,
     ) -> None:
         self._chat = chat
+        self._curriculum = curriculum or Curriculum()
         self._knowledge = knowledge
         self._sessions = sessions
         self._policy = policy
@@ -218,6 +241,9 @@ class TurnService:
         question: str,
         input_mode: InputMode = "text",
         subject: str | None = None,
+        *,
+        keep_pages: bool = False,
+        practice_answer: bool = False,
     ) -> AcceptedTurn:
         """Accepts a question if the profile (and the session, when given) exists, no turn is
         running and the model is up.
@@ -234,11 +260,8 @@ class TurnService:
         logs.profile_id.set(profile_id)
         logs.session_id.set(session_id)
         try:
-            if session_id is None:
-                self._sessions.check_profile(profile_id)
-                existing = None
-            else:
-                existing = self._sessions.get(profile_id, session_id)
+            profile = self._sessions.profile(profile_id)
+            existing = None if session_id is None else self._sessions.get(profile_id, session_id)
             turn_id, health_ms = await self._claim()
         except TutorError as error:
             log_event(logger, "turn.refused", f"turn refused: {error.code}", code=error.code)
@@ -284,6 +307,11 @@ class TurnService:
         turn = AcceptedTurn(
             turn_id, session, question, seq, past.created_at, received, accept_ms, past,
             new_session=existing is None,
+            student=student_context(
+                profile.interests, profile.explain_style, session.language, profile.notes
+            ),
+            keep_pages=keep_pages and existing is not None,
+            practice_answer=practice_answer and existing is not None,
         )
         self._waiting = (turn, contextvars.copy_context())
         return turn
@@ -343,13 +371,25 @@ class TurnService:
                 asked = time.perf_counter()
                 topic = self._topic(turn)
                 search = f"{topic.question} {turn.question}" if topic else turn.question
-                found = (
-                    RetrievalResult((), 0)
-                    if _nothing_to_follow(turn.question, topic)
-                    else await self._knowledge.retrieve(
-                        RetrievalQuery(search, past.class_level, past.subject)
+                kept = self._kept_pages(turn, topic) if turn.keep_pages else ()
+                if kept:
+                    # The app's buttons ("an example from kabaddi") and practice answers are
+                    # about the answer before: searched, a hobby's word pulls in another chapter.
+                    found = RetrievalResult(kept, 0)
+                else:
+                    found = (
+                        RetrievalResult((), 0)
+                        if _nothing_to_follow(turn.question, topic)
+                        else await self._knowledge.retrieve(
+                            RetrievalQuery(search, past.class_level, past.subject)
+                        )
                     )
-                )
+                if topic is not None and not found.passages and topic.sources:
+                    # "Give me an example from cricket", "a short recap": the follow-up's own
+                    # words can pull the search off the pages, but it is about the answer before,
+                    # so it keeps to the pages that answer was written from.
+                    found = RetrievalResult(topic.sources, found.retrieval_ms)
+                    log_event(logger, "turn.follow_up_kept_pages", passages=len(topic.sources))
                 answered = time.perf_counter()
                 sent = self._passages(
                     self._policy, found, search, self._sessions.excerpts(session.session_id)
@@ -358,6 +398,18 @@ class TurnService:
                     session.session_id, {passage.chunk_id: passage.text for passage in sent}
                 )
                 excerpts = format_excerpts(sent)
+                # The concept the turn is about, where a reviewed chapter covers it: the one the
+                # question's own words name, or else the one its best page is about. The model
+                # explains from its reviewed notes; the practice question is still the model's.
+                concept = self._curriculum.concept_asked(
+                    f"{topic.question if topic else ''} {turn.question}", past.class_level
+                ) or self._curriculum.concept_of(sent)
+                notes = (
+                    teaching_notes(concept, turn.student.interests)
+                    if concept and not turn.practice_answer
+                    else ""
+                )
+                past.concept_id = concept.concept_id if concept else None
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
                 yield SourcesFound(
                     tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
@@ -383,8 +435,26 @@ class TurnService:
                     if topic
                     else turn.question
                 )
+                # The laptop's model is a doubt solver: it answers, told only how the student
+                # likes it explained. The online model teaches: an example from the student's
+                # interests, and a practice question that uses them now and then.
+                offline_student = turn.student.offline()
+                local_question = online_question = question
+                if turn.practice_answer:
+                    # The student's own answer (the stored question) is never put to the model.
+                    local_question = online_question = (
+                        f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
+                    )
+                else:
+                    local_question = _with_reminders(
+                        question, offline_student.reminder, concept
+                    )
+                    online_question = _with_reminders(question, turn.student.reminder, concept)
                 earlier = self._earlier(turn)
-                local = self._prompt(self._policy, self._templates, past, question, sent, earlier)
+                local = self._prompt(
+                    self._policy, self._templates, past, local_question, sent, earlier,
+                    offline_student, notes,
+                )
                 online: _Prompt | None = None
                 if self._policy.online is not None and self._online_templates is not None:
                     # Both are built before the model is chosen: a few milliseconds, and the
@@ -393,9 +463,11 @@ class TurnService:
                         self._policy.online,
                         self._online_templates,
                         past,
-                        question,
+                        online_question,
                         self._passages(self._policy.online, found, search, {}),
                         earlier,
+                        turn.student,
+                        notes,
                     )
                 request = replace(local.request, online=online.request if online else None)
                 used = local
@@ -419,11 +491,16 @@ class TurnService:
                 # "Great question!" and the like are dropped before the student sees or hears
                 # them (tutor/openers.py); the first word of any other answer is not held back.
                 opener = OpenerFilter(turn.question)
+                # The practice question at the end is held back until it is whole, so an
+                # answer given away after it is cut before the student sees or hears it.
+                practice = PracticeFilter(
+                    cut=not turn.practice_answer, about=_topic_words(turn, topic, sent)
+                )
                 try:
                     async with aclosing(self._chat.stream(request)) as stream:
                         async for event in stream:
                             if isinstance(event, TextDelta):
-                                if text := opener.feed(event.text):
+                                if text := practice.feed(opener.feed(event.text)):
                                     meter.token()
                                     parts.append(text)
                                     yield AnswerDelta(text)
@@ -431,15 +508,38 @@ class TurnService:
                                 completed = event
                 except TutorError:
                     # The words so far still reach the student before the error does.
-                    if text := opener.flush():
+                    if text := practice.feed(opener.flush()) + practice.flush(
+                        keep_question=False
+                    ):
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
                     raise
-                if text := opener.flush():
+                # A practice question is the online tutor's, and only now and then: for a new
+                # question, not a follow-up or an app button's, and not right after another one.
+                # Should the laptop's model add one, it is dropped: offline, the tutor answers
+                # the doubt and stops.
+                keep_question = (
+                    completed is not None
+                    and completed.online
+                    and topic is None
+                    and not turn.keep_pages
+                    and not self._last_asked_practice(turn)
+                )
+                if text := practice.feed(opener.flush()) + practice.flush(
+                    keep_question=keep_question
+                ):
                     meter.token()
                     parts.append(text)
                     yield AnswerDelta(text)
+                if practice.removed:
+                    log_event(
+                        logger,
+                        "turn.practice_question_dropped" if practice.dropped
+                        else "turn.practice_answer_cut",
+                        removed_chars=len(practice.removed),
+                        reason="OFFLINE" if practice.offline else None,
+                    )
                 if opener.removed:
                     log_event(
                         logger, "turn.opener_dropped", removed_chars=len(opener.removed)
@@ -477,6 +577,10 @@ class TurnService:
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and used is not None:
                     self._turn_log.capture(meter.capture(used.request, "".join(parts)))
+
+    @property
+    def curriculum(self) -> Curriculum:
+        return self._curriculum
 
     async def prime(self, profile_id: str) -> None:
         """Primes the engine for a new chat of this profile, so its first question is read as
@@ -577,6 +681,8 @@ class TurnService:
         question: str,
         passages: Sequence[Passage],
         earlier: Sequence[PastTurn],
+        student: StudentContext | None = None,
+        notes: str = "",
     ) -> _Prompt:
         turns = policy.context.history_turns
         exchanges = [
@@ -591,6 +697,8 @@ class TurnService:
             question=question,
             excerpts=excerpts,
             history=history,
+            student=student,
+            teaching_notes=notes,
         )
         request = ChatRequest(
             messages,
@@ -598,6 +706,32 @@ class TurnService:
             max_tokens=policy.generation.max_tokens,
         )
         return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
+
+    def _kept_pages(self, turn: AcceptedTurn, topic: PastTurn | None) -> tuple[Passage, ...]:
+        """The pages of the question this turn follows: its topic's, or else the last turn's."""
+        if topic is not None and topic.sources:
+            return topic.sources
+        if turn.seq <= 1:
+            return ()
+        try:
+            last = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            ).items
+        except TutorError:
+            return ()
+        return last[0].sources if last else ()
+
+    def _last_asked_practice(self, turn: AcceptedTurn) -> bool:
+        """The answer before this one in the chat ended with a practice question."""
+        if turn.seq <= 1:
+            return False
+        try:
+            last = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            ).items
+        except TutorError:
+            return False
+        return bool(last and last[0].answer and practice_question(last[0].answer))
 
     def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
         """For a follow-up, the earlier turn it is about; None for a question of its own."""
@@ -845,6 +979,29 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _with_reminders(question: str, reminder: str, concept: Any) -> str:
+    """The question with, right after it where a small model follows best, how the student
+    wants it and the reviewed correction of the concept's common mistakes, so the explanation
+    does not repeat them."""
+    reminders = [reminder] if reminder else []
+    if concept is not None and concept.misconceptions:
+        remember = " ".join(right for _, right in concept.misconceptions)
+        reminders.append(f"Keep to the teaching notes. Remember: {remember}")
+    return f"{question}\n\n({' '.join(reminders)})" if reminders else question
+
+
+def _topic_words(
+    turn: AcceptedTurn, topic: PastTurn | None, passages: Sequence[Passage]
+) -> frozenset[str]:
+    """What the turn is about: its question's own words, the question it follows, and the
+    headings of the pages it is answered from. A practice question must share one of them."""
+    text = " ".join(
+        [turn.question, topic.question if topic else ""]
+        + [f"{p.heading} {p.chapter or ''}" for p in passages]
+    )
+    return frozenset(_stems(text) - _ASKING)
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

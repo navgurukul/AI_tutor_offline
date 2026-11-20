@@ -15,6 +15,7 @@ from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.registry import load_factory
 from ai_tutor.common.telemetry import TurnLog
 from ai_tutor.composition.rag import RagComponents, build_rag
+from ai_tutor.curriculum import Curriculum
 from ai_tutor.llm import ChatModel
 from ai_tutor.rag import KnowledgeBase
 from ai_tutor.rag.config import RagSettings
@@ -30,6 +31,8 @@ from ai_tutor.tutor import (
     TurnPolicy,
     TurnService,
 )
+from ai_tutor.tutor.learning import ProfileLearner
+from ai_tutor.tutor.practice import PracticeService
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,9 @@ class Services:
     sessions: SessionService
     turns: TurnService
     rag: RagComponents | None = None
+    practice: PracticeService | None = None
+    curriculum: Curriculum | None = None
+    learner: ProfileLearner | None = None
 
     async def aclose(self) -> None:
         try:
@@ -127,7 +133,10 @@ async def build(
             knowledge_base = LocalKnowledgeBase(rag.knowledge_base, local_settings)
         else:
             knowledge_base = _create(profile, "knowledge_base", "rag", "create_knowledge_base")
-        turns = TurnService(chat_model, knowledge_base, sessions, policy, turn_log)
+        curriculum = Curriculum.load()
+        turns = TurnService(
+            chat_model, knowledge_base, sessions, policy, turn_log, curriculum=curriculum
+        )
     except BaseException:
         try:
             await chat_model.aclose()
@@ -138,7 +147,11 @@ async def build(
             finally:
                 store.close()
         raise
-    return Services(profile.name, chat_model, store, profiles, sessions, turns, rag)
+    practice = PracticeService(chat_model)
+    return Services(
+        profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
+        ProfileLearner(chat_model, profiles),
+    )
 
 
 def build_speech_service() -> SpeechService | None:

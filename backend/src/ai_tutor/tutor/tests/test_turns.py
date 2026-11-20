@@ -150,7 +150,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
     system, user = tutor.sent()
     assert system.startswith(
-        "You are a friendly, patient, conversational teacher for a Class 9 student. "
+        "You are a friendly, patient AI teacher for a Class 9 CBSE student. "
         "Subject: Science."
     )
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
@@ -463,7 +463,7 @@ async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narr
 
     system, _ = tutor.sent()
     assert system.startswith(
-        "You are a friendly, patient, conversational teacher for a Class 9 student."
+        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
     )
     assert "Subject:" not in system
     assert tutor.knowledge.queries[-1].subject is None
@@ -674,7 +674,7 @@ async def test_the_online_prompt_has_its_own_templates_passages_history_and_limi
     assert "[2]" not in local_system
     assert local_system.count("Student: ") == 1
     assert online_system.startswith(
-        "You are a friendly, patient, conversational teacher for a Class 9 student."
+        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
     )
     assert "[2] Science, Class 9 - Second Law of Motion - p. 118" in online_system
     assert online_system.count("Student: ") == 2
@@ -720,7 +720,7 @@ async def test_deepseek_reads_its_own_template_set_and_ollama_keeps_the_short_on
     request = tutor.chat.requests[-1]
     assert request.online is not None
     assert request.messages[0].content.startswith(
-        "You are a friendly, patient, conversational teacher for a Class 9 student."
+        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
     )
     online_system = request.online.messages[0].content
     assert online_system.startswith("You are a friendly, patient and knowledgeable AI teacher")
@@ -775,7 +775,7 @@ async def test_opening_the_tutor_primes_the_class_without_a_subject() -> None:
     await tutor.service.prime(tutor.profile.profile_id)  # still fresh: not sent again
 
     (prefix,) = tutor.chat.primed
-    assert prefix.startswith("You are a friendly, patient, conversational teacher for a Class 9")
+    assert prefix.startswith("You are a friendly, patient AI teacher for a Class 9")
     assert "Subject:" not in prefix
 
 
@@ -847,3 +847,215 @@ async def test_great_question_is_dropped_from_what_is_shown_and_stored() -> None
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert shown == finished.answer == REPLY
+
+
+async def test_only_deepseek_reads_the_students_interests_and_both_their_style() -> None:
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    ProfileService(tutor.store).update(
+        tutor.profile.profile_id, interests=["cricket"], explain_style="short"
+    )
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system = request.online.messages[0].content
+    assert "Interests: cricket." in online_system
+    assert "Teaching style: Short and quick" in online_system
+    # The laptop's model is a doubt solver: told how to explain, not to bring in hobbies.
+    assert "Interests:" not in request.messages[0].content
+    assert "Teaching style: Short and quick" in request.messages[0].content
+    assert "cricket" not in request.messages[1].content
+    assert "cricket" in request.online.messages[1].content
+
+
+async def test_what_the_tutor_learned_reaches_only_the_online_prompt() -> None:
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    ProfileService(tutor.store).learn(tutor.profile.profile_id, notes=["finds fractions hard"])
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert "finds fractions hard" in request.online.messages[0].content
+    assert "finds fractions hard" not in request.messages[0].content
+
+
+async def test_a_follow_up_whose_search_finds_nothing_keeps_to_the_pages_it_follows() -> None:
+    """The chips' follow-ups ("an example from cricket") name words no page has."""
+    tutor = Tutor(passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+    tutor.knowledge.passages = ()
+
+    _, found, *_ = await tutor.ask("Give me an example of this from cricket.")
+
+    assert isinstance(found, SourcesFound) and found.follow_up
+    assert [passage.chunk_id for passage in found.sources] == [INERTIA.chunk_id]
+    system, _ = tutor.sent()
+    assert "[1] Science, Class 9" in system  # the model reads that page, not "not in your books"
+
+
+async def test_a_turn_that_keeps_its_pages_is_answered_from_them_without_a_search() -> None:
+    tutor = Tutor(passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+    tutor.knowledge.passages = (SECOND_LAW,)  # what a search for "kabaddi" would wrongly find
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id,
+        "Give me an example of this from kabaddi.", keep_pages=True,
+    )
+    _, found, *_ = [event async for event in tutor.service.run(turn)]
+
+    assert isinstance(found, SourcesFound)
+    assert [p.chunk_id for p in found.sources] == [INERTIA.chunk_id]
+    assert len(tutor.knowledge.queries) == 1  # only the first question was searched
+
+
+async def test_a_practice_answer_is_explained_without_a_verdict_from_the_same_pages() -> None:
+    tutor = Tutor(passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+    tutor.knowledge.passages = ()
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id,
+        "Show me the answer to the practice question.", keep_pages=True, practice_answer=True,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    assert isinstance(events[1], SourcesFound) and events[1].sources
+    _, user = tutor.sent()
+    assert "Explain the correct answer to that practice question" in user
+
+
+async def test_an_answer_given_away_after_the_practice_question_never_reaches_the_student() -> None:
+    reply = (
+        "Inertia is the tendency of an object to stay in its state of rest or motion.\n\n"
+        "**Practice question:**\nWhat is its state at the top? (Short answer: **at rest**)"
+    )
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(INERTIA,))
+
+    events = await tutor.ask("What is inertia?")
+
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "at rest" not in streamed and "at rest" not in finished.answer
+    assert streamed == finished.answer
+    assert finished.answer.endswith("What is its state at the top?")
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.answer == finished.answer
+
+
+async def test_a_practice_question_from_the_laptops_model_is_dropped() -> None:
+    """Offline the tutor is a doubt solver: it answers and stops, even if the 2B adds a quiz."""
+    reply = (
+        "Inertia is the tendency of an object to stay in its state of rest or motion.\n\n"
+        "Practice question: What is its state at the top?"
+    )
+    tutor = Tutor(chat=FakeChatModel(reply), passages=(INERTIA,))
+
+    events = await tutor.ask("What is inertia?")
+
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "Practice question" not in streamed and "Practice question" not in finished.answer
+    assert finished.answer.startswith("Inertia is the tendency")
+
+
+async def test_the_students_style_and_interests_are_said_again_after_the_question() -> None:
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=ONLINE_POLICY)
+    ProfileService(tutor.store).update(
+        tutor.profile.profile_id, interests=["kabaddi"], explain_style="short"
+    )
+
+    await tutor.ask("What is inertia?")
+
+    _, user = tutor.sent()
+    assert user.startswith("What is inertia?")
+    assert "2 or 3 short sentences" in user and "kabaddi" not in user  # offline: style only
+    online = tutor.chat.requests[-1].online
+    assert online is not None
+    online_user = online.messages[1].content
+    assert "2 or 3 short sentences" in online_user and "kabaddi" in online_user
+    stored = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
+    assert stored[-1].question == "What is inertia?"  # the reminder is not stored
+
+
+async def test_the_students_practice_reply_is_never_put_to_the_model() -> None:
+    tutor = Tutor(passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "My answer: the cat",
+        keep_pages=True, practice_answer=True,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    system, user = tutor.sent()
+    assert "the cat" not in user and "the cat" not in system.split("<conversation_history>")[0]
+    assert "Show me the right answer to the practice question." in user
+
+
+async def test_a_question_on_a_covered_chapter_is_taught_from_its_reviewed_notes() -> None:
+    from ai_tutor.curriculum import Curriculum
+
+    third_law = replace(
+        INERTIA, book_id="cbse-2026-g9-science-iesc109", heading="Third Law of Motion",
+        page_start=122, page_end=122,
+    )
+    reply = (
+        "Action and reaction act on different objects.\n\n"
+        "Practice question: Do action and reaction act on the same object?"
+    )
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(third_law,))
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, tutor.sessions, TurnPolicy(), tutor.log,
+        curriculum=Curriculum.load(),
+    )
+
+    events = await tutor.ask("Why does the ball move when I kick it, if it pushes back?")
+
+    system, user = tutor.sent()
+    assert "<teaching_notes>" in system and "never cancel" in system
+    assert "Remember:" in user  # the reviewed correction, said again after the question
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    # The practice question is the model's own, for every chapter alike.
+    assert finished.answer.endswith("Do action and reaction act on the same object?")
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.concept_id == "third-law" and stored.practice_item_id is None
+
+async def test_online_a_practice_question_comes_only_now_and_then() -> None:
+    """Not after every answer: not right after another one, and not for a follow-up."""
+    reply = (
+        "Inertia is the tendency of an object to stay in its state of rest or motion.\n\n"
+        "Practice question: What is its state at the top?"
+    )
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(INERTIA,))
+
+    first = (await tutor.ask("What is inertia?"))[-1]
+    second = (await tutor.ask("What is the inertia of rest?"))[-1]
+    third = (await tutor.ask("What is the inertia of motion?"))[-1]
+    follow_up = (await tutor.ask("Can you explain this simpler?"))[-1]
+
+    asked = [
+        "Practice question" in finished.answer
+        for finished in (first, second, third, follow_up)
+        if isinstance(finished, AnswerFinished)
+    ]
+    assert asked == [True, False, True, False]

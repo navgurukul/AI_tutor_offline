@@ -211,6 +211,23 @@
   flex-wrap: nowrap;
 }
 
+/* What they enjoy, how to explain: chips that wrap, above the mascot. */
+.aboutStep {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-l);
+  width: min(100%, 720px);
+  margin-top: var(--space-2xl);
+  margin-bottom: calc(300px * var(--stage-fit, 1));
+  z-index: 3;
+  animation: appear var(--t-fade) var(--ease-ui) 120ms both;
+}
+
+.aboutStep > * {
+  justify-content: center;
+}
+
 .helper {
   margin: 0;
   color: var(--text-secondary);

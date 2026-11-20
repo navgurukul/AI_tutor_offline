@@ -16,6 +16,8 @@ interface MessageComposerProps {
   profileName?: string;
   isSpeaking?: boolean;
   onStopSpeaking?: () => void;
+  // On an empty chat: the last chat, to go back to it.
+  lastChat?: { title: string; onOpen: () => void };
 }
 
 export function MessageComposer({
@@ -25,6 +27,7 @@ export function MessageComposer({
   profileName = 'Learner',
   isSpeaking = false,
   onStopSpeaking,
+  lastChat,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -171,6 +174,14 @@ export function MessageComposer({
             <h1 className={styles.greetingPrompt}>
               What Do You Want to Understand Today?
             </h1>
+            {lastChat && !listening && (
+              <p className={`text-sm ${styles.lastTime}`}>
+                Last time: “{lastChat.title}”{' '}
+                <Button variant="text" onClick={lastChat.onOpen}>
+                  Continue
+                </Button>
+              </p>
+            )}
           </div>
           {listening && draft.trim() && (
             <div className={`lead weight-medium ${styles.heard}`}>

@@ -13,16 +13,28 @@ import Mascot, { type MascotMood } from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { useTimeline } from '../../../shared/hooks/useTimeline';
 import { useStageFit } from '../../../shared/hooks/useStageFit';
+import { InterestChoices, StyleChoices } from '../../practice/AboutChoices';
 import { useProfileStore } from '../profileStore';
-import { classNums, type ClassNum } from '../profileTypes';
+import { classNums, type ClassNum, type ExplainStyle } from '../profileTypes';
 import styles from './CreateProfilePage.module.css';
 
-const titles = ['Choose Your Avatar', 'Pick a Name', 'Pick Your Class'];
+const titles = [
+  'Choose Your Avatar',
+  'Pick a Name',
+  'Pick Your Class',
+  'What Do You Enjoy?',
+  'How Should I Explain?',
+];
 const prompts = [
   'Choose your avatar.',
   'Pick a name. This is what I will call you.',
   'Pick your class.',
+  'What do you enjoy doing? Pick as many as you like, or skip.',
+  'Do you like answers short and quick, or step by step?',
 ];
+// The last two (what they enjoy, how to explain) can be skipped: the first chat asks them then.
+const STEPS = titles.length;
+const pips = Array.from({ length: STEPS }, (_, i) => i + 1);
 
 export default function CreateProfilePage() {
   const { profiles, addProfile } = useProfileStore();
@@ -38,6 +50,8 @@ export default function CreateProfilePage() {
   const [name, setName] = useState('');
   const [typed, setTyped] = useState(false);
   const [classNum, setClassNum] = useState<ClassNum>();
+  const [interests, setInterests] = useState<string[]>([]);
+  const [style, setStyle] = useState<ExplainStyle | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [rolling, setRolling] = useState(false);
@@ -59,7 +73,9 @@ export default function CreateProfilePage() {
       ? animalId !== undefined
       : step === 2
         ? cleanName(name) !== '' && !nameTaken && !rolling
-        : classNum !== undefined;
+        : step === 3
+          ? classNum !== undefined
+          : true; // optional steps
 
   const animal = animalId ? animalOf(animalId) : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -161,7 +177,7 @@ export default function CreateProfilePage() {
     event.preventDefault();
     if (!canGoOn || saving || isLeaving) return;
 
-    if (step < 3) {
+    if (step < STEPS) {
       setStep(step + 1);
       return;
     }
@@ -177,6 +193,8 @@ export default function CreateProfilePage() {
         name: cleanName(name),
         animalId,
         classNum,
+        interests,
+        explainStyle: style,
       });
       window.setTimeout(() => {
         navigate('/chat', { state: { arrive: 'onboarding' } });
@@ -204,7 +222,7 @@ export default function CreateProfilePage() {
 
       <div className={`${styles.furniture} ${styles.progress}`}>
         <div className={styles.pips} aria-hidden="true">
-          {[1, 2, 3].map((pip) => (
+          {pips.map((pip) => (
             <span key={pip} className={styles.pip}>
               <span
                 className={[styles.pipFill, step >= pip && styles.pipOn].filter(Boolean).join(' ')}
@@ -213,7 +231,7 @@ export default function CreateProfilePage() {
           ))}
         </div>
         <p className="visually-hidden" id={stepId}>
-          Step {step} of 3
+          Step {step} of {STEPS}
         </p>
       </div>
 
@@ -228,9 +246,13 @@ export default function CreateProfilePage() {
           {titles[step - 1]}
         </h1>
         {step === 1 && (
-          <p className={styles.intro}>Let&rsquo;s make your profile. It takes three steps</p>
+          <p className={styles.intro}>Let&rsquo;s make your profile. It takes a few steps</p>
         )}
         {step === 2 && <p className={styles.intro}>This is what I will call you</p>}
+        {step === 4 && (
+          <p className={styles.intro}>I use it for examples. You can skip this</p>
+        )}
+        {step === 5 && <p className={styles.intro}>You can skip this too</p>}
       </header>
 
       <form id="create-profile-form" className={styles.form} onSubmit={next}>
@@ -305,6 +327,25 @@ export default function CreateProfilePage() {
             <p className={`caption ${styles.helper}`}>Your teacher can change this later</p>
           </div>
         )}
+
+        {step === 4 && (
+          <div className={styles.aboutStep} key="interests">
+            <InterestChoices picked={interests} onChange={setInterests} />
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className={styles.aboutStep} key="style">
+            <StyleChoices
+              value={style}
+              onPick={(picked) => {
+                setStyle(picked === style ? null : picked);
+                if (picked !== style) cheer(900);
+              }}
+            />
+            <p className={`caption ${styles.helper}`}>You can change these later in About me</p>
+          </div>
+        )}
       </form>
 
       {/* Mascot & Seated Avatar Stage at bottom */}
@@ -333,7 +374,11 @@ export default function CreateProfilePage() {
         className={[styles.next, canGoOn && !saving && styles.nextOn].filter(Boolean).join(' ')}
         disabled={!canGoOn || saving}
       >
-        {step === 3 ? 'Start Learning' : 'Next'}
+        {step === STEPS
+          ? 'Start Learning'
+          : step === 4 && interests.length === 0
+            ? 'Skip'
+            : 'Next'}
         <ArrowRight aria-hidden="true" />
       </button>
 

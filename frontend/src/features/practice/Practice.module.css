@@ -1,0 +1,356 @@
+/* The learning features: answer chips, Check me, welcome back, getting to know you. */
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+/* ---------- Under the latest answer ---------- */
+.learn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  max-width: var(--answer-max);
+  animation: rise 320ms var(--ease-ui, ease-out) both;
+}
+
+/* The one that asks the student to do something stands out. */
+.primaryChip,
+.primaryChip:hover:not(:disabled) {
+  border-color: var(--purple);
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
+
+.status {
+  color: var(--text-secondary);
+}
+
+/* ---------- Check me ---------- */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  padding: var(--space-l);
+  border: var(--border-2) solid var(--purple-tint);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  animation: rise 320ms var(--ease-ui, ease-out) both;
+}
+
+.cardTitle {
+  color: var(--purple-deep);
+}
+
+.answerForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.answerField {
+  width: 100%;
+  min-height: var(--size-64);
+  padding: var(--space-m);
+  border: var(--border-1) solid var(--gray-300);
+  border-radius: var(--radius-m);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.answerField:focus-visible {
+  outline: var(--border-2) solid var(--purple);
+  outline-offset: 1px;
+}
+
+/* The student's own answer, kept in view once sent. */
+.yours {
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-m);
+  background: var(--purple-tint);
+  color: var(--ink);
+}
+
+.yoursLabel {
+  font-weight: var(--weight-bold);
+  color: var(--purple-deep);
+}
+
+.hintLine {
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-m);
+  background: var(--orange-wash);
+  color: var(--ink);
+}
+
+.rightLine {
+  color: var(--green-text);
+  font-weight: var(--weight-bold);
+}
+
+/* The right answer to compare with. */
+.modelAnswer {
+  padding: var(--space-m);
+  border-left: var(--border-2) solid var(--green);
+  border-radius: 0 var(--radius-m) var(--radius-m) 0;
+  background: var(--green-wash);
+  color: var(--ink);
+}
+
+.place {
+  color: var(--text-secondary);
+}
+
+/* ---------- Welcome back ---------- */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  max-width: var(--answer-max);
+  padding: var(--space-l);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  border: var(--border-1) solid var(--gray-200);
+  animation: rise 320ms var(--ease-ui, ease-out) both;
+}
+
+/* ---------- Getting to know you ---------- */
+.getToKnow {
+  gap: var(--space-l);
+  padding-bottom: var(--space-xl);
+}
+
+.skipRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.tutorLine {
+  max-width: var(--answer-max);
+  color: var(--ink);
+  animation: rise 320ms var(--ease-ui, ease-out) both;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--size-40);
+  padding: 0 var(--space-l);
+  border: var(--border-2) solid var(--gray-200);
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-medium);
+  transition: transform var(--motion), background-color var(--motion), border-color var(--motion);
+}
+
+.choice:hover:not(:disabled) {
+  background: var(--gray-100);
+}
+
+.choice:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.choice:disabled {
+  opacity: 0.45;
+}
+
+.chosen,
+.chosen:hover:not(:disabled) {
+  border-color: var(--purple);
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
+
+.otherRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.otherInput {
+  flex: 1 1 180px;
+  max-width: 280px;
+  min-height: var(--size-40);
+  padding: 0 var(--space-m);
+  border: var(--border-1) solid var(--gray-300);
+  border-radius: var(--radius-m);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+}
+
+/* About me: what the tutor learned from the chats, each one the student can take back. */
+.notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--size-40);
+  padding: 0 var(--space-xs) 0 var(--space-l);
+  border: var(--border-1) solid var(--gray-200);
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+}
+
+.forget {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.forget:hover {
+  background: var(--gray-100);
+}
+
+.forget svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Under an answer: what the online tutor will remember from it, with an undo. */
+.learned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: var(--answer-max);
+  color: var(--text-secondary);
+  animation: rise 320ms var(--ease-ui, ease-out) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-s));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .learn,
+  .card,
+  .welcome,
+  .tutorLine {
+    animation: none;
+  }
+}
+
+/* After the tutor explained a practice answer: the student's own answer, and the question. */
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  border: var(--border-2) solid var(--purple-tint);
+  border-radius: var(--radius-l);
+  background: var(--white);
+}
+
+.linkButton {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--purple-deep);
+  font: inherit;
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+/* ---------- My practice ---------- */
+.practiceHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-m);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-l);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  border: var(--border-1) solid var(--gray-200);
+  text-align: center;
+}
+
+.tileNumber {
+  font-family: var(--font-heading);
+  font-size: var(--display-s-size, 28px);
+  font-weight: var(--weight-heavy, 800);
+  color: var(--purple-deep);
+}
+
+.practiceItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-l);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  border: var(--border-1) solid var(--gray-200);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 var(--space-s);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-bold);
+}
+
+.right,
+.had {
+  background: var(--green-tint);
+  color: var(--green-text);
+}
+
+.revise {
+  background: var(--orange-tint);
+  color: var(--ink);
+}
+
+.open {
+  background: var(--gray-100);
+  color: var(--gray-700);
+}

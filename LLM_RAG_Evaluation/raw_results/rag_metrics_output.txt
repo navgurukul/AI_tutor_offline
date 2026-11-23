@@ -1,0 +1,5 @@
+Successfully evaluated 150 RAG cases.
+Contextual Relevancy Mean: 0.4515
+Contextual Recall Mean: 0.5287
+Contextual Precision Mean: 0.6526
+Faithfulness Mean: 0.3356

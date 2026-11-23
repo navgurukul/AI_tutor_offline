@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "generation_model": "gemma4:e2b",
+    "judge_model": "gemma4:12b",
+    "academic_threshold": 0.7,
+    "api_base_url": "http://127.0.0.1:8000",
+    "profile_id": "01a1394fdb9f734ca3d4f3aaabaccad0"
+  },
+  "total_api_requests": 70,
+  "successful_api_requests": 70,
+  "failed_api_requests": 0,
+  "api_success_rate_percent": 100.0,
+  "api_error_rate_percent": 0.0,
+  "http_error_categorization": {},
+  "evaluated_at": "2026-11-19T16:31:13.196470+00:00"
+}

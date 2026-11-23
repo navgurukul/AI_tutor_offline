@@ -1,0 +1,430 @@
+event: turn.started
+data: {"turn_id":"01a1ef25a4ed71b8b23b19b9c657895b","session_id":"01a1ef25a5dc73df8ac30abb5733e36c","profile_id":"01a1394fdb9f734ca3d4f3aaabaccad0","seq":1,"subject":null,"class_level":12,"new_session":true,"model":"hybrid:openai_compat:deepseek-flash|ollama:qwen3.5:2b-q4_K_M","created_at":"2026-11-18T14:53:04.352293Z"}
+id: 1
+
+event: retrieval.completed
+data: {"sources":[{"book_id":"s-f2913d477b15","title":"string","grade":12,"subject":"physics","chapter":"ELECTRIC CHARGES AND FIELDS","heading":"1.5 COULOMB’S LAW","page_start":22,"page_end":22,"library":"student","distance":0.08920691162347794},{"book_id":"s-f2913d477b15","title":"string","grade":12,"subject":"physics","chapter":"ELECTRIC CHARGES AND FIELDS","heading":"1.5 COULOMB’S LAW","page_start":23,"page_end":23,"library":"student","distance":0.12427660822868347}],"context_chars":1059,"retrieval_ms":362,"follow_up":false}
+id: 2
+
+event: answer.delta
+data: {"text":"Coulomb's Law"}
+id: 3
+
+event: answer.delta
+data: {"text":" tells"}
+id: 4
+
+event: answer.delta
+data: {"text":" us"}
+id: 5
+
+event: answer.delta
+data: {"text":" exactly"}
+id: 6
+
+event: answer.delta
+data: {"text":" how"}
+id: 7
+
+event: answer.delta
+data: {"text":" strong"}
+id: 8
+
+event: answer.delta
+data: {"text":" the"}
+id: 9
+
+event: answer.delta
+data: {"text":" electric"}
+id: 10
+
+event: answer.delta
+data: {"text":" force"}
+id: 11
+
+event: answer.delta
+data: {"text":" is"}
+id: 12
+
+event: answer.delta
+data: {"text":" between"}
+id: 13
+
+event: answer.delta
+data: {"text":" two"}
+id: 14
+
+event: answer.delta
+data: {"text":" tiny"}
+id: 15
+
+event: answer.delta
+data: {"text":" charged"}
+id: 16
+
+event: answer.delta
+data: {"text":" objects"}
+id: 17
+
+event: answer.delta
+data: {"text":"."}
+id: 18
+
+event: answer.delta
+data: {"text":" It"}
+id: 19
+
+event: answer.delta
+data: {"text":" says"}
+id: 20
+
+event: answer.delta
+data: {"text":" that"}
+id: 21
+
+event: answer.delta
+data: {"text":" this"}
+id: 22
+
+event: answer.delta
+data: {"text":" force"}
+id: 23
+
+event: answer.delta
+data: {"text":" gets"}
+id: 24
+
+event: answer.delta
+data: {"text":" weaker"}
+id: 25
+
+event: answer.delta
+data: {"text":" if"}
+id: 26
+
+event: answer.delta
+data: {"text":" you"}
+id: 27
+
+event: answer.delta
+data: {"text":" move"}
+id: 28
+
+event: answer.delta
+data: {"text":" them"}
+id: 29
+
+event: answer.delta
+data: {"text":" apart"}
+id: 30
+
+event: answer.delta
+data: {"text":","}
+id: 31
+
+event: answer.delta
+data: {"text":" and"}
+id: 32
+
+event: answer.delta
+data: {"text":" it"}
+id: 33
+
+event: answer.delta
+data: {"text":" gets"}
+id: 34
+
+event: answer.delta
+data: {"text":" stronger"}
+id: 35
+
+event: answer.delta
+data: {"text":" if"}
+id: 36
+
+event: answer.delta
+data: {"text":" you"}
+id: 37
+
+event: answer.delta
+data: {"text":" bring"}
+id: 38
+
+event: answer.delta
+data: {"text":" them"}
+id: 39
+
+event: answer.delta
+data: {"text":" closer"}
+id: 40
+
+event: answer.delta
+data: {"text":" together"}
+id: 41
+
+event: answer.delta
+data: {"text":"."}
+id: 42
+
+event: answer.delta
+data: {"text":" The"}
+id: 43
+
+event: answer.delta
+data: {"text":" strength"}
+id: 44
+
+event: answer.delta
+data: {"text":" depends"}
+id: 45
+
+event: answer.delta
+data: {"text":" on"}
+id: 46
+
+event: answer.delta
+data: {"text":" how"}
+id: 47
+
+event: answer.delta
+data: {"text":" big"}
+id: 48
+
+event: answer.delta
+data: {"text":" each"}
+id: 49
+
+event: answer.delta
+data: {"text":" charge"}
+id: 50
+
+event: answer.delta
+data: {"text":" is"}
+id: 51
+
+event: answer.delta
+data: {"text":" and"}
+id: 52
+
+event: answer.delta
+data: {"text":" how"}
+id: 53
+
+event: answer.delta
+data: {"text":" far"}
+id: 54
+
+event: answer.delta
+data: {"text":" apart"}
+id: 55
+
+event: answer.delta
+data: {"text":" they"}
+id: 56
+
+event: answer.delta
+data: {"text":" are"}
+id: 57
+
+event: answer.delta
+data: {"text":","}
+id: 58
+
+event: answer.delta
+data: {"text":" following"}
+id: 59
+
+event: answer.delta
+data: {"text":" a"}
+id: 60
+
+event: answer.delta
+data: {"text":" simple"}
+id: 61
+
+event: answer.delta
+data: {"text":" rule"}
+id: 62
+
+event: answer.delta
+data: {"text":":"}
+id: 63
+
+event: answer.delta
+data: {"text":" the"}
+id: 64
+
+event: answer.delta
+data: {"text":" force"}
+id: 65
+
+event: answer.delta
+data: {"text":" is"}
+id: 66
+
+event: answer.delta
+data: {"text":" directly"}
+id: 67
+
+event: answer.delta
+data: {"text":" proportional"}
+id: 68
+
+event: answer.delta
+data: {"text":" to"}
+id: 69
+
+event: answer.delta
+data: {"text":" the"}
+id: 70
+
+event: answer.delta
+data: {"text":" product"}
+id: 71
+
+event: answer.delta
+data: {"text":" of"}
+id: 72
+
+event: answer.delta
+data: {"text":" the"}
+id: 73
+
+event: answer.delta
+data: {"text":" charges"}
+id: 74
+
+event: answer.delta
+data: {"text":" and"}
+id: 75
+
+event: answer.delta
+data: {"text":" invers"}
+id: 76
+
+event: answer.delta
+data: {"text":"ely"}
+id: 77
+
+event: answer.delta
+data: {"text":" proportional"}
+id: 78
+
+event: answer.delta
+data: {"text":" to"}
+id: 79
+
+event: answer.delta
+data: {"text":" the"}
+id: 80
+
+event: answer.delta
+data: {"text":" square"}
+id: 81
+
+event: answer.delta
+data: {"text":" of"}
+id: 82
+
+event: answer.delta
+data: {"text":" the"}
+id: 83
+
+event: answer.delta
+data: {"text":" distance"}
+id: 84
+
+event: answer.delta
+data: {"text":" between"}
+id: 85
+
+event: answer.delta
+data: {"text":" them"}
+id: 86
+
+event: answer.delta
+data: {"text":"."}
+id: 87
+
+event: answer.delta
+data: {"text":"\n\n**"}
+id: 88
+
+event: answer.delta
+data: {"text":"Try"}
+id: 89
+
+event: answer.delta
+data: {"text":" this"}
+id: 90
+
+event: answer.delta
+data: {"text":":**"}
+id: 91
+
+event: answer.delta
+data: {"text":" If"}
+id: 92
+
+event: answer.delta
+data: {"text":" you"}
+id: 93
+
+event: answer.delta
+data: {"text":" double"}
+id: 94
+
+event: answer.delta
+data: {"text":" the"}
+id: 95
+
+event: answer.delta
+data: {"text":" distance"}
+id: 96
+
+event: answer.delta
+data: {"text":" between"}
+id: 97
+
+event: answer.delta
+data: {"text":" two"}
+id: 98
+
+event: answer.delta
+data: {"text":" charges"}
+id: 99
+
+event: answer.delta
+data: {"text":","}
+id: 100
+
+event: answer.delta
+data: {"text":" what"}
+id: 101
+
+event: answer.delta
+data: {"text":" happens"}
+id: 102
+
+event: answer.delta
+data: {"text":" to"}
+id: 103
+
+event: answer.delta
+data: {"text":" the"}
+id: 104
+
+event: answer.delta
+data: {"text":" force"}
+id: 105
+
+event: answer.delta
+data: {"text":"?"}
+id: 106
+
+event: answer.completed
+data: {"turn_id":"01a1ef25a4ed71b8b23b19b9c657895b","answer":"Coulomb's Law tells us exactly how strong the electric force is between two tiny charged objects. It says that this force gets weaker if you move them apart, and it gets stronger if you bring them closer together. The strength depends on how big each charge is and how far apart they are, following a simple rule: the force is directly proportional to the product of the charges and inversely proportional to the square of the distance between them.\n\n**Try this:** If you double the distance between two charges, what happens to the force?","finish_reason":"stop","usage":{"prompt_tokens":611,"completion_tokens":110},"timings":{"retrieval_ms":362,"prefill_ms":712,"ttft_ms":95612,"total_ms":97035},"model":"ollama:qwen3.5:2b-q4_K_M"}
+id: 107
+
+
+---HTTP_STATUS:200---TOTAL_TIME:97.134051---

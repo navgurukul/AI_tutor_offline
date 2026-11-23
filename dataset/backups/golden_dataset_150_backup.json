@@ -1,0 +1,2648 @@
+[
+  {
+    "question_id": "Q001",
+    "question": "What does Coulomb's Law state about electrostatic force?",
+    "expected_answer": "Coulomb's Law states that the electrostatic force between two stationary point charges is directly proportional to the product of the magnitudes of the charges and inversely proportional to the square of the distance between them, acting along the line joining the two charges.",
+    "relevant_chunks": [
+      "Coulomb's Law states that the force between two point charges q1 and q2 separated by a distance r in vacuum is F = (1 / (4 * pi * epsilon_0)) * (|q1 * q2| / r^2).",
+      "The constant of proportionality is k = 1 / (4 * pi * epsilon_0) approx 8.98755 x 10^9 N m^2 C^-2."
+    ],
+    "judging_criteria": [
+      "States direct proportionality to the product of charge magnitudes",
+      "States inverse proportionality to square of distance",
+      "Specifies that force acts along the line joining point charges"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 22
+    }
+  },
+  {
+    "question_id": "Q002",
+    "question": "What is the principle of quantization of electric charge?",
+    "expected_answer": "Quantization of charge means that all free charges are integral multiples of a basic unit of charge denoted by e, given by the relation q = n * e, where n is any positive or negative integer and e is approximately 1.602 x 10^-19 C.",
+    "relevant_chunks": [
+      "Quantisation of charge: Experimentally it is established that all free charges are integral multiples of a basic unit of charge denoted by e. Thus charge q on a body is always given by q = n * e, where n is any integer, positive or negative.",
+      "The basic unit of charge is the charge that an electron or proton carries, e = 1.602192 x 10^-19 C."
+    ],
+    "judging_criteria": [
+      "States the formula q = n * e",
+      "Mentions that n is an integer",
+      "Identifies e as the elementary charge (approx 1.6 x 10^-19 C)"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 21
+    }
+  },
+  {
+    "question_id": "Q003",
+    "question": "Define electric flux and write its SI unit.",
+    "expected_answer": "Electric flux is a measure of the total number of electric field lines crossing a given surface area. Mathematically, it is the dot product of the electric field vector E and the area vector Delta S (Phi = E . Delta S). Its SI unit is Newton meter squared per Coulomb (N m^2 C^-1) or Volt meter (V m).",
+    "relevant_chunks": [
+      "Electric flux Delta Phi through an area element Delta S is defined by Delta Phi = E . Delta S = E Delta S cos(theta), where theta is the angle between E and Delta S.",
+      "The SI unit of electric flux is N m^2 C^-1 or V m."
+    ],
+    "judging_criteria": [
+      "Defines flux conceptually as field lines crossing a surface area",
+      "Provides the mathematical dot product formulation (E . Delta S)",
+      "States correct SI unit: N m^2 C^-1 or V m"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 30
+    }
+  },
+  {
+    "question_id": "Q004",
+    "question": "State Gauss's Law in electrostatics.",
+    "expected_answer": "Gauss's Law states that the total electric flux passing through any closed surface (Gaussian surface) in vacuum is equal to 1 / epsilon_0 times the net charge enclosed by the surface: Phi = closed_integral(E . dS) = q_enclosed / epsilon_0.",
+    "relevant_chunks": [
+      "Gauss's law states that the total electric flux through a closed surface S is equal to q / epsilon_0, where q is the total charge enclosed by the surface: Phi = oint E . dS = q / epsilon_0."
+    ],
+    "judging_criteria": [
+      "States that total flux through a closed surface is q_enclosed / epsilon_0",
+      "Mentions the closed surface (Gaussian surface)",
+      "Includes the mathematical relation oint E . dS = q / epsilon_0"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 34
+    }
+  },
+  {
+    "question_id": "Q005",
+    "question": "What is an electric dipole and its dipole moment?",
+    "expected_answer": "An electric dipole consists of a pair of equal and opposite point charges (+q and -q) separated by a small distance 2a. The electric dipole moment vector p has magnitude p = q * 2a, and by convention points from the negative charge to the positive charge.",
+    "relevant_chunks": [
+      "An electric dipole is a pair of equal and opposite point charges q and -q, separated by a distance 2a.",
+      "The electric dipole moment p is defined as p = q * 2a. Its direction is from -q to +q along the line joining the two charges."
+    ],
+    "judging_criteria": [
+      "Defines dipole as two equal and opposite charges separated by distance 2a",
+      "Gives dipole moment formula p = 2a * q",
+      "Specifies direction from negative charge to positive charge"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 27
+    }
+  },
+  {
+    "question_id": "Q006",
+    "question": "Why can two electric field lines never cross each other?",
+    "expected_answer": "Two electric field lines can never intersect because if they crossed at a point, two tangents could be drawn at that single intersection point, which would imply two different directions for the electric field at that point, which is physically impossible.",
+    "relevant_chunks": [
+      "Two field lines can never cross each other. If they did, the field at the point of intersection will not have a unique direction, which is absurd."
+    ],
+    "judging_criteria": [
+      "Explains that tangents give the direction of the electric field",
+      "Notes that intersection implies two directions of field at one point",
+      "Concludes that multiple field directions at a single point is physically impossible"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 25
+    }
+  },
+  {
+    "question_id": "Q007",
+    "question": "What is the electric field inside a uniformly charged thin spherical shell?",
+    "expected_answer": "The electric field inside a uniformly charged thin spherical shell is zero at all points. According to Gauss's law, any closed Gaussian surface inside the shell encloses zero net charge, resulting in E = 0 everywhere inside.",
+    "relevant_chunks": [
+      "Field inside a uniformly charged thin spherical shell: For r < R, the Gaussian surface encloses no charge. Hence, from Gauss's law, E * 4 * pi * r^2 = 0, which gives E = 0 inside the shell."
+    ],
+    "judging_criteria": [
+      "Clearly states electric field is zero inside the shell",
+      "Applies Gauss's law to justify the result",
+      "Mentions that zero net charge is enclosed inside the Gaussian surface"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 40
+    }
+  },
+  {
+    "question_id": "Q008",
+    "question": "Write the expression for the electric field due to an infinitely long straight uniformly charged wire.",
+    "expected_answer": "The electric field due to an infinitely long straight wire with uniform linear charge density lambda at a perpendicular distance r is given by E = lambda / (2 * pi * epsilon_0 * r) * n_hat, where n_hat is the radial unit vector perpendicular to the wire.",
+    "relevant_chunks": [
+      "Field due to an infinitely long straight uniformly charged wire: E = lambda / (2 * pi * epsilon_0 * r), directed radially outwards if lambda is positive and inwards if lambda is negative."
+    ],
+    "judging_criteria": [
+      "Includes formula E = lambda / (2 * pi * epsilon_0 * r)",
+      "Defines linear charge density lambda and distance r",
+      "Mentions radial direction"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 37
+    }
+  },
+  {
+    "question_id": "Q009",
+    "question": "What is the net force and torque on an electric dipole in a uniform electric field?",
+    "expected_answer": "In a uniform electric field, the net translatory force on an electric dipole is zero because the forces on +q (qE) and -q (-qE) are equal and opposite. However, the dipole experiences a net torque given by tau = p x E (magnitude tau = p * E * sin(theta)), which tends to align the dipole along the field.",
+    "relevant_chunks": [
+      "In a uniform electric field E, net force on the dipole is F = qE - qE = 0.",
+      "The torque experienced by the dipole is tau = p x E, whose magnitude is tau = p E sin(theta). It tends to align the dipole with the field."
+    ],
+    "judging_criteria": [
+      "States net force is zero in a uniform field",
+      "Provides the torque equation tau = p x E",
+      "Explains that torque tends to align dipole with the field"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 31
+    }
+  },
+  {
+    "question_id": "Q010",
+    "question": "Compare the electric field at an axial point versus an equatorial point of a short dipole.",
+    "expected_answer": "For a short electric dipole at the same distance r, the electric field at an axial point (E_axial = 2p / (4 * pi * epsilon_0 * r^3)) is twice the magnitude of the electric field at an equatorial point (E_equatorial = p / (4 * pi * epsilon_0 * r^3)). Furthermore, E_axial is parallel to p, whereas E_equatorial is antiparallel to p.",
+    "relevant_chunks": [
+      "For r >> a: At an axial point, E = (2p) / (4 * pi * epsilon_0 * r^3). At an equatorial point, E = -p / (4 * pi * epsilon_0 * r^3).",
+      "The electric field at an axial point is twice that at an equatorial point for the same distance from the centre of a short dipole."
+    ],
+    "judging_criteria": [
+      "Notes that E_axial = 2 * E_equatorial at the same distance",
+      "Mentions 1/r^3 dependence for a short dipole",
+      "Notes relative directions with respect to dipole moment vector p"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 28
+    }
+  },
+  {
+    "question_id": "Q011",
+    "question": "What does conservation of electric charge mean?",
+    "expected_answer": "Conservation of electric charge means that the total electric charge of an isolated system remains constant over time. Charges can be transferred from one body to another, but charge can neither be created nor destroyed.",
+    "relevant_chunks": [
+      "Total charge of an isolated system is conserved: It is impossible to create or destroy net charge carried by an isolated system though the charge carrying particles may be created or destroyed in a process."
+    ],
+    "judging_criteria": [
+      "Specifies an isolated system",
+      "States total charge remains constant",
+      "Mentions charge transfer rather than creation/destruction"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 20
+    }
+  },
+  {
+    "question_id": "Q012",
+    "question": "What is the physical meaning of electric field lines?",
+    "expected_answer": "Electric field lines are continuous imaginary curves in a region of space such that the tangent at any point gives the direction of the electric field vector at that point, and the relative density of the lines indicates the magnitude/strength of the field.",
+    "relevant_chunks": [
+      "An electric field line is in general a curve drawn in such a way that the tangent to it at each point is in the direction of the electric field at that point.",
+      "The relative closeness of lines indicates the strength of the electric field in that region."
+    ],
+    "judging_criteria": [
+      "Explains tangent represents field direction",
+      "Mentions density/closeness represents field strength",
+      "Notes they are imaginary continuous curves"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 24
+    }
+  },
+  {
+    "question_id": "Q013",
+    "question": "What is the electric field due to a uniformly charged infinite plane sheet?",
+    "expected_answer": "The electric field due to an infinite plane sheet of uniform surface charge density sigma is E = sigma / (2 * epsilon_0) * n_hat. The field is uniform, perpendicular to the sheet, and independent of the distance from the plane sheet.",
+    "relevant_chunks": [
+      "Field due to a uniformly charged infinite plane sheet: E = sigma / (2 * epsilon_0) * n_hat, where n_hat is a unit vector normal to the plane going away from it for positive sigma.",
+      "Notice that E is independent of distance x of the point from the plane."
+    ],
+    "judging_criteria": [
+      "Gives formula E = sigma / (2 * epsilon_0)",
+      "Highlights that field is independent of distance",
+      "Specifies perpendicular direction relative to the sheet"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 38
+    }
+  },
+  {
+    "question_id": "Q014",
+    "question": "How does Coulomb's force between two charges change when placed in a medium of dielectric constant K?",
+    "expected_answer": "When placed in a medium of dielectric constant K (relative permittivity epsilon_r), the electrostatic force between two charges decreases by a factor of K: F_medium = F_vacuum / K.",
+    "relevant_chunks": [
+      "In a dielectric medium, the permittivity becomes epsilon = K * epsilon_0, and the force becomes F = F_0 / K, where K is the dielectric constant of the medium."
+    ],
+    "judging_criteria": [
+      "States force decreases by factor K",
+      "Provides the formula F_medium = F_vacuum / K",
+      "Defines K as dielectric constant / relative permittivity"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 23
+    }
+  },
+  {
+    "question_id": "Q015",
+    "question": "Explain the additivity property of electric charges.",
+    "expected_answer": "The additivity property states that the total electric charge of a system is the algebraic sum of all individual point charges located at different points inside the system, taking their algebraic signs (+ or -) into account.",
+    "relevant_chunks": [
+      "Additivity of charges: If a system contains two point charges q1 and q2, the total charge of the system is obtained simply by adding them algebraically: q_total = q1 + q2."
+    ],
+    "judging_criteria": [
+      "Mentions algebraic sum of charges",
+      "Specifies that charge signs (+ and -) are considered",
+      "Identifies charge as a scalar quantity"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 20
+    }
+  },
+  {
+    "question_id": "Q016",
+    "question": "Why do electrostatic field lines not form continuous closed loops?",
+    "expected_answer": "Electrostatic field lines do not form closed loops because the electrostatic field is a conservative field. Lines originate on positive charges and terminate on negative charges; if they formed closed loops, the work done in moving a charge around a closed path would not be zero.",
+    "relevant_chunks": [
+      "Electrostatic field lines do not form any closed loops. This follows from the conservative nature of the electric field."
+    ],
+    "judging_criteria": [
+      "Mentions conservative nature of electrostatic field",
+      "States field lines start at positive charges and end at negative charges",
+      "Explains why closed loops contradict conservative field property"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 26
+    }
+  },
+  {
+    "question_id": "Q017",
+    "question": "Calculate the number of electrons in one Coulomb of negative charge.",
+    "expected_answer": "Using the quantization formula q = n * e, for q = 1 C and e = 1.6 x 10^-19 C, n = q / e = 1 / (1.6 x 10^-19) = 6.25 x 10^18 electrons.",
+    "relevant_chunks": [
+      "A charge of -1 C has n = 1 / (1.6 x 10^-19) approx 6.25 x 10^18 electrons."
+    ],
+    "judging_criteria": [
+      "Uses quantization relation n = q / e",
+      "Substitutes e = 1.6 x 10^-19 C",
+      "Calculates numerical result 6.25 x 10^18"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 21
+    }
+  },
+  {
+    "question_id": "Q018",
+    "question": "What is an ideal or point electric dipole?",
+    "expected_answer": "An ideal (or point) electric dipole is a dipole in the limiting case where the charge q becomes infinitely large (q -> infinity) and the separation distance 2a approaches zero (2a -> 0), such that their product p = 2a * q remains a finite, non-zero constant.",
+    "relevant_chunks": [
+      "An ideal or point dipole is one where size 2a approaches 0 and charge q approaches infinity in such a way that the product p = 2a * q remains finite."
+    ],
+    "judging_criteria": [
+      "States limit 2a -> 0",
+      "States limit q -> infinity",
+      "Notes product p = 2a * q remains finite"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 29
+    }
+  },
+  {
+    "question_id": "Q019",
+    "question": "What is the electric field outside a uniformly charged spherical shell of radius R and charge q at distance r > R?",
+    "expected_answer": "At a point outside a uniformly charged spherical shell (r > R), the electric field is E = q / (4 * pi * epsilon_0 * r^2) * r_hat. The shell behaves as if its entire charge q were concentrated at its centre.",
+    "relevant_chunks": [
+      "Field outside the shell (r >= R): E = q / (4 * pi * epsilon_0 * r^2). For points outside the shell, the field by all the charge behaves as if the entire charge were concentrated at the centre of the shell."
+    ],
+    "judging_criteria": [
+      "Gives formula E = q / (4 * pi * epsilon_0 * r^2)",
+      "Notes behavior as if charge is concentrated at the center",
+      "Specifies condition r >= R"
+    ],
+    "source": {
+      "chapter": "ELECTRIC CHARGES AND FIELDS",
+      "page": 39
+    }
+  },
+  {
+    "question_id": "Q020",
+    "question": "Define electrostatic potential at a point in an electric field.",
+    "expected_answer": "Electrostatic potential at any point in an electric field is defined as the work done by an external force in bringing a unit positive test charge from infinity to that point without accelerating it. Its SI unit is the Volt (V) or Joule per Coulomb (J C^-1).",
+    "relevant_chunks": [
+      "The electric potential at any point in an electric field is the work done by an external force in bringing a unit positive charge from infinity to that point: V = W / q.",
+      "The SI unit of potential is volt (V) or J C^-1."
+    ],
+    "judging_criteria": [
+      "Defines potential as work done per unit positive charge",
+      "Specifies moving charge from infinity to the given point",
+      "States the condition without acceleration and mentions the unit Volt"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 63
+    }
+  },
+  {
+    "question_id": "Q021",
+    "question": "What is an equipotential surface?",
+    "expected_answer": "An equipotential surface is a surface over which the electrostatic potential has a constant value at every point. As a consequence, the work done in moving any charge along an equipotential surface is zero, and the electric field is always perpendicular to the surface at every point.",
+    "relevant_chunks": [
+      "An equipotential surface is a surface with a constant value of potential at all points on the surface.",
+      "Work done in moving a charge over an equipotential surface is zero, and the electric field is everywhere normal to the equipotential surface."
+    ],
+    "judging_criteria": [
+      "States potential is constant everywhere on the surface",
+      "Explains work done along the surface is zero",
+      "States electric field lines are normal/perpendicular to the surface"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 71
+    }
+  },
+  {
+    "question_id": "Q022",
+    "question": "Derive the relation between electric field and electrostatic potential gradient.",
+    "expected_answer": "The relationship between electric field and potential is E = -dV / dr. This indicates that electric field is in the direction in which the potential decreases steepest, and its magnitude equals the rate of decrease of potential with distance (potential gradient).",
+    "relevant_chunks": [
+      "The relation between electric field and potential gradient is E = -dV / dr.",
+      "This implies that electric field is in the direction in which the potential decreases at the maximum rate, and its magnitude is given by the change in potential per unit displacement."
+    ],
+    "judging_criteria": [
+      "Provides the equation E = -dV / dr",
+      "Explains the negative sign (field points in direction of decreasing potential)",
+      "Identifies dV/dr as potential gradient"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 73
+    }
+  },
+  {
+    "question_id": "Q023",
+    "question": "Define capacitance of a capacitor and state its SI unit.",
+    "expected_answer": "The capacitance C of a capacitor is defined as the ratio of the magnitude of charge Q on either conductor to the potential difference V between them: C = Q / V. Its SI unit is the Farad (F), where 1 Farad = 1 Coulomb per Volt.",
+    "relevant_chunks": [
+      "Capacitance C is defined as the ratio of charge Q on either plate to the potential difference V between them: C = Q / V.",
+      "The SI unit of capacitance is farad (F), in honour of Michael Faraday. 1 F = 1 C V^-1."
+    ],
+    "judging_criteria": [
+      "Provides the formula C = Q / V",
+      "Defines Q and V accurately",
+      "States SI unit Farad (F)"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 83
+    }
+  },
+  {
+    "question_id": "Q024",
+    "question": "What is the formula for the capacitance of a parallel plate capacitor in air/vacuum?",
+    "expected_answer": "For a parallel plate capacitor having plates of area A separated by distance d in vacuum, the capacitance is C = (epsilon_0 * A) / d, where epsilon_0 is the permittivity of free space.",
+    "relevant_chunks": [
+      "The capacitance of a parallel plate capacitor in vacuum is C_0 = (epsilon_0 * A) / d, where A is the area of each plate and d is the separation between them."
+    ],
+    "judging_criteria": [
+      "Includes formula C = (epsilon_0 * A) / d",
+      "Defines plate area A and separation d",
+      "Identifies epsilon_0 as permittivity of vacuum"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 84
+    }
+  },
+  {
+    "question_id": "Q025",
+    "question": "How does inserting a dielectric of dielectric constant K affect the capacitance of a parallel plate capacitor?",
+    "expected_answer": "Inserting a dielectric of dielectric constant K that completely fills the space between the plates increases the capacitance by a factor of K: C = K * C_0 = (K * epsilon_0 * A) / d.",
+    "relevant_chunks": [
+      "When the space between the plates is completely filled with a dielectric of constant K, the capacitance increases to C = K * C_0."
+    ],
+    "judging_criteria": [
+      "States capacitance increases by factor K",
+      "Provides relation C = K * C_0",
+      "Explains dielectric polarization reduces electric field between plates"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 85
+    }
+  },
+  {
+    "question_id": "Q026",
+    "question": "Derive the energy stored in a charged capacitor.",
+    "expected_answer": "The electrostatic energy stored in a capacitor with capacitance C and charge Q at potential difference V is given by U = (1/2) * Q * V = (1/2) * C * V^2 = Q^2 / (2 * C). This energy is stored in the electric field between the plates.",
+    "relevant_chunks": [
+      "The energy stored in a capacitor of capacitance C carrying charge Q at potential V is U = (1/2) * Q * V = (1/2) * C * V^2 = Q^2 / (2 * C).",
+      "This energy is stored in the electrostatic field between the plates."
+    ],
+    "judging_criteria": [
+      "Provides the formulas (1/2)CV^2, Q^2/(2C), (1/2)QV",
+      "Identifies that energy is stored in the electric field",
+      "Explains it represents work done to charge the capacitor"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 91
+    }
+  },
+  {
+    "question_id": "Q027",
+    "question": "What is the energy density in the electric field of a parallel plate capacitor?",
+    "expected_answer": "The electrostatic energy density (energy per unit volume) in an electric field E is given by u = (1/2) * epsilon_0 * E^2 in vacuum.",
+    "relevant_chunks": [
+      "Energy density u (energy per unit volume) in the electric field is u = U / (A * d) = (1/2) * epsilon_0 * E^2."
+    ],
+    "judging_criteria": [
+      "Defines energy density as energy per unit volume",
+      "Provides the expression u = (1/2) * epsilon_0 * E^2",
+      "Identifies E as the electric field"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 92
+    }
+  },
+  {
+    "question_id": "Q028",
+    "question": "What is electrostatic shielding and how does it work?",
+    "expected_answer": "Electrostatic shielding is the phenomenon where a cavity inside a conductor remains completely shielded from external electrostatic fields, because the electric field inside any cavity in a conductor (free from charges inside) is zero. Sensitive instruments are placed inside a metallic enclosure to protect them from external fields.",
+    "relevant_chunks": [
+      "Electrostatic shielding: The electric field inside the cavity of any conductor is zero, whatever be the charge on the conductor and whatever external field it is placed in.",
+      "Any cavity in a conductor remains shielded from outside electrical influence."
+    ],
+    "judging_criteria": [
+      "Defines electrostatic shielding as protecting a region from external fields",
+      "Explains that field inside a conductor's cavity is zero",
+      "Mentions Faraday cage or metallic enclosure practical application"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 79
+    }
+  },
+  {
+    "question_id": "Q029",
+    "question": "What happens to the potential at the surface of and inside a charged conducting sphere?",
+    "expected_answer": "The electrostatic potential is constant throughout the volume of a charged conductor and has the same value at its surface: V = q / (4 * pi * epsilon_0 * R). Since the electric field inside is zero (E = -dV/dr = 0), no work is done moving a charge inside, keeping potential constant.",
+    "relevant_chunks": [
+      "The electrostatic potential is constant throughout the volume of the conductor and has the same value on its surface as inside.",
+      "Since E = 0 inside, work done in moving a small test charge is zero, which means potential is constant."
+    ],
+    "judging_criteria": [
+      "States potential inside is constant and equal to surface value",
+      "Connects E = 0 to constant potential via E = -dV/dr",
+      "Gives formula V = q / (4 * pi * epsilon_0 * R)"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 78
+    }
+  },
+  {
+    "question_id": "Q030",
+    "question": "Compare the equivalent capacitance of capacitors connected in series versus parallel.",
+    "expected_answer": "In series combination, the reciprocal of equivalent capacitance equals the sum of reciprocals: 1/C_eq = 1/C1 + 1/C2 + ..., resulting in C_eq smaller than the smallest capacitor. In parallel combination, equivalent capacitance equals the direct sum: C_eq = C1 + C2 + ..., resulting in C_eq larger than the largest individual capacitor.",
+    "relevant_chunks": [
+      "Capacitors in series: 1/C_eq = 1/C1 + 1/C2 + ... The total capacitance is less than the smallest individual capacitance.",
+      "Capacitors in parallel: C_eq = C1 + C2 + ... The total capacitance is greater than the individual capacitances."
+    ],
+    "judging_criteria": [
+      "Gives series formula 1/C_eq = 1/C1 + 1/C2",
+      "Gives parallel formula C_eq = C1 + C2",
+      "Notes series reduces capacitance while parallel increases it"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 89
+    }
+  },
+  {
+    "question_id": "Q031",
+    "question": "What is dielectric breakdown and dielectric strength?",
+    "expected_answer": "Dielectric breakdown occurs when the electric field applied across an insulating medium becomes so high that electrons are detached from atoms, causing the insulator to conduct electricity. The maximum electric field that a dielectric medium can withstand without breakdown of its insulating property is called its dielectric strength (for air, approximately 3 x 10^6 V/m).",
+    "relevant_chunks": [
+      "If the electric field is very high, it can detach the electrons from the atoms, and the insulator starts conducting. This phenomenon is called dielectric breakdown.",
+      "The maximum electric field that a dielectric can tolerate without breakdown is called its dielectric strength. For air, it is about 3 x 10^6 V m^-1."
+    ],
+    "judging_criteria": [
+      "Defines breakdown as ionization/conduction of insulator under high field",
+      "Defines dielectric strength as maximum sustainable electric field",
+      "Mentions typical value for air (3 x 10^6 V/m)"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 82
+    }
+  },
+  {
+    "question_id": "Q032",
+    "question": "Calculate the potential at distance r from a point charge q.",
+    "expected_answer": "The electrostatic potential at a distance r from a point charge q in vacuum is given by V(r) = q / (4 * pi * epsilon_0 * r).",
+    "relevant_chunks": [
+      "The electric potential due to a point charge q at distance r is V(r) = q / (4 * pi * epsilon_0 * r)."
+    ],
+    "judging_criteria": [
+      "Gives formula V = q / (4 * pi * epsilon_0 * r)",
+      "Notes that V varies inversely with distance (1/r)",
+      "Identifies sign dependence on charge q"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 64
+    }
+  },
+  {
+    "question_id": "Q033",
+    "question": "What is the potential at an equatorial point of an electric dipole?",
+    "expected_answer": "The electrostatic potential at any point on the equatorial plane of an electric dipole is zero because every equatorial point is equidistant from the positive charge +q and the negative charge -q, causing their potentials to cancel exactly (V = V_+ + V_- = 0).",
+    "relevant_chunks": [
+      "On the equatorial plane, theta = pi/2, cos(theta) = 0, so the potential of an electric dipole is identically zero at all points on the equatorial plane."
+    ],
+    "judging_criteria": [
+      "States that equatorial potential is zero",
+      "Explains equal distance from +q and -q leads to cancellation",
+      "References formula V = (p cos theta) / (4 pi epsilon_0 r^2) where theta = 90 deg"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 67
+    }
+  },
+  {
+    "question_id": "Q034",
+    "question": "Define electric polarization vector P in a dielectric.",
+    "expected_answer": "The electric polarization vector P is defined as the net induced dipole moment per unit volume of the dielectric material: P = chi_e * epsilon_0 * E, where chi_e is the electric susceptibility of the dielectric medium.",
+    "relevant_chunks": [
+      "Polarisation P is defined as the electric dipole moment per unit volume. For linear isotropic dielectrics, P = chi_e * epsilon_0 * E, where chi_e is a dimensionless constant called the electric susceptibility."
+    ],
+    "judging_criteria": [
+      "Defines polarization as dipole moment per unit volume",
+      "Provides formula P = chi_e * epsilon_0 * E",
+      "Defines chi_e as electric susceptibility"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 81
+    }
+  },
+  {
+    "question_id": "Q035",
+    "question": "What is the potential energy of an electric dipole in an external electric field?",
+    "expected_answer": "The electrostatic potential energy of an electric dipole of dipole moment p in an external electric field E is U = -p . E = -p * E * cos(theta), where theta is the angle between p and E. It is minimum (stable equilibrium) at theta = 0 deg and maximum (unstable equilibrium) at theta = 180 deg.",
+    "relevant_chunks": [
+      "Potential energy of a dipole in an external field: U(theta) = -p . E = -p E cos(theta).",
+      "The energy is minimum (-pE) when p is aligned with E (stable equilibrium) and maximum (+pE) when p is anti-parallel to E (unstable equilibrium)."
+    ],
+    "judging_criteria": [
+      "States formula U = -p . E = -p E cos(theta)",
+      "Identifies stable equilibrium at theta = 0 deg",
+      "Identifies unstable equilibrium at theta = 180 deg"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 75
+    }
+  },
+  {
+    "question_id": "Q036",
+    "question": "What is the potential energy of a system of two point charges q1 and q2 separated by distance r12?",
+    "expected_answer": "The potential energy of a two-charge system in vacuum is U = (1 / (4 * pi * epsilon_0)) * (q1 * q2 / r12). It is positive if charges have like signs (repulsive) and negative if charges have opposite signs (attractive).",
+    "relevant_chunks": [
+      "The electrostatic potential energy of a system of two charges q1 and q2 is U = (q1 * q2) / (4 * pi * epsilon_0 * r_12)."
+    ],
+    "judging_criteria": [
+      "States formula U = q1 * q2 / (4 * pi * epsilon_0 * r_12)",
+      "Mentions positive energy for like charges",
+      "Mentions negative energy for opposite charges"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 74
+    }
+  },
+  {
+    "question_id": "Q037",
+    "question": "Why is the electric field always perpendicular to an equipotential surface?",
+    "expected_answer": "If the electric field had a component parallel to the equipotential surface, that component would do non-zero work in moving a charge along the surface. Since the work done in moving a charge between any two points on an equipotential surface is zero by definition (dW = -q * dV = 0), the parallel component must be zero, meaning E must be purely perpendicular.",
+    "relevant_chunks": [
+      "If the electric field were not normal to the equipotential surface, it would have a non-zero component along the surface. To move a unit test charge against this component, work would have to be done, which contradicts the definition of an equipotential surface."
+    ],
+    "judging_criteria": [
+      "Argues by contradiction regarding a parallel field component",
+      "Links parallel component to non-zero work along surface",
+      "Concludes field must be strictly perpendicular"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 72
+    }
+  },
+  {
+    "question_id": "Q038",
+    "question": "How does connecting a battery versus disconnecting it affect a capacitor when inserting a dielectric?",
+    "expected_answer": "When the battery remains connected, voltage V remains constant, capacitance increases (C = K*C0), charge increases (Q = K*Q0), and stored energy increases (U = K*U0). When the battery is disconnected before inserting the dielectric, charge Q remains constant, capacitance increases (C = K*C0), voltage decreases (V = V0/K), electric field decreases (E = E0/K), and stored energy decreases (U = U0/K).",
+    "relevant_chunks": [
+      "With battery connected: potential difference V is maintained constant by the battery. Charge increases to Q' = K*Q and energy increases.",
+      "With battery disconnected: charge Q is conserved on the plates. Voltage decreases to V' = V/K, and stored energy decreases to U' = U/K."
+    ],
+    "judging_criteria": [
+      "Distinguishes battery connected (constant V) from battery disconnected (constant Q)",
+      "Explains effect on capacitance (increases in both cases)",
+      "Explains effect on stored energy in both cases"
+    ],
+    "source": {
+      "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE",
+      "page": 93
+    }
+  },
+  {
+    "question_id": "Q039",
+    "question": "State Ohm's Law and its mathematical formulation in macroscopic and microscopic forms.",
+    "expected_answer": "Ohm's Law states that at constant temperature, the electric current I flowing through a conductor is directly proportional to the potential difference V across its ends: V = I * R (macroscopic form). In microscopic vector form, j = sigma * E, where j is current density, sigma is electrical conductivity, and E is electric field.",
+    "relevant_chunks": [
+      "Ohm's law: A basic law regarding flow of currents which states that V is proportional to I, or V = R I, where the constant of proportionality R is called the resistance of the conductor.",
+      "In vector form, Ohm's law is written as j = sigma * E, where j is current density and sigma is conductivity."
+    ],
+    "judging_criteria": [
+      "States V = I * R and j = sigma * E",
+      "Mentions constant temperature condition",
+      "Defines R as resistance, sigma as conductivity, j as current density"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 98
+    }
+  },
+  {
+    "question_id": "Q040",
+    "question": "What is drift velocity of electrons and how is it related to current?",
+    "expected_answer": "Drift velocity (v_d) is the average velocity acquired by free electrons in a conductor opposite to the direction of an applied electric field. It is given by v_d = -(e * E / m) * tau, where tau is relaxation time. The electric current is related to drift velocity by I = n * e * A * v_d, where n is electron density and A is cross-sectional area.",
+    "relevant_chunks": [
+      "The average velocity acquired by electrons in the presence of an electric field is called drift velocity: v_d = (e * E * tau) / m.",
+      "The current through the conductor of cross-section A is I = n * e * A * v_d."
+    ],
+    "judging_criteria": [
+      "Defines drift velocity as average electron velocity under electric field",
+      "States formula v_d = (e * E * tau) / m",
+      "Provides relation I = n * e * A * v_d"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 102
+    }
+  },
+  {
+    "question_id": "Q041",
+    "question": "Define electrical resistivity and conductivity, and state their units.",
+    "expected_answer": "Resistivity (rho) is an intrinsic property of a material measuring its opposition to electric current, defined by R = rho * (l / A) or rho = E / j. Its SI unit is Ohm meter (Omega m). Conductivity (sigma) is the reciprocal of resistivity (sigma = 1 / rho) with SI unit Siemens per meter (S m^-1) or Ohm^-1 m^-1.",
+    "relevant_chunks": [
+      "Resistance is proportional to length l and inversely proportional to area A: R = rho * l / A, where rho is called resistivity. Its unit is ohm metre.",
+      "Conductivity sigma is defined as the reciprocal of resistivity: sigma = 1 / rho. Its SI unit is ohm^-1 m^-1 or siemens per metre (S m^-1)."
+    ],
+    "judging_criteria": [
+      "Defines resistivity with formula R = rho * l / A",
+      "States unit of resistivity is Ohm meter",
+      "Defines conductivity as 1/rho with unit S/m"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 99
+    }
+  },
+  {
+    "question_id": "Q042",
+    "question": "Define mobility of charge carriers and state its SI unit.",
+    "expected_answer": "Mobility (mu) of a charge carrier is defined as the magnitude of drift velocity acquired per unit applied electric field: mu = |v_d| / E = (q * tau) / m. Its SI unit is m^2 V^-1 s^-1 (meter squared per volt-second).",
+    "relevant_chunks": [
+      "Mobility mu is defined as the magnitude of the drift velocity per unit electric field: mu = |v_d| / E.",
+      "For electrons, mu_e = (e * tau) / m. The SI unit of mobility is m^2 / (V s)."
+    ],
+    "judging_criteria": [
+      "Defines mobility as drift velocity per unit field mu = v_d / E",
+      "Provides expression mu = q * tau / m",
+      "States SI unit m^2 V^-1 s^-1"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 104
+    }
+  },
+  {
+    "question_id": "Q043",
+    "question": "How does the resistance and resistivity of a metallic conductor vary with temperature?",
+    "expected_answer": "For metallic conductors, resistivity and resistance increase with increasing temperature. At ordinary temperatures, the relation is approximately linear: rho(T) = rho_0 * [1 + alpha * (T - T_0)], where alpha is the temperature coefficient of resistivity (positive for metals). This occurs because higher temperature increases thermal vibrations of lattice ions, reducing the relaxation time tau.",
+    "relevant_chunks": [
+      "Resistivity of a metallic conductor is approximately given by rho_T = rho_0 * [1 + alpha * (T - T_0)], where alpha is the temperature coefficient of resistivity.",
+      "For metals, alpha is positive, so resistivity increases with increasing temperature due to decrease in relaxation time tau."
+    ],
+    "judging_criteria": [
+      "States resistance increases with temperature for metals",
+      "Provides formula rho_T = rho_0 [1 + alpha(T - T_0)]",
+      "Explains mechanism: increased lattice collisions decrease relaxation time tau"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 105
+    }
+  },
+  {
+    "question_id": "Q044",
+    "question": "How does the resistivity of semiconductors and electrolytes vary with temperature?",
+    "expected_answer": "Unlike metals, the resistivity of semiconductors decreases rapidly (exponentially) with increasing temperature. Although relaxation time tau decreases slightly, the charge carrier density n increases exponentially with temperature according to n(T), making the temperature coefficient alpha negative.",
+    "relevant_chunks": [
+      "In semiconductors, the number density n of free electrons increases exponentially with temperature. As a result, resistivity decreases with rise in temperature, meaning alpha is negative."
+    ],
+    "judging_criteria": [
+      "States resistivity decreases with temperature",
+      "Explains exponential increase in charge carrier density n",
+      "Notes that temperature coefficient alpha is negative"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 106
+    }
+  },
+  {
+    "question_id": "Q045",
+    "question": "State Kirchhoff's First Rule (Junction Rule).",
+    "expected_answer": "Kirchhoff's First Rule (Junction Rule or Current Law) states that at any junction in an electrical circuit, the sum of currents entering the junction is equal to the sum of currents leaving the junction (sum of I = 0). It is based on the principle of conservation of electric charge.",
+    "relevant_chunks": [
+      "Kirchhoff's Junction rule: At any junction, the sum of the currents entering the junction is equal to the sum of currents leaving the junction.",
+      "This rule is based on the conservation of electric charge."
+    ],
+    "judging_criteria": [
+      "States sum of currents entering equals sum leaving (sum I = 0)",
+      "Identifies that it applies at a junction/node",
+      "States underlying law of conservation of charge"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 115
+    }
+  },
+  {
+    "question_id": "Q046",
+    "question": "State Kirchhoff's Second Rule (Loop Rule).",
+    "expected_answer": "Kirchhoff's Second Rule (Loop Rule or Voltage Law) states that the algebraic sum of changes in potential around any closed loop in an electrical network is zero (sum of Delta V = 0), or sum of EMFs equals sum of IR drops. It is based on the principle of conservation of energy.",
+    "relevant_chunks": [
+      "Kirchhoff's Loop rule: The algebraic sum of changes in potential around any closed loop involving resistors and cells in the loop is zero: sum Delta V = 0.",
+      "This follows from the conservative nature of electrostatic forces, reflecting conservation of energy."
+    ],
+    "judging_criteria": [
+      "States algebraic sum of potential changes in closed loop is zero",
+      "States formula sum Delta V = 0",
+      "Identifies underlying law of conservation of energy"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 116
+    }
+  },
+  {
+    "question_id": "Q047",
+    "question": "Explain the working principle and balanced condition of a Wheatstone Bridge.",
+    "expected_answer": "A Wheatstone bridge consists of four resistors (R1, R2, R3, R4) connected to form a quadrilateral loop with a galvanometer and source. When no current flows through the galvanometer (balanced bridge condition), the potential at both detector nodes is equal, giving the balance condition: R1 / R2 = R3 / R4. It is used to measure an unknown resistance accurately.",
+    "relevant_chunks": [
+      "Wheatstone bridge is an arrangement of four resistances R1, R2, R3, R4 used to determine an unknown resistance.",
+      "The balanced condition occurs when galvanometer current I_g = 0, which gives R2 / R1 = R4 / R3."
+    ],
+    "judging_criteria": [
+      "Describes four-resistor bridge network",
+      "Defines balanced condition as zero galvanometer deflection (I_g = 0)",
+      "Provides the balance equation R1/R2 = R3/R4"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 118
+    }
+  },
+  {
+    "question_id": "Q048",
+    "question": "Define electromotive force (EMF) and internal resistance of a cell.",
+    "expected_answer": "The EMF (E) of a cell is the potential difference between its electrodes when no current is drawn from the cell (open circuit). The internal resistance (r) is the finite resistance offered by the electrolyte and electrodes to the flow of current inside the cell. When current I is drawn, terminal voltage is V = E - I * r.",
+    "relevant_chunks": [
+      "The electromotive force (emf) epsilon is the potential difference between the positive and negative electrodes in an open circuit, i.e., when no current is flowing through the cell.",
+      "The finite resistance offered by the electrolyte to current flow is called internal resistance r. The terminal voltage is V = epsilon - I * r."
+    ],
+    "judging_criteria": [
+      "Defines EMF as open-circuit potential difference",
+      "Defines internal resistance as opposition from the electrolyte",
+      "Provides the terminal voltage equation V = E - I * r"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 110
+    }
+  },
+  {
+    "question_id": "Q049",
+    "question": "What is the equivalent EMF and internal resistance of two cells connected in series?",
+    "expected_answer": "For two cells of EMFs E1 and E2 and internal resistances r1 and r2 connected in series aiding each other, the equivalent EMF is E_eq = E1 + E2, and the equivalent internal resistance is r_eq = r1 + r2. If one cell is connected in opposition, E_eq = |E1 - E2|.",
+    "relevant_chunks": [
+      "Cells in series: For two cells of emf epsilon_1 and epsilon_2 and internal resistances r1 and r2 in series, epsilon_eq = epsilon_1 + epsilon_2 and r_eq = r1 + r2."
+    ],
+    "judging_criteria": [
+      "States E_eq = E1 + E2",
+      "States r_eq = r1 + r2",
+      "Mentions subtraction when cells oppose each other"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 112
+    }
+  },
+  {
+    "question_id": "Q050",
+    "question": "What is the equivalent EMF and internal resistance of two cells connected in parallel?",
+    "expected_answer": "For two cells of EMFs E1 and E2 and internal resistances r1 and r2 connected in parallel, the equivalent internal resistance is 1/r_eq = 1/r1 + 1/r2 (r_eq = r1*r2 / (r1 + r2)), and the equivalent EMF is E_eq / r_eq = E1/r1 + E2/r2, or E_eq = (E1*r2 + E2*r1) / (r1 + r2).",
+    "relevant_chunks": [
+      "Cells in parallel: epsilon_eq / r_eq = epsilon_1 / r1 + epsilon_2 / r2, and 1 / r_eq = 1 / r1 + 1 / r2."
+    ],
+    "judging_criteria": [
+      "Provides formula E_eq / r_eq = E1/r1 + E2/r2",
+      "Provides formula 1/r_eq = 1/r1 + 1/r2",
+      "Simplifies E_eq = (E1*r2 + E2*r1)/(r1 + r2)"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 113
+    }
+  },
+  {
+    "question_id": "Q051",
+    "question": "State Joule's Law of heating and write the expression for electric power dissipated in a resistor.",
+    "expected_answer": "Joule's Law of heating states that heat produced in a resistor of resistance R carrying current I for time t is H = I^2 * R * t. The rate of electrical energy dissipation (electric power P) is given by P = V * I = I^2 * R = V^2 / R, with SI unit Watt (W).",
+    "relevant_chunks": [
+      "The energy dissipated per unit time is the power P = V * I = I^2 * R = V^2 / R.",
+      "The heat energy dissipated in time t is H = I^2 * R * t, which is Joule's law of heating."
+    ],
+    "judging_criteria": [
+      "States formula H = I^2 * R * t",
+      "States power formulas P = VI = I^2 R = V^2 / R",
+      "Identifies unit Watt (W)"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 107
+    }
+  },
+  {
+    "question_id": "Q052",
+    "question": "What is current density and is it a scalar or vector quantity?",
+    "expected_answer": "Current density j is defined as the electric current flowing per unit cross-sectional area perpendicular to the direction of current flow: j = I / A. Unlike electric current which is a scalar quantity, current density is a vector quantity pointing in the direction of motion of positive charge carriers.",
+    "relevant_chunks": [
+      "Current density j is defined as current per unit area normal to the direction of flow: j = I / A.",
+      "Current density is a vector quantity, whereas electric current is a scalar."
+    ],
+    "judging_criteria": [
+      "Defines j = I / A normal to flow",
+      "Explicitly classifies current density as a vector quantity",
+      "Notes current itself is a scalar quantity"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 99
+    }
+  },
+  {
+    "question_id": "Q053",
+    "question": "What is relaxation time of free electrons in a conductor?",
+    "expected_answer": "Relaxation time (tau) is the average time elapsed between two successive collisions of a conduction electron with the lattice ions or atoms in a conductor. It depends on the nature of the material and temperature, decreasing as temperature rises.",
+    "relevant_chunks": [
+      "The average time between successive collisions of an electron is called the relaxation time tau.",
+      "It is inversely related to temperature; as temperature rises, collisions become more frequent and tau decreases."
+    ],
+    "judging_criteria": [
+      "Defines tau as average time between successive collisions",
+      "Mentions collision with lattice ions/atoms",
+      "Notes that tau decreases with increasing temperature"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 103
+    }
+  },
+  {
+    "question_id": "Q054",
+    "question": "What are non-ohmic devices? Give two examples.",
+    "expected_answer": "Non-ohmic devices are materials or devices that do not obey Ohm's Law; that is, the potential difference V is not strictly proportional to the current I, and their V-I characteristic is non-linear or depends on the sign of V. Examples include semiconductor p-n junction diodes, LEDs, vacuum tubes, and thyristors.",
+    "relevant_chunks": [
+      "Materials and devices not obeying Ohm's law are called non-ohmic devices. The V-I characteristic may be non-linear or depend on the sign of V.",
+      "Examples include semiconductor diodes, transistors, and electrolytes."
+    ],
+    "judging_criteria": [
+      "Defines non-ohmic as devices not obeying V proportional to I",
+      "Mentions non-linear V-I characteristic",
+      "Gives valid examples like p-n junction diode or transistor"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 101
+    }
+  },
+  {
+    "question_id": "Q055",
+    "question": "Why is high-voltage transmission preferred for transporting electrical power over long distances?",
+    "expected_answer": "Power loss in transmission cables is given by P_loss = I^2 * R_line = (P^2 * R_line) / V^2. By transmitting power at very high voltage V, the current I required to deliver a given power P is greatly reduced (I = P / V). Since power loss is inversely proportional to V^2, transmitting at high voltage drastically minimizes resistive energy loss.",
+    "relevant_chunks": [
+      "Power transmission is done at high voltages to minimize power loss: P_loss = I^2 * R = (P / V)^2 * R = (P^2 * R) / V^2.",
+      "Higher voltage means lower current, and therefore drastically smaller Joule heating losses in the cables."
+    ],
+    "judging_criteria": [
+      "Shows formula P_loss = I^2 R = (P^2 R) / V^2",
+      "Explains that high V reduces transmission current I",
+      "Concludes that Joule heating power losses are minimized"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 108
+    }
+  },
+  {
+    "question_id": "Q056",
+    "question": "What is the condition for maximum power transfer from a cell to an external load resistor?",
+    "expected_answer": "According to the Maximum Power Transfer Theorem, a cell of EMF E and internal resistance r transfers maximum electrical power to an external load resistor R when the load resistance equals the internal resistance of the cell: R = r. Under this condition, maximum power is P_max = E^2 / (4 * r).",
+    "relevant_chunks": [
+      "The power delivered to load R is P = I^2 * R = (E / (R + r))^2 * R. This power is maximum when external resistance equals internal resistance: R = r, yielding P_max = E^2 / (4 * r)."
+    ],
+    "judging_criteria": [
+      "States condition R = r",
+      "Provides the formula P_max = E^2 / (4 * r)",
+      "Explains load resistance must match internal resistance"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 111
+    }
+  },
+  {
+    "question_id": "Q057",
+    "question": "What is a meter bridge and on what principle does it work?",
+    "expected_answer": "A meter bridge (or slide wire bridge) is a practical form of the Wheatstone bridge consisting of a uniform wire of length 1 meter. It works on the principle of the balanced Wheatstone bridge: R / S = l1 / (100 - l1), where R is a known resistance, S is the unknown resistance, and l1 is the balancing length from one end in centimeters.",
+    "relevant_chunks": [
+      "The metre bridge is based on the principle of the Wheatstone bridge. If the balance point is obtained at length l cm, then R / S = l / (100 - l), which gives unknown resistance S = R * (100 - l) / l."
+    ],
+    "judging_criteria": [
+      "States principle of balanced Wheatstone bridge",
+      "Provides relation R / S = l / (100 - l)",
+      "Identifies wire length as 1 meter (100 cm)"
+    ],
+    "source": {
+      "chapter": "CURRENT ELECTRICITY",
+      "page": 119
+    }
+  },
+  {
+    "question_id": "Q058",
+    "question": "What is the Lorentz magnetic force on a moving charge?",
+    "expected_answer": "The magnetic Lorentz force on a particle with electric charge q moving with velocity v in a magnetic field B is F_m = q * (v x B). Its magnitude is F_m = |q| * v * B * sin(theta), where theta is the angle between v and B. The force is zero if the particle is at rest (v = 0) or moving parallel/antiparallel to the magnetic field (theta = 0 or 180 deg).",
+    "relevant_chunks": [
+      "The magnetic force on a charge q moving with velocity v in a magnetic field B is F = q * (v x B).",
+      "Magnitude is F = q * v * B * sin(theta). It is zero when v = 0 or when v is parallel to B."
+    ],
+    "judging_criteria": [
+      "Gives vector equation F = q * (v x B)",
+      "Gives magnitude formula F = q v B sin(theta)",
+      "States conditions when force is zero (v = 0 or parallel)"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 133
+    }
+  },
+  {
+    "question_id": "Q059",
+    "question": "Why does a static magnetic field do no work on a moving charged particle?",
+    "expected_answer": "The magnetic force F = q * (v x B) is always perpendicular to the velocity vector v of the charged particle at every instant. The rate of work done (power) is P = F . v = q * (v x B) . v = 0, because the scalar triple product of perpendicular vectors is zero. Consequently, magnetic force does zero work and cannot change the kinetic energy or speed of the particle, altering only its direction.",
+    "relevant_chunks": [
+      "Since magnetic force F = q * (v x B) is always perpendicular to velocity v, the work done by the magnetic force on a charged particle is zero: dW = F . dr = F . v dt = 0.",
+      "Thus, a magnetic field changes only the direction of motion of a charged particle, not its speed or kinetic energy."
+    ],
+    "judging_criteria": [
+      "Points out F is always perpendicular to velocity v",
+      "Shows work rate P = F . v = 0",
+      "Concludes kinetic energy and speed remain constant"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 134
+    }
+  },
+  {
+    "question_id": "Q060",
+    "question": "What is the path of a charged particle entering a uniform magnetic field at an arbitrary angle theta?",
+    "expected_answer": "When a charged particle enters a uniform magnetic field at an acute angle theta (0 < theta < 90 deg), its velocity resolves into two components: v_parallel = v * cos(theta) along B, and v_perp = v * sin(theta) perpendicular to B. The perpendicular component causes circular motion of radius r = (m * v_perp) / (q * B), while the parallel component causes uniform translational motion along B, resulting in a helical path with pitch p = v_parallel * T = (2 * pi * m * v * cos(theta)) / (q * B).",
+    "relevant_chunks": [
+      "If velocity has a component along B, the particle describes a helical path.",
+      "The radius of helix is r = (m * v_perp) / (q * B), and the pitch of the helix is p = v_parallel * T = (2 * pi * m * v_parallel) / (q * B)."
+    ],
+    "judging_criteria": [
+      "Identifies helical trajectory",
+      "Explains circular motion from v_perp and linear motion from v_parallel",
+      "Provides pitch formula p = v_parallel * T"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 137
+    }
+  },
+  {
+    "question_id": "Q061",
+    "question": "State the Biot-Savart Law and write its vector form.",
+    "expected_answer": "The Biot-Savart Law states that the magnetic field dB produced by a current element I * dl at a distance r is directly proportional to the current I, element length dl, sine of the angle theta between dl and r, and inversely proportional to r^2: dB = (mu_0 / 4*pi) * (I * dl x r_hat) / r^2 = (mu_0 / 4*pi) * (I * dl x r) / r^3.",
+    "relevant_chunks": [
+      "Biot-Savart law in vector form: dB = (mu_0 / (4 * pi)) * (I * dl x r) / r^3.",
+      "The magnitude is dB = (mu_0 / (4 * pi)) * (I * dl * sin(theta)) / r^2, where mu_0 / (4 * pi) = 10^-7 T m A^-1."
+    ],
+    "judging_criteria": [
+      "Gives vector equation dB = (mu_0 / 4pi) * (I dl x r) / r^3",
+      "Gives magnitude dB = (mu_0 / 4pi) * (I dl sin theta) / r^2",
+      "States value of constant mu_0 / 4pi = 10^-7 T m A^-1"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 141
+    }
+  },
+  {
+    "question_id": "Q062",
+    "question": "State Ampere's Circuital Law.",
+    "expected_answer": "Ampere's Circuital Law states that the line integral of magnetic field B around any closed loop is equal to mu_0 times the total electric current I_enclosed threading through the area enclosed by the loop: closed_integral(B . dl) = mu_0 * I_enclosed.",
+    "relevant_chunks": [
+      "Ampere's circuital law states that the line integral of magnetic field B over any closed curve is equal to mu_0 times the total steady current passing through the surface bounded by the curve: oint B . dl = mu_0 * I."
+    ],
+    "judging_criteria": [
+      "Provides the closed loop integral oint B . dl = mu_0 * I",
+      "Specifies enclosed current threading the loop",
+      "Identifies mu_0 as permeability of free space"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 145
+    }
+  },
+  {
+    "question_id": "Q063",
+    "question": "Derive the magnetic field inside a long ideal solenoid carrying current I with n turns per unit length.",
+    "expected_answer": "Using Ampere's circuital law with a rectangular Amperian loop, the magnetic field inside an ideal, infinitely long solenoid is uniform, axial, and given by B = mu_0 * n * I, where n = N / L is the number of turns per unit length. Outside the solenoid, the field is practically zero.",
+    "relevant_chunks": [
+      "The magnetic field inside a long solenoid is uniform and given by B = mu_0 * n * I, where n is the number of turns per unit length.",
+      "Outside the solenoid, the magnetic field is negligibly small."
+    ],
+    "judging_criteria": [
+      "Provides formula B = mu_0 * n * I",
+      "Defines n as turns per unit length (N / L)",
+      "Notes that field outside is approximately zero"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 150
+    }
+  },
+  {
+    "question_id": "Q064",
+    "question": "What is a toroid and write the formula for magnetic field inside it?",
+    "expected_answer": "A toroid is a hollow circular ring on which a large number of turns of a wire are closely wound (a solenoid bent into the shape of a circle). The magnetic field in the open interior space and exterior space is zero. Inside the core of the toroid at mean radius r, the magnetic field is B = mu_0 * n * I = (mu_0 * N * I) / (2 * pi * r).",
+    "relevant_chunks": [
+      "A toroid is a hollow circular ring on which a large number of turns of a wire are closely wound.",
+      "The magnetic field inside the core of the toroid is B = mu_0 * n * I = (mu_0 * N * I) / (2 * pi * r), while the field in the open space outside is zero."
+    ],
+    "judging_criteria": [
+      "Defines toroid as an endless circular solenoid",
+      "Provides formula B = (mu_0 * N * I) / (2 * pi * r)",
+      "Mentions zero field in open internal and external regions"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 151
+    }
+  },
+  {
+    "question_id": "Q065",
+    "question": "What is the force between two parallel infinitely long current-carrying conductors?",
+    "expected_answer": "The magnetic force per unit length between two long parallel straight conductors carrying currents I1 and I2 separated by distance d in vacuum is f = (mu_0 * I1 * I2) / (2 * pi * d). If currents flow in the same direction, the conductors attract each other; if currents flow in opposite directions, they repel each other.",
+    "relevant_chunks": [
+      "The force per unit length between two parallel conductors is f = (mu_0 * I1 * I2) / (2 * pi * d).",
+      "Parallel currents attract and anti-parallel currents repel."
+    ],
+    "judging_criteria": [
+      "Provides formula f = (mu_0 * I1 * I2) / (2 * pi * d)",
+      "States like currents attract",
+      "States opposite currents repel"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 153
+    }
+  },
+  {
+    "question_id": "Q066",
+    "question": "How is the SI unit Ampere defined based on the force between parallel conductors?",
+    "expected_answer": "One Ampere is defined as that constant current which, if maintained in two straight, parallel conductors of infinite length and negligible circular cross-section placed 1 meter apart in vacuum, produces between them a force equal to 2 x 10^-7 Newton per meter of length.",
+    "relevant_chunks": [
+      "The ampere is that constant current which, if maintained in two straight parallel conductors of infinite length, of negligible circular cross-section, and placed one metre apart in vacuum, would produce between these conductors a force equal to 2 x 10^-7 newton per metre of length."
+    ],
+    "judging_criteria": [
+      "Specifies two straight parallel conductors 1 meter apart in vacuum",
+      "Specifies force of 2 x 10^-7 N per meter length",
+      "Mentions negligible cross-section"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 154
+    }
+  },
+  {
+    "question_id": "Q067",
+    "question": "What is the torque on a planar current loop in a uniform magnetic field?",
+    "expected_answer": "A planar loop carrying current I with area vector A in a uniform magnetic field B experiences a magnetic torque tau = m x B, where m = I * A is the magnetic dipole moment. The magnitude of the torque is tau = m * B * sin(theta) = I * A * B * sin(theta), where theta is the angle between m and B.",
+    "relevant_chunks": [
+      "The torque on a current loop in a magnetic field is tau = m x B, where m = I * A is the magnetic moment of the loop.",
+      "Magnitude of torque is tau = m B sin(theta) = I A B sin(theta)."
+    ],
+    "judging_criteria": [
+      "Provides formula tau = m x B",
+      "Defines magnetic dipole moment m = I * A",
+      "Gives magnitude tau = I * A * B * sin(theta)"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 156
+    }
+  },
+  {
+    "question_id": "Q068",
+    "question": "What is a moving coil galvanometer and what is its working principle?",
+    "expected_answer": "A moving coil galvanometer is an instrument used to detect and measure small electric currents. It works on the principle that a current-carrying coil placed in a uniform magnetic field experiences a deflecting torque (tau = N * I * A * B). By using a radial magnetic field, this torque is balanced by a restoring torque from a spring (tau = k * phi), resulting in deflection proportional to current: phi = (N * A * B / k) * I.",
+    "relevant_chunks": [
+      "The moving coil galvanometer is based on the principle that a current-carrying coil placed in a magnetic field experiences a torque.",
+      "In a radial magnetic field, deflecting torque N I A B is balanced by restoring torque k * phi, giving phi = (N A B / k) * I."
+    ],
+    "judging_criteria": [
+      "Explains principle: torque on current loop in magnetic field",
+      "Mentions radial magnetic field",
+      "Shows balance between deflecting and restoring torque giving phi proportional to I"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 161
+    }
+  },
+  {
+    "question_id": "Q069",
+    "question": "How is a galvanometer converted into an ammeter?",
+    "expected_answer": "A galvanometer is converted into an ammeter by connecting a very low resistance (called a shunt resistance S) in parallel with the galvanometer coil. The shunt value is given by S = (I_g * G) / (I - I_g), where G is galvanometer resistance and I_g is full-scale deflection current.",
+    "relevant_chunks": [
+      "A galvanometer can be converted into an ammeter by connecting a low resistance, called shunt resistance S, in parallel with the galvanometer coil: S = (I_g * G) / (I - I_g)."
+    ],
+    "judging_criteria": [
+      "States connecting a small resistance (shunt) in parallel",
+      "Provides formula S = (I_g * G) / (I - I_g)",
+      "Explains it allows measuring larger currents without damage"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 163
+    }
+  },
+  {
+    "question_id": "Q070",
+    "question": "How is a galvanometer converted into a voltmeter?",
+    "expected_answer": "A galvanometer is converted into a voltmeter by connecting a very high resistance R in series with the galvanometer coil. The required series resistance for a range V is R = (V / I_g) - G, where G is galvanometer resistance and I_g is full-scale deflection current.",
+    "relevant_chunks": [
+      "A galvanometer can be converted into a voltmeter by connecting a high resistance R in series with it: R = (V / I_g) - G."
+    ],
+    "judging_criteria": [
+      "States connecting a high resistance in series",
+      "Provides formula R = (V / I_g) - G",
+      "Explains it ensures minimal current is drawn from the circuit"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 164
+    }
+  },
+  {
+    "question_id": "Q071",
+    "question": "Define current sensitivity and voltage sensitivity of a galvanometer.",
+    "expected_answer": "Current sensitivity is the deflection produced in the galvanometer per unit current: S_i = phi / I = (N * A * B) / k (rad/A or div/A). Voltage sensitivity is the deflection produced per unit applied voltage: S_v = phi / V = phi / (I * G) = (N * A * B) / (k * G) = S_i / G (rad/V or div/V).",
+    "relevant_chunks": [
+      "Current sensitivity is defined as deflection per unit current: phi / I = (N * A * B) / k.",
+      "Voltage sensitivity is defined as deflection per unit voltage: phi / V = phi / (I * R_G) = (N * A * B) / (k * R_G)."
+    ],
+    "judging_criteria": [
+      "Defines current sensitivity S_i = phi / I = NAB / k",
+      "Defines voltage sensitivity S_v = phi / V = NAB / (k * G)",
+      "Notes that increasing current sensitivity does not necessarily increase voltage sensitivity"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 162
+    }
+  },
+  {
+    "question_id": "Q072",
+    "question": "What is the magnetic field on the axis of a circular current-carrying loop?",
+    "expected_answer": "The magnetic field on the axis of a circular loop of radius R carrying current I at a distance x from its centre is B = (mu_0 * I * R^2) / [2 * (R^2 + x^2)^(3/2)]. At the centre (x = 0), this reduces to B = (mu_0 * I) / (2 * R).",
+    "relevant_chunks": [
+      "The magnetic field on the axis of a circular loop of radius R at distance x is B = (mu_0 * I * R^2) / [2 * (x^2 + R^2)^(3/2)].",
+      "At the centre of the loop (x = 0), B = (mu_0 * I) / (2 * R)."
+    ],
+    "judging_criteria": [
+      "Provides axial formula B = (mu_0 * I * R^2) / [2 * (R^2 + x^2)^(3/2)]",
+      "States centre field B = (mu_0 * I) / (2 * R)",
+      "Specifies direction along the axis according to right-hand rule"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 143
+    }
+  },
+  {
+    "question_id": "Q073",
+    "question": "What is the magnetic dipole moment of a revolving electron in a hydrogen atom, and define the Bohr Magneton.",
+    "expected_answer": "An electron of charge e and mass m_e revolving in an orbit of radius r with speed v has an orbital magnetic dipole moment mu_l = (e * v * r) / 2 = (e / (2 * m_e)) * l, where l is orbital angular momentum. The minimum non-zero magnetic moment (for n = 1, l = h / 2*pi) is the Bohr Magneton: mu_B = (e * h) / (4 * pi * m_e) approx 9.27 x 10^-24 A m^2 (or J/T).",
+    "relevant_chunks": [
+      "The magnetic moment of a revolving electron is mu_l = (e / (2 * m_e)) * l.",
+      "The Bohr magneton is mu_B = (e * h) / (4 * pi * m_e) = 9.27 x 10^-24 A m^2, which is the natural unit of magnetic moment."
+    ],
+    "judging_criteria": [
+      "Provides orbital magnetic moment formula mu_l = (e / 2m) * l",
+      "Defines Bohr magneton mu_B = (e * h) / (4 * pi * m)",
+      "States value 9.27 x 10^-24 A m^2 (J/T)"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 158
+    }
+  },
+  {
+    "question_id": "Q074",
+    "question": "State the right-hand thumb rule for finding the direction of magnetic field around a straight current conductor.",
+    "expected_answer": "The right-hand thumb rule states that if you grasp the current-carrying wire in your right hand with the stretched thumb pointing in the direction of the electric current, then the curl of the fingers gives the direction of the concentric magnetic field lines around the wire.",
+    "relevant_chunks": [
+      "Right-hand rule: Grasp the wire in your right hand with the outstretched thumb pointing in the direction of current. Then your fingers will curl around the wire in the direction of the magnetic field lines."
+    ],
+    "judging_criteria": [
+      "States thumb points in current direction",
+      "States curled fingers indicate magnetic field lines direction",
+      "Identifies concentric circular field lines"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 142
+    }
+  },
+  {
+    "question_id": "Q075",
+    "question": "What is the function of a radial magnetic field in a moving coil galvanometer?",
+    "expected_answer": "A radial magnetic field ensures that the magnetic field lines are always parallel to the plane of the coil (or perpendicular to the area vector / normal to the coil) for any angle of rotation. As a result, theta = 90 deg at all times, making the deflecting torque maximum and constant (tau = N * I * A * B), which ensures a perfectly linear scale (phi proportional to I).",
+    "relevant_chunks": [
+      "The function of a radial magnetic field is to ensure that the plane of the coil is always parallel to the field lines (sin theta = 1), so the torque is independent of the rotation angle.",
+      "This produces a linear scale where deflection is directly proportional to current."
+    ],
+    "judging_criteria": [
+      "Explains field is always parallel to plane of the coil (sin theta = 1)",
+      "Explains torque remains maximum and independent of angle",
+      "Concludes it produces a linear deflection scale"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 162
+    }
+  },
+  {
+    "question_id": "Q076",
+    "question": "Why is an ammeter always connected in series while a voltmeter is connected in parallel?",
+    "expected_answer": "An ammeter measures current, so it must be connected in series so that the entire circuit current passes through it; it has a very low resistance to avoid altering the circuit current. A voltmeter measures potential difference between two points, so it must be connected in parallel across those points; it has an extremely high resistance so that it draws negligible current from the circuit.",
+    "relevant_chunks": [
+      "An ammeter must be connected in series and have low resistance so it does not alter circuit current.",
+      "A voltmeter must be connected in parallel and have high resistance so that it draws minimal current from the circuit."
+    ],
+    "judging_criteria": [
+      "Explains series connection and low resistance for ammeter",
+      "Explains parallel connection and high resistance for voltmeter",
+      "Relates resistance values to minimal disruption of measured circuits"
+    ],
+    "source": {
+      "chapter": "MOVING CHARGES AND MAGNETISM",
+      "page": 163
+    }
+  },
+  {
+    "question_id": "Q077",
+    "question": "State Gauss's Law in magnetism and explain its physical significance.",
+    "expected_answer": "Gauss's Law for magnetism states that the net magnetic flux through any closed Gaussian surface is always zero: closed_integral(B . dS) = 0. Its physical significance is that isolated magnetic poles (magnetic monopoles) do not exist in nature; magnetic poles always exist in equal and opposite pairs (dipoles).",
+    "relevant_chunks": [
+      "Gauss's law for magnetism: The net magnetic flux through any closed surface is always zero: oint B . dS = 0.",
+      "This implies that isolated magnetic monopoles do not exist. Magnetic lines of force form continuous closed loops."
+    ],
+    "judging_criteria": [
+      "States closed surface magnetic flux is zero (oint B . dS = 0)",
+      "Explains non-existence of magnetic monopoles",
+      "Mentions magnetic field lines form continuous closed loops"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 156
+    }
+  },
+  {
+    "question_id": "Q078",
+    "question": "Compare electric dipole field lines with magnetic field lines of a bar magnet.",
+    "expected_answer": "Electric dipole field lines originate on positive charges and terminate on negative charges; they do not form closed loops because the electrostatic field is conservative. In contrast, magnetic field lines are continuous closed loops; outside the magnet they run from North to South pole, and inside the magnet they run from South to North pole, reflecting the absence of isolated magnetic charges.",
+    "relevant_chunks": [
+      "The magnetic field lines of a magnet form continuous closed loops. This is unlike the electric dipole lines which begin from a positive charge and end on a negative charge.",
+      "Outside the bar magnet, lines run from north to south, and inside from south to north."
+    ],
+    "judging_criteria": [
+      "Contrasts open electric lines with closed continuous magnetic loops",
+      "Specifies outside magnet direction: N to S",
+      "Specifies inside magnet direction: S to N"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 154
+    }
+  },
+  {
+    "question_id": "Q079",
+    "question": "What is the magnetic field on the axial line and equatorial line of a short bar magnet?",
+    "expected_answer": "For a short bar magnet of magnetic dipole moment m at distance r (r >> length): on the axial line, B_axial = (mu_0 / 4*pi) * (2*m / r^3) along the direction of m; on the equatorial line, B_equatorial = (mu_0 / 4*pi) * (m / r^3) opposite to the direction of m. Thus, B_axial = 2 * B_equatorial at the same distance.",
+    "relevant_chunks": [
+      "Axial field of a short bar magnet: B_axial = (mu_0 / (4 * pi)) * (2 * m / r^3).",
+      "Equatorial field: B_equatorial = (mu_0 / (4 * pi)) * (m / r^3). Thus, B_axial = 2 * B_equatorial."
+    ],
+    "judging_criteria": [
+      "Provides axial formula with 2m/r^3",
+      "Provides equatorial formula with m/r^3",
+      "Notes B_axial = 2 * B_equatorial and 1/r^3 dependence"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 155
+    }
+  },
+  {
+    "question_id": "Q080",
+    "question": "Define the magnetic elements of the Earth.",
+    "expected_answer": "The magnetic elements of the Earth that completely describe the terrestrial magnetic field at a place are: (1) Magnetic Declination (D): the angle between true geographic north and magnetic north. (2) Magnetic Dip or Inclination (I): the angle that the total magnetic field of the Earth makes with the horizontal in the magnetic meridian. (3) Horizontal Component (B_H): the component of the Earth's total magnetic field in the horizontal direction, B_H = B * cos(I).",
+    "relevant_chunks": [
+      "The Earth's magnetic elements are magnetic declination, magnetic inclination or dip, and the horizontal component of Earth's magnetic field B_H = B cos(I)."
+    ],
+    "judging_criteria": [
+      "Defines Magnetic Declination (angle between geographic and magnetic meridian)",
+      "Defines Magnetic Dip (angle between total field and horizontal)",
+      "Defines Horizontal Component B_H = B cos(I)"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 159
+    }
+  },
+  {
+    "question_id": "Q081",
+    "question": "What is the value of the angle of dip at the Earth's magnetic poles and at the magnetic equator?",
+    "expected_answer": "At the Earth's magnetic poles, the magnetic field is completely vertical, so the angle of dip is I = 90 degrees. At the magnetic equator, the magnetic field is purely horizontal, so the angle of dip is I = 0 degrees.",
+    "relevant_chunks": [
+      "At the magnetic poles, the magnetic field is directed vertically into the earth, so the angle of dip is 90 degrees.",
+      "At the magnetic equator, the dip angle is zero degrees as the magnetic needle aligns horizontally."
+    ],
+    "judging_criteria": [
+      "States dip angle is 90 degrees at magnetic poles",
+      "States dip angle is 0 degrees at magnetic equator",
+      "Explains vertical vs horizontal alignment"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 160
+    }
+  },
+  {
+    "question_id": "Q082",
+    "question": "Define Magnetization (M) and Magnetic Intensity (H), and state their SI units.",
+    "expected_answer": "Magnetization M is defined as the net magnetic dipole moment per unit volume of a magnetized material: M = m_net / V. Its SI unit is Ampere per meter (A m^-1). Magnetic Intensity H represents the external magnetizing field capability, defined by B = mu_0 * (H + M) or H = B/mu_0 - M, with the same SI unit, Ampere per meter (A m^-1).",
+    "relevant_chunks": [
+      "Magnetisation M is defined as the net magnetic moment per unit volume: M = m_net / V. Its unit is A m^-1.",
+      "The magnetic intensity H is defined by B = mu_0 * (H + M). Its unit is also A m^-1."
+    ],
+    "judging_criteria": [
+      "Defines M = net magnetic moment / volume",
+      "Defines H through relation B = mu_0 (H + M)",
+      "States SI unit A m^-1 for both"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 161
+    }
+  },
+  {
+    "question_id": "Q083",
+    "question": "Define magnetic susceptibility (chi_m) and relative magnetic permeability (mu_r).",
+    "expected_answer": "Magnetic susceptibility (chi_m) is a dimensionless measure of how easily a material becomes magnetized in an applied field, given by M = chi_m * H. Relative magnetic permeability (mu_r) is the ratio of permeability of the medium to free space, given by mu_r = 1 + chi_m = mu / mu_0.",
+    "relevant_chunks": [
+      "Magnetic susceptibility chi is defined by M = chi * H. It is a dimensionless constant.",
+      "Relative permeability mu_r is related to susceptibility by mu_r = 1 + chi."
+    ],
+    "judging_criteria": [
+      "Defines susceptibility chi_m = M / H",
+      "States dimensionless relationship mu_r = 1 + chi_m",
+      "Relates mu_r = mu / mu_0"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 162
+    }
+  },
+  {
+    "question_id": "Q084",
+    "question": "Distinguish between diamagnetic, paramagnetic, and ferromagnetic materials based on magnetic susceptibility.",
+    "expected_answer": "(1) Diamagnetic materials have small and negative susceptibility (-1 <= chi_m < 0), slightly repelled by magnetic fields. (2) Paramagnetic materials have small and positive susceptibility (0 < chi_m < epsilon), weakly attracted by magnetic fields. (3) Ferromagnetic materials have very large and positive susceptibility (chi_m >> 1000), strongly attracted by magnetic fields and retaining magnetization.",
+    "relevant_chunks": [
+      "Diamagnetic substances have small, negative susceptibility (-1 <= chi < 0) and are weakly repelled by magnets.",
+      "Paramagnetic substances have small, positive susceptibility (0 < chi < 10^-3) and are weakly attracted.",
+      "Ferromagnetic substances have very large positive susceptibility (chi >> 1000) and are strongly magnetized in the direction of the field."
+    ],
+    "judging_criteria": [
+      "States diamagnetic has small, negative chi_m",
+      "States paramagnetic has small, positive chi_m",
+      "States ferromagnetic has very large, positive chi_m"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 164
+    }
+  },
+  {
+    "question_id": "Q085",
+    "question": "State Curie's Law in magnetism.",
+    "expected_answer": "Curie's Law states that for paramagnetic materials, the magnetization M is directly proportional to the applied magnetic field B_0 and inversely proportional to the absolute temperature T: M = C * (B_0 / T), or magnetic susceptibility chi_m = C * mu_0 / T = C' / T, where C is Curie's constant.",
+    "relevant_chunks": [
+      "Curie's law for paramagnets states that susceptibility is inversely proportional to absolute temperature: chi = C * mu_0 / T, where C is Curie's constant."
+    ],
+    "judging_criteria": [
+      "States chi is inversely proportional to absolute temperature T",
+      "Provides formula chi = C / T",
+      "Identifies C as Curie's constant and specifies paramagnets"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 165
+    }
+  },
+  {
+    "question_id": "Q086",
+    "question": "What is Curie temperature (T_c) of a ferromagnetic material?",
+    "expected_answer": "The Curie temperature (T_c) is the critical temperature above which a ferromagnetic material loses its spontaneous magnetization and transitions into a paramagnetic material. Above T_c, susceptibility follows the Curie-Weiss Law: chi_m = C / (T - T_c) for T > T_c.",
+    "relevant_chunks": [
+      "The temperature of transition from ferromagnetism to paramagnetism is called the Curie temperature T_c.",
+      "Above T_c, the susceptibility varies as chi = C / (T - T_c) (Curie-Weiss law)."
+    ],
+    "judging_criteria": [
+      "Defines T_c as transition temperature from ferromagnetic to paramagnetic",
+      "States thermal agitation destroys domain alignment",
+      "Provides Curie-Weiss law chi = C / (T - T_c)"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 166
+    }
+  },
+  {
+    "question_id": "Q087",
+    "question": "Why is diamagnetism universal and temperature-independent?",
+    "expected_answer": "Diamagnetism arises from the orbital motion of electrons in all atoms. When an external magnetic field is applied, Lenz's law dictates that induced orbital magnetic moments oppose the external field, which occurs in every material. Because this induced opposing moment depends only on atomic structure and electron orbits rather than thermal orientation of permanent dipoles, diamagnetism is temperature-independent.",
+    "relevant_chunks": [
+      "Diamagnetism is present in all materials. The induced dipole moments oppose the applied field in accordance with Lenz's law.",
+      "Unlike paramagnetism, diamagnetism is independent of temperature."
+    ],
+    "judging_criteria": [
+      "Explains orbital electron response opposing field via Lenz's law",
+      "Explains why it exists in all substances",
+      "Highlights temperature-independence"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 165
+    }
+  },
+  {
+    "question_id": "Q088",
+    "question": "What is magnetic retentivity and coercivity in a hysteresis loop?",
+    "expected_answer": "In a magnetic hysteresis loop (B-H curve): (1) Retentivity (or remanence) is the value of residual magnetic flux density B remaining in the ferromagnetic material when the magnetizing field H is reduced to zero. (2) Coercivity is the magnitude of the reverse magnetizing field H required to completely demagnetize the material (reduce B back to zero).",
+    "relevant_chunks": [
+      "Retentivity is the value of B remaining in the specimen when the magnetising field H is reduced to zero.",
+      "Coercivity is the value of the reverse field H required to reduce the residual magnetization B to zero."
+    ],
+    "judging_criteria": [
+      "Defines retentivity as residual B when H = 0",
+      "Defines coercivity as reverse H needed to make B = 0",
+      "Relates both to the hysteresis loop of ferromagnets"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 167
+    }
+  },
+  {
+    "question_id": "Q089",
+    "question": "Compare the magnetic properties required for making permanent magnets versus electromagnet cores.",
+    "expected_answer": "Permanent magnets require material with high retentivity (so they retain strong magnetization) and high coercivity (so they resist demagnetization by stray fields), with large hysteresis loop area (e.g., Alnico, steel). Electromagnet cores and transformer cores require high permeability, high retentivity, but low coercivity and narrow hysteresis loop area to minimize energy dissipation during rapid AC magnetization cycles (e.g., Soft Iron).",
+    "relevant_chunks": [
+      "Permanent magnets should have high retentivity and high coercivity so that magnetization is not easily erased (e.g., Alnico).",
+      "Electromagnets and transformer cores should have high permeability and low coercivity (narrow hysteresis loop) to minimize heating losses (e.g., soft iron)."
+    ],
+    "judging_criteria": [
+      "Specifies high retentivity and high coercivity for permanent magnets",
+      "Specifies high permeability and low coercivity for electromagnets",
+      "Contrasts wide vs narrow hysteresis loops and energy losses"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 168
+    }
+  },
+  {
+    "question_id": "Q090",
+    "question": "What is the Meissner effect in superconductors?",
+    "expected_answer": "The Meissner effect is the phenomenon in which a superconducting material cooled below its critical transition temperature completely expels all magnetic flux from its interior, producing B = 0 inside. Consequently, a superconductor exhibits perfect diamagnetism with magnetic susceptibility chi_m = -1 and relative permeability mu_r = 0.",
+    "relevant_chunks": [
+      "The phenomenon of perfect diamagnetism in superconductors is called the Meissner effect: B = 0 inside the superconductor.",
+      "For a superconductor, susceptibility is chi = -1 and relative permeability is mu_r = 0."
+    ],
+    "judging_criteria": [
+      "States total expulsion of magnetic flux (B = 0 inside)",
+      "Defines as perfect diamagnetism",
+      "States values chi_m = -1 and mu_r = 0"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 165
+    }
+  },
+  {
+    "question_id": "Q091",
+    "question": "What is the potential energy of a magnetic dipole in a uniform magnetic field?",
+    "expected_answer": "The potential energy of a magnetic dipole with dipole moment m in a uniform magnetic field B is U = -m . B = -m * B * cos(theta), where theta is the angle between m and B. The dipole is in stable equilibrium when aligned with the field (theta = 0 deg, U = -mB) and unstable equilibrium when anti-aligned (theta = 180 deg, U = +mB).",
+    "relevant_chunks": [
+      "The magnetic potential energy of a dipole is U = -m . B = -m B cos(theta).",
+      "The energy is minimum (-mB) when m is parallel to B (stable equilibrium) and maximum (+mB) when m is antiparallel to B (unstable equilibrium)."
+    ],
+    "judging_criteria": [
+      "States formula U = -m . B = -m B cos(theta)",
+      "Identifies stable equilibrium at theta = 0 deg",
+      "Identifies unstable equilibrium at theta = 180 deg"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 158
+    }
+  },
+  {
+    "question_id": "Q092",
+    "question": "What are ferromagnetic domains?",
+    "expected_answer": "In ferromagnetic materials, exchange coupling causes microscopic regions (of size ~1 mm containing 10^11 to 10^14 atoms) to have all atomic magnetic dipoles aligned spontaneously in the same direction. These regions are called magnetic domains. In an unmagnetized ferromagnet, the domain magnetic moments are randomly oriented, resulting in zero net magnetization.",
+    "relevant_chunks": [
+      "In a ferromagnetic material, atomic dipole moments are spontaneously aligned in regions called domains.",
+      "In an unmagnetized sample, the directions of magnetization of different domains are randomly oriented, so the net magnetic moment is zero."
+    ],
+    "judging_criteria": [
+      "Defines domains as microscopic regions of aligned atomic dipoles",
+      "Explains exchange interaction alignment",
+      "Explains random domain orientation leads to zero net magnetization"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 166
+    }
+  },
+  {
+    "question_id": "Q093",
+    "question": "Write the relationship between the horizontal component B_H, vertical component B_V, and angle of dip I of Earth's magnetic field.",
+    "expected_answer": "The Earth's total magnetic field B resolves into horizontal and vertical components: B_H = B * cos(I) and B_V = B * sin(I). Dividing the two gives tan(I) = B_V / B_H, and the total magnetic field magnitude is B = sqrt(B_H^2 + B_V^2).",
+    "relevant_chunks": [
+      "Horizontal component B_H = B cos(I) and vertical component B_V = B sin(I).",
+      "Therefore, tan(I) = B_V / B_H and B = sqrt(B_H^2 + B_V^2)."
+    ],
+    "judging_criteria": [
+      "Provides B_H = B cos(I) and B_V = B sin(I)",
+      "Provides relation tan(I) = B_V / B_H",
+      "Shows B = sqrt(B_H^2 + B_V^2)"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 160
+    }
+  },
+  {
+    "question_id": "Q094",
+    "question": "Why does a freely suspended magnetic needle point approximately North-South?",
+    "expected_answer": "A freely suspended magnetic needle aligns itself along the magnetic meridian because the Earth behaves like a giant magnetic dipole. The Earth's magnetic south pole is located near the geographic north pole, and the Earth's magnetic north pole is located near the geographic south pole. The north-seeking pole of the compass needle is attracted towards the Earth's magnetic south (geographic north).",
+    "relevant_chunks": [
+      "The earth behaves as a magnetic dipole with its magnetic south pole situated near the geographic north pole and magnetic north pole near geographic south pole.",
+      "A freely suspended magnetic needle therefore points approximately towards geographic north-south direction."
+    ],
+    "judging_criteria": [
+      "Explains Earth's behavior as a magnetic dipole",
+      "Notes Earth's magnetic south is near geographic north",
+      "Explains attraction of north-seeking pole to Earth's magnetic south"
+    ],
+    "source": {
+      "chapter": "MAGNETISM AND MATTER",
+      "page": 159
+    }
+  },
+  {
+    "question_id": "Q095",
+    "question": "State Faraday's Law of Electromagnetic Induction.",
+    "expected_answer": "Faraday's Law of Electromagnetic Induction states that whenever the magnetic flux linked with a closed electrical circuit changes with time, an electromotive force (EMF) is induced in the circuit. The magnitude of the induced EMF is directly proportional to the time rate of change of magnetic flux: epsilon = -dPhi_B / dt (for N turns, epsilon = -N * dPhi_B / dt).",
+    "relevant_chunks": [
+      "Faraday's law of induction states that the magnitude of the induced emf in a circuit is equal to the time rate of change of magnetic flux through the circuit: epsilon = -dPhi_B / dt.",
+      "For a coil of N turns, epsilon = -N * dPhi_B / dt."
+    ],
+    "judging_criteria": [
+      "States induced EMF equals rate of change of magnetic flux",
+      "Provides formula epsilon = -dPhi_B / dt",
+      "Includes turn factor N for coil: epsilon = -N dPhi_B / dt"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 174
+    }
+  },
+  {
+    "question_id": "Q096",
+    "question": "State Lenz's Law and explain how it illustrates conservation of energy.",
+    "expected_answer": "Lenz's Law states that the polarity of an induced EMF is always such that it tends to produce an electric current whose magnetic field opposes the change in magnetic flux that produced it (indicated by the negative sign in epsilon = -dPhi/dt). It reflects conservation of energy: mechanical work done against this opposing magnetic force is converted into electrical energy of the induced current.",
+    "relevant_chunks": [
+      "Lenz's law states that the polarity of induced emf is such that it tends to produce a current which opposes the change in magnetic flux that produces it.",
+      "Lenz's law is a consequence of the law of conservation of energy: the mechanical work done against the opposing force is converted into electrical energy."
+    ],
+    "judging_criteria": [
+      "Defines Lenz's law (induced current opposes cause/change in flux)",
+      "Links negative sign in Faraday's law to Lenz's law",
+      "Explains mechanical work done against opposition converts to electrical energy"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 176
+    }
+  },
+  {
+    "question_id": "Q097",
+    "question": "Define magnetic flux and state its SI unit and dimensional formula.",
+    "expected_answer": "Magnetic flux (Phi_B) through a planar surface of area A in a uniform magnetic field B is defined as Phi_B = B . A = B * A * cos(theta), where theta is the angle between B and the normal to area A. Its SI unit is the Weber (Wb) or Tesla meter squared (T m^2). Its dimensional formula is [M L^2 T^-2 A^-1].",
+    "relevant_chunks": [
+      "Magnetic flux through a plane of area A in a uniform magnetic field B is Phi_B = B . A = B A cos(theta).",
+      "The SI unit of magnetic flux is weber (Wb) or tesla metre^2 (T m^2). Dimension is [M L^2 T^-2 A^-1]."
+    ],
+    "judging_criteria": [
+      "Defines Phi_B = B . A = B A cos(theta)",
+      "States SI unit Weber (Wb)",
+      "Gives dimensional formula [M L^2 T^-2 A^-1]"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 173
+    }
+  },
+  {
+    "question_id": "Q098",
+    "question": "Derive the expression for motional EMF induced in a straight conductor moving in a uniform magnetic field.",
+    "expected_answer": "When a straight conducting rod of length l moves with constant velocity v perpendicular to a uniform magnetic field B and perpendicular to its own length, free electrons experience Lorentz force F = q(v x B). This separates charges, building an electric field until qE = qvB. The induced motional EMF is epsilon = E * l = B * l * v.",
+    "relevant_chunks": [
+      "The motional emf induced across the ends of a rod of length l moving with speed v perpendicular to a magnetic field B is epsilon = B * l * v.",
+      "This emf is generated due to the magnetic Lorentz force acting on the free electrons of the conductor."
+    ],
+    "judging_criteria": [
+      "Provides motional EMF formula epsilon = B l v",
+      "Explains Lorentz force on conduction electrons F = q(v x B)",
+      "Specifies perpendicular orientation of v, B, and l"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 178
+    }
+  },
+  {
+    "question_id": "Q099",
+    "question": "What are Eddy currents? Mention two practical applications and two disadvantages.",
+    "expected_answer": "Eddy currents (or Foucault currents) are circulating induced electric currents set up in bulk pieces of conductors when they are subjected to changing magnetic flux. Applications: (1) Magnetic braking in trains, (2) Induction furnace for melting metals, (3) Electromagnetic damping in galvanometers. Disadvantages: (1) Unwanted Joule heating causing energy loss in transformer cores, (2) Insulation breakdown due to overheating.",
+    "relevant_chunks": [
+      "Eddy currents are circulating currents induced in bulk pieces of conductors when the magnetic flux linked with them changes.",
+      "Applications include magnetic braking, induction furnace, and electromagnetic damping. Disadvantages include unwanted heat loss in electric motors and transformers."
+    ],
+    "judging_criteria": [
+      "Defines eddy currents as closed circulating loops in bulk conductors",
+      "Gives two valid applications (e.g. magnetic braking, induction furnace)",
+      "Gives two disadvantages (heat loss in transformer cores, energy waste)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 181
+    }
+  },
+  {
+    "question_id": "Q100",
+    "question": "How are Eddy currents minimized in transformer cores?",
+    "expected_answer": "Eddy currents are minimized by constructing the transformer core from thin laminations of ferromagnetic material (like silicon steel) insulated from one another by a coat of varnish. The laminations are arranged parallel to the magnetic field lines, breaking up the large circulating loops and drastically increasing the electrical resistance to eddy currents.",
+    "relevant_chunks": [
+      "Eddy currents are minimized by using laminated cores. The laminations are insulated from each other by lacquer.",
+      "The plane of laminations is kept parallel to the magnetic field, restricting the circulation of eddy currents to small loops."
+    ],
+    "judging_criteria": [
+      "Mentions using laminated cores insulated with varnish/lacquer",
+      "Explains laminations break large current loops",
+      "Notes laminations are arranged parallel to magnetic flux"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 182
+    }
+  },
+  {
+    "question_id": "Q101",
+    "question": "Define self-inductance of a coil and state its SI unit.",
+    "expected_answer": "Self-inductance (L) of a coil is the property of the coil by virtue of which it opposes any change in electric current flowing through itself by inducing a back EMF. It is defined as the total magnetic flux linkage per unit current: L = N * Phi / I, or as the magnitude of back EMF induced per unit rate of decrease of current: epsilon = -L * (dI/dt). Its SI unit is the Henry (H), where 1 H = 1 V s A^-1.",
+    "relevant_chunks": [
+      "Self-induction: The phenomenon where an opposing emf is induced in a coil when the current through it changes: epsilon = -L * (dI / dt).",
+      "Self-inductance L = N * Phi / I. The SI unit of inductance is henry (H)."
+    ],
+    "judging_criteria": [
+      "Defines L via flux linkage L = N Phi / I",
+      "Defines L via back EMF epsilon = -L (dI/dt)",
+      "States SI unit Henry (H)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 184
+    }
+  },
+  {
+    "question_id": "Q102",
+    "question": "Derive the self-inductance of a long air-core solenoid of length l, area A, and N turns.",
+    "expected_answer": "For a long solenoid of length l, cross-sectional area A, and total turns N (turns per unit length n = N/l), the magnetic field inside is B = mu_0 * n * I. The total magnetic flux linkage is N * Phi = N * (B * A) = N * (mu_0 * (N/l) * I * A) = (mu_0 * N^2 * A / l) * I. Therefore, self-inductance is L = (mu_0 * N^2 * A) / l = mu_0 * n^2 * A * l.",
+    "relevant_chunks": [
+      "Self-inductance of a long solenoid: L = (mu_0 * N^2 * A) / l = mu_0 * n^2 * A * l, where n is turns per unit length and A is area."
+    ],
+    "judging_criteria": [
+      "Shows derivation using B = mu_0 n I",
+      "Derives total flux linkage N Phi = (mu_0 N^2 A / l) I",
+      "Concludes L = mu_0 N^2 A / l = mu_0 n^2 A l"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 185
+    }
+  },
+  {
+    "question_id": "Q103",
+    "question": "Define mutual inductance between two coils and state its SI unit.",
+    "expected_answer": "Mutual inductance (M) between two coils is the property by which a change of current in one coil (primary) induces an EMF in an adjacent coil (secondary): epsilon_2 = -M * (dI_1 / dt). It is defined as the total magnetic flux linked with the secondary coil per unit current in the primary: M = N_2 * Phi_2 / I_1. Its SI unit is the Henry (H).",
+    "relevant_chunks": [
+      "Mutual inductance M between two coils relates induced emf in the secondary to rate of change of current in the primary: epsilon_2 = -M * (dI_1 / dt).",
+      "M = (N_2 * Phi_2) / I_1. The SI unit is henry (H)."
+    ],
+    "judging_criteria": [
+      "Defines M via flux linkage M = N2 Phi2 / I1",
+      "Defines M via induced EMF epsilon2 = -M (dI1/dt)",
+      "States SI unit Henry (H)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 183
+    }
+  },
+  {
+    "question_id": "Q104",
+    "question": "State the reciprocity theorem of mutual inductance for two coaxial solenoids.",
+    "expected_answer": "The reciprocity theorem states that the mutual inductance of coil 2 with respect to coil 1 is equal to the mutual inductance of coil 1 with respect to coil 2: M_12 = M_21 = M. For two long coaxial solenoids of turns N1, N2, length l, and common area A, M = (mu_0 * N1 * N2 * A) / l.",
+    "relevant_chunks": [
+      "Reciprocity theorem: The mutual inductance M_12 of solenoid 1 with respect to solenoid 2 is equal to M_21: M_12 = M_21 = M = (mu_0 * n1 * n2 * pi * r1^2 * l)."
+    ],
+    "judging_criteria": [
+      "States M_12 = M_21 = M",
+      "Provides formula M = (mu_0 * N1 * N2 * A) / l",
+      "Notes mutual inductance depends on geometry and relative orientation"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 183
+    }
+  },
+  {
+    "question_id": "Q105",
+    "question": "Derive the energy stored in an inductor carrying a steady current I.",
+    "expected_answer": "To establish a current I in an inductor of inductance L, work must be done against the back EMF epsilon = -L(dI/dt). The rate of work done is dW/dt = |epsilon| * I = L * I * (dI/dt). Integrating dW = L * I * dI from 0 to I gives the magnetic potential energy stored in the inductor: U = (1/2) * L * I^2.",
+    "relevant_chunks": [
+      "The energy stored in an inductor carrying current I is U = (1/2) * L * I^2.",
+      "This energy is stored in the magnetic field created by the current."
+    ],
+    "judging_criteria": [
+      "Shows work rate dW/dt = L I (dI/dt)",
+      "Integrates to get U = (1/2) L I^2",
+      "Notes energy is stored in the magnetic field"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 186
+    }
+  },
+  {
+    "question_id": "Q106",
+    "question": "What is the magnetic energy density in a magnetic field B?",
+    "expected_answer": "The magnetic energy density (magnetic energy stored per unit volume) in a region of magnetic field B in vacuum is u_B = B^2 / (2 * mu_0).",
+    "relevant_chunks": [
+      "The magnetic energy density (energy per unit volume) in a magnetic field B is u_B = B^2 / (2 * mu_0)."
+    ],
+    "judging_criteria": [
+      "Provides formula u_B = B^2 / (2 * mu_0)",
+      "Defines as magnetic energy per unit volume",
+      "Identifies B as magnetic field and mu_0 as vacuum permeability"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 186
+    }
+  },
+  {
+    "question_id": "Q107",
+    "question": "Why is self-inductance called the electrical inertia of a circuit?",
+    "expected_answer": "Self-inductance plays the same role in an electrical circuit that mass (inertia) plays in mechanics. According to Lenz's law, self-inductance opposes any growth or decay of electric current in the circuit by generating an opposing back EMF, meaning work must be done to establish or stop a current.",
+    "relevant_chunks": [
+      "Self-inductance plays the role of inertia. It is the electrical analogue of mass in mechanics, opposing growth and decay of current in the circuit."
+    ],
+    "judging_criteria": [
+      "Analogy to mass/inertia in mechanics",
+      "Explains opposition to both growth and decay of current",
+      "Mentions back EMF generation"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 184
+    }
+  },
+  {
+    "question_id": "Q108",
+    "question": "Explain the working principle and peak EMF of an AC generator.",
+    "expected_answer": "An AC generator works on the principle of electromagnetic induction. A rectangular coil of N turns and area A rotates with constant angular velocity omega in a uniform magnetic field B. The magnetic flux changes continuously as Phi(t) = B * A * cos(omega * t). By Faraday's law, the induced EMF is epsilon = -N * (dPhi/dt) = N * B * A * omega * sin(omega * t) = epsilon_0 * sin(omega * t), where peak EMF is epsilon_0 = N * B * A * omega.",
+    "relevant_chunks": [
+      "An AC generator converts mechanical energy into electrical energy based on electromagnetic induction.",
+      "Induced emf is epsilon = epsilon_0 sin(omega * t), where peak emf is epsilon_0 = N * B * A * omega."
+    ],
+    "judging_criteria": [
+      "States principle of electromagnetic induction",
+      "Gives sinusoidal formula epsilon = epsilon_0 sin(omega * t)",
+      "Defines peak EMF epsilon_0 = N * B * A * omega"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 187
+    }
+  },
+  {
+    "question_id": "Q109",
+    "question": "What is the induced EMF across the ends of a metal rod of length l rotating with angular speed omega in a uniform perpendicular magnetic field B?",
+    "expected_answer": "When a metal rod of length l rotates with one end fixed at angular velocity omega in a plane perpendicular to uniform magnetic field B, the area swept per unit time is dA/dt = (1/2) * l^2 * omega. The rate of change of magnetic flux gives an induced EMF epsilon = B * (dA/dt) = (1/2) * B * omega * l^2.",
+    "relevant_chunks": [
+      "The induced emf in a rod rotating with angular velocity omega about one end perpendicular to magnetic field B is epsilon = (1/2) * B * omega * l^2."
+    ],
+    "judging_criteria": [
+      "Calculates swept area rate dA/dt = (1/2) l^2 omega",
+      "Provides formula epsilon = (1/2) B omega l^2",
+      "Specifies perpendicular field orientation"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 179
+    }
+  },
+  {
+    "question_id": "Q110",
+    "question": "What are the three ways by which magnetic flux through a coil can be changed to induce an EMF?",
+    "expected_answer": "Since magnetic flux is Phi_B = B * A * cos(theta), an EMF can be induced by: (1) Changing the magnitude of the magnetic field B with time (e.g. transformer action), (2) Changing the effective area A of the coil within the field (e.g. motional EMF), (3) Changing the orientation angle theta between the magnetic field and the normal to the coil (e.g. rotating coil in an AC generator).",
+    "relevant_chunks": [
+      "Magnetic flux can be changed by: (1) changing magnetic field B, (2) changing the area of the coil A, or (3) changing the angle theta between B and the normal to the coil."
+    ],
+    "judging_criteria": [
+      "States changing magnetic field B",
+      "States changing effective area A",
+      "States changing orientation angle theta (rotating coil)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 175
+    }
+  },
+  {
+    "question_id": "Q111",
+    "question": "What is the relation between mutual inductance M and self-inductances L1 and L2 of two coils?",
+    "expected_answer": "The mutual inductance M between two coils of self-inductances L1 and L2 is given by M = k * sqrt(L1 * L2), where k is the coupling coefficient (0 <= k <= 1). For perfect magnetic coupling where all flux of one coil links the other, k = 1 and M = sqrt(L1 * L2).",
+    "relevant_chunks": [
+      "The mutual inductance is related to self-inductances by M = k * sqrt(L1 * L2), where k is the coupling constant. For ideal coupling, k = 1."
+    ],
+    "judging_criteria": [
+      "Provides formula M = k * sqrt(L1 * L2)",
+      "Defines k as coupling coefficient (0 to 1)",
+      "Notes k = 1 for ideal/perfect coupling"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 185
+    }
+  },
+  {
+    "question_id": "Q112",
+    "question": "State the condition under which motional EMF is induced without change in area of a circuit.",
+    "expected_answer": "Motional EMF is induced across any conductor moving through a magnetic field whenever charges inside the conductor experience a component of Lorentz force along the length of the conductor (F = q(v x B)). This occurs even if the circuit does not change enclosed area, as long as the line integral of (v x B) . dl along the conductor is non-zero.",
+    "relevant_chunks": [
+      "Motional emf is produced even in an open conductor moving in a magnetic field because Lorentz force separates charges across its ends: epsilon = integral (v x B) . dl."
+    ],
+    "judging_criteria": [
+      "Explains Lorentz force separation of charges in moving conductor",
+      "Provides formula epsilon = integral (v x B) . dl",
+      "Notes it occurs in open moving conductors without area change"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 178
+    }
+  },
+  {
+    "question_id": "Q113",
+    "question": "Why does a metallic plate oscillating between the poles of a strong magnet come to rest quickly?",
+    "expected_answer": "As the metallic plate enters and leaves the magnetic field, changing magnetic flux induces strong circulating Eddy currents within the plate. According to Lenz's law, these eddy currents produce a magnetic force that opposes the motion of the plate (electromagnetic damping), dissipating its kinetic energy into Joule heat and bringing it rapidly to rest.",
+    "relevant_chunks": [
+      "When a copper plate swings between the poles of a magnet, eddy currents induced in it oppose the motion (Lenz's law). The plate quickly comes to rest due to electromagnetic damping."
+    ],
+    "judging_criteria": [
+      "Identifies induction of eddy currents in the plate",
+      "Applies Lenz's law to explain opposing damping force",
+      "Mentions conversion of mechanical energy into heat"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC INDUCTION",
+      "page": 181
+    }
+  },
+  {
+    "question_id": "Q114",
+    "question": "Define root-mean-square (rms) value of an alternating current and write its relation to peak current.",
+    "expected_answer": "The root-mean-square (rms) or effective value of an alternating current is defined as that steady direct current which produces the same heating effect in a given resistor over a complete cycle as is produced by the alternating current. For sinusoidal AC, I_rms = I_0 / sqrt(2) approx 0.707 * I_0, where I_0 is the peak current.",
+    "relevant_chunks": [
+      "The root-mean-square (rms) current I_rms is defined such that the average power dissipated is P = I_rms^2 * R. For sinusoidal AC, I_rms = I_0 / sqrt(2) = 0.707 * I_0."
+    ],
+    "judging_criteria": [
+      "Defines rms current based on equivalent Joule heating effect",
+      "Provides relation I_rms = I_0 / sqrt(2)",
+      "States numerical factor approx 0.707"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 196
+    }
+  },
+  {
+    "question_id": "Q115",
+    "question": "What is the phase relationship between voltage and current in a purely inductive AC circuit?",
+    "expected_answer": "In a purely inductive AC circuit, current lags behind the applied voltage by a phase angle of pi/2 radians (90 degrees), or voltage leads current by 90 degrees. If v = v_0 * sin(omega * t), then i = i_0 * sin(omega * t - pi/2).",
+    "relevant_chunks": [
+      "In a purely inductive circuit, current lags voltage by pi/2 or one-quarter of a cycle: i = i_0 * sin(omega * t - pi/2) when v = v_0 * sin(omega * t)."
+    ],
+    "judging_criteria": [
+      "States current lags voltage by 90 deg / pi/2 radians",
+      "Provides equations v = v_0 sin(omega t) and i = i_0 sin(omega t - pi/2)",
+      "Mentions inductive reactance X_L = omega L"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 198
+    }
+  },
+  {
+    "question_id": "Q116",
+    "question": "What is the phase relationship between voltage and current in a purely capacitive AC circuit?",
+    "expected_answer": "In a purely capacitive AC circuit, current leads the applied voltage by a phase angle of pi/2 radians (90 degrees), or voltage lags behind current by 90 degrees. If v = v_0 * sin(omega * t), then i = i_0 * sin(omega * t + pi/2).",
+    "relevant_chunks": [
+      "In a purely capacitive circuit, the current leads the voltage by pi/2: i = i_0 * sin(omega * t + pi/2) for v = v_0 * sin(omega * t)."
+    ],
+    "judging_criteria": [
+      "States current leads voltage by 90 deg / pi/2 radians",
+      "Provides equations v = v_0 sin(omega t) and i = i_0 sin(omega t + pi/2)",
+      "Mentions capacitive reactance X_C = 1 / (omega C)"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 201
+    }
+  },
+  {
+    "question_id": "Q117",
+    "question": "Define inductive reactance (X_L) and capacitive reactance (X_C) and state their dependence on frequency.",
+    "expected_answer": "Inductive reactance X_L = omega * L = 2 * pi * f * L is the opposition offered by an inductor to AC; it is directly proportional to frequency f (blocks high frequencies, passes DC). Capacitive reactance X_C = 1 / (omega * C) = 1 / (2 * pi * f * C) is the opposition offered by a capacitor; it is inversely proportional to frequency f (blocks DC where f=0, passes high frequencies). Both have the SI unit Ohm (Omega).",
+    "relevant_chunks": [
+      "Inductive reactance X_L = omega * L = 2 * pi * f * L is proportional to frequency.",
+      "Capacitive reactance X_C = 1 / (omega * C) = 1 / (2 * pi * f * C) is inversely proportional to frequency. Both have units of ohms."
+    ],
+    "judging_criteria": [
+      "Gives formulas X_L = 2 pi f L and X_C = 1 / (2 pi f C)",
+      "Explains X_L increases with f while X_C decreases with f",
+      "States SI unit Ohm for both"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 199
+    }
+  },
+  {
+    "question_id": "Q118",
+    "question": "Derive the impedance of a series LCR AC circuit.",
+    "expected_answer": "In a series LCR circuit with resistance R, inductance L, and capacitance C connected to v = v_0 * sin(omega * t), the voltages are V_R in phase with current, V_L leading by 90 deg, and V_C lagging by 90 deg. Using phasor addition, the net voltage is V = sqrt(V_R^2 + (V_L - V_C)^2) = I * sqrt(R^2 + (X_L - X_C)^2). Thus, the impedance Z is Z = sqrt(R^2 + (X_L - X_C)^2) = sqrt(R^2 + (omega * L - 1 / (omega * C))^2).",
+    "relevant_chunks": [
+      "Impedance of a series LCR circuit: Z = sqrt(R^2 + (X_L - X_C)^2) = sqrt(R^2 + (omega * L - 1 / (omega * C))^2).",
+      "The phase angle phi between voltage and current is given by tan(phi) = (X_L - X_C) / R."
+    ],
+    "judging_criteria": [
+      "Shows phasor addition V = sqrt(V_R^2 + (V_L - V_C)^2)",
+      "Derives impedance formula Z = sqrt(R^2 + (X_L - X_C)^2)",
+      "Gives phase relation tan(phi) = (X_L - X_C) / R"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 204
+    }
+  },
+  {
+    "question_id": "Q119",
+    "question": "What is electrical resonance in a series LCR circuit and derive the resonant frequency formula?",
+    "expected_answer": "Resonance in a series LCR circuit is the phenomenon where the current amplitude reaches its maximum value at a specific driving frequency. This occurs when inductive reactance equals capacitive reactance: X_L = X_C, or omega_0 * L = 1 / (omega_0 * C). The resonant angular frequency is omega_0 = 1 / sqrt(L * C), and linear resonant frequency is f_0 = 1 / (2 * pi * sqrt(L * C)). At resonance, impedance is minimum (Z = R) and current is in phase with voltage.",
+    "relevant_chunks": [
+      "Resonance occurs when X_L = X_C, i.e., omega_0 * L = 1 / (omega_0 * C).",
+      "Resonant frequency is omega_0 = 1 / sqrt(L * C). At resonance, impedance is minimum and equal to R, so current amplitude is maximum: I_max = V_0 / R."
+    ],
+    "judging_criteria": [
+      "States condition X_L = X_C",
+      "Derives formula omega_0 = 1 / sqrt(LC) and f_0 = 1 / (2 pi sqrt(LC))",
+      "Notes impedance is minimum (Z = R) and current is maximum"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 206
+    }
+  },
+  {
+    "question_id": "Q120",
+    "question": "Define Quality factor (Q-factor) and sharpness of resonance of an LCR circuit.",
+    "expected_answer": "The Quality factor (Q-factor) measures the sharpness of resonance in an LCR circuit. It is defined as the ratio of resonant angular frequency omega_0 to bandwidth 2*Delta_omega: Q = omega_0 / (2 * Delta_omega) = (omega_0 * L) / R = (1 / R) * sqrt(L / C). A higher Q-factor indicates a narrower bandwidth, sharper resonance, and better selectivity in radio tuning circuits.",
+    "relevant_chunks": [
+      "The sharpness of resonance is described by the quality factor Q: Q = omega_0 / (2 * Delta_omega) = (omega_0 * L) / R = (1 / R) * sqrt(L / C).",
+      "Higher Q means sharper resonance and better selectivity of the tuning circuit."
+    ],
+    "judging_criteria": [
+      "Defines Q = omega_0 / (2 * Delta_omega)",
+      "Provides formula Q = (1 / R) * sqrt(L / C)",
+      "Relates high Q to sharp resonance and tuning selectivity"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 208
+    }
+  },
+  {
+    "question_id": "Q121",
+    "question": "Define power factor of an AC circuit and write its formula.",
+    "expected_answer": "The power factor of an AC circuit is the cosine of the phase angle phi between the applied voltage and current: power factor = cos(phi) = R / Z, where R is resistance and Z is impedance. The average power dissipated is P_avg = V_rms * I_rms * cos(phi). For a pure resistor, cos(phi) = 1 (maximum power); for pure L or C, cos(phi) = 0 (zero power dissipation).",
+    "relevant_chunks": [
+      "The average power dissipated in an AC circuit is P = V_rms * I_rms * cos(phi), where cos(phi) = R / Z is called the power factor.",
+      "For pure inductor or capacitor, phi = pi/2, so power factor cos(phi) = 0 and no power is dissipated."
+    ],
+    "judging_criteria": [
+      "Defines power factor as cos(phi) = R / Z",
+      "Gives power equation P = V_rms * I_rms * cos(phi)",
+      "Notes power factor is 1 for pure R and 0 for pure L or C"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 210
+    }
+  },
+  {
+    "question_id": "Q122",
+    "question": "What is wattless current?",
+    "expected_answer": "Wattless current is the component of alternating current that consumes zero net electrical power over a complete cycle. It occurs in a purely inductive or purely capacitive circuit (or in any circuit where current is at a phase angle of pi/2 with voltage). Since phi = 90 deg, the power factor cos(phi) = 0, and average power P_avg = V_rms * I_rms * cos(90) = 0.",
+    "relevant_chunks": [
+      "The current in a purely inductive or capacitive circuit for which the power consumed is zero is called wattless current, because power factor cos(pi/2) = 0."
+    ],
+    "judging_criteria": [
+      "Defines wattless current as current dissipating zero average power",
+      "Identifies phase difference phi = 90 deg / pi/2",
+      "Applies formula P = V I cos(90) = 0"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 211
+    }
+  },
+  {
+    "question_id": "Q123",
+    "question": "Explain the principle, construction, and working of an electrical transformer.",
+    "expected_answer": "A transformer is a device used to change (step up or step down) alternating voltage. It works on the principle of mutual induction between two magnetically coupled coils wound on a laminated soft iron core. When alternating voltage V_p is applied to primary turns N_p, changing flux induces voltage V_s in secondary turns N_s: V_s / V_p = N_s / N_p = I_p / I_s = k (transformation ratio).",
+    "relevant_chunks": [
+      "A transformer works on the principle of mutual induction between two coils.",
+      "The transformer equation is V_s / V_p = N_s / N_p = I_p / I_s. In a step-up transformer N_s > N_p (V_s > V_p), and in step-down N_s < N_p (V_s < V_p)."
+    ],
+    "judging_criteria": [
+      "States principle of mutual induction",
+      "Gives equation V_s / V_p = N_s / N_p = I_p / I_s",
+      "Distinguishes step-up (N_s > N_p) and step-down (N_s < N_p)"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 213
+    }
+  },
+  {
+    "question_id": "Q124",
+    "question": "What are the four main energy losses in a transformer and how are they minimized?",
+    "expected_answer": "(1) Flux leakage: minimized by winding primary and secondary coils over each other. (2) Copper loss (Joule heating in windings): minimized by using thick copper wire. (3) Eddy current loss (iron loss in core): minimized by using a laminated soft iron core. (4) Hysteresis loss: minimized by using a soft iron core material with high permeability and narrow hysteresis loop.",
+    "relevant_chunks": [
+      "Energy losses in transformers: (1) Flux leakage minimized by interleaving windings, (2) Resistance of windings (copper loss) minimized by thick wire, (3) Eddy currents minimized by laminated core, (4) Hysteresis loss minimized by soft iron core."
+    ],
+    "judging_criteria": [
+      "Lists all four losses: flux leakage, copper loss, eddy current loss, hysteresis loss",
+      "Explains mitigation for each loss",
+      "Mentions laminated soft iron core and thick copper windings"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 215
+    }
+  },
+  {
+    "question_id": "Q125",
+    "question": "What are LC oscillations and what is the expression for their frequency?",
+    "expected_answer": "When a charged capacitor of capacitance C is connected across an inductor of inductance L with negligible resistance, electrical energy oscillates periodically between the electric field of the capacitor (U_E = q^2 / (2C)) and the magnetic field of the inductor (U_B = (1/2) L I^2). The frequency of these undamped LC oscillations is omega_0 = 1 / sqrt(L * C) or f = 1 / (2 * pi * sqrt(L * C)).",
+    "relevant_chunks": [
+      "When a capacitor is charged and connected to an inductor, electrical energy oscillates between the electric field of the capacitor and magnetic field of the inductor.",
+      "The natural frequency of LC oscillations is omega_0 = 1 / sqrt(L * C)."
+    ],
+    "judging_criteria": [
+      "Describes energy exchange between capacitor electric field and inductor magnetic field",
+      "Provides frequency formula omega_0 = 1 / sqrt(LC) or f = 1 / (2 pi sqrt(LC))",
+      "Notes analogy to a mechanical harmonic oscillator"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 211
+    }
+  },
+  {
+    "question_id": "Q126",
+    "question": "Why does a capacitor block direct current (DC) while an inductor passes it easily?",
+    "expected_answer": "For direct current (DC), the frequency is zero (f = 0, omega = 0). Capacitive reactance is X_C = 1 / (2 * pi * f * C) -> infinity; hence, a capacitor offers infinite opposition to DC, completely blocking it. For an inductor, inductive reactance is X_L = 2 * pi * f * L = 0 for f = 0; hence, an ideal inductor offers zero opposition to DC, allowing it to pass without reactance.",
+    "relevant_chunks": [
+      "For direct current, f = 0. Therefore, X_C = 1 / (2 * pi * f * C) approaches infinity, meaning a capacitor blocks DC.",
+      "For an inductor, X_L = 2 * pi * f * L = 0 for f = 0, so an inductor easily passes DC."
+    ],
+    "judging_criteria": [
+      "Identifies DC frequency f = 0",
+      "Shows X_C = infinity blocks DC",
+      "Shows X_L = 0 passes DC"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 201
+    }
+  },
+  {
+    "question_id": "Q127",
+    "question": "What is a phasor and a phasor diagram in AC theory?",
+    "expected_answer": "A phasor is a vector that rotates about the origin with an angular speed equal to the angular frequency omega of the AC quantity. Its length represents the peak value (amplitude) of the alternating voltage or current, and its projection on the vertical axis represents the instantaneous value. A phasor diagram is a diagram showing phasors and their relative phase angles.",
+    "relevant_chunks": [
+      "A phasor is a vector which rotates about the origin with angular speed omega, representing a sinusoidally varying quantity.",
+      "The length of the phasor represents the amplitude, and its projection on the vertical axis gives the instantaneous value."
+    ],
+    "judging_criteria": [
+      "Defines phasor as a rotating vector with angular speed omega",
+      "Explains length represents peak amplitude",
+      "Explains projection represents instantaneous value"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 197
+    }
+  },
+  {
+    "question_id": "Q128",
+    "question": "What is the average power dissipated over a full cycle in a purely inductive and purely capacitive circuit?",
+    "expected_answer": "The average power dissipated over a complete cycle in both a purely inductive circuit and a purely capacitive circuit is zero. In both cases, the phase angle between voltage and current is phi = pi/2 (90 degrees). The power factor is cos(pi/2) = 0, so P_avg = V_rms * I_rms * cos(pi/2) = 0. Energy absorbed in one quarter-cycle is returned to the source in the next quarter-cycle.",
+    "relevant_chunks": [
+      "In a purely inductive or capacitive circuit, phi = pi/2, so average power over a complete cycle is P = V_rms * I_rms * cos(pi/2) = 0.",
+      "The energy absorbed from the source during one quarter cycle is returned during the next quarter cycle."
+    ],
+    "judging_criteria": [
+      "States average power is zero",
+      "Shows calculation P = V I cos(pi/2) = 0",
+      "Explains energy exchange between source and circuit elements"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 200
+    }
+  },
+  {
+    "question_id": "Q129",
+    "question": "Can a transformer be used to step up or step down direct current (DC) voltage? Explain.",
+    "expected_answer": "No, a transformer cannot work on direct current (DC). Transformers operate on the principle of mutual induction, which requires a continuously changing magnetic flux (dPhi/dt != 0) linked with the secondary winding. Since DC voltage produces a constant current and steady magnetic flux (dPhi/dt = 0), no EMF is induced in the secondary coil, and the primary winding may overheat and burn out due to low DC resistance.",
+    "relevant_chunks": [
+      "A transformer cannot step up or step down DC voltage because DC produces a steady magnetic field, meaning dPhi/dt = 0.",
+      "With no change in flux, zero emf is induced in the secondary winding."
+    ],
+    "judging_criteria": [
+      "States no (cannot be used with DC)",
+      "Explains DC produces constant flux (dPhi/dt = 0)",
+      "Concludes zero induced EMF in secondary coil"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 214
+    }
+  },
+  {
+    "question_id": "Q130",
+    "question": "What is the peak voltage of a domestic 220 V AC supply?",
+    "expected_answer": "The rated domestic AC supply of 220 V represents the root-mean-square value (V_rms = 220 V). The peak voltage (voltage amplitude V_0) is given by V_0 = V_rms * sqrt(2) = 220 * 1.414 approx 311 Volts.",
+    "relevant_chunks": [
+      "The domestic power supply rated as 220 V is the rms value. The peak voltage is V_0 = sqrt(2) * V_rms = 1.414 * 220 V approx 311 V."
+    ],
+    "judging_criteria": [
+      "Identifies 220 V as V_rms",
+      "Uses relation V_0 = V_rms * sqrt(2)",
+      "Calculates numerical peak value approx 311 V"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 196
+    }
+  },
+  {
+    "question_id": "Q131",
+    "question": "In a series LCR circuit, when is the current in phase with, leading, or lagging the applied voltage?",
+    "expected_answer": "The phase angle is given by tan(phi) = (X_L - X_C) / R. (1) If X_L = X_C (resonance), phi = 0; current is in phase with voltage. (2) If X_L > X_C (inductive dominant), phi > 0; current lags the voltage by angle phi. (3) If X_C > X_L (capacitive dominant), phi < 0; current leads the voltage by angle phi.",
+    "relevant_chunks": [
+      "From tan(phi) = (X_L - X_C) / R: if X_L = X_C, phi = 0 and current is in phase with voltage; if X_L > X_C, current lags voltage; if X_C > X_L, current leads voltage."
+    ],
+    "judging_criteria": [
+      "Identifies X_L = X_C: in phase (phi = 0)",
+      "Identifies X_L > X_C: current lags voltage",
+      "Identifies X_C > X_L: current leads voltage"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 205
+    }
+  },
+  {
+    "question_id": "Q132",
+    "question": "What is the relationship between bandwidth and selectivity in a tuning circuit?",
+    "expected_answer": "Selectivity is the ability of a resonant tuning circuit to accept a desired signal frequency while rejecting all adjacent unwanted frequencies. Bandwidth 2*Delta_omega is the frequency interval between half-power points where current is at least I_max / sqrt(2). Smaller bandwidth means narrower resonance peak, higher Q-factor, and higher (better) selectivity.",
+    "relevant_chunks": [
+      "Selectivity of an LCR circuit is inversely proportional to its bandwidth 2 * Delta_omega = R / L.",
+      "A smaller bandwidth means sharper resonance and better selectivity."
+    ],
+    "judging_criteria": [
+      "Defines selectivity as discrimination of frequencies",
+      "Relates selectivity inversely to bandwidth",
+      "Notes smaller bandwidth gives sharper resonance and higher selectivity"
+    ],
+    "source": {
+      "chapter": "ALTERNATING CURRENT",
+      "page": 208
+    }
+  },
+  {
+    "question_id": "Q133",
+    "question": "What is displacement current and why did Maxwell introduce it?",
+    "expected_answer": "Displacement current (I_d) is that current which arises due to a time-varying electric field or electric flux: I_d = epsilon_0 * (dPhi_E / dt). Maxwell introduced it to resolve the inconsistency in Ampere's Circuital Law for non-steady currents (such as during charging/discharging of a capacitor), ensuring continuity of total current (conduction + displacement).",
+    "relevant_chunks": [
+      "Displacement current I_d is defined as I_d = epsilon_0 * (dPhi_E / dt), where Phi_E is electric flux.",
+      "Maxwell introduced it to remove the inconsistency in Ampere's circuital law when applied to a charging capacitor, maintaining continuity of current."
+    ],
+    "judging_criteria": [
+      "Defines formula I_d = epsilon_0 * (dPhi_E / dt)",
+      "Explains inconsistency of Ampere's law for charging capacitor",
+      "Explains role in maintaining current continuity"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 218
+    }
+  },
+  {
+    "question_id": "Q134",
+    "question": "State the Ampere-Maxwell Law in mathematical form.",
+    "expected_answer": "The Ampere-Maxwell Law states that the line integral of magnetic field B around any closed loop equals mu_0 times the sum of conduction current (I_c) and displacement current (I_d): closed_integral(B . dl) = mu_0 * (I_c + I_d) = mu_0 * I_c + mu_0 * epsilon_0 * (dPhi_E / dt).",
+    "relevant_chunks": [
+      "The Ampere-Maxwell law is: oint B . dl = mu_0 * (I_c + I_d) = mu_0 * I_c + mu_0 * epsilon_0 * (dPhi_E / dt)."
+    ],
+    "judging_criteria": [
+      "Provides the equation oint B . dl = mu_0 (I_c + I_d)",
+      "Expands I_d as epsilon_0 (dPhi_E / dt)",
+      "Identifies both conduction and displacement currents"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 220
+    }
+  },
+  {
+    "question_id": "Q135",
+    "question": "What are the four fundamental Maxwell's equations in electrodynamics?",
+    "expected_answer": "(1) Gauss's Law in electrostatics: oint E . dS = q / epsilon_0. (2) Gauss's Law in magnetism: oint B . dS = 0. (3) Faraday's Law of induction: oint E . dl = -dPhi_B / dt. (4) Ampere-Maxwell Law: oint B . dl = mu_0 * I_c + mu_0 * epsilon_0 * (dPhi_E / dt).",
+    "relevant_chunks": [
+      "Maxwell's equations: (1) oint E . dS = q / epsilon_0, (2) oint B . dS = 0, (3) oint E . dl = -dPhi_B / dt, (4) oint B . dl = mu_0 * I_c + mu_0 * epsilon_0 * dPhi_E / dt."
+    ],
+    "judging_criteria": [
+      "Lists all 4 equations accurately",
+      "Names each physical law correctly",
+      "Includes displacement current in 4th equation"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 221
+    }
+  },
+  {
+    "question_id": "Q136",
+    "question": "How are electromagnetic waves produced?",
+    "expected_answer": "Electromagnetic waves are produced by accelerated or oscillating electric charges. An oscillating charge produces an oscillating electric field in space, which creates an oscillating magnetic field, which in turn regenerates an oscillating electric field, producing a self-sustaining electromagnetic wave propagating through space.",
+    "relevant_chunks": [
+      "Accelerated charges produce electromagnetic waves. An oscillating charge produces an oscillating electric field which produces an oscillating magnetic field, propagating as an EM wave."
+    ],
+    "judging_criteria": [
+      "Identifies accelerated or oscillating charges as source",
+      "Explains mutual regeneration of electric and magnetic fields",
+      "Notes stationary or steady charges do not produce EM waves"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 222
+    }
+  },
+  {
+    "question_id": "Q137",
+    "question": "Explain the transverse nature of electromagnetic waves.",
+    "expected_answer": "Electromagnetic waves are transverse waves because both the oscillating electric field vector E and oscillating magnetic field vector B are perpendicular to each other and perpendicular to the direction of wave propagation (direction of wave velocity v is along E x B).",
+    "relevant_chunks": [
+      "Electromagnetic waves are transverse in nature: electric and magnetic fields are perpendicular to each other and to the direction of propagation."
+    ],
+    "judging_criteria": [
+      "States E is perpendicular to B",
+      "States both E and B are perpendicular to propagation direction",
+      "Defines propagation along E x B"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 224
+    }
+  },
+  {
+    "question_id": "Q138",
+    "question": "Write the expression for the speed of electromagnetic waves in vacuum and in a medium.",
+    "expected_answer": "In vacuum, the speed of electromagnetic waves is c = 1 / sqrt(mu_0 * epsilon_0) approx 3 x 10^8 m/s. In a material medium of permittivity epsilon and permeability mu, the speed is v = 1 / sqrt(mu * epsilon) = c / sqrt(mu_r * epsilon_r) = c / n, where n is the refractive index.",
+    "relevant_chunks": [
+      "In free space, speed of EM waves is c = 1 / sqrt(mu_0 * epsilon_0) approx 3 x 10^8 m s^-1.",
+      "In a material medium, speed is v = 1 / sqrt(mu * epsilon) = c / n."
+    ],
+    "judging_criteria": [
+      "Gives vacuum speed c = 1 / sqrt(mu_0 * epsilon_0)",
+      "Gives medium speed v = 1 / sqrt(mu * epsilon)",
+      "Connects to refractive index v = c / n"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 223
+    }
+  },
+  {
+    "question_id": "Q139",
+    "question": "What is the relation between the amplitudes of electric and magnetic fields in an electromagnetic wave?",
+    "expected_answer": "In an electromagnetic wave in vacuum, the amplitudes of electric field E_0 and magnetic field B_0 are related by the speed of light: E_0 / B_0 = c, or B_0 = E_0 / c.",
+    "relevant_chunks": [
+      "The amplitudes of electric and magnetic fields in an electromagnetic wave are related by E_0 / B_0 = c."
+    ],
+    "judging_criteria": [
+      "Provides the relation E_0 / B_0 = c",
+      "Identifies c as speed of light",
+      "Notes electric field amplitude is much larger in magnitude in SI units"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 224
+    }
+  },
+  {
+    "question_id": "Q140",
+    "question": "What is radiation pressure and how is it related to energy density?",
+    "expected_answer": "Electromagnetic waves carry momentum (p = U / c). When an electromagnetic wave strikes a surface, it exerts a mechanical pressure known as radiation pressure. For total absorption of energy U incident normally on area A in time t, radiation pressure is P_rad = I / c = u, where I is wave intensity and u is energy density. For complete reflection, P_rad = 2*I / c = 2*u.",
+    "relevant_chunks": [
+      "An electromagnetic wave carries momentum p = U / c.",
+      "The pressure exerted by the wave on a surface is radiation pressure: P = I / c for complete absorption and 2I / c for complete reflection."
+    ],
+    "judging_criteria": [
+      "Defines momentum of EM wave p = U / c",
+      "Gives radiation pressure P = I / c for complete absorption",
+      "Gives radiation pressure P = 2I / c for complete reflection"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 225
+    }
+  },
+  {
+    "question_id": "Q141",
+    "question": "Arrange the components of the electromagnetic spectrum in order of increasing frequency.",
+    "expected_answer": "In order of increasing frequency (or decreasing wavelength): Radio waves < Microwaves < Infrared rays < Visible light < Ultraviolet rays < X-rays < Gamma rays.",
+    "relevant_chunks": [
+      "The electromagnetic spectrum in order of increasing frequency: radio waves, microwaves, infrared, visible, ultraviolet, X-rays, and gamma rays."
+    ],
+    "judging_criteria": [
+      "Lists all 7 spectral regions in exact correct order",
+      "States Radio waves have lowest frequency",
+      "States Gamma rays have highest frequency"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 228
+    }
+  },
+  {
+    "question_id": "Q142",
+    "question": "How are microwaves produced and state two practical applications.",
+    "expected_answer": "Microwaves (wavelength ~1 mm to 0.1 m) are produced by special vacuum tubes such as klystrons, magnetrons, and Gunn diodes. Applications: (1) Radar systems for aircraft navigation and speed detection, (2) Microwave ovens for heating food by resonance with water molecules.",
+    "relevant_chunks": [
+      "Microwaves are produced by special vacuum tubes like klystrons, magnetrons, and Gunn diodes.",
+      "They are used in radar systems for aircraft navigation and in microwave ovens."
+    ],
+    "judging_criteria": [
+      "Mentions source: klystrons, magnetrons, or Gunn diodes",
+      "Mentions radar systems application",
+      "Mentions microwave ovens application"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 229
+    }
+  },
+  {
+    "question_id": "Q143",
+    "question": "Why are infrared waves called heat waves? State two applications.",
+    "expected_answer": "Infrared waves are called heat waves because water molecules and other atoms in most materials readily absorb infrared radiation, increasing their thermal kinetic energy and raising the temperature of the object. Applications: (1) Infrared remote controls for electronic appliances, (2) Thermal imaging and greenhouse heating.",
+    "relevant_chunks": [
+      "Infrared waves are produced by hot bodies and molecules and are often called heat waves because water molecules readily absorb them, increasing thermal motion.",
+      "Applications include remote control switches, greenhouse warming, and physical therapy."
+    ],
+    "judging_criteria": [
+      "Explains absorption by molecules causes heating/thermal motion",
+      "Mentions production by hot bodies",
+      "Provides two applications (remotes, greenhouse, thermal imaging)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 230
+    }
+  },
+  {
+    "question_id": "Q144",
+    "question": "What is the role of the ozone layer in the atmosphere regarding ultraviolet radiation?",
+    "expected_answer": "The stratospheric ozone layer absorbs harmful ultraviolet (UV) radiation coming from the Sun, particularly UV-B and UV-C rays. This prevents harmful ionizing radiation from reaching the Earth's surface, protecting living organisms from skin cancer, eye cataracts, and DNA damage.",
+    "relevant_chunks": [
+      "The ozone layer in the stratosphere absorbs harmful ultraviolet radiation from the sun, preventing it from reaching the Earth's surface where it could cause skin cancer and harm cellular life."
+    ],
+    "judging_criteria": [
+      "Identifies ozone in stratosphere absorbs UV radiation",
+      "Explains protection of living organisms",
+      "Mentions prevention of skin cancer or biological damage"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 230
+    }
+  },
+  {
+    "question_id": "Q145",
+    "question": "How are X-rays produced and state two major applications.",
+    "expected_answer": "X-rays (wavelength ~10 nm to 10^-4 nm) are produced by bombarding a high atomic number metal target (such as tungsten) with energetic high-speed electrons in an X-ray tube. Applications: (1) Diagnostic medical radiography (detecting bone fractures), (2) Studying crystal structures through X-ray diffraction.",
+    "relevant_chunks": [
+      "X-rays are produced by bombarding a metal target with high energy electrons.",
+      "They are used as a diagnostic tool in medicine (radiography) and as a probe for crystal structure analysis."
+    ],
+    "judging_criteria": [
+      "Explains production: bombarding heavy metal target with high-speed electrons",
+      "Gives medical radiography application (bone fractures)",
+      "Gives scientific application (crystal structure / crystallography)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 231
+    }
+  },
+  {
+    "question_id": "Q146",
+    "question": "What are Gamma rays, how are they produced, and state one medical application.",
+    "expected_answer": "Gamma rays are the highest frequency (shortest wavelength < 10^-10 m) electromagnetic waves. They are produced in nuclear reactions and by radioactive decay of unstable atomic nuclei. A major medical application is radiation therapy (radiotherapy) to destroy malignant cancer cells.",
+    "relevant_chunks": [
+      "Gamma rays are the highest frequency electromagnetic waves, produced in nuclear reactions and emitted by radioactive nuclei.",
+      "They are used in medicine to destroy cancer cells."
+    ],
+    "judging_criteria": [
+      "Identifies as highest frequency / shortest wavelength EM radiation",
+      "Explains production by nuclear reactions and radioactive decay",
+      "States cancer treatment / radiation therapy application"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 231
+    }
+  },
+  {
+    "question_id": "Q147",
+    "question": "What is the greenhouse effect and which electromagnetic radiation is primarily responsible for it?",
+    "expected_answer": "The greenhouse effect is the process by which radiation from the Sun warms the Earth's surface, and the Earth re-emits this energy as long-wavelength Infrared (IR) radiation. Greenhouse gases (CO2, methane, water vapor) trap this outgoing infrared radiation, warming the lower atmosphere. Infrared radiation is primarily responsible.",
+    "relevant_chunks": [
+      "The earth absorbs visible and UV light from the sun and re-radiates it as longer wavelength infrared radiation.",
+      "Greenhouse gases trap this infrared radiation, maintaining the earth's surface temperature warm."
+    ],
+    "judging_criteria": [
+      "Identifies infrared (IR) radiation as responsible",
+      "Explains Earth re-radiates longer wavelength IR",
+      "Explains trapping by greenhouse gases to warm the planet"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 230
+    }
+  },
+  {
+    "question_id": "Q148",
+    "question": "What is the total energy density of an electromagnetic wave in vacuum?",
+    "expected_answer": "The total energy density u of an electromagnetic wave is the sum of electric energy density u_E and magnetic energy density u_B: u = u_E + u_B = (1/2) * epsilon_0 * E^2 + B^2 / (2 * mu_0). Since u_E = u_B on average, the total average energy density is u = epsilon_0 * E_rms^2 = (1/2) * epsilon_0 * E_0^2 = B_0^2 / (2 * mu_0).",
+    "relevant_chunks": [
+      "The total average energy density of an EM wave is u = (1/2) * epsilon_0 * E_0^2 = B_0^2 / (2 * mu_0).",
+      "The electric and magnetic energy densities are equal on average: u_E = u_B."
+    ],
+    "judging_criteria": [
+      "States sum u = u_E + u_B",
+      "Shows equality u_E = u_B on average",
+      "Provides total average density u = (1/2) epsilon_0 E_0^2 = B_0^2 / (2 mu_0)"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 225
+    }
+  },
+  {
+    "question_id": "Q149",
+    "question": "What is the wavelength range of the visible spectrum of electromagnetic waves?",
+    "expected_answer": "The visible spectrum occupies a narrow band of the electromagnetic spectrum detectable by the human eye, with wavelengths ranging approximately from 400 nm (violet, 4 x 10^-7 m) to 700 nm (red, 7 x 10^-7 m).",
+    "relevant_chunks": [
+      "Visible light is the part of the EM spectrum detected by the human eye, running from about 400 nm (violet) to 700 nm (red)."
+    ],
+    "judging_criteria": [
+      "States range approximately 400 nm to 700 nm",
+      "Identifies 400 nm as violet",
+      "Identifies 700 nm as red"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 230
+    }
+  },
+  {
+    "question_id": "Q150",
+    "question": "Why do TV signals not get reflected by the ionosphere, and how are they transmitted over long distances?",
+    "expected_answer": "TV signals use high frequencies (typically 54 MHz to 890 MHz). The ionosphere only reflects radio waves below a critical frequency (~30 MHz); higher frequency TV signals penetrate right through the ionosphere into space without reflection. Therefore, long-distance TV transmission requires tall transmission towers, ground repeater stations, or geostationary communication satellites.",
+    "relevant_chunks": [
+      "Frequencies higher than about 30 MHz penetrate the ionosphere and are not reflected.",
+      "TV signals use high frequencies (100\u2013200 MHz), so they require line-of-sight propagation with tall antenna towers or communication satellites."
+    ],
+    "judging_criteria": [
+      "Explains TV frequencies exceed ionospheric reflection cutoff (~30 MHz)",
+      "Explains penetration through ionosphere",
+      "Mentions communication satellites or line-of-sight relay towers"
+    ],
+    "source": {
+      "chapter": "ELECTROMAGNETIC WAVES",
+      "page": 229
+    }
+  }
+]

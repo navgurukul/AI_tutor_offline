@@ -1,0 +1,27 @@
+{
+  "overall_total_checked": 301,
+  "overall_valid_items": 301,
+  "overall_invalid_items": 0,
+  "overall_json_error_rate_percent": 0.0,
+  "files_summary": {
+    "generated_responses": {
+      "total_items": 150,
+      "valid_items": 150,
+      "invalid_items": 0,
+      "error_rate_percent": 0.0
+    },
+    "llm_evaluation_results": {
+      "total_items": 1,
+      "valid_items": 1,
+      "invalid_items": 0,
+      "error_rate_percent": 0.0
+    },
+    "rag_evaluation_results": {
+      "total_items": 150,
+      "valid_items": 150,
+      "invalid_items": 0,
+      "error_rate_percent": 0.0
+    }
+  },
+  "evaluated_at": "2026-11-18T14:50:49.095394+00:00"
+}

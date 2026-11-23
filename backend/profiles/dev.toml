@@ -19,28 +19,9 @@ preload = true
 # DeepSeek when the laptop is online, Ollama when it is not (llm/providers/hybrid). Without a
 # key in AITUTOR_LLM_API_KEY every answer comes from Ollama, as before.
 [chat_model]
-provider              = "hybrid"
-first_token_timeout_s = 6.0     # the online model's first word, or Ollama answers; 4 s let 1 in 20
-                                # DeepSeek answers fall back (28 Oct 2026 eval: slowest start 6.6 s)
-cooldown_s            = 60.0    # after it fails, Ollama answers this long without trying it,
-                                # unless the failure says how long (a used-up daily limit: until
-                                # UTC midnight; a refused token: an hour; a question too long: 0)
-word_timeout_s        = 10.0    # once it has started, the longest gap between two words
-
-[chat_model.primary]
-provider = "openai_compat"
-# DeepSeek itself, with a developer's own key. Students' laptops will use NavGurukul's gateway,
-# which holds the key: docs/architecture/LLM Online Gateway Options.md.
-base_url    = "https://api.deepseek.com"
-model       = "deepseek-flash"
-api_key_env = "AITUTOR_LLM_API_KEY"
-thinking    = "disabled"        # as the gateway enforces: a developer calling DeepSeek directly
-                                # gets the same answers, and the same timings, as a laptop
-
-[chat_model.fallback]
 provider   = "ollama"
 host       = "http://127.0.0.1:11434"
-model      = "qwen3.5:2b-q4_K_M"   # D-1 for development
+model      = "gemma4:e2b"   # Gemma 4:e2b generation model
 num_ctx    = 4096
 keep_alive = "30m"
 think      = false

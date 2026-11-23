@@ -1,0 +1,1070 @@
+{
+  "total_attempted_responses": 150,
+  "api_failed_responses_excluded": 0,
+  "total_eligible_responses": 150,
+  "classification_breakdown": {
+    "Correct": 24,
+    "Partially correct": 96,
+    "Incorrect": 30,
+    "Irrelevant": 0,
+    "Unsupported / Hallucinated": 0,
+    "Empty / Missing": 0
+  },
+  "strict_error_count": 30,
+  "strict_error_rate_percent": 20.0,
+  "broad_error_count": 126,
+  "broad_error_rate_percent": 84.0,
+  "evaluated_at": "2026-11-18T14:50:55.278756+00:00",
+  "classifications": [
+    {
+      "question_id": "Q001",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.63).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q002",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.38).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q003",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q004",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.72).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q005",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.72).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q006",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.70).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q007",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q008",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.72).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q009",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q010",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q011",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.60).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q012",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.28).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q013",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.82).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q014",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.47).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q015",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.45).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q016",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q017",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.17).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q018",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q019",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.73).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q020",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.56).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q021",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.61).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q022",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.60).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q023",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q024",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.85).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q025",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.58).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q026",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.85).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q027",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q028",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.52).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q029",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.42).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q030",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q031",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.50).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q032",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.75).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q033",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.72).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q034",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.47).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q035",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.65).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q036",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q037",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.60).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q038",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.71).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q039",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.64).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q040",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q041",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.44).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q042",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q043",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.29).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q044",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.33).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q045",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.69).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q046",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.56).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q047",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q048",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.31).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q049",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.60).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q050",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q051",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.64).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q052",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.45).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q053",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.33).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q054",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q055",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q056",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.38).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q057",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.78).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q058",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.47).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q059",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.48).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q060",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.70).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q061",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q062",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.74).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q063",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.45).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q064",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q065",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.79).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q066",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.54).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q067",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.69).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q068",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.61).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q069",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.57).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q070",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.58).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q071",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q072",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.44).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q073",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.61).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q074",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.50).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q075",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.27).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q076",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.56).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q077",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.59).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q078",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q079",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.56).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q080",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.29).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q081",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.55).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q082",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.37).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q083",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.59).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q084",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.70).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q085",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q086",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.50).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q087",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q088",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.52).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q089",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q090",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.50).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q091",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.69).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q092",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.32).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q093",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.38).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q094",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.57).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q095",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q096",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.55).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q097",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.70).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q098",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.57).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q099",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.32).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q100",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.08).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q101",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.29).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q102",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.91).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q103",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q104",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q105",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.25).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q106",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q107",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.47).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q108",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.39).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q109",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.44).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q110",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.53).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q111",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q112",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q113",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.26).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q114",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.52).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q115",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.85).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q116",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q117",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q118",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.42).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q119",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.32).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q120",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.37).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q121",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.43).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q122",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.38).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q123",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.74).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q124",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.60).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q125",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q126",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.15).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q127",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.61).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q128",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.48).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q129",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.46).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q130",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.50).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q131",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.70).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q132",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.31).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q133",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q134",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q135",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.11).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q136",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.43).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q137",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.73).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q138",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.40).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q139",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q140",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.41).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q141",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.93).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q142",
+      "classification": "Correct",
+      "reasoning": "Answer covers key scientific concepts accurately (overlap ratio 0.82).",
+      "is_strict_error": false,
+      "is_broad_error": false
+    },
+    {
+      "question_id": "Q143",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.36).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q144",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.25).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q145",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.24).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q146",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.54).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q147",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.67).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q148",
+      "classification": "Partially correct",
+      "reasoning": "Answer captures partial concepts but misses some key details (overlap ratio 0.62).",
+      "is_strict_error": false,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q149",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.25).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    },
+    {
+      "question_id": "Q150",
+      "classification": "Incorrect",
+      "reasoning": "Answer does not match key concepts in reference answer (overlap ratio 0.32).",
+      "is_strict_error": true,
+      "is_broad_error": true
+    }
+  ]
+}

@@ -1,0 +1,352 @@
+[
+  {
+    "question_id": "Q001",
+    "question": "What does Coulomb's Law state about electrostatic force?",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q002",
+    "question": "What is the principle of quantization of electric charge?",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q003",
+    "question": "Define electric flux and write its SI unit.",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q004",
+    "question": "State Gauss's Law in electrostatics.",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q005",
+    "question": "What is an electric dipole and its dipole moment?",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q006",
+    "question": "Why can two electric field lines never cross each other?",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q007",
+    "question": "What is the electric field inside a uniformly charged thin spherical shell?",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q010",
+    "question": "Compare the electric field at an axial point versus an equatorial point of a short dipole.",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q017",
+    "question": "Calculate the number of electrons in one Coulomb of negative charge.",
+    "chapter": "ELECTRIC CHARGES AND FIELDS"
+  },
+  {
+    "question_id": "Q020",
+    "question": "Define electrostatic potential at a point in an electric field.",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q021",
+    "question": "What is an equipotential surface?",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q022",
+    "question": "Derive the relation between electric field and electrostatic potential gradient.",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q023",
+    "question": "Define capacitance of a capacitor and state its SI unit.",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q024",
+    "question": "What is the formula for the capacitance of a parallel plate capacitor in air/vacuum?",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q025",
+    "question": "How does inserting a dielectric of dielectric constant K affect the capacitance of a parallel plate capacitor?",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q026",
+    "question": "Derive the energy stored in a charged capacitor.",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q028",
+    "question": "What is electrostatic shielding and how does it work?",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q030",
+    "question": "Compare the equivalent capacitance of capacitors connected in series versus parallel.",
+    "chapter": "ELECTROSTATIC POTENTIAL AND CAPACITANCE"
+  },
+  {
+    "question_id": "Q039",
+    "question": "State Ohm's Law and its mathematical formulation in macroscopic and microscopic forms.",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q040",
+    "question": "What is drift velocity of electrons and how is it related to current?",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q041",
+    "question": "Define electrical resistivity and conductivity, and state their units.",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q043",
+    "question": "How does the resistance and resistivity of a metallic conductor vary with temperature?",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q045",
+    "question": "State Kirchhoff's First Rule (Junction Rule).",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q046",
+    "question": "State Kirchhoff's Second Rule (Loop Rule).",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q047",
+    "question": "Explain the working principle and balanced condition of a Wheatstone Bridge.",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q048",
+    "question": "Define electromotive force (EMF) and internal resistance of a cell.",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q051",
+    "question": "State Joule's Law of heating and write the expression for electric power dissipated in a resistor.",
+    "chapter": "CURRENT ELECTRICITY"
+  },
+  {
+    "question_id": "Q058",
+    "question": "What is the Lorentz magnetic force on a moving charge?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q059",
+    "question": "Why does a static magnetic field do no work on a moving charged particle?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q061",
+    "question": "State the Biot-Savart Law and write its vector form.",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q062",
+    "question": "State Ampere's Circuital Law.",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q063",
+    "question": "Derive the magnetic field inside a long ideal solenoid carrying current I with n turns per unit length.",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q065",
+    "question": "What is the force between two parallel infinitely long current-carrying conductors?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q066",
+    "question": "How is the SI unit Ampere defined based on the force between parallel conductors?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q068",
+    "question": "What is a moving coil galvanometer and what is its working principle?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q069",
+    "question": "How is a galvanometer converted into an ammeter?",
+    "chapter": "MOVING CHARGES AND MAGNETISM"
+  },
+  {
+    "question_id": "Q077",
+    "question": "State Gauss's Law in magnetism and explain its physical significance.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q079",
+    "question": "What is the magnetic field on the axial line and equatorial line of a short bar magnet?",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q080",
+    "question": "Define the magnetic elements of the Earth.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q081",
+    "question": "What is the value of the angle of dip at the Earth's magnetic poles and at the magnetic equator?",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q082",
+    "question": "Define Magnetization (M) and Magnetic Intensity (H), and state their SI units.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q084",
+    "question": "Distinguish between diamagnetic, paramagnetic, and ferromagnetic materials based on magnetic susceptibility.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q085",
+    "question": "State Curie's Law in magnetism.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q089",
+    "question": "Compare the magnetic properties required for making permanent magnets versus electromagnet cores.",
+    "chapter": "MAGNETISM AND MATTER"
+  },
+  {
+    "question_id": "Q095",
+    "question": "State Faraday's Law of Electromagnetic Induction.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q096",
+    "question": "State Lenz's Law and explain how it illustrates conservation of energy.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q097",
+    "question": "Define magnetic flux and state its SI unit and dimensional formula.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q098",
+    "question": "Derive the expression for motional EMF induced in a straight conductor moving in a uniform magnetic field.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q099",
+    "question": "What are Eddy currents? Mention two practical applications and two disadvantages.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q101",
+    "question": "Define self-inductance of a coil and state its SI unit.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q103",
+    "question": "Define mutual inductance between two coils and state its SI unit.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q105",
+    "question": "Derive the energy stored in an inductor carrying a steady current I.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q108",
+    "question": "Explain the working principle and peak EMF of an AC generator.",
+    "chapter": "ELECTROMAGNETIC INDUCTION"
+  },
+  {
+    "question_id": "Q114",
+    "question": "Define root-mean-square (rms) value of an alternating current and write its relation to peak current.",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q115",
+    "question": "What is the phase relationship between voltage and current in a purely inductive AC circuit?",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q116",
+    "question": "What is the phase relationship between voltage and current in a purely capacitive AC circuit?",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q117",
+    "question": "Define inductive reactance (X_L) and capacitive reactance (X_C) and state their dependence on frequency.",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q118",
+    "question": "Derive the impedance of a series LCR AC circuit.",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q119",
+    "question": "What is electrical resonance in a series LCR circuit and derive the resonant frequency formula?",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q121",
+    "question": "Define power factor of an AC circuit and write its formula.",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q122",
+    "question": "What is wattless current?",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q123",
+    "question": "Explain the principle, construction, and working of an electrical transformer.",
+    "chapter": "ALTERNATING CURRENT"
+  },
+  {
+    "question_id": "Q133",
+    "question": "What is displacement current and why did Maxwell introduce it?",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q134",
+    "question": "State the Ampere-Maxwell Law in mathematical form.",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q135",
+    "question": "What are the four fundamental Maxwell's equations in electrodynamics?",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q136",
+    "question": "How are electromagnetic waves produced?",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q137",
+    "question": "Explain the transverse nature of electromagnetic waves.",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q138",
+    "question": "Write the expression for the speed of electromagnetic waves in vacuum and in a medium.",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q141",
+    "question": "Arrange the components of the electromagnetic spectrum in order of increasing frequency.",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  },
+  {
+    "question_id": "Q145",
+    "question": "How are X-rays produced and state two major applications.",
+    "chapter": "ELECTROMAGNETIC WAVES"
+  }
+]

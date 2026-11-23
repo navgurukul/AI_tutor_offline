@@ -1,0 +1,96 @@
+{
+  "metadata": {
+    "generation_model": "gemma4:e2b",
+    "judge_model": "gemma4:12b",
+    "academic_threshold": 0.7,
+    "api_base_url": "http://127.0.0.1:8000",
+    "profile_id": "01a1394fdb9f734ca3d4f3aaabaccad0",
+    "model_evaluated": "gemma4:e2b"
+  },
+  "sample_size": 70,
+  "successful_requests": 70,
+  "failed_requests": 0,
+  "success_rate_percent": 100.0,
+  "latency_metrics_seconds": {
+    "mean": 2.5119,
+    "median": 2.398,
+    "std_dev": 0.804,
+    "min": 1.296,
+    "max": 7.798,
+    "p50": 2.398,
+    "p90": 3.2501,
+    "p95": 3.443,
+    "p99": 4.9469
+  },
+  "throughput": {
+    "total_execution_time_seconds": 175.83,
+    "queries_per_second": 0.3981
+  },
+  "chapter_breakdown": {
+    "ALTERNATING CURRENT": {
+      "count": 9,
+      "mean_seconds": 2.7066,
+      "median_seconds": 2.657,
+      "p95_seconds": 3.5006,
+      "min_seconds": 2.089,
+      "max_seconds": 3.583
+    },
+    "CURRENT ELECTRICITY": {
+      "count": 9,
+      "mean_seconds": 2.4239,
+      "median_seconds": 2.396,
+      "p95_seconds": 2.7112,
+      "min_seconds": 2.032,
+      "max_seconds": 2.736
+    },
+    "ELECTRIC CHARGES AND FIELDS": {
+      "count": 9,
+      "mean_seconds": 3.2372,
+      "median_seconds": 2.666,
+      "p95_seconds": 6.026,
+      "min_seconds": 2.032,
+      "max_seconds": 7.798
+    },
+    "ELECTROMAGNETIC INDUCTION": {
+      "count": 9,
+      "mean_seconds": 2.3148,
+      "median_seconds": 2.088,
+      "p95_seconds": 3.1398,
+      "min_seconds": 1.851,
+      "max_seconds": 3.497
+    },
+    "ELECTROMAGNETIC WAVES": {
+      "count": 8,
+      "mean_seconds": 2.1124,
+      "median_seconds": 2.1805,
+      "p95_seconds": 2.7137,
+      "min_seconds": 1.296,
+      "max_seconds": 2.741
+    },
+    "ELECTROSTATIC POTENTIAL AND CAPACITANCE": {
+      "count": 9,
+      "mean_seconds": 2.4348,
+      "median_seconds": 2.322,
+      "p95_seconds": 3.0672,
+      "min_seconds": 2.034,
+      "max_seconds": 3.314
+    },
+    "MAGNETISM AND MATTER": {
+      "count": 8,
+      "mean_seconds": 2.1176,
+      "median_seconds": 2.0855,
+      "p95_seconds": 2.8759,
+      "min_seconds": 1.515,
+      "max_seconds": 3.15
+    },
+    "MOVING CHARGES AND MAGNETISM": {
+      "count": 9,
+      "mean_seconds": 2.6598,
+      "median_seconds": 2.53,
+      "p95_seconds": 3.4368,
+      "min_seconds": 1.774,
+      "max_seconds": 3.666
+    }
+  },
+  "calculated_at": "2026-11-19T16:31:25.624599+00:00"
+}

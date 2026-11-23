@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.15, pytest-9.1.1, pluggy-1.6.0 -- /Users/varsharajput/Desktop/AI-Labs/AI_tutor_offline/backend/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/varsharajput/Desktop/AI-Labs/AI_tutor_offline
+plugins: deepeval-4.3.4, repeat-0.9.4, xdist-3.8.0, asyncio-1.4.0, rerunfailures-16.7, anyio-4.15.1
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 152 items / 151 deselected / 1 selected
+
+tests/test_rag_eval.py::test_q001_single_case 
+
+[Q001 Single Case] Score: 1.0 | Reason: ...
+PASSEDRunning teardown with pytest sessionfinish...
+
+
+================ 1 passed, 151 deselected in 150.43s (0:02:30) =================

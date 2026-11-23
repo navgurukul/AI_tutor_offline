@@ -1,0 +1,31 @@
+{
+  "evaluated_at": "2026-11-18T14:53:21.902675+00:00",
+  "sample_size": 5,
+  "cold_start_latency_seconds": 0.023,
+  "latency_metrics": {
+    "mean_total_latency_seconds": 0.003,
+    "median_p50_latency_seconds": 0.003,
+    "p95_latency_seconds": 0.006,
+    "min_latency_seconds": 0.002,
+    "max_latency_seconds": 0.006,
+    "std_deviation_seconds": 0.002
+  },
+  "ttft_metrics": {
+    "streaming_supported": true,
+    "mean_ttft_seconds": null,
+    "median_ttft_seconds": null,
+    "min_ttft_seconds": null,
+    "max_ttft_seconds": null
+  },
+  "throughput_metrics": {
+    "mean_tokens_per_second": null,
+    "median_tokens_per_second": null,
+    "max_tokens_per_second": null
+  },
+  "reliability": {
+    "total_tested": 5,
+    "successful": 5,
+    "timeouts": 0,
+    "timeout_rate_percent": 0.0
+  }
+}

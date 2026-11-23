@@ -1,0 +1,6 @@
+question_id,status_code,total_latency_seconds,client_ttft_seconds,server_ttft_ms,server_total_ms,completion_tokens,throughput_tokens_per_sec
+Q001,409,0.006,,,,0,0.0
+Q002,409,0.002,,,,0,0.0
+Q003,409,0.002,,,,0,0.0
+Q004,409,0.003,,,,0,0.0
+Q005,409,0.004,,,,0,0.0

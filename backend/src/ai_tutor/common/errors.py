@@ -77,6 +77,16 @@ class ModelTimeout(_ConversationError):
     title = "The AI model stopped responding"
 
 
+class ContentRefused(_ConversationError):
+    """The model's own safety review refused the question or its answer (DeepSeek's
+    content_filter). Final: the question is never asked again of another model, and the turn
+    ends with a safe reply in place of the answer, not with this error."""
+
+    code = "CONTENT_REFUSED"
+    status = 422
+    title = "The AI model refused to answer"
+
+
 class EmbeddingModelUnavailable(TutorError):
     def __init__(self, detail: str) -> None:
         super().__init__("EMBEDDING_MODEL_UNAVAILABLE", detail)

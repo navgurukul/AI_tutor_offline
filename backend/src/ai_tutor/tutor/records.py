@@ -93,6 +93,11 @@ class PastTurn:
     ttft_ms: int | None = None
     total_ms: int | None = None
     completed_at: datetime | None = None
+    # How a guardrail changed the answer, if one did: "crisis_card:en" or "crisis_card:hi" (the
+    # support card, in that language, in place of an answer), "withdrawn" (an answer taken back
+    # after some of it was shown) or "refused" (the model refused). The answer is then the card's
+    # text or the safe reply, never what the model wrote.
+    guardrail: str | None = None
 
 
 @dataclass(frozen=True)

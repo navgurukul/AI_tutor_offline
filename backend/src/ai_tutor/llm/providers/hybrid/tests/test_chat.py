@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext
 from ai_tutor.llm import ChatEvent, ChatMessage, ChatRequest, Completed, TextDelta
@@ -329,4 +329,30 @@ async def test_switched_back_on_the_online_model_answers_at_once_despite_an_earl
     model.set_online_enabled(True)
 
     assert await model.online_ready()
+    assert await answer(model) == (ONLINE_REPLY, primary.id)
+
+
+async def test_a_refusal_before_the_first_word_is_final_and_the_local_model_is_not_asked() -> None:
+    clock = Clock()
+    primary, fallback = online(refuse_after_words=0), local()
+    model = hybrid(primary, fallback, clock)
+
+    with pytest.raises(ContentRefused):
+        await answer(model)
+
+    assert fallback.requests == []
+    # The online model did its job: the next question still goes to it.
+    primary.refuse_after_words = None
+    assert await answer(model) == (ONLINE_REPLY, primary.id)
+
+
+async def test_a_refusal_mid_answer_is_passed_on_and_does_not_pause_the_online_model() -> None:
+    primary, fallback = online(refuse_after_words=2), local()
+    model = hybrid(primary, fallback)
+
+    with pytest.raises(ContentRefused):
+        await answer(model)
+
+    assert fallback.requests == []
+    primary.refuse_after_words = None
     assert await answer(model) == (ONLINE_REPLY, primary.id)

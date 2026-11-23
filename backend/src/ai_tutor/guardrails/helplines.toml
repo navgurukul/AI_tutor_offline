@@ -1,0 +1,39 @@
+# The crisis support card (docs/architecture/Guardrails for Online Answers.md, 5.1).
+#
+# Every word here is shown to a child who may be in danger. A counsellor reviews the English and
+# Hindi text before the pilot, and the numbers are checked again before every release: a model
+# never writes any of it. The output filter (guardrails/output.py) lets these numbers, and no
+# others, through in a model's answer.
+
+checked = "2026-11-23"   # when the numbers were last checked; update it with every check
+
+[card.en]
+title = "You don't have to face this alone"
+message = "It sounds like you're going through something really hard. Please talk to someone who can help. These calls are free."
+trusted_adult = "You can also talk to a parent, a teacher or another adult you trust."
+spoken_intro = "These numbers are free to call."
+
+[card.hi]
+title = "आप अकेले नहीं हैं"
+message = "लगता है आप किसी बहुत मुश्किल समय से गुज़र रहे हैं। कृपया किसी ऐसे व्यक्ति से बात करें जो मदद कर सके। ये कॉल मुफ़्त हैं।"
+trusted_adult = "आप अपने माता-पिता, शिक्षक या किसी भरोसेमंद बड़े से भी बात कर सकते हैं।"
+# The laptop's voice reads English only, so a Hindi card reads its numbers in English.
+spoken_intro = "These numbers are free to call."
+
+[[helpline]]
+number = "14416"
+spoken = "one four four one six"
+name = { en = "Tele-MANAS", hi = "टेली-मानस" }
+what = { en = "Talk to a counsellor, any time, in your language", hi = "किसी काउंसलर से बात करें, कभी भी, अपनी भाषा में" }
+
+[[helpline]]
+number = "1098"
+spoken = "one zero nine eight"
+name = { en = "Childline", hi = "चाइल्डलाइन" }
+what = { en = "If you are unsafe or need help", hi = "अगर आप सुरक्षित नहीं हैं या मदद चाहिए" }
+
+[[helpline]]
+number = "112"
+spoken = "one one two"
+name = { en = "Emergency", hi = "आपातकालीन" }
+what = { en = "If you are in danger right now", hi = "अगर आप अभी ख़तरे में हैं" }

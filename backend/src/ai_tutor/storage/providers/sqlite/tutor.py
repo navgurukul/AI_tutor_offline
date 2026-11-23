@@ -101,6 +101,14 @@ _MIGRATIONS: tuple[str, ...] = (
     """,
 )
 
+# Columns added outside the numbered migrations, each only when it is missing. Other branches
+# number their own migrations from 2 (the learner profile, Hindi), so a numbered guardrail
+# migration would collide with theirs when they merge; a check by name can't.
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    # How a guardrail changed a turn's answer (PastTurn.guardrail).
+    ("turns", "guardrail", "TEXT"),
+)
+
 _PROFILE_COLUMNS = "profile_id, name, class_level, avatar, created_at, updated_at"
 _SESSION_COLUMNS = (
     "session_id, profile_id, class_level, subject, language, title, turn_count, "
@@ -109,7 +117,7 @@ _SESSION_COLUMNS = (
 _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
-    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at"
+    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, guardrail"
 )
 
 
@@ -158,6 +166,13 @@ class SqliteTutorStore:
                         f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;"
                     )
                     log_event(logger, "tutor_db.migrated", version=number)
+                for table, column, kind in _ADDED_COLUMNS:
+                    present = {
+                        row[1] for row in self._conn.execute(f"PRAGMA table_info({table})")
+                    }
+                    if column not in present:
+                        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                        log_event(logger, "tutor_db.column_added", table=table, column=column)
             except sqlite3.Error as exc:
                 if self._conn.in_transaction:
                     self._conn.rollback()
@@ -347,7 +362,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 22)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 23)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -364,13 +379,13 @@ class SqliteTutorStore:
                     "UPDATE turns SET status = ?, answer = ?, finish_reason = ?, error_code = ?, "
                     "sources = ?, model = ?, prompt_tokens = ?, completion_tokens = ?, "
                     "retrieval_ms = ?, prefill_ms = ?, ttft_ms = ?, total_ms = ?, "
-                    "completed_at = ? WHERE turn_id = ?",
+                    "completed_at = ?, guardrail = ? WHERE turn_id = ?",
                     (
                         turn.status, turn.answer, turn.finish_reason, turn.error_code,
                         _sources_json(turn.sources), turn.model, turn.prompt_tokens,
                         turn.completion_tokens,
                         turn.retrieval_ms, turn.prefill_ms, turn.ttft_ms, turn.total_ms,
-                        _iso_or_none(turn.completed_at), turn.turn_id,
+                        _iso_or_none(turn.completed_at), turn.guardrail, turn.turn_id,
                     ),
                 )
         except Exception:
@@ -525,6 +540,7 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         ttft_ms=row["ttft_ms"],
         total_ms=row["total_ms"],
         completed_at=_time(row["completed_at"]),
+        guardrail=row["guardrail"],
     )
 
 
@@ -535,4 +551,5 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.finish_reason, turn.error_code, _sources_json(turn.sources), turn.model,
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
+        turn.guardrail,
     )

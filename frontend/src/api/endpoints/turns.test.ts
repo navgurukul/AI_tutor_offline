@@ -74,3 +74,25 @@ describe('question endpoints', () => {
     );
   });
 });
+
+describe('guardrail events', () => {
+  it('passes support.card, personal_details.noted and answer.withdrawn through', async () => {
+    const card = { language: 'en', title: 't', message: 'm', helplines: [], trusted_adult: 'a', spoken: 's' };
+    const body = [
+      ['turn.started', STARTED],
+      ['personal_details.noted', { note: 'No need to share personal details.', kinds: ['phone'] }],
+      ['support.card', { card }],
+      ['answer.withdrawn', { replacement: 'Taken back.', reason: 'blocked' }],
+    ]
+      .map(([event, data], i) => `id: ${i + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      .join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })));
+
+    const types: string[] = [];
+    for await (const event of askQuestion(PROFILE, SESSION, { question: 'q', input_mode: 'text' }, new AbortController().signal)) {
+      types.push(event.type);
+    }
+
+    expect(types).toEqual(['turn.started', 'personal_details.noted', 'support.card', 'answer.withdrawn']);
+  });
+});

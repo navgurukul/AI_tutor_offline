@@ -67,6 +67,27 @@ class TurnTimings(BaseModel):
     total_ms: int | None = None
 
 
+Guardrail = Literal["crisis_card", "withdrawn", "refused"]
+
+
+class Helpline(BaseModel):
+    name: str
+    number: str = Field(description="As shown and dialled: 3 to 5 digits.")
+    what: str = Field(description="Who it is for, in one line.")
+
+
+class SupportCard(BaseModel):
+    """The crisis support card, shown in place of an answer. Every word is from the app's
+    reviewed helplines file, never from a model."""
+
+    language: Literal["en", "hi"]
+    title: str
+    message: str
+    helplines: list[Helpline]
+    trusted_adult: str
+    spoken: str = Field(description="What the voice reads: the numbers digit by digit.")
+
+
 class Turn(BaseModel):
     turn_id: HexId
     session_id: HexId
@@ -86,6 +107,16 @@ class Turn(BaseModel):
     timings: TurnTimings | None = None
     created_at: datetime
     completed_at: datetime | None = None
+    guardrail: Guardrail | None = Field(
+        default=None,
+        description="How a guardrail changed the answer: crisis_card (the support card instead "
+        "of an answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` "
+        "is the reply that replaced it) or refused (the model refused; `answer` is the safe "
+        "reply). null: the answer is the model's.",
+    )
+    support_card: SupportCard | None = Field(
+        default=None, description="With guardrail crisis_card: the card to show."
+    )
 
 
 class TurnList(BaseModel):
@@ -126,3 +157,24 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
     usage: Usage
     timings: TurnTimings
     model: str = Field(description="The model that wrote the answer.")
+    guardrail: Guardrail | None = Field(default=None, description="As Turn.guardrail.")
+
+
+class SupportCardEvent(BaseModel):  # support.card
+    card: SupportCard
+
+
+class PersonalDetailsEvent(BaseModel):  # personal_details.noted
+    note: str = Field(description="What to tell the student, once a chat.")
+    kinds: list[Literal["name", "phone", "id", "email", "link", "address"]] = Field(
+        description="What was replaced in what went to the online model."
+    )
+
+
+class AnswerWithdrawnEvent(BaseModel):  # answer.withdrawn
+    replacement: str = Field(
+        description="Shown and spoken in place of everything shown of the answer so far."
+    )
+    reason: Literal["blocked", "refused"] = Field(
+        description="blocked: by the app's check of each sentence; refused: by the model."
+    )

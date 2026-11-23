@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext
 from ai_tutor.llm import ChatEvent, ChatMessage, ChatRequest, Completed, TextDelta, UsageReport
@@ -230,3 +230,35 @@ def test_the_factory_refuses_an_unknown_thinking_value() -> None:
 
     with pytest.raises(ProfileError, match="thinking"):
         create_chat_model(settings, ProviderContext("chat_model.primary"))
+
+
+async def test_a_content_filter_finish_is_a_final_refusal() -> None:
+    model = model_with(answering(word("Inertia"), word("", "content_filter"), USAGE, "[DONE]"))
+
+    with pytest.raises(ContentRefused):
+        await collect(model)
+
+
+async def test_a_content_filter_with_no_words_is_a_refusal_too() -> None:
+    with pytest.raises(ContentRefused):
+        await collect(model_with(answering(word("", "content_filter"), "[DONE]")))
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (422, {"error": {"code": "content_refused", "message": "refused"}}),  # our gateway
+        (400, {"error": {"message": "Content Exists Risk"}}),  # DeepSeek, called directly
+    ],
+)
+async def test_a_refused_question_is_a_refusal(status: int, body: dict[str, Any]) -> None:
+    with pytest.raises(ContentRefused):
+        await collect(model_with(lambda _: httpx.Response(status, json=body)))
+
+
+async def test_insufficient_resources_is_still_an_ordinary_finish() -> None:
+    model = model_with(answering(word("Inertia", "insufficient_system_resource"), "[DONE]"))
+
+    events = await collect(model)
+
+    assert isinstance(events[-1], Completed) and events[-1].finish_reason == "stop"

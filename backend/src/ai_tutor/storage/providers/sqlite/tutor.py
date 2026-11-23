@@ -152,11 +152,17 @@ _MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE profiles ADD COLUMN notes TEXT NOT NULL DEFAULT '[]';
     """,
+    # 6: personalization preferences
+    """
+    ALTER TABLE profiles ADD COLUMN hobbies TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE profiles ADD COLUMN favourite_games TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE profiles ADD COLUMN movie_preferences TEXT NOT NULL DEFAULT '[]';
+    """,
 )
 
 _PROFILE_COLUMNS = (
     "profile_id, name, class_level, avatar, created_at, updated_at, "
-    "interests, explain_style, onboarded_at, notes"
+    "interests, explain_style, onboarded_at, notes, hobbies, favourite_games, movie_preferences"
 )
 _SESSION_COLUMNS = (
     "session_id, profile_id, class_level, subject, language, title, turn_count, "
@@ -269,13 +275,16 @@ class SqliteTutorStore:
             try:
                 conn.execute(
                     f"INSERT INTO profiles ({_PROFILE_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile.profile_id, profile.name, profile.class_level, profile.avatar,
                         _iso(profile.created_at), _iso(profile.updated_at),
                         json.dumps(list(profile.interests), ensure_ascii=False),
                         profile.explain_style, _iso_or_none(profile.onboarded_at),
                         json.dumps(list(profile.notes), ensure_ascii=False),
+                        json.dumps(list(profile.hobbies), ensure_ascii=False),
+                        json.dumps(list(profile.favourite_games), ensure_ascii=False),
+                        json.dumps(list(profile.movie_preferences), ensure_ascii=False),
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -310,6 +319,9 @@ class SqliteTutorStore:
         explain_style: ExplainStyle | None | Unset = UNSET,
         onboarded_at: datetime | None | Unset = UNSET,
         notes: tuple[str, ...] | Unset = UNSET,
+        hobbies: tuple[str, ...] | Unset = UNSET,
+        favourite_games: tuple[str, ...] | Unset = UNSET,
+        movie_preferences: tuple[str, ...] | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile:
         changes = _changes(
@@ -327,6 +339,21 @@ class SqliteTutorStore:
             ),
             notes=(
                 notes if isinstance(notes, Unset) else json.dumps(list(notes), ensure_ascii=False)
+            ),
+            hobbies=(
+                hobbies
+                if isinstance(hobbies, Unset)
+                else json.dumps(list(hobbies), ensure_ascii=False)
+            ),
+            favourite_games=(
+                favourite_games
+                if isinstance(favourite_games, Unset)
+                else json.dumps(list(favourite_games), ensure_ascii=False)
+            ),
+            movie_preferences=(
+                movie_preferences
+                if isinstance(movie_preferences, Unset)
+                else json.dumps(list(movie_preferences), ensure_ascii=False)
             ),
         )
         with self._write() as conn:
@@ -611,7 +638,17 @@ def _sources_json(sources: tuple[Passage, ...]) -> str:
     return json.dumps([asdict(passage) for passage in sources], ensure_ascii=False)
 
 
+def _json_tuple(value: Any) -> tuple[str, ...]:
+    if not value:
+        return ()
+    try:
+        return tuple(json.loads(value))
+    except (ValueError, TypeError):
+        return ()
+
+
 def _profile(row: sqlite3.Row) -> StudentProfile:
+    keys = row.keys()
     return StudentProfile(
         profile_id=row["profile_id"],
         name=row["name"],
@@ -619,10 +656,13 @@ def _profile(row: sqlite3.Row) -> StudentProfile:
         avatar=row["avatar"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
-        interests=tuple(json.loads(row["interests"])),
+        interests=_json_tuple(row["interests"]) if "interests" in keys else (),
+        hobbies=_json_tuple(row["hobbies"]) if "hobbies" in keys else (),
+        favourite_games=_json_tuple(row["favourite_games"]) if "favourite_games" in keys else (),
+        movie_preferences=_json_tuple(row["movie_preferences"]) if "movie_preferences" in keys else (),
         explain_style=row["explain_style"],
         onboarded_at=_time(row["onboarded_at"]),
-        notes=tuple(json.loads(row["notes"])),
+        notes=_json_tuple(row["notes"]) if "notes" in keys else (),
     )
 
 

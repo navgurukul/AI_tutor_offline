@@ -17,6 +17,11 @@ from ai_tutor.api.schemas.common import (
 )
 
 
+class PreferencesStatus(BaseModel):
+    is_complete: bool
+    missing_fields: list[str]
+
+
 class ProfileCreate(BaseModel):
     """With both `interests` and `explain_style` the profile is onboarded at once; either one
     left out (both are optional), the first chat asks it."""
@@ -35,6 +40,9 @@ class ProfileCreate(BaseModel):
     class_level: ClassLevel = Field(validation_alias=CLASS_ALIASES)
     avatar: Avatar | None = None
     interests: Interests = Field(default_factory=list)
+    hobbies: list[str] = Field(default_factory=list)
+    favourite_games: list[str] = Field(default_factory=list)
+    movie_preferences: list[str] = Field(default_factory=list)
     explain_style: ExplainStyle | None = Field(
         default=None, description="`short`: quick answers; `steps`: step by step, with examples."
     )
@@ -59,6 +67,9 @@ class ProfileUpdate(BaseModel):
     class_level: ClassLevel | None = Field(default=None, validation_alias=CLASS_ALIASES)
     avatar: Avatar | None = None
     interests: Interests | None = None
+    hobbies: list[str] | None = None
+    favourite_games: list[str] | None = None
+    movie_preferences: list[str] | None = None
     explain_style: ExplainStyle | None = Field(
         default=None, description="`short`: quick answers; `steps`: step by step, with examples."
     )
@@ -74,7 +85,7 @@ class ProfileUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _required_if_sent(self) -> Self:
-        for field in ("name", "class_level", "interests", "onboarded", "notes"):
+        for field in ("name", "class_level", "interests", "hobbies", "favourite_games", "movie_preferences", "onboarded", "notes"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -86,6 +97,10 @@ class Profile(BaseModel):
     class_level: ClassLevel
     avatar: str | None
     interests: list[str] = Field(description="The student's hobbies, as they read.")
+    hobbies: list[str] = Field(default_factory=list)
+    favourite_games: list[str] = Field(default_factory=list)
+    movie_preferences: list[str] = Field(default_factory=list)
+    preferences_status: PreferencesStatus
     explain_style: ExplainStyle | None
     onboarded_at: datetime | None = Field(
         description="When the first chat's questions were done or skipped; null: not yet."

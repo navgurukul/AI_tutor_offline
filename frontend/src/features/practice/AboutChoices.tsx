@@ -14,6 +14,202 @@ type InterestProps = {
   onChange: (picked: string[]) => void;
 };
 
+export interface ChoiceOption {
+  value: string;
+  label: string;
+  emoji: string;
+}
+
+export interface CategorySpec {
+  id: 'interests' | 'hobbies' | 'favouriteGames' | 'moviePreferences';
+  label: string;
+  emoji: string;
+  options: ChoiceOption[];
+  placeholder: string;
+}
+
+export const CATEGORIES: CategorySpec[] = [
+  {
+    id: 'interests',
+    label: 'Interests',
+    emoji: '🌟',
+    options: [
+      { value: 'space', label: 'Space', emoji: '🚀' },
+      { value: 'science', label: 'Science', emoji: '🔬' },
+      { value: 'animals', label: 'Animals', emoji: '🐾' },
+      { value: 'plants', label: 'Plants & Farming', emoji: '🌱' },
+    ],
+    placeholder: 'Like astronomy or nature',
+  },
+  {
+    id: 'hobbies',
+    label: 'Hobbies',
+    emoji: '🎯',
+    options: [
+      { value: 'drawing', label: 'Drawing', emoji: '🎨' },
+      { value: 'cooking', label: 'Cooking', emoji: '🍳' },
+      { value: 'music', label: 'Music', emoji: '🎵' },
+      { value: 'dance', label: 'Dance', emoji: '💃' },
+      { value: 'cycling', label: 'Cycling', emoji: '🚴' },
+      { value: 'reading', label: 'Reading stories', emoji: '📖' },
+    ],
+    placeholder: 'Like origami or singing',
+  },
+  {
+    id: 'favouriteGames',
+    label: 'Favourite Games',
+    emoji: '🏆',
+    options: [
+      { value: 'cricket', label: 'Cricket', emoji: '🏏' },
+      { value: 'football', label: 'Football', emoji: '⚽' },
+      { value: 'kabaddi', label: 'Kabaddi', emoji: '🤸' },
+      { value: 'badminton', label: 'Badminton', emoji: '🏸' },
+      { value: 'video games', label: 'Video games', emoji: '🎮' },
+    ],
+    placeholder: 'Like chess or basketball',
+  },
+  {
+    id: 'moviePreferences',
+    label: 'Movie Preferences',
+    emoji: '🎬',
+    options: [
+      { value: 'comedy', label: 'Comedy', emoji: '😂' },
+      { value: 'superhero', label: 'Superhero', emoji: '🦸' },
+      { value: 'action', label: 'Action', emoji: '💥' },
+      { value: 'animation', label: 'Animation', emoji: '🎬' },
+      { value: 'sci-fi', label: 'Sci-Fi', emoji: '🚀' },
+    ],
+    placeholder: 'Like adventure or mystery',
+  },
+];
+
+export interface PersonalizationChoicesProps {
+  interests: string[];
+  hobbies: string[];
+  favouriteGames: string[];
+  moviePreferences: string[];
+  onChangeInterests: (picked: string[]) => void;
+  onChangeHobbies: (picked: string[]) => void;
+  onChangeFavouriteGames: (picked: string[]) => void;
+  onChangeMoviePreferences: (picked: string[]) => void;
+}
+
+export function PersonalizationChoices({
+  interests,
+  hobbies,
+  favouriteGames,
+  moviePreferences,
+  onChangeInterests,
+  onChangeHobbies,
+  onChangeFavouriteGames,
+  onChangeMoviePreferences,
+}: PersonalizationChoicesProps) {
+  const [customInputs, setCustomInputs] = useState<Record<string, string>>({
+    interests: '',
+    hobbies: '',
+    favouriteGames: '',
+    moviePreferences: '',
+  });
+
+  const valueMap: Record<CategorySpec['id'], { list: string[]; update: (v: string[]) => void }> = {
+    interests: { list: interests, update: onChangeInterests },
+    hobbies: { list: hobbies, update: onChangeHobbies },
+    favouriteGames: { list: favouriteGames, update: onChangeFavouriteGames },
+    moviePreferences: { list: moviePreferences, update: onChangeMoviePreferences },
+  };
+
+  const toggle = (catId: CategorySpec['id'], val: string) => {
+    const { list, update } = valueMap[catId];
+    update(list.includes(val) ? list.filter((v) => v !== val) : [...list, val]);
+  };
+
+  const addOther = (catId: CategorySpec['id']) => {
+    const raw = customInputs[catId] ?? '';
+    const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 30);
+    const { list, update } = valueMap[catId];
+    if (clean && !list.some((v) => v.toLowerCase() === clean.toLowerCase())) {
+      update([...list, clean]);
+    }
+    setCustomInputs((prev) => ({ ...prev, [catId]: '' }));
+  };
+
+  return (
+    <div className={styles.categoryScroll}>
+      {CATEGORIES.map((cat) => {
+        const { list } = valueMap[cat.id];
+        const custom = list.filter((v) => !cat.options.some((o) => o.value === v));
+        const inputVal = customInputs[cat.id] ?? '';
+
+        return (
+          <div key={cat.id} className={styles.categoryGroup} role="group" aria-label={cat.label}>
+            <h3 className={styles.categoryTitle}>
+              <span aria-hidden="true">{cat.emoji}</span> {cat.label}
+            </h3>
+
+            <div className={styles.choices}>
+              {cat.options.map((option) => {
+                const on = list.includes(option.value);
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={[styles.choice, on && styles.chosen].filter(Boolean).join(' ')}
+                    aria-pressed={on}
+                    onClick={() => toggle(cat.id, option.value)}
+                  >
+                    <span aria-hidden="true">{option.emoji}</span> {option.label}
+                  </button>
+                );
+              })}
+              {custom.map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`${styles.choice} ${styles.chosen}`}
+                  aria-pressed="true"
+                  onClick={() => toggle(cat.id, val)}
+                >
+                  <span aria-hidden="true">⭐</span> {val}
+                </button>
+              ))}
+            </div>
+
+            <div className={styles.otherRow}>
+              <label htmlFor={`custom-input-${cat.id}`} className="text-sm">
+                Something else?
+              </label>
+              <input
+                id={`custom-input-${cat.id}`}
+                className={styles.otherInput}
+                value={inputVal}
+                maxLength={30}
+                placeholder={cat.placeholder}
+                onChange={(e) =>
+                  setCustomInputs((prev) => ({ ...prev, [cat.id]: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addOther(cat.id);
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!inputVal.trim()}
+                onClick={() => addOther(cat.id)}
+              >
+                Add
+              </Button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // What the student enjoys: the app's hobbies to tap, and their own to type. Used as the profile
 // is made and in About me.
 export function InterestChoices({ picked, onChange }: InterestProps) {

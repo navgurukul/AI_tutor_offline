@@ -42,6 +42,9 @@ class ProfileService:
         avatar: str | None = None,
         *,
         interests: Sequence[str] = (),
+        hobbies: Sequence[str] = (),
+        favourite_games: Sequence[str] = (),
+        movie_preferences: Sequence[str] = (),
         explain_style: ExplainStyle | None = None,
     ) -> StudentProfile:
         """Raises ProfileNameTaken if another profile has the name, in any case.
@@ -50,12 +53,18 @@ class ProfileService:
         the profile is onboarded at once. Either one skipped: the first chat asks it.
         """
         created = now()
-        kept = clean_interests(interests)
+        kept_interests = clean_interests(interests)
+        kept_hobbies = clean_interests(hobbies)
+        kept_games = clean_interests(favourite_games)
+        kept_movies = clean_interests(movie_preferences)
         profile = StudentProfile(
             new_id(), _clean(name), class_level, avatar, created, created,
-            interests=kept,
+            interests=kept_interests,
+            hobbies=kept_hobbies,
+            favourite_games=kept_games,
+            movie_preferences=kept_movies,
             explain_style=explain_style,
-            onboarded_at=created if kept and explain_style else None,
+            onboarded_at=created if kept_interests and explain_style else None,
         )
         self._store.add_profile(profile)
         return profile
@@ -78,6 +87,9 @@ class ProfileService:
         explain_style: ExplainStyle | None | Unset = UNSET,
         onboarded: bool | Unset = UNSET,
         notes: Sequence[str] | Unset = UNSET,
+        hobbies: Sequence[str] | Unset = UNSET,
+        favourite_games: Sequence[str] | Unset = UNSET,
+        movie_preferences: Sequence[str] | Unset = UNSET,
     ) -> StudentProfile:
         """Changes only what is given. A new class applies to sessions started afterwards.
 
@@ -97,6 +109,9 @@ class ProfileService:
             explain_style=explain_style,
             onboarded_at=UNSET if isinstance(onboarded, Unset) else (stamp if onboarded else None),
             notes=UNSET if isinstance(notes, Unset) else clean_notes(notes),
+            hobbies=UNSET if isinstance(hobbies, Unset) else clean_interests(hobbies),
+            favourite_games=UNSET if isinstance(favourite_games, Unset) else clean_interests(favourite_games),
+            movie_preferences=UNSET if isinstance(movie_preferences, Unset) else clean_interests(movie_preferences),
             updated_at=stamp,
         )
 

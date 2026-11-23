@@ -8,6 +8,7 @@ from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
 from ai_tutor.api.schemas.profiles import (
     AboutReplyRequest,
     AboutReplyResult,
+    PreferencesStatus,
     Profile,
     ProfileCreate,
     ProfileList,
@@ -31,6 +32,9 @@ async def create_profile(
         body.class_level,
         body.avatar,
         interests=body.interests,
+        hobbies=body.hobbies,
+        favourite_games=body.favourite_games,
+        movie_preferences=body.movie_preferences,
         explain_style=body.explain_style,
     )
     response.headers["Location"] = request.url_for(
@@ -72,6 +76,21 @@ async def update_profile(profile_id: HexIdPath, body: ProfileUpdate, profiles: P
         interests=(
             body.interests
             if "interests" in sent and body.interests is not None
+            else tutor.UNSET
+        ),
+        hobbies=(
+            body.hobbies
+            if "hobbies" in sent and body.hobbies is not None
+            else tutor.UNSET
+        ),
+        favourite_games=(
+            body.favourite_games
+            if "favourite_games" in sent and body.favourite_games is not None
+            else tutor.UNSET
+        ),
+        movie_preferences=(
+            body.movie_preferences
+            if "movie_preferences" in sent and body.movie_preferences is not None
             else tutor.UNSET
         ),
         explain_style=body.explain_style if "explain_style" in sent else tutor.UNSET,
@@ -116,6 +135,10 @@ def _profile(profile: tutor.StudentProfile) -> Profile:
         class_level=profile.class_level,
         avatar=profile.avatar,
         interests=list(profile.interests),
+        hobbies=list(profile.hobbies),
+        favourite_games=list(profile.favourite_games),
+        movie_preferences=list(profile.movie_preferences),
+        preferences_status=PreferencesStatus(**profile.preferences_status),
         explain_style=profile.explain_style,
         onboarded_at=profile.onboarded_at,
         notes=list(profile.notes),

@@ -11,7 +11,7 @@ microseconds (so "most recent first" holds within a second), ids are UUIDv7 as 3
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from ai_tutor.rag.ports import Passage
 
@@ -65,9 +65,29 @@ class StudentProfile:
     # What the student told the tutor: as the profile was made, in the first chat, or in passing
     # in a question ("I love football"), which the online tutor learns (tutor/learning.py).
     interests: tuple[str, ...] = ()  # hobbies, as they read: "cricket", "cooking"
+    hobbies: tuple[str, ...] = ()
+    favourite_games: tuple[str, ...] = ()
+    movie_preferences: tuple[str, ...] = ()
     explain_style: ExplainStyle | None = None
     onboarded_at: datetime | None = None  # None: the first chat still asks what is missing
     notes: tuple[str, ...] = ()  # study notes, oldest first: "finds fractions hard"
+
+    @property
+    def preferences_status(self) -> dict[str, Any]:
+        """Check which preference categories are filled vs. skipped."""
+        missing = []
+        if not self.interests:
+            missing.append("interests")
+        if not self.hobbies:
+            missing.append("hobbies")
+        if not self.favourite_games:
+            missing.append("favourite_games")
+        if not self.movie_preferences:
+            missing.append("movie_preferences")
+        return {
+            "is_complete": len(missing) == 0,
+            "missing_fields": missing,
+        }
 
 
 @dataclass(frozen=True)
@@ -168,6 +188,9 @@ class TutorStore(Protocol):
         explain_style: ExplainStyle | None | Unset = UNSET,
         onboarded_at: datetime | None | Unset = UNSET,
         notes: tuple[str, ...] | Unset = UNSET,
+        hobbies: tuple[str, ...] | Unset = UNSET,
+        favourite_games: tuple[str, ...] | Unset = UNSET,
+        movie_preferences: tuple[str, ...] | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile: ...
     def delete_profile(self, profile_id: str) -> None: ...

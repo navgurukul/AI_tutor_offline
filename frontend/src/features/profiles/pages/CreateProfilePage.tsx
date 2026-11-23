@@ -13,7 +13,7 @@ import Mascot, { type MascotMood } from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { useTimeline } from '../../../shared/hooks/useTimeline';
 import { useStageFit } from '../../../shared/hooks/useStageFit';
-import { InterestChoices, StyleChoices } from '../../practice/AboutChoices';
+import { PersonalizationChoices, StyleChoices } from '../../practice/AboutChoices';
 import { useProfileStore } from '../profileStore';
 import { classNums, type ClassNum, type ExplainStyle } from '../profileTypes';
 import styles from './CreateProfilePage.module.css';
@@ -51,8 +51,17 @@ export default function CreateProfilePage() {
   const [typed, setTyped] = useState(false);
   const [classNum, setClassNum] = useState<ClassNum>();
   const [interests, setInterests] = useState<string[]>([]);
+  const [hobbies, setHobbies] = useState<string[]>([]);
+  const [favouriteGames, setFavouriteGames] = useState<string[]>([]);
+  const [moviePreferences, setMoviePreferences] = useState<string[]>([]);
   const [style, setStyle] = useState<ExplainStyle | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const hasPreferences =
+    interests.length > 0 ||
+    hobbies.length > 0 ||
+    favouriteGames.length > 0 ||
+    moviePreferences.length > 0;
 
   const [rolling, setRolling] = useState(false);
   const [dice, setDice] = useState(0);
@@ -194,6 +203,9 @@ export default function CreateProfilePage() {
         animalId,
         classNum,
         interests,
+        hobbies,
+        favouriteGames,
+        moviePreferences,
         explainStyle: style,
       });
       window.setTimeout(() => {
@@ -329,8 +341,17 @@ export default function CreateProfilePage() {
         )}
 
         {step === 4 && (
-          <div className={styles.aboutStep} key="interests">
-            <InterestChoices picked={interests} onChange={setInterests} />
+          <div className={styles.preferencesStep} key="preferences">
+            <PersonalizationChoices
+              interests={interests}
+              hobbies={hobbies}
+              favouriteGames={favouriteGames}
+              moviePreferences={moviePreferences}
+              onChangeInterests={setInterests}
+              onChangeHobbies={setHobbies}
+              onChangeFavouriteGames={setFavouriteGames}
+              onChangeMoviePreferences={setMoviePreferences}
+            />
           </div>
         )}
 
@@ -376,8 +397,8 @@ export default function CreateProfilePage() {
       >
         {step === STEPS
           ? 'Start Learning'
-          : step === 4 && interests.length === 0
-            ? 'Skip'
+          : step === 4
+            ? (hasPreferences ? 'Continue' : 'Skip')
             : 'Next'}
         <ArrowRight aria-hidden="true" />
       </button>

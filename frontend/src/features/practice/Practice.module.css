@@ -135,6 +135,60 @@
   animation: rise 320ms var(--ease-ui, ease-out) both;
 }
 
+.categoryScroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 20px;
+  width: 100%;
+  max-width: 672px;
+  margin: 0 auto;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 var(--space-3) clamp(260px, calc(280px * var(--stage-fit, 1)), 320px);
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--purple-tint) transparent;
+}
+
+.categoryScroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.categoryScroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.categoryScroll::-webkit-scrollbar-thumb {
+  background: var(--purple-tint);
+  border-radius: var(--radius-pill);
+}
+
+.categoryScroll::-webkit-scrollbar-thumb:hover {
+  background: var(--purple);
+}
+
+.categoryGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  width: 100%;
+}
+
+.categoryTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--body-size, 16px);
+  font-weight: var(--weight-bold);
+  color: var(--purple-deep);
+}
+
 .choices {
   display: flex;
   flex-wrap: wrap;

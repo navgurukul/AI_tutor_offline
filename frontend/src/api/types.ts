@@ -6,6 +6,7 @@ type Schemas = components['schemas'];
 
 export type Problem = Schemas['Problem'];
 export type Profile = Schemas['Profile'];
+export type PreferencesStatus = Schemas['PreferencesStatus'];
 export type ProfileList = Schemas['ProfileList'];
 export type ProfileCreate = Schemas['ProfileCreate'];
 export type ProfileUpdate = Schemas['ProfileUpdate'];

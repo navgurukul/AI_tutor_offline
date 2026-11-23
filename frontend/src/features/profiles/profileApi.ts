@@ -11,6 +11,10 @@ export function toUserProfile(profile: Profile): UserProfile {
     classNum: profile.class_level as ClassNum,
     createdAt: Date.parse(profile.created_at),
     interests: profile.interests ?? [],
+    hobbies: profile.hobbies ?? [],
+    favouriteGames: profile.favourite_games ?? [],
+    moviePreferences: profile.movie_preferences ?? [],
+    preferencesStatus: profile.preferences_status,
     explainStyle: profile.explain_style ?? null,
     onboarded: Boolean(profile.onboarded_at),
     notes: profile.notes ?? [],
@@ -34,6 +38,9 @@ export async function createProfile(input: CreateProfileInput): Promise<UserProf
     class: input.classNum,
     avatar: input.animalId,
     ...(input.interests?.length ? { interests: input.interests } : {}),
+    ...(input.hobbies?.length ? { hobbies: input.hobbies } : {}),
+    ...(input.favouriteGames?.length ? { favourite_games: input.favouriteGames } : {}),
+    ...(input.moviePreferences?.length ? { movie_preferences: input.moviePreferences } : {}),
     ...(input.explainStyle ? { explain_style: input.explainStyle } : {}),
   });
   return toUserProfile(created);
@@ -47,6 +54,9 @@ export async function saveAboutMe(profileId: string, about: AboutMeInput | null)
     about
       ? {
           interests: about.interests,
+          ...(about.hobbies ? { hobbies: about.hobbies } : {}),
+          ...(about.favouriteGames ? { favourite_games: about.favouriteGames } : {}),
+          ...(about.moviePreferences ? { movie_preferences: about.moviePreferences } : {}),
           explain_style: about.explainStyle,
           onboarded: true,
           ...(about.notes ? { notes: about.notes } : {}),

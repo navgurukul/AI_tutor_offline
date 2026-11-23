@@ -158,15 +158,28 @@ def student_context(
     explain_style: str | None,
     language: str,
     notes: Sequence[str] = (),
+    hobbies: Sequence[str] = (),
+    favourite_games: Sequence[str] = (),
+    movie_preferences: Sequence[str] = (),
+    missing_fields: Sequence[str] = (),
 ) -> StudentContext:
     """What the student told the tutor about themselves, for the prompt."""
     name = _LANGUAGES.get(language.split("-")[0].lower(), "English")
+    all_prefs = [*interests, *favourite_games, *hobbies, *movie_preferences]
     return StudentContext(
-        student=student_note(interests, notes, name),
+        student=student_note(
+            interests,
+            notes,
+            name,
+            hobbies=hobbies,
+            favourite_games=favourite_games,
+            movie_preferences=movie_preferences,
+            missing_fields=missing_fields,
+        ),
         teaching_style=_STYLES.get(explain_style or "", "not chosen"),
         language=name,
-        reminder=_reminder(interests, explain_style, name),
-        interests=tuple(interests),
+        reminder=_reminder(all_prefs, explain_style, name),
+        interests=tuple(all_prefs),
         offline_reminder=_reminder((), explain_style, name),
     )
 
@@ -192,22 +205,50 @@ def _reminder(interests: Sequence[str], explain_style: str | None, language: str
 
 
 def student_note(
-    interests: Sequence[str], notes: Sequence[str] = (), language: str = "English"
+    interests: Sequence[str],
+    notes: Sequence[str] = (),
+    language: str = "English",
+    hobbies: Sequence[str] = (),
+    favourite_games: Sequence[str] = (),
+    movie_preferences: Sequence[str] = (),
+    missing_fields: Sequence[str] = (),
 ) -> str:
-    """The student's interests and study notes, as the prompt says them; "" if none.
+    """The student's personalization preferences, study notes, and missing preference fields.
 
-    An interest is a hook for an example, never the topic: the answer stays the textbook's, and
-    a fact is never bent to fit a hobby.
+    Preferences are hooks for natural analogies and examples, never the topic.
     """
     lines = []
+
+    pref_details = []
     if interests:
+        pref_details.append(f"Interests: {', '.join(interests)}.")
+    if hobbies:
+        pref_details.append(f"Hobbies: {', '.join(hobbies)}.")
+    if favourite_games:
+        pref_details.append(f"Favourite Games: {', '.join(favourite_games)}.")
+    if movie_preferences:
+        pref_details.append(f"Movie Preferences: {', '.join(movie_preferences)}.")
+
+    if pref_details:
+        prefs_str = " ".join(pref_details)
         lines.append(
-            f"Interests: {', '.join(interests)}. In every explanation, after the answer itself, "
-            "give one short example from the interest that fits the topic best, in "
-            f"{language}, and say it simply. Keep every fact correct: if none of them fits the "
-            "topic, use an everyday example instead. Set the practice question in one of these "
-            "interests only when it fits naturally, not every time."
+            f"{prefs_str} In every explanation, after the answer itself, give one short example "
+            f"from the interest/preference that fits the topic best, in {language}, and say it simply. "
+            f"Keep every fact correct: if none of them fits the topic, use an everyday example instead. "
+            f"Set the practice question in one of these preferences naturally (e.g., using games like Cricket "
+            f"or Kabaddi for physics concepts), not every time."
         )
+
+    if missing_fields:
+        missing_str = ", ".join(missing_fields)
+        first_missing = missing_fields[0].replace("_", " ")
+        lines.append(
+            f"Missing preferences: The student has not yet shared preferences for: {missing_str}. "
+            f"During natural conversation breaks (never immediately, never interrogate, and never all at once), "
+            f"gently ask the student about one missing category at a time (e.g., starting with their {first_missing}) "
+            f"to learn what they enjoy."
+        )
+
     if notes:
         lines.append(
             f"What the student has told you: {'; '.join(notes)}. Use it to pitch your "

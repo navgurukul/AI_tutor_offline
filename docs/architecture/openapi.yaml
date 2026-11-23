@@ -1032,9 +1032,21 @@ components:
             stt: { type: [string, 'null'] }
             tts_voice: { type: [string, 'null'] }
 
+    PreferencesStatus:
+      type: object
+      required: [is_complete, missing_fields]
+      properties:
+        is_complete:
+          type: boolean
+          description: true if all 4 categories have at least 1 entry.
+        missing_fields:
+          type: array
+          items: { type: string }
+          description: The categories the student skipped or left empty.
+
     Profile:
       type: object
-      required: [profile_id, name, class_level, avatar, interests, explain_style, onboarded_at, notes, created_at, updated_at]
+      required: [profile_id, name, class_level, avatar, interests, hobbies, favourite_games, movie_preferences, preferences_status, explain_style, onboarded_at, notes, created_at, updated_at]
       properties:
         profile_id: { $ref: '#/components/schemas/HexId' }
         name: { type: string }
@@ -1044,6 +1056,20 @@ components:
           type: array
           items: { type: string }
           description: "The student's hobbies, as they read: cricket. Sent to the online tutor only, as a hook for examples."
+        hobbies:
+          type: array
+          items: { type: string }
+          description: "The student's hobbies (e.g. Drawing, Music, Dance)."
+        favourite_games:
+          type: array
+          items: { type: string }
+          description: "The student's favourite games (e.g. Cricket, Football, Kabaddi)."
+        movie_preferences:
+          type: array
+          items: { type: string }
+          description: "The student's movie preferences (e.g. Comedy, Action, Animation)."
+        preferences_status:
+          $ref: '#/components/schemas/PreferencesStatus'
         explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
         onboarded_at:
           oneOf:
@@ -1075,6 +1101,18 @@ components:
           maxItems: 8
           items: { type: string, minLength: 1, maxLength: 30 }
           description: Optional. With explain_style too, the profile is onboarded at once; either left out, the first chat asks it.
+        hobbies:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        favourite_games:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        movie_preferences:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
         explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
 
     ProfileUpdate:
@@ -1089,6 +1127,18 @@ components:
           maxItems: 8
           items: { type: string, minLength: 1, maxLength: 30 }
           description: Replaces the list. Tidied, and repeats in any case dropped.
+        hobbies:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        favourite_games:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        movie_preferences:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
         explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
         onboarded:
           type: boolean

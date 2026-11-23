@@ -308,7 +308,14 @@ class TurnService:
             turn_id, session, question, seq, past.created_at, received, accept_ms, past,
             new_session=existing is None,
             student=student_context(
-                profile.interests, profile.explain_style, session.language, profile.notes
+                profile.interests,
+                profile.explain_style,
+                session.language,
+                profile.notes,
+                hobbies=profile.hobbies,
+                favourite_games=profile.favourite_games,
+                movie_preferences=profile.movie_preferences,
+                missing_fields=profile.preferences_status["missing_fields"],
             ),
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,

@@ -256,3 +256,40 @@ def test_practice_attempts_are_numbered_per_turn_and_take_the_students_own_check
     sessions.delete(profile.profile_id, session.session_id)  # its attempts go with it
     with pytest.raises(AttemptNotFound):
         sessions.self_check(profile.profile_id, first.attempt_id, "got_it")
+
+
+def test_profile_personalization_preferences_and_completion_status(
+    store: SqliteTutorStore,
+) -> None:
+    profiles = ProfileService(store)
+    # 1. Create with only interests
+    asha = profiles.create("Asha", 9, interests=["space", "science"])
+    assert asha.interests == ("space", "science")
+    assert asha.hobbies == ()
+    assert asha.favourite_games == ()
+    assert asha.movie_preferences == ()
+    assert asha.preferences_status == {
+        "is_complete": False,
+        "missing_fields": ["hobbies", "favourite_games", "movie_preferences"],
+    }
+
+    # 2. Partial update: add movie_preferences without overwriting interests
+    updated = profiles.update(asha.profile_id, movie_preferences=["sci-fi", "animation"])
+    assert updated.interests == ("space", "science")
+    assert updated.movie_preferences == ("sci-fi", "animation")
+    assert updated.preferences_status == {
+        "is_complete": False,
+        "missing_fields": ["hobbies", "favourite_games"],
+    }
+
+    # 3. Add remaining fields -> is_complete becomes True
+    complete_profile = profiles.update(
+        asha.profile_id,
+        hobbies=["drawing"],
+        favourite_games=["cricket"],
+    )
+    assert complete_profile.preferences_status == {
+        "is_complete": True,
+        "missing_fields": [],
+    }
+

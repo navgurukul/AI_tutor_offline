@@ -12,6 +12,7 @@ from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.practice import (
     PracticeFilter,
     PracticeService,
+    _ask_json,
     asked_in,
     practice_question,
     proves_right,
@@ -34,6 +35,20 @@ KEY = {
     "answer": "An elephant, because it has much more mass than a cat.",
     "short_answer": "elephant",
 }
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"answer": "first"} {"answer": "second"}',
+        '```json\n{"answer": "first"}\n```\n{"answer": "second"}',
+        '{"answer": "first"} trailing text {not JSON}',
+    ],
+)
+async def test_json_helper_reads_first_object_with_extra_output(reply: str) -> None:
+    assert await _ask_json(FakeChatModel(reply), "system", "question", 60) == {
+        "answer": "first"
+    }
 
 
 class DeepSeek:

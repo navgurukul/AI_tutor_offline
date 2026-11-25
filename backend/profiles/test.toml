@@ -1,6 +1,11 @@
 # Fakes only, so the API and end-to-end tests run with no model (10 §2).
 profile = "test"
 
+[memory]
+enabled = false
+quiet_seconds = 3.0
+learn_wait_seconds = 10.0
+
 [chat_model]
 provider = "fake"
 reply    = "This is the test tutor's answer. It arrives one word at a time so the screen can be checked without a model. Ask another question to see it again."

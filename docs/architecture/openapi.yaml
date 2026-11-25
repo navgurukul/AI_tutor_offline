@@ -447,10 +447,11 @@ paths:
       operationId: learnFromTurn
       summary: What the tutor learned about the student from this question
       description: |
-        Hobbies and study notes the student mentioned in their own words ("I love football"),
-        added to the profile for the next questions. Online only, and only from an answered
-        question; nothing private is kept. The app sends it as an answer ends, and shows what was
-        learned with an undo.
+        Joins the background extraction job for a completed online turn. It never starts a second
+        extraction or model request. Pending jobs wait up to memory.learn_wait_seconds; timeout
+        returns learned: [] while the job continues. Completed jobs return active persistent
+        interests and notes activated by source_turn_id. Candidate, event, inferred, deleted, and
+        expired memories are omitted.
       responses:
         '200':
           description: OK
@@ -1055,7 +1056,7 @@ components:
         interests:
           type: array
           items: { type: string }
-          description: "The student's hobbies, as they read: cricket. Sent to the online tutor only, as a hook for examples."
+          description: "Active persistent interests read from the unified student memory store, oldest first. Includes manual interests and chat-learned interests. API capped at 8."
         hobbies:
           type: array
           items: { type: string }
@@ -1185,7 +1186,7 @@ components:
         learned:
           type: array
           items: { $ref: '#/components/schemas/LearnedItem' }
-          description: Empty offline, or when the student said nothing about themselves.
+          description: Empty when no job exists, offline, timed out, or the turn added no compatible learned item.
         profile: { $ref: '#/components/schemas/Profile' }
 
     ProfileList:

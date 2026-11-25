@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from ai_tutor import tutor
 from ai_tutor.api import errors, sse
-from ai_tutor.api.deps import Learner, Practice, Sessions, Turns
+from ai_tutor.api.deps import AllServices, Learner, Practice, Sessions, Turns
 from ai_tutor.api.routes.v2.profiles import _profile
 from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
 from ai_tutor.api.schemas.profiles import LearnedItem, LearnResult
@@ -182,20 +182,22 @@ async def learn_from_turn(
     turn_id: HexIdPath,
     sessions: Sessions,
     learner: Learner,
+    services: AllServices,
 ) -> LearnResult:
     """What the tutor learned about the student from this question, added to the profile for
     the next ones: hobbies and study notes the student mentioned ("I love football"). Online
     only, and only from an answered question in the student's own words; nothing private is
     kept. The app sends it as an answer ends, and shows what was learned with an undo."""
     past = sessions.turn(profile_id, session_id, turn_id)
-    if past.status != "completed":
-        learned = learner.nothing(profile_id)
-    else:
-        learned = await learner.learn_from(profile_id, past.question)
+    interests: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    if past.status == "completed" and services.memory is not None:
+        interests, notes = await services.memory.join(profile_id, turn_id)
+    profile = learner.nothing(profile_id)
     return LearnResult(
-        learned=[LearnedItem(kind="interest", text=i) for i in learned.interests]
-        + [LearnedItem(kind="note", text=n) for n in learned.notes],
-        profile=_profile(learned.profile),
+        learned=[LearnedItem(kind="interest", text=i) for i in interests]
+        + [LearnedItem(kind="note", text=n) for n in notes],
+        profile=_profile(profile),
     )
 
 

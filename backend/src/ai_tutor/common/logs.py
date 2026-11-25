@@ -15,6 +15,7 @@ request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 profile_id: ContextVar[str | None] = ContextVar("profile_id", default=None)
 session_id: ContextVar[str | None] = ContextVar("session_id", default=None)
 turn_id: ContextVar[str | None] = ContextVar("turn_id", default=None)
+private_model_input: ContextVar[bool] = ContextVar("private_model_input", default=False)
 
 CONTEXT_IDS = {
     "request_id": request_id,

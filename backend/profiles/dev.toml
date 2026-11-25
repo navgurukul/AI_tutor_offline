@@ -1,5 +1,19 @@
 profile = "dev"
 
+[memory]
+enabled = true
+sweep_every_n_turns = 5
+max_attempts = 2
+extractor_model = "deepseek-flash"
+event_ttl_days = 7
+inferred_ttl_days = 30
+learn_wait_seconds = 10.0
+quiet_seconds = 3.0
+max_calls_per_minute = 2
+max_calls_per_day = 40
+refusal_backoff_seconds = 300.0
+job_max_age_seconds = 600.0
+
 [speech_to_text]
 provider = "sherpa"
 # NeMo Canary-180M-Flash, decoded again while the student speaks for live text.

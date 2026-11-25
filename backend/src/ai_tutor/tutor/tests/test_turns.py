@@ -875,19 +875,31 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
     assert "cricket" in request.online.messages[1].content
 
 
-async def test_what_the_tutor_learned_reaches_only_the_online_prompt() -> None:
+async def test_chat_learned_memory_is_not_injected_into_the_prompt() -> None:
     assert ONLINE_POLICY.online is not None
     online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
     tutor = Tutor(
         chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
     )
-    ProfileService(tutor.store).learn(tutor.profile.profile_id, notes=["finds fractions hard"])
+    tutor.store._conn.execute(
+        "INSERT INTO student_memory (memory_id, profile_id, kind, norm_key, value, "
+        "persistence, status, confidence, domain, domain_source, evidence_count, "
+        "source_turn_id, first_seen_at, last_seen_at, expires_at, created_by) "
+        "VALUES ('chat-memory', ?, 'note', 'fractions', 'finds fractions hard', "
+        "'persistent', 'active', 0.9, 'academics', 'llm', 1, NULL, "
+        "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), "
+        "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), NULL, 'llm')",
+        (tutor.profile.profile_id,),
+    )
+    assert ProfileService(tutor.store).get(tutor.profile.profile_id).notes == (
+        "finds fractions hard",
+    )
 
     await tutor.ask("What is inertia?")
 
     request = tutor.chat.requests[-1]
     assert request.online is not None
-    assert "finds fractions hard" in request.online.messages[0].content
+    assert "finds fractions hard" not in request.online.messages[0].content
     assert "finds fractions hard" not in request.messages[0].content
 
 

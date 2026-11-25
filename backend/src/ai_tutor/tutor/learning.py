@@ -1,20 +1,4 @@
-"""What the tutor learns about a student from their own words.
-
-Two ways in:
-
-  learn_from  after an online answer, the student's question is read for what they said about
-              themselves in passing ("I love football, so...", "fractions are hard for me").
-              Online only: DeepSeek reads it, and only when the message talks about the student
-              at all; the laptop's model is never asked, it makes too much up.
-  read_about  the first chat asks what the student skipped as the profile was made: what they
-              enjoy, and how they like things explained. Their reply is read by code first (a
-              hobby from the app's list, "short", "step by step"), then online if code cannot.
-              A reply that is a study question instead is said to be one, and the app asks it.
-
-Whatever a model returns is checked by code before it is saved: short, said in the student's
-own message, and nothing private (a name, a place, a school, a number, family). The student
-sees what was learned and can take it back (the app's "I'll remember" line, and About me).
-"""
+"""Read replies to the profile's first-chat personalization questions."""
 
 import logging
 import re
@@ -25,10 +9,9 @@ from typing import Literal
 from ai_tutor.common.logs import log_event
 from ai_tutor.llm import ChatModel
 from ai_tutor.tutor.practice import _ask_json
-from ai_tutor.tutor.profiles import Learned, ProfileService
+from ai_tutor.tutor.profiles import ProfileService
 from ai_tutor.tutor.records import (
     INTEREST_MAX_CHARS,
-    NOTE_MAX_CHARS,
     ExplainStyle,
     StudentProfile,
 )
@@ -37,12 +20,6 @@ logger = logging.getLogger(__name__)
 
 AboutAsked = Literal["interests", "style"]
 
-# The student talks about themselves: only then is a message worth reading for what to learn.
-_ABOUT_ME = re.compile(
-    r"\b(?:i|i'm|im|i've|ive|i'd|me|my|mine|myself|mujhe|mujhko|main|mein|mera|meri|mere|"
-    r"hum|humko|hamara|hamari)\b",
-    re.I,
-)
 # Never kept, whatever a model says: who or where the student is, numbers (an age, a phone),
 # family and friends, and what is nobody's business.
 _PRIVATE = re.compile(
@@ -53,29 +30,16 @@ _PRIVATE = re.compile(
     r"sad|depressed|hurt|abuse|bully|bullied)\b",
     re.I,
 )
-# App messages, not the student's own words about themselves.
-_APP_MESSAGE = re.compile(r"^(?:my answer:|give me an example|can you |tell me more)", re.I)
 _MAX_INTEREST_WORDS = 3
-_MAX_NOTE_WORDS = 10
 _MESSAGE_MAX_CHARS = 600  # what is sent to be read; a longer one is a pasted text
 
-_LEARN = """You read one message a school student in India sent their tutor. List only what the \
-student says about themselves that would help the tutor teach them.
+_INTERESTS = """You read a school student's reply to a first-chat question about what they \
+enjoy. Return JSON only: {"interests": ["a hobby or interest they say they enjoy"]}.
 
-Reply with JSON only:
-{"interests": ["a hobby or interest the student says they enjoy, in one to three words"],
- "notes": ["a short note about how they learn, in at most eight words"]}
-
-Rules:
-- Only what the student says about themselves in this message, never about other people.
-- Interests: things they enjoy or love doing, like "football", "drawing", "cooking". A school \
-topic they are asking about is not an interest.
-- Notes: a subject or topic they find hard or easy ("finds fractions hard"), how they like to \
-learn ("likes diagrams"), or a goal ("preparing for board exams").
-- Never include a name, age, school, place, phone number, email, family member, religion, \
-feelings or anything private.
-- Write each one in plain lowercase English words.
-- If there is nothing, reply {"interests": [], "notes": []}."""
+Use only this student's reply. Do not list school topics they are asking about or anything \
+about another person. Never include a name, age, school, place, phone, email, family member, \
+religion, or other private information. Use plain lowercase English words. If no interest is \
+clear, return {"interests": []}."""
 
 _STYLE = """A school student in India was asked: "Do you like answers short and quick, or \
 step by step?" Read their reply.
@@ -148,38 +112,14 @@ class ProfileLearner:
         self._chat = chat
         self._profiles = profiles
 
-    def nothing(self, profile_id: str) -> Learned:
+    def nothing(self, profile_id: str) -> StudentProfile:
         """Nothing learned: the profile as it is."""
-        return Learned(self._profiles.get(profile_id))
+        return self._profiles.get(profile_id)
 
-    async def learn_from(self, profile_id: str, message: str) -> Learned:
-        """Reads the student's message for what to remember, online. Returns what was added;
-        nothing offline, or when the message is not about the student."""
-        profile = self._profiles.get(profile_id)
-        if not worth_reading(message):
-            return Learned(profile)
-        model = await self._online()
-        if model is None:
-            return Learned(profile)
-        try:
-            data = await _ask_json(model, _LEARN, message[:_MESSAGE_MAX_CHARS], 120)
-        except Exception as error:
-            log_event(
-                logger, "profile.learn_failed", reason=type(error).__name__,
-                level=logging.WARNING,
-            )
-            return Learned(profile)
-        interests = kept_interests(_strings(data, "interests"), message)
-        notes = kept_notes(_strings(data, "notes"), message)
-        learned = self._profiles.learn(profile_id, interests, notes)
-        log_event(
-            logger,
-            "profile.learned",
-            offered=len(_strings(data, "interests")) + len(_strings(data, "notes")),
-            interests=len(learned.interests),
-            notes=len(learned.notes),
-        )
-        return learned
+    async def learn_from(self, profile_id: str, message: str) -> StudentProfile:
+        """Chat learning requires a completed turn and is handled by MemoryService."""
+        _ = message
+        return self._profiles.get(profile_id)
 
     async def read_about(
         self, profile_id: str, asked: AboutAsked, reply: str
@@ -188,7 +128,7 @@ class ProfileLearner:
         profile = self._profiles.get(profile_id)
         read = await self._read(asked, reply)
         if read.kind == "answer" and read.interests:
-            profile = self._profiles.learn(profile_id, interests=read.interests).profile
+            profile = self._profiles.learn(profile_id, interests=read.interests)
         if read.kind == "answer" and read.explain_style:
             profile = self._profiles.update(profile_id, explain_style=read.explain_style)
         log_event(logger, "profile.about_read", asked=asked, kind=read.kind)
@@ -223,7 +163,7 @@ class ProfileLearner:
         model = await self._online()
         if model is not None:
             try:
-                data = await _ask_json(model, _LEARN, text[:_MESSAGE_MAX_CHARS], 120)
+                data = await _ask_json(model, _INTERESTS, text[:_MESSAGE_MAX_CHARS], 60)
             except Exception:
                 data = None
             found = kept_interests(_strings(data, "interests"), text)
@@ -239,12 +179,6 @@ class ProfileLearner:
     async def _online(self) -> ChatModel | None:
         online = getattr(self._chat, "online_model", None)
         return await online() if online is not None else None
-
-
-def worth_reading(message: str) -> bool:
-    """The student's own words about themselves, not an app button's question."""
-    text = message.strip()
-    return bool(text) and not _APP_MESSAGE.match(text) and bool(_ABOUT_ME.search(text))
 
 
 def hobbies_in(text: str) -> tuple[str, ...]:
@@ -304,33 +238,12 @@ def kept_interests(offered: Sequence[str], message: str) -> tuple[str, ...]:
     return tuple(kept)
 
 
-def kept_notes(offered: Sequence[str], message: str) -> tuple[str, ...]:
-    """The notes that are short, about something the message said, and nothing private."""
-    kept: list[str] = []
-    for note in offered:
-        cleaned = " ".join(note.split()).strip(" .")
-        if (
-            cleaned
-            and len(cleaned) <= NOTE_MAX_CHARS
-            and len(cleaned.split()) <= _MAX_NOTE_WORDS
-            and not _PRIVATE.search(cleaned)
-            and _said_in(cleaned, message, any_word=True)
-            and cleaned.lower() not in {k.lower() for k in kept}
-        ):
-            kept.append(cleaned)
-    return tuple(kept)
-
-
-def _said_in(phrase: str, message: str, *, any_word: bool = False) -> bool:
-    """The message says it: every word of an interest, or one real word of a note. A message
-    in another script (Hindi in Devanagari) cannot be compared word for word, so it passes."""
+def _said_in(phrase: str, message: str) -> bool:
+    """Every word of an interest must appear in the student's message."""
     if not message.isascii():
         return True
-    words = [w for w in re.findall(r"[a-z]+", phrase.lower()) if len(w) > 3 or not any_word]
-    if not words:
-        return False
-    found = [_names(message, w) for w in words]
-    return any(found) if any_word else all(found)
+    words = [word for word in re.findall(r"[a-z]+", phrase.lower()) if len(word) > 3]
+    return bool(words) and all(_names(message, word) for word in words)
 
 
 def _a_place_in(phrase: str, message: str) -> bool:

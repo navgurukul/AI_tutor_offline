@@ -44,6 +44,14 @@ When you do send a subject, the backend stores it in the library's format: lower
 | `name` | string, 1–40 chars | Trimmed. Unique on the device, ignoring case. |
 | `class_level` | int 6–12 | The student's class. |
 | `avatar` | string or null | An avatar key the app knows, such as `owl`. It is not an image. |
+| `interests` | list of strings | Durable active interests, oldest first, up to 8 items. Manual values and chat-learned persistent interests share this list. |
+| `hobbies` | list of strings | Compatibility field. The API merges interests and hobbies into the unified interest store; it currently returns this field as an empty list. |
+| `favourite_games` | list of strings | Favourite games, up to 8 items. Stored as active `interest` rows in the `gaming` domain. |
+| `movie_preferences` | list of strings | Movie and TV preferences, up to 8 items, in the `movies_tv` domain. |
+| `preferences_status` | object | Whether the profile has enough onboarding values. |
+| `explain_style` | `"short"` / `"steps"` / null | One-valued preference; chat or manual updates replace it in place. |
+| `onboarded_at` | timestamp or null | When the first-chat questions were completed or skipped. |
+| `notes` | list of strings | Active persistent notes, oldest first, up to 6 items. |
 | `created_at` | timestamp | |
 | `updated_at` | timestamp | |
 
@@ -73,6 +81,18 @@ Errors: `404 PROFILE_NOT_FOUND`.
 ### `PATCH /profiles/{profile_id}`: edit → `200` Profile
 
 Send only the fields that change. `name` and `class` cannot be `null`. `"avatar": null` removes the avatar. A new class applies to chats started after the change; existing chats keep their class.
+
+Personalisation fields are stored in `student_memory`, not by copying values directly into
+legacy profile columns:
+
+- A sent interests, hobbies, game, movie, note or style field is diffed by exact normalized value.
+- Manual removal marks the matching row deleted, preserving it as an extraction blocklist.
+- Re-adding a removed value restores it as active and sets it to `created_by='user'`.
+- Interests and hobbies are unified in `interests` when returned; hobby-only patches append
+  to existing interests rather than replacing them.
+- `favourite_games` and `movie_preferences` remain separate response fields and use their
+  fixed domains.
+- Chat-learned active persistent rows are included in reads automatically.
 
 ```json
 { "class": 10 }
@@ -206,6 +226,37 @@ Every stream ends with exactly one `answer.completed` or exactly one `error`.
 ### Response: JSON (no streaming)
 
 If you send `Accept: application/json`, the response is the finished Turn object (below), returned once the answer is complete. Errors come back as normal HTTP errors.
+
+### `POST /profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/learn` → `200`
+
+Joins the background memory job for a completed online turn. It does not create a job and it
+does not make a second model request.
+
+```json
+{
+  "learned": [
+    { "kind": "interest", "text": "likes cricket" }
+  ],
+  "profile": {
+    "profile_id": "…",
+    "name": "Asha",
+    "interests": ["likes cricket"],
+    "hobbies": [],
+    "notes": []
+  }
+}
+```
+
+The response keeps the existing `learned` and `profile` shape. `learned` contains only active,
+persistent rows activated by that turn's job. It is currently limited to interest and note
+compatibility items. Events, inferred rows, candidates, deleted/expired rows, and duplicate
+memories from earlier turns are not returned.
+
+If no job exists, the memory flag is off, or the turn is not completed, `learned` is `[]`.
+If the job is pending or running, the route waits up to `memory.learn_wait_seconds` (10 seconds
+in `dev.toml`). Timeout also returns `learned: []`; the worker remains running and can finish
+later. Repeated `/learn` calls return the same learned items after a job is complete and never
+enqueue extraction again.
 
 ### Errors before the stream starts (plain HTTP)
 

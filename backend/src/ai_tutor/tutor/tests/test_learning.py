@@ -11,13 +11,11 @@ from ai_tutor.tutor.learning import (
     ProfileLearner,
     hobbies_in,
     kept_interests,
-    kept_notes,
     looks_like_question,
     style_in,
-    worth_reading,
 )
 from ai_tutor.tutor.profiles import ProfileService
-from ai_tutor.tutor.records import MAX_INTERESTS, MAX_NOTES
+from ai_tutor.tutor.records import MAX_NOTES
 
 
 class WithOnline(FakeChatModel):
@@ -41,23 +39,6 @@ def learner(profiles: ProfileService, reply: dict[str, object] | None) -> Profil
     return ProfileLearner(WithOnline(None if reply is None else json.dumps(reply)), profiles)
 
 
-# --- what code keeps ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("message", "worth"),
-    [
-        ("I love football, so what is a force?", True),
-        ("mujhe cricket pasand hai", True),
-        ("What is inertia?", False),
-        ("My answer: the elephant", False),  # the app's practice reply
-        ("Give me an example of this from cricket.", False),  # the app's button
-    ],
-)
-def test_only_the_students_words_about_themselves_are_read(message: str, worth: bool) -> None:
-    assert worth_reading(message) is worth
-
-
 def test_an_interest_must_be_said_and_a_few_plain_words() -> None:
     message = "I love football and I play the tabla"
     offered = ["football", "tabla", "chess", "a very long hobby name here", "football", "c3po"]
@@ -68,15 +49,6 @@ def test_an_interest_must_be_said_and_a_few_plain_words() -> None:
 def test_nothing_private_is_kept() -> None:
     message = "My name is Asha, I live in Pune, my school is DPS and my brother plays cricket"
     assert kept_interests(["pune", "dps school", "brother cricket"], message) == ()
-    assert kept_notes(["lives in pune", "goes to dps school", "name is asha"], message) == ()
-
-
-def test_a_note_must_be_about_what_the_message_said() -> None:
-    message = "fractions are very hard for me"
-
-    assert kept_notes(["finds fractions hard", "loves geometry"], message) == (
-        "finds fractions hard",
-    )
 
 
 def test_hindi_in_devanagari_cannot_be_compared_word_for_word_so_it_passes() -> None:
@@ -119,73 +91,32 @@ def test_a_study_question_is_told_from_an_answer() -> None:
     assert not looks_like_question("I like cricket")
 
 
-# --- learning from a question, online ------------------------------------------------------
-
-
-async def test_the_online_model_learns_hobbies_and_notes_from_a_question(
+async def test_profile_learner_does_not_extract_from_an_unanchored_message(
     profiles: ProfileService,
 ) -> None:
     asha = profiles.create("Asha", 9)
-    reading = learner(
-        profiles,
-        {"interests": ["football", "my school team"], "notes": ["finds fractions hard"]},
+    chat = WithOnline(json.dumps({"interests": ["football"], "notes": []}))
+
+    profile = await ProfileLearner(chat, profiles).learn_from(
+        asha.profile_id, "I love football but fractions are hard for me."
     )
 
-    learned = await reading.learn_from(
-        asha.profile_id, "I love football but fractions are hard for me. What is a ratio?"
-    )
-
-    assert (learned.interests, learned.notes) == (("football",), ("finds fractions hard",))
-    saved = profiles.get(asha.profile_id)
-    assert (saved.interests, saved.notes) == (("football",), ("finds fractions hard",))
-
-
-async def test_offline_nothing_is_learned_and_no_model_is_asked(profiles: ProfileService) -> None:
-    asha = profiles.create("Asha", 9)
-
-    learned = await learner(profiles, None).learn_from(asha.profile_id, "I love football")
-
-    assert (learned.interests, learned.notes) == ((), ())
-
-
-async def test_a_question_not_about_the_student_is_not_sent(profiles: ProfileService) -> None:
-    asha = profiles.create("Asha", 9)
-    chat = WithOnline(json.dumps({"interests": ["inertia"], "notes": []}))
-
-    await ProfileLearner(chat, profiles).learn_from(asha.profile_id, "What is inertia?")
-
+    assert (profile.interests, profile.notes) == ((), ())
     assert chat.asked.requests == []
 
 
-async def test_what_is_known_is_not_learned_twice(profiles: ProfileService) -> None:
-    asha = profiles.create("Asha", 9, interests=["Football"])
-    reading = learner(profiles, {"interests": ["football"], "notes": []})
-
-    learned = await reading.learn_from(asha.profile_id, "I love football")
-
-    assert learned.interests == ()
-    assert profiles.get(asha.profile_id).interests == ("Football",)
-
-
-async def test_a_reply_that_is_not_json_learns_nothing(profiles: ProfileService) -> None:
-    asha = profiles.create("Asha", 9)
-    chat = WithOnline("Sure! The student likes football.")
-
-    learned = await ProfileLearner(chat, profiles).learn_from(asha.profile_id, "I love football")
-
-    assert (learned.interests, learned.notes) == ((), ())
-
-
-def test_learning_keeps_to_the_limits(profiles: ProfileService) -> None:
+def test_profile_service_preserves_values_for_api_layer_caps(profiles: ProfileService) -> None:
     asha = profiles.create("Asha", 9)
 
-    profiles.learn(asha.profile_id, interests=[f"hobby {c}" for c in "abcdefghij"])
-    for n in range(MAX_NOTES + 2):
-        profiles.learn(asha.profile_id, notes=[f"note {n}"])
+    profiles.update(
+        asha.profile_id,
+        interests=[f"hobby {c}" for c in "abcdefghij"],
+        notes=[f"note {n}" for n in range(MAX_NOTES + 2)],
+    )
 
     saved = profiles.get(asha.profile_id)
-    assert len(saved.interests) == MAX_INTERESTS  # full: no more are added
-    assert saved.notes == tuple(f"note {n}" for n in range(2, MAX_NOTES + 2))  # oldest go
+    assert saved.interests == tuple(f"hobby {c}" for c in "abcdefghij")
+    assert saved.notes == tuple(f"note {n}" for n in range(MAX_NOTES + 2))
 
 
 # --- the first chat's questions -------------------------------------------------------------

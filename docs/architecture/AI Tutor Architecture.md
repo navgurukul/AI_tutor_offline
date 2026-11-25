@@ -612,6 +612,7 @@ already in `turns-backend.csv`.
 | 7 | Stream | `ChatModel.stream()` with `generation.temperature` 0.3 and `generation.max_tokens` 400. The Ollama provider adds its own options from its section: `num_ctx` 4096, `keep_alive` -1, `think: false`. | `ttft_ms`, `prefill_ms` |
 | 8 | Relay | Each token goes out as `answer.delta` immediately. No buffering. | – |
 | 9 | Finish | Persist the turn, emit `answer.completed` with the provider's `UsageReport` and the timings, write the CSV row, release the gate | `total_ms`, `answer_chars` |
+| 10 | Memory hook | After `finish_turn` in `TurnService.run()`'s `finally` block, enqueue at most one memory job for a completed online turn. The hook is non-blocking and is a no-op for offline, disabled-memory, errored, cancelled, or unprofiled turns. Extraction starts only after the chat stream ends and a quiet period. | `job_id`, status, counts, latency, prompt version |
 
 **Cancellation.** If the UI aborts the stream (student taps stop, or asks again), Starlette
 cancels the response task. TurnService then closes the `ChatModel` stream so generation stops and
@@ -1961,6 +1962,49 @@ create table ingest_jobs (
   finished_at   text
 );
 create index idx_jobs_status on ingest_jobs(status, created_at);
+
+create table memory_domain (
+  code         text primary key,
+  label        text not null,
+  active       integer not null default 1
+);
+
+create table student_memory (
+  memory_id     text primary key,
+  profile_id    text not null references profiles(profile_id) on delete cascade,
+  kind          text not null check (kind in
+                ('interest','preference','goal','strength','difficulty','activity','event','note')),
+  norm_key      text not null,
+  value         text not null,
+  persistence   text not null check (persistence in ('persistent','temporary')),
+  status        text not null check (status in ('candidate','active','expired','deleted')),
+  confidence    real not null check (confidence between 0 and 1),
+  domain        text not null default 'unclassified' references memory_domain(code),
+  domain_source text not null check (domain_source in ('lexicon','llm','user','unclassified')),
+  evidence_count integer not null default 1,
+  source_turn_id text references turns(turn_id) on delete set null,
+  first_seen_at text not null,
+  last_seen_at  text not null,
+  expires_at    text,
+  created_by    text not null check (created_by in ('llm','rule','user')),
+  unique (profile_id, kind, norm_key)
+);
+create index idx_student_memory_profile_domain_status
+  on student_memory(profile_id, domain, status);
+
+create table memory_extraction_job (
+  job_id         text primary key,
+  profile_id     text not null references profiles(profile_id) on delete cascade,
+  turn_id        text not null unique references turns(turn_id) on delete cascade,
+  status         text not null check (status in ('pending','done','failed','skipped')),
+  attempts       integer not null default 0,
+  prompt_version text,
+  created_at     text not null
+);
+create index idx_memory_job_status
+  on memory_extraction_job(status, created_at);
+create index idx_memory_job_created_at
+  on memory_extraction_job(created_at);
 ```
 
 What is deliberately not stored:
@@ -1981,6 +2025,23 @@ a 1.5B model in the POC. A replay that extends the last prompt exactly is nearly
 student to read**, not context for the model. Changing that is a prompt design change with a
 latency cost (02 §11).
 
+**Student memory is separate from chat context.** The online provider may extract durable
+profile facts from a completed turn, but stage 1 does not inject them into the tutor system
+prompt. Profile reads use active, persistent memory rows; `TurnService.profile_for_prompt()`
+still exposes only user-owned profile values to prompt construction. The offline provider is
+unchanged and memory extraction is disabled in the test profile.
+
+An extraction job is idempotent by `(profile_id, turn_id)`. It waits until the stream ends,
+then observes `memory.quiet_seconds`; gateway refusals are retried up to `memory.max_attempts`.
+The per-minute limit and refusal backoff are in-process, while the daily attempt budget is
+computed from persisted job attempts for the local day. Failed jobs never modify
+`student_memory`. Startup skips stale pending jobs and expires due temporary/inferred rows.
+
+The domain lexicon is versioned as `student-memory-domains-v1`. Every lexicon match wins over
+a model answer; an accepted model domain requires an allowed code and confidence at least
+0.7; otherwise the row stays `unclassified`. `domain_source='user'` corrections are never
+overwritten by a later lexicon or extraction pass.
+
 ### 5. Migrations
 
 - Each database has numbered, forward-only SQL files, owned by the provider that writes it:
@@ -1994,6 +2055,11 @@ latency cost (02 §11).
   (`LIBRARY_UNAVAILABLE`, hint "Install the matching app update"). The update tooling installs app
   and content in an order that never produces this.
 - POC laptops are reinstalled, not migrated. Their single `library.db` mixes both kinds of book.
+- Tutor SQLite migrations are applied in `_MIGRATIONS` inside the tutor storage provider.
+  Migration v9 rebuilds `student_memory` and `memory_extraction_job`, folds v7/v8 projection
+  and call bookkeeping into the unified store, backfills profile values and recreates only
+  indexes used by live queries. A rollback note and `regenerate_legacy_profile_fields()` support
+  v8-compatible restoration.
 
 ### 6. Connections and consistency
 
@@ -2015,6 +2081,8 @@ because a WAL database's committed data can sit in the `-wal` file (05 §5).
 | Data | Kept for | Mechanism |
 |---|---|---|
 | Sessions and turns | `storage.history_retention_days` (30) since last use, or until "Clear history" | Purge on startup and daily |
+| Student memory | Active persistent rows remain until manually removed; temporary events expire in 7 days and inferred rows in 30 days by default | Expiry on startup and in due-memory sweeps |
+| Extraction jobs | Retained with attempt and status history for idempotency and daily budgeting | Stale pending jobs are skipped; finished jobs remain as turn anchors |
 | Ingest jobs | Last 50 finished | Purge on startup |
 | Uploaded PDFs | While their book exists (D-5) | Deleted with the book |
 | `uploads\tmp` | Until the next startup | Emptied on startup |

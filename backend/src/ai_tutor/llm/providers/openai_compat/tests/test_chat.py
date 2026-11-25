@@ -16,6 +16,7 @@ from ai_tutor.llm.providers.openai_compat import (
     OpenAICompatSettings,
     create_chat_model,
 )
+from ai_tutor.tutor.memory.extractor import MemoryExtractor
 
 MODEL = "deepseek-flash"
 BASE_URL = "https://gateway.example/v1"
@@ -56,6 +57,14 @@ async def collect(model: OpenAICompatChatModel) -> list[ChatEvent]:
 
 def answering(*chunks: dict[str, Any] | str) -> Handler:
     return lambda _: httpx.Response(200, content=sse(*chunks))
+
+
+async def test_memory_refusal_does_not_log_gateway_response_text(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "private student text"
+    model = model_with(lambda _: httpx.Response(429, text=secret))
+    with pytest.raises(ModelUnavailable):
+        await MemoryExtractor().extract(model, secret)
+    assert secret not in caplog.text
 
 
 async def test_it_streams_the_reply_then_reports_the_token_counts() -> None:

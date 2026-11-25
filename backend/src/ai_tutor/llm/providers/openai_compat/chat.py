@@ -16,6 +16,7 @@ from typing import Any, Literal
 import httpx
 
 from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TutorError
+from ai_tutor.common.logs import private_model_input
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.types import ComponentHealth
@@ -145,7 +146,10 @@ class OpenAICompatChatModel:
                         break
                     chunk = _decode(data)
                     if "error" in chunk:
-                        logger.warning("%s failed mid-answer: %s", self.id, _error_text(chunk))
+                        if private_model_input.get():
+                            logger.warning("%s failed mid-answer", self.id)
+                        else:
+                            logger.warning("%s failed mid-answer: %s", self.id, _error_text(chunk))
                         raise ModelUnavailable(*COULD_NOT_ANSWER)
                     if isinstance(chunk.get("usage"), dict):
                         usage = chunk["usage"]
@@ -186,7 +190,10 @@ class OpenAICompatChatModel:
             413: "the question was too long",
             429: "too many requests",
         }.get(status, "the request failed")
-        logger.warning("%s answered %s (%s): %s", self.id, status, why, body[:200])
+        if private_model_input.get():
+            logger.warning("%s answered %s (%s)", self.id, status, why)
+        else:
+            logger.warning("%s answered %s (%s): %s", self.id, status, why, body[:200])
         error = ModelUnavailable(*(NOT_SET_UP if status in (401, 403) else COULD_NOT_ANSWER))
         if status in (401, 403):
             error.retry_after_s = TOKEN_REFUSED_RETRY_S

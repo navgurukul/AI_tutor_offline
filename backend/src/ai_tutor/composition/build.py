@@ -32,6 +32,8 @@ from ai_tutor.tutor import (
     TurnService,
 )
 from ai_tutor.tutor.learning import ProfileLearner
+from ai_tutor.tutor.memory.service import MemoryService, MemorySettings
+from ai_tutor.tutor.memory.store import MemoryStore
 from ai_tutor.tutor.practice import PracticeService
 
 logger = logging.getLogger(__name__)
@@ -57,19 +59,24 @@ class Services:
     practice: PracticeService | None = None
     curriculum: Curriculum | None = None
     learner: ProfileLearner | None = None
+    memory: MemoryService | None = None
 
     async def aclose(self) -> None:
         try:
             self.turns.close()
         finally:
             try:
-                await self.chat_model.aclose()
+                if self.memory is not None:
+                    await self.memory.aclose()
             finally:
                 try:
-                    if self.rag is not None:
-                        await self.rag.aclose()
+                    await self.chat_model.aclose()
                 finally:
-                    self.store.close()
+                    try:
+                        if self.rag is not None:
+                            await self.rag.aclose()
+                    finally:
+                        self.store.close()
 
 
 async def build(
@@ -115,6 +122,9 @@ async def build(
         else None
     )
     policy = TurnPolicy(generation=generation, context=context, prompts=prompts, online=online)
+    memory_settings = read_settings(
+        MemorySettings, profile.section("memory", required=False), "memory"
+    )
     store = SqliteTutorStore(tutor_db if tutor_db is not None else tutor_db_path())
     try:
         # Last, as it may open connections: closed again if the template set fails to load.
@@ -124,6 +134,36 @@ async def build(
         raise
     profiles = ProfileService(store)
     sessions = SessionService(store)
+    memory_model: ChatModel | None = None
+    try:
+        if memory_settings.enabled and memory_settings.extractor_model:
+            chat_settings = profile.section("chat_model")
+            primary = (
+                chat_settings.get("primary")
+                if chat_settings.get("provider") == "hybrid" else chat_settings
+            )
+            if (
+                isinstance(primary, Mapping)
+                and primary.get("model") != memory_settings.extractor_model
+            ):
+                if primary.get("provider") != "openai_compat":
+                    raise ProfileError(
+                        "memory.extractor_model requires an online OpenAI-compatible model"
+                    )
+                values = dict(primary)
+                values["model"] = memory_settings.extractor_model
+                factory = load_factory("llm", "openai_compat", "create_chat_model", section="memory")
+                memory_model = factory(values, ProviderContext("memory"))
+    except BaseException:
+        await chat_model.aclose()
+        store.close()
+        raise
+    memory = (
+        MemoryService(
+            MemoryStore(store), chat_model, settings=memory_settings, model_override=memory_model
+        )
+        if memory_settings.enabled else None
+    )
     rag: RagComponents | None = None
     try:
         knowledge_base: KnowledgeBase
@@ -134,11 +174,21 @@ async def build(
         else:
             knowledge_base = _create(profile, "knowledge_base", "rag", "create_knowledge_base")
         curriculum = Curriculum.load()
+        if memory is not None:
+            try:
+                await memory.start()
+            except Exception as error:
+                logger.warning("Memory startup failed: %s", type(error).__name__)
+                await memory.aclose()
+                memory = None
         turns = TurnService(
-            chat_model, knowledge_base, sessions, policy, turn_log, curriculum=curriculum
+            chat_model, knowledge_base, sessions, policy, turn_log, curriculum=curriculum,
+            memory=memory,
         )
     except BaseException:
         try:
+            if memory is not None:
+                await memory.aclose()
             await chat_model.aclose()
         finally:
             try:
@@ -150,7 +200,7 @@ async def build(
     practice = PracticeService(chat_model)
     return Services(
         profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
-        ProfileLearner(chat_model, profiles),
+        ProfileLearner(chat_model, profiles), memory,
     )
 
 

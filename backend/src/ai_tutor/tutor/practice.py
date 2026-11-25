@@ -42,7 +42,6 @@ _UNSURE = re.compile(
     r"maybe|perhaps|both|but|except|than)\b",
     re.I,
 )
-_JSON = re.compile(r"\{.*\}", re.S)
 # "Practice question:", "**Quick Practice Question:**" and the like, at the start of a line.
 _PRACTICE = re.compile(
     r"(?:^|\n)[ \t>*_#-]*(?:quick\s+)?practice\s+question\s*[:*_]*\s*:?[ \t*_]*", re.I
@@ -357,14 +356,21 @@ async def _ask_json(
         async for event in model.stream(request):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
-    found = _JSON.search("".join(parts))
-    if not found:
-        return None
-    try:
-        data = json.loads(found.group())
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+    return _first_json_object("".join(parts))
+
+
+def _first_json_object(text: str) -> dict[str, object] | None:
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(text):
+        if character != "{":
+            continue
+        try:
+            data, _ = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
 def _text(value: object) -> str | None:

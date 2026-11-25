@@ -5,10 +5,12 @@
     are skipped, but the folder names themselves are still listed.
 
 .EXAMPLE
-    .\Write-Tree.ps1
-    .\Write-Tree.ps1 -RootPath C:\code\myproj -OutputFile tree.md
-    .\Write-Tree.ps1 -DirsOnly                 # only directories
-    .\Write-Tree.ps1 -MarkdownFence            # wrap output in ``` fences
+    scripts\get-project-tree.ps1
+    scripts\get-project-tree.ps1 -RootPath C:\code\myproj -OutputFile tree.md
+    scripts\get-project-tree.ps1 -DirsOnly                 # only directories
+    scripts\get-project-tree.ps1 -MarkdownFence            # wrap output in ``` fences
+    scripts\get-project-tree.ps1 -IgnoreEntirely @('.git', '.claude', '.github', '.pytest_cache', '.idea','.vscode', '__pycache__')
+                                               # hide these folders completely
 #>
 
 [CmdletBinding()]
@@ -16,7 +18,10 @@ param(
     [string]$RootPath   = (Get-Location).Path,
     [string]$OutputFile = 'tree.md',
     [switch]$DirsOnly,
-    [switch]$MarkdownFence
+    [switch]$MarkdownFence,
+    # Extra names (wildcards allowed) whose folder name AND contents are
+    # both omitted. Added to $IgnoreEntirelyDirNames below.
+    [string[]]$IgnoreEntirely = @()
 )
 
 # Folders whose CONTENTS are skipped. Their names are still emitted.
@@ -36,9 +41,22 @@ $IgnoreDirNames = @(
     '.gradle', 'target', '.terraform'
 )
 
+# Folders whose name AND contents are BOTH skipped (nothing is emitted).
+# Empty by default; customize here or pass -IgnoreEntirely @('a','b').
+$IgnoreEntirelyDirNames = @()
+$IgnoreEntirelyDirNames += $IgnoreEntirely
+
 function Test-IgnoredDirectoryName {
     param([string]$Name)
     foreach ($pattern in $IgnoreDirNames) {
+        if ($Name -like $pattern) { return $true }
+    }
+    return $false
+}
+
+function Test-IgnoredEntirelyDirectoryName {
+    param([string]$Name)
+    foreach ($pattern in $IgnoreEntirelyDirNames) {
         if ($Name -like $pattern) { return $true }
     }
     return $false
@@ -54,6 +72,8 @@ function Get-TreeLines {
         $children = @(
             Get-ChildItem -LiteralPath $Directory.FullName -Force -ErrorAction Stop |
                 Where-Object { -not $DirsOnly.IsPresent -or $_.PSIsContainer } |
+                # Drop folders that are ignored entirely (name + contents).
+                Where-Object { -not ($_.PSIsContainer -and (Test-IgnoredEntirelyDirectoryName -Name $_.Name)) } |
                 Sort-Object @{ Expression = { -not $_.PSIsContainer } },
                             @{ Expression = { $_.Name.ToLowerInvariant() } }
         )

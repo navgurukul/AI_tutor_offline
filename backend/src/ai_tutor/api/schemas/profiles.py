@@ -40,9 +40,9 @@ class ProfileCreate(BaseModel):
     class_level: ClassLevel = Field(validation_alias=CLASS_ALIASES)
     avatar: Avatar | None = None
     interests: Interests = Field(default_factory=list)
-    hobbies: list[str] = Field(default_factory=list)
-    favourite_games: list[str] = Field(default_factory=list)
-    movie_preferences: list[str] = Field(default_factory=list)
+    hobbies: Interests = Field(default_factory=list)
+    favourite_games: Interests = Field(default_factory=list)
+    movie_preferences: Interests = Field(default_factory=list)
     explain_style: ExplainStyle | None = Field(
         default=None, description="`short`: quick answers; `steps`: step by step, with examples."
     )
@@ -67,9 +67,9 @@ class ProfileUpdate(BaseModel):
     class_level: ClassLevel | None = Field(default=None, validation_alias=CLASS_ALIASES)
     avatar: Avatar | None = None
     interests: Interests | None = None
-    hobbies: list[str] | None = None
-    favourite_games: list[str] | None = None
-    movie_preferences: list[str] | None = None
+    hobbies: Interests | None = None
+    favourite_games: Interests | None = None
+    movie_preferences: Interests | None = None
     explain_style: ExplainStyle | None = Field(
         default=None, description="`short`: quick answers; `steps`: step by step, with examples."
     )

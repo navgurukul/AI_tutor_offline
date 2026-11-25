@@ -14,6 +14,7 @@ from ai_tutor.api.schemas.profiles import (
     ProfileList,
     ProfileUpdate,
 )
+from ai_tutor.tutor.records import MAX_INTERESTS, MAX_NOTES
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -116,7 +117,7 @@ async def read_about_reply(
     read, profile = await learner.read_about(profile_id, body.asked, body.reply)
     return AboutReplyResult(
         kind=read.kind,
-        interests=list(read.interests),
+        interests=list(read.interests[:MAX_INTERESTS]),
         explain_style=read.explain_style,
         profile=_profile(profile),
     )
@@ -134,14 +135,14 @@ def _profile(profile: tutor.StudentProfile) -> Profile:
         name=profile.name,
         class_level=profile.class_level,
         avatar=profile.avatar,
-        interests=list(profile.interests),
-        hobbies=list(profile.hobbies),
-        favourite_games=list(profile.favourite_games),
-        movie_preferences=list(profile.movie_preferences),
+        interests=list(profile.interests[:MAX_INTERESTS]),
+        hobbies=[],
+        favourite_games=list(profile.favourite_games[:MAX_INTERESTS]),
+        movie_preferences=list(profile.movie_preferences[:MAX_INTERESTS]),
         preferences_status=PreferencesStatus(**profile.preferences_status),
         explain_style=profile.explain_style,
         onboarded_at=profile.onboarded_at,
-        notes=list(profile.notes),
+        notes=list(profile.notes[:MAX_NOTES]),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )

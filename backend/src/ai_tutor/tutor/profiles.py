@@ -4,13 +4,10 @@ first chat), and study notes the online tutor learned from their own words. The 
 how every answer is pitched, and its sessions and turns belong to it."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from ai_tutor.common.ids import new_id
 from ai_tutor.tutor.records import (
     INTEREST_MAX_CHARS,
-    MAX_INTERESTS,
-    MAX_NOTES,
     NOTE_MAX_CHARS,
     UNSET,
     ExplainStyle,
@@ -20,15 +17,6 @@ from ai_tutor.tutor.records import (
     Unset,
     now,
 )
-
-
-@dataclass(frozen=True)
-class Learned:
-    """What was added to a profile: only what it did not have already."""
-
-    profile: StudentProfile
-    interests: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
 
 
 class ProfileService:
@@ -53,21 +41,20 @@ class ProfileService:
         the profile is onboarded at once. Either one skipped: the first chat asks it.
         """
         created = now()
-        kept_interests = clean_interests(interests)
-        kept_hobbies = clean_interests(hobbies)
+        kept_interests = clean_interests((*interests, *hobbies))
         kept_games = clean_interests(favourite_games)
         kept_movies = clean_interests(movie_preferences)
         profile = StudentProfile(
             new_id(), _clean(name), class_level, avatar, created, created,
             interests=kept_interests,
-            hobbies=kept_hobbies,
+            hobbies=(),
             favourite_games=kept_games,
             movie_preferences=kept_movies,
             explain_style=explain_style,
             onboarded_at=created if kept_interests and explain_style else None,
         )
         self._store.add_profile(profile)
-        return profile
+        return self._store.profile(profile.profile_id)
 
     def get(self, profile_id: str) -> StudentProfile:
         return self._store.profile(profile_id)
@@ -115,27 +102,18 @@ class ProfileService:
             updated_at=stamp,
         )
 
-    def learn(
-        self, profile_id: str, interests: Sequence[str] = (), notes: Sequence[str] = ()
-    ) -> Learned:
-        """Adds what the tutor learned to the profile: interests it does not have yet, while
-        there is room, and notes it does not have yet, the oldest dropped when full."""
+    def learn(self, profile_id: str, interests: Sequence[str] = ()) -> StudentProfile:
+        """Adds new interests without applying the API's display cap."""
         profile = self._store.profile(profile_id)
         known = {i.casefold() for i in profile.interests}
-        new_interests = [
-            i for i in clean_interests(interests) if i.casefold() not in known
-        ][: max(0, MAX_INTERESTS - len(profile.interests))]
-        known_notes = {n.casefold() for n in profile.notes}
-        new_notes = [n for n in clean_notes(notes) if n.casefold() not in known_notes]
-        if not new_interests and not new_notes:
-            return Learned(profile)
-        updated = self._store.update_profile(
+        new_interests = [i for i in clean_interests(interests) if i.casefold() not in known]
+        if not new_interests:
+            return profile
+        return self._store.update_profile(
             profile_id,
-            interests=(*profile.interests, *new_interests) if new_interests else UNSET,
-            notes=(*profile.notes, *new_notes)[-MAX_NOTES:] if new_notes else UNSET,
+            interests=(*profile.interests, *new_interests),
             updated_at=now(),
         )
-        return Learned(updated, tuple(new_interests), tuple(new_notes))
 
     def delete(self, profile_id: str) -> None:
         """Deletes the profile with all its sessions and turns."""
@@ -143,8 +121,7 @@ class ProfileService:
 
 
 def clean_interests(interests: Sequence[str]) -> tuple[str, ...]:
-    """Each interest with its spaces tidied and cut to length, repeats (in any case) and blanks
-    dropped, at most MAX_INTERESTS of them, in the order given."""
+    """Tidy and truncate values, dropping blanks and repeats while preserving order."""
     kept: list[str] = []
     seen: set[str] = set()
     for interest in interests:
@@ -152,11 +129,11 @@ def clean_interests(interests: Sequence[str]) -> tuple[str, ...]:
         if cleaned and cleaned.casefold() not in seen:
             seen.add(cleaned.casefold())
             kept.append(cleaned)
-    return tuple(kept[:MAX_INTERESTS])
+    return tuple(kept)
 
 
 def clean_notes(notes: Sequence[str]) -> tuple[str, ...]:
-    """As clean_interests, for study notes: the newest MAX_NOTES of them, oldest first."""
+    """Tidy and truncate study notes, dropping blanks and repeats while preserving order."""
     kept: list[str] = []
     seen: set[str] = set()
     for note in notes:
@@ -164,7 +141,7 @@ def clean_notes(notes: Sequence[str]) -> tuple[str, ...]:
         if cleaned and cleaned.casefold() not in seen:
             seen.add(cleaned.casefold())
             kept.append(cleaned)
-    return tuple(kept[-MAX_NOTES:])
+    return tuple(kept)
 
 
 def _clean(name: str) -> str:

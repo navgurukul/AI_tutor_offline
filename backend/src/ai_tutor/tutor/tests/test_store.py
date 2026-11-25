@@ -196,15 +196,26 @@ def test_what_the_student_told_the_tutor_is_kept(store: SqliteTutorStore) -> Non
         onboarded=True,
     )
 
-    # tidy, once, at most 8
-    assert updated.interests == ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f")
+    # Tidy and deduplicate in storage; the API applies its display cap.
+    assert updated.interests == ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f", "g")
     assert updated == profiles.get(asha.profile_id)
     assert updated.explain_style == "steps"
     assert updated.onboarded_at is not None
     again = profiles.update(asha.profile_id, onboarded=False, explain_style=None)
     assert (again.onboarded_at, again.explain_style, again.interests) == (
-        None, None, ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f"),
+        None, None, ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f", "g"),
     )
+
+
+def test_profile_edit_can_remove_values_beyond_the_api_response_cap(
+    store: SqliteTutorStore,
+) -> None:
+    profiles = ProfileService(store)
+    profile = profiles.create("Asha", 9, interests=[f"interest-{index}" for index in range(9)])
+
+    updated = profiles.update(profile.profile_id, interests=profile.interests[:8])
+
+    assert updated.interests == profile.interests[:8]
 
 
 def test_a_database_from_before_interests_gains_them_and_keeps_its_profiles(
@@ -270,7 +281,7 @@ def test_profile_personalization_preferences_and_completion_status(
     assert asha.movie_preferences == ()
     assert asha.preferences_status == {
         "is_complete": False,
-        "missing_fields": ["hobbies", "favourite_games", "movie_preferences"],
+        "missing_fields": ["favourite_games", "movie_preferences"],
     }
 
     # 2. Partial update: add movie_preferences without overwriting interests
@@ -279,7 +290,7 @@ def test_profile_personalization_preferences_and_completion_status(
     assert updated.movie_preferences == ("sci-fi", "animation")
     assert updated.preferences_status == {
         "is_complete": False,
-        "missing_fields": ["hobbies", "favourite_games"],
+        "missing_fields": ["favourite_games"],
     }
 
     # 3. Add remaining fields -> is_complete becomes True

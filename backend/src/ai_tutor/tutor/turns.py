@@ -44,6 +44,7 @@ from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDel
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.openers import OpenerFilter
+from ai_tutor.tutor.memory.service import MemoryService
 from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
 from ai_tutor.tutor.practice import PracticeFilter, practice_question
 from ai_tutor.tutor.prompts import (
@@ -209,6 +210,7 @@ class TurnService:
         policy: TurnPolicy,
         turn_log: TurnLog | None = None,
         curriculum: Curriculum | None = None,
+        memory: MemoryService | None = None,
     ) -> None:
         self._chat = chat
         self._curriculum = curriculum or Curriculum()
@@ -216,6 +218,7 @@ class TurnService:
         self._sessions = sessions
         self._policy = policy
         self._turn_log = turn_log or NoTurnLog()
+        self._memory = memory
         self._templates = TemplateSet.load(policy.prompts.template_set)
         self._online_templates = (
             TemplateSet.load(policy.online.prompts.template_set) if policy.online else None
@@ -260,7 +263,7 @@ class TurnService:
         logs.profile_id.set(profile_id)
         logs.session_id.set(session_id)
         try:
-            profile = self._sessions.profile(profile_id)
+            profile = self._sessions.profile_for_prompt(profile_id)
             existing = None if session_id is None else self._sessions.get(profile_id, session_id)
             turn_id, health_ms = await self._claim()
         except TutorError as error:
@@ -288,6 +291,14 @@ class TurnService:
             seq = self._sessions.add_turn(past)
         except BaseException:
             self._claimed = None
+            if self._memory is not None:
+                try:
+                    self._memory.chat_ended()
+                except Exception as error:
+                    log_event(
+                        logger, "memory.hook_failed", reason=type(error).__name__,
+                        level=logging.WARNING,
+                    )
             if existing is None and session is not None:
                 with contextlib.suppress(Exception):  # the store is likely what failed
                     self._sessions.delete(profile_id, session.session_id)
@@ -331,6 +342,11 @@ class TurnService:
         if self._busy():
             raise TurnInProgress(*BUSY)
         self._abandon()  # a turn accepted earlier whose answer never started: this one replaces it
+        if self._memory is not None:
+            try:
+                self._memory.chat_started()
+            except Exception as error:
+                log_event(logger, "memory.hook_failed", reason=type(error).__name__, level=logging.WARNING)
         turn_id = new_id()
         self._claimed, self._claimed_at = turn_id, math.inf  # before the first await
         checking = time.perf_counter()
@@ -342,6 +358,11 @@ class TurnService:
                 )
         except BaseException:
             self._claimed = None
+            if self._memory is not None:
+                try:
+                    self._memory.chat_ended()
+                except Exception as error:
+                    log_event(logger, "memory.hook_failed", reason=type(error).__name__, level=logging.WARNING)
             raise
         self._claimed_at = time.monotonic()
         logs.turn_id.set(turn_id)
@@ -363,6 +384,7 @@ class TurnService:
             used: _Prompt | None = None  # the prompt of the model that answered, once known
             parts: list[str] = []
             sent: list[Passage] = []
+            answered_online: bool | None = None
             try:
                 yield TurnStarted(
                     turn.turn_id,
@@ -554,6 +576,10 @@ class TurnService:
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 
+                answered_online = (
+                    completed.online
+                    or (completed.model or self._chat.id).startswith("openai_compat:")
+                )
                 if completed.online and online is not None:
                     # The record and the stored sources say what the online model read.
                     used, sent = online, list(online.passages)
@@ -582,6 +608,15 @@ class TurnService:
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 meter.fill(turn.past, "".join(parts), tuple(sent))
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
+                if self._memory is not None:
+                    try:
+                        self._memory.chat_ended()
+                        self._memory.on_turn_completed(turn.past, online=answered_online)
+                    except Exception as error:
+                        log_event(
+                            logger, "memory.hook_failed", reason=type(error).__name__,
+                            level=logging.WARNING,
+                        )
                 if self._turn_log.captures_prompts and used is not None:
                     self._turn_log.capture(meter.capture(used.request, "".join(parts)))
 
@@ -767,6 +802,11 @@ class TurnService:
         self._waiting = self._claimed = None
         turn.past.status, turn.past.completed_at = "cancelled", now()
         self._sessions.finish_turn(turn.past)
+        if self._memory is not None:
+            try:
+                self._memory.chat_ended()
+            except Exception as error:
+                log_event(logger, "memory.hook_failed", reason=type(error).__name__, level=logging.WARNING)
         context.run(log_event, logger, "turn.stage", stage="abandoned", level=logging.INFO)
         context.run(self._turn_log.record, self._meter(turn).record(answer_chars=0))
 

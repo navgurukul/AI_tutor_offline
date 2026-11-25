@@ -78,8 +78,6 @@ class StudentProfile:
         missing = []
         if not self.interests:
             missing.append("interests")
-        if not self.hobbies:
-            missing.append("hobbies")
         if not self.favourite_games:
             missing.append("favourite_games")
         if not self.movie_preferences:
@@ -176,6 +174,7 @@ class TutorStore(Protocol):
     # Profiles
     def add_profile(self, profile: StudentProfile) -> None: ...  # ProfileNameTaken
     def profile(self, profile_id: str) -> StudentProfile: ...  # ProfileNotFound
+    def profile_for_prompt(self, profile_id: str) -> StudentProfile: ...  # ProfileNotFound
     def profiles(self, limit: int, offset: int) -> Page[StudentProfile]: ...
     def update_profile(
         self,

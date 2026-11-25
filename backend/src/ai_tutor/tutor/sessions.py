@@ -77,6 +77,10 @@ class SessionService:
         """Raises ProfileNotFound if there is no such profile."""
         return self._store.profile(profile_id)
 
+    def profile_for_prompt(self, profile_id: str) -> StudentProfile:
+        """Return the existing user-entered personalization, excluding extracted memory."""
+        return self._store.profile_for_prompt(profile_id)
+
     def class_level(self, profile_id: str) -> int:
         """The profile's class. Raises ProfileNotFound if there is no such profile."""
         return self._store.profile(profile_id).class_level

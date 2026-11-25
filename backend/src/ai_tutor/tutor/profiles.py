@@ -2,7 +2,16 @@
 answer is pitched, and its sessions and turns belong to it."""
 
 from ai_tutor.common.ids import new_id
-from ai_tutor.tutor.records import UNSET, Page, StudentProfile, TutorStore, Unset, now
+from ai_tutor.tutor.records import (
+    UNSET,
+    Page,
+    PrivacyAnswer,
+    PrivacyChoice,
+    StudentProfile,
+    TutorStore,
+    Unset,
+    now,
+)
 
 
 class ProfileService:
@@ -37,6 +46,12 @@ class ProfileService:
         return self._store.update_profile(
             profile_id, name=name, class_level=class_level, avatar=avatar, updated_at=now()
         )
+
+    def answer_privacy(
+        self, profile_id: str, version: str, choice: PrivacyChoice
+    ) -> StudentProfile:
+        """Records the policy version the student was shown and their choice, as of now."""
+        return self._store.set_privacy(profile_id, PrivacyAnswer(version, choice, now()))
 
     def delete(self, profile_id: str) -> None:
         """Deletes the profile with all its sessions and turns."""

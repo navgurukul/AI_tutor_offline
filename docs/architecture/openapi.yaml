@@ -179,6 +179,29 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v2/profiles/{profile_id}/privacy:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    put:
+      tags: [profiles]
+      operationId: answerPrivacy
+      summary: >-
+        Records the privacy policy version shown before the first chat and the student's choice.
+        Sent again for a newer policy version, or when the student changes their choice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivacyAnswer' }
+      responses:
+        '200':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /api/v2/profiles/{profile_id}/sessions:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
@@ -903,7 +926,7 @@ components:
 
     Profile:
       type: object
-      required: [profile_id, name, class_level, avatar, created_at, updated_at]
+      required: [profile_id, name, class_level, avatar, created_at, updated_at, privacy]
       properties:
         profile_id: { $ref: '#/components/schemas/HexId' }
         name: { type: string }
@@ -911,6 +934,32 @@ components:
         avatar: { type: [string, 'null'] }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
+        privacy:
+          description: The privacy points the student last answered; null until they do.
+          oneOf:
+            - $ref: '#/components/schemas/ProfilePrivacy'
+            - type: 'null'
+
+    ProfilePrivacy:
+      type: object
+      required: [version, choice, answered_at]
+      properties:
+        version: { type: string }
+        choice: { $ref: '#/components/schemas/PrivacyChoice' }
+        answered_at: { $ref: '#/components/schemas/Timestamp' }
+
+    PrivacyChoice:
+      type: string
+      enum: [agreed, skipped]
+      description: 'agreed: to the personal questions. skipped: the tutor without them.'
+
+    PrivacyAnswer:
+      type: object
+      additionalProperties: false
+      required: [version, choice]
+      properties:
+        version: { type: string, minLength: 1, maxLength: 40, pattern: '^[0-9A-Za-z][0-9A-Za-z.-]*$', example: 2026-11-25-draft, description: The privacy policy version the app showed. }
+        choice: { $ref: '#/components/schemas/PrivacyChoice' }
 
     ProfileCreate:
       type: object

@@ -38,6 +38,7 @@ from ai_tutor.tutor.records import (
     UNSET,
     Page,
     PastTurn,
+    PrivacyAnswer,
     Session,
     StudentProfile,
     Unset,
@@ -107,9 +108,16 @@ _MIGRATIONS: tuple[str, ...] = (
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     # How a guardrail changed a turn's answer (PastTurn.guardrail).
     ("turns", "guardrail", "TEXT"),
+    # The privacy points the student answered (StudentProfile.privacy): all three, or none.
+    ("profiles", "privacy_version", "TEXT"),
+    ("profiles", "privacy_choice", "TEXT"),
+    ("profiles", "privacy_answered_at", "TEXT"),
 )
 
-_PROFILE_COLUMNS = "profile_id, name, class_level, avatar, created_at, updated_at"
+_PROFILE_COLUMNS = (
+    "profile_id, name, class_level, avatar, created_at, updated_at, "
+    "privacy_version, privacy_choice, privacy_answered_at"
+)
 _SESSION_COLUMNS = (
     "session_id, profile_id, class_level, subject, language, title, turn_count, "
     "created_at, updated_at"
@@ -222,10 +230,12 @@ class SqliteTutorStore:
         with self._write() as conn:
             try:
                 conn.execute(
-                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
+                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile.profile_id, profile.name, profile.class_level, profile.avatar,
                         _iso(profile.created_at), _iso(profile.updated_at),
+                        *_privacy_values(profile.privacy),
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -268,6 +278,15 @@ class SqliteTutorStore:
             except sqlite3.IntegrityError as exc:
                 raise _name_taken(exc) from exc
             if not updated:
+                raise ProfileNotFound(*PROFILE_NOT_FOUND)
+        return self.profile(profile_id)
+
+    def set_privacy(self, profile_id: str, answer: PrivacyAnswer) -> StudentProfile:
+        changes = dict(zip(_PRIVACY_FIELDS, _privacy_values(answer), strict=True))
+        with self._write() as conn:
+            if not _update(
+                conn, "profiles", changes, answer.answered_at, "profile_id = ?", (profile_id,)
+            ):
                 raise ProfileNotFound(*PROFILE_NOT_FOUND)
         return self.profile(profile_id)
 
@@ -498,6 +517,26 @@ def _profile(row: sqlite3.Row) -> StudentProfile:
         avatar=row["avatar"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
+        privacy=_privacy(row),
+    )
+
+
+_PRIVACY_FIELDS = ("privacy_version", "privacy_choice", "privacy_answered_at")
+
+
+def _privacy_values(answer: PrivacyAnswer | None) -> tuple[str | None, str | None, str | None]:
+    if answer is None:
+        return None, None, None
+    return answer.version, answer.choice, _iso(answer.answered_at)
+
+
+def _privacy(row: sqlite3.Row) -> PrivacyAnswer | None:
+    if row["privacy_version"] is None:
+        return None
+    return PrivacyAnswer(
+        version=row["privacy_version"],
+        choice=row["privacy_choice"],
+        answered_at=datetime.fromisoformat(row["privacy_answered_at"]),
     )
 
 

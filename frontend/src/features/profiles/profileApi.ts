@@ -10,6 +10,13 @@ export function toUserProfile(profile: Profile): UserProfile {
     animalId: profile.avatar ?? '',
     classNum: profile.class_level as ClassNum,
     createdAt: Date.parse(profile.created_at),
+    privacy: profile.privacy
+      ? {
+          version: profile.privacy.version,
+          choice: profile.privacy.choice,
+          answeredAt: Date.parse(profile.privacy.answered_at),
+        }
+      : null,
   };
 }
 

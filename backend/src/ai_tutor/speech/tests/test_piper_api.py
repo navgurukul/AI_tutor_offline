@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import sys
@@ -42,13 +43,19 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: 
         response = client.post(
             "/api/v1/speech/tts",
             json={"text": "Hello there.", "voice_id": "en-IN-test", "speed": 1.25},
-            headers={"X-Turn-Id": "turn-123", "X-Chunk-Id": "1"},
+            headers={
+                "X-Turn-Id": "turn-123",
+                "X-Chunk-Id": "1",
+                "X-Request-Id": "request-123",
+            },
         )
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/wav"
     assert response.headers["x-audio-duration-ms"] == "500"
     assert int(response.headers["x-synthesis-ms"]) >= 0
+    assert response.headers["x-request-id"] == "request-123"
+    assert response.headers["x-audio-sha256"] == hashlib.sha256(response.content).hexdigest()
     with wave.open(BytesIO(response.content), "rb") as audio:
         assert audio.getframerate() == 22050
         assert audio.getnframes() == 11025
@@ -179,12 +186,14 @@ def test_tts_audio_input_and_segment_metadata_match_for_math_and_currency(
         "/api/v1/speech/tts",
         json={"text": source},
         headers={
-            "X-Turn-Id": "math-turn",
+            "X-Request-Id": "math-request",
+            "X-Turn-Id": "math-diagnostic",
             "X-Chunk-Id": "7",
         },
     )
 
     assert response.status_code == 200
+    assert response.headers["X-Request-Id"] == "math-request"
     assert provider.calls == [(expected, None)]
     segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
     assert [segment["spoken"] for segment in segments] == [expected]
@@ -206,7 +215,7 @@ def test_fenced_math_tts_api_passes_formula_to_provider_and_metadata() -> None:
     response = client.post(
         "/api/v1/speech/tts",
         json={"text": source},
-        headers={"X-Turn-Id": "turn-math", "X-Chunk-Id": "3"},
+        headers={"X-Request-Id": "fenced-math", "X-Turn-Id": "turn-math", "X-Chunk-Id": "3"},
     )
 
     assert response.status_code == 200

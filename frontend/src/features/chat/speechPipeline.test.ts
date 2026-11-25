@@ -392,6 +392,70 @@ describe('SpeechPipeline', () => {
     }
   });
 
+  it('sends the runner response chunks to TTS in the same order without currency text', async () => {
+    const source = 'A runner covers 100 meters in 10 seconds. Calculate the average speed.';
+    const expected = [
+      'A runner covers 100 meters in 10 seconds.',
+      'Calculate the average speed.',
+    ];
+    const player = new FakePlayer();
+    const requests: string[] = [];
+    const started: SpokenChunk[] = [];
+    const send = vi.spyOn(http, 'send').mockImplementation(async (_path, init) => {
+      const body = JSON.parse(String(init.body)) as { text: string };
+      requests.push(body.text);
+      const bytes = new TextEncoder().encode(body.text);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const requestId = (init.headers as Record<string, string>)['X-Request-Id'];
+      return new Response(new Blob([bytes]), {
+        headers: { 'X-Request-Id': requestId ?? '', 'X-Audio-Sha256': hash },
+      });
+    });
+    const pipeline = new SpeechPipeline({
+      player,
+      responseId: 'runner-response',
+      onChunkStart: (chunk) => started.push(chunk),
+    });
+    pipeline.beginTurn('runner-turn');
+
+    try {
+      await pipeline.push(source);
+      await pipeline.finishResponse();
+      await pipeline.close();
+      await pipeline.whenDrained();
+
+      expect(requests).toEqual(expected);
+      expect(await Promise.all(player.clips.map((clip) => clip.text()))).toEqual(expected);
+      expect(started.map((chunk) => chunk.responseId)).toEqual([
+        'runner-response',
+        'runner-response',
+      ]);
+      expect(started.map((chunk) => chunk.playbackOrder)).toEqual([1, 2]);
+      expect(started.map((chunk) => chunk.audioSha256)).toEqual(
+        await Promise.all(
+          expected.map(async (text) => {
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+            return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+          }),
+        ),
+      );
+      expect(started.every((chunk) => chunk.requestId)).toBe(true);
+      expect(new Set(started.map((chunk) => chunk.requestId)).size).toBe(2);
+      expect(send.mock.calls.map(([, init]) => init.headers)).toEqual(
+        expected.map((_, index) =>
+          expect.objectContaining({
+            'X-Turn-Id': 'runner-turn',
+            'X-Chunk-Id': String(index + 1),
+          }),
+        ),
+      );
+    } finally {
+      pipeline.cancel();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('reports a failed synthesis chunk while continuing later playback', async () => {
     const failures: SpeechFailure[] = [];
     const player = new FakePlayer();
@@ -574,9 +638,23 @@ describe('SpeechPipeline', () => {
     await pipeline.close();
     await pipeline.whenDrained();
 
-    expect(chunks).toEqual([
-      { turnId: 'turn-1', chunkId: 1, text: sentence1, durationMs: 1000 },
-      { turnId: 'turn-1', chunkId: 2, text: sentence2, durationMs: 1000 },
+    expect(chunks).toMatchObject([
+      {
+        responseId: 'unknown',
+        turnId: 'turn-1',
+        chunkId: 1,
+        playbackOrder: 1,
+        text: sentence1,
+        durationMs: 1000,
+      },
+      {
+        responseId: 'unknown',
+        turnId: 'turn-1',
+        chunkId: 2,
+        playbackOrder: 2,
+        text: sentence2,
+        durationMs: 1000,
+      },
     ]);
   });
 

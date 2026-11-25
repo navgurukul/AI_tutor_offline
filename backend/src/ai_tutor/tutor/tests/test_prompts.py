@@ -22,7 +22,7 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
     [(_, system), _] = messages()
 
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student. "
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
         "Subject: Science. Use simple English"
     )
 
@@ -30,7 +30,7 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
 def test_the_system_message_is_persona_then_preamble_then_excerpts() -> None:
     [(_, system), _] = messages()
 
-    assert system.index("UNDERSTAND FIRST") < system.index(PREAMBLE)
+    assert system.index("FIRST, understand the student's latest message") < system.index(PREAMBLE)
     assert system.index(PREAMBLE) < system.index(EXCERPTS)
 
 

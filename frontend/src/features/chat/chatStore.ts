@@ -282,12 +282,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let pipeline: SpeechPipeline;
     pipeline = new SpeechPipeline({
       player: pipelinePlayer,
+      responseId: messageId,
+      isActiveResponse: () => speechRef.current === pipeline,
       speed: voiceSettings.speed === 'slow' ? 0.85 : 1.0,
       onMetric: (metric) => {
         if (!import.meta.env.DEV) return;
         console.info(
           JSON.stringify({
             event: metric.name,
+            response_id: messageId,
+            active_response_id: speechRef.current === pipeline ? messageId : null,
             turn_id: metric.turnId,
             chunk_id: metric.chunkId,
             timestamp_ms: metric.at,
@@ -347,6 +351,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return;
     }
     const rate = voiceSettings.speed === 'slow' ? 0.85 : 1.0;
+    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+      console.info('[TTS-DIAGNOSTIC] response_text_selected', {
+        response_id: message.id,
+        displayed_response_id: message.id,
+        text: message.text,
+      });
+    }
     const pipeline = startSpeech(message.id);
     pipeline.beginTurn(message.id);
     void pipeline
@@ -354,6 +365,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       .then(() => pipeline.finishResponse())
       .catch(() => {
         // Fallback to standardized Web Speech synthesis with Indian English voice
+        if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+          console.warn('[TTS-DIAGNOSTIC] web_speech_fallback', {
+            response_id: message.id,
+            active_response_id: speechRef.current === pipeline ? message.id : null,
+            text: message.text,
+          });
+        }
         pipeline.cancel();
         if (speechRef.current === pipeline) speechRef.current = null;
         let fallbackActive = true;

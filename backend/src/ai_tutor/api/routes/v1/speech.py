@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -137,6 +138,7 @@ async def synthesize(body: TtsRequest, request: Request) -> Response:
     headers = {
         "X-Audio-Duration-Ms": str(round(duration_ms)),
         "X-Synthesis-Ms": str(round(result.duration_ms)),
+        "X-Audio-Sha256": hashlib.sha256(wav_data).hexdigest(),
     }
     segments = normalize_speech_segments(body.text)
     if segments:

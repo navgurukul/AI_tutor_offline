@@ -165,7 +165,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
     system, user = tutor.sent()
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student. "
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
         "Subject: Science."
     )
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
@@ -185,7 +185,11 @@ async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
     assert tutor.knowledge.queries[-1].text == "What is the second law of motion?"
     system, user = tutor.sent()
     assert user == "What is the second law of motion?"
-    assert REPLY not in system + user
+    assert (
+        f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n"
+        "</conversation_history>"
+    ) in system
+    assert REPLY not in user
 
 
 async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() -> None:
@@ -200,7 +204,11 @@ async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() 
     assert tutor.knowledge.queries[-1].text == "What is inertia? Can you explain this simpler?"
     system, user = tutor.sent()
     assert user == "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"
-    assert REPLY not in system + user
+    assert (
+        f"<conversation_history>\nStudent: How is it related to mass?\nAssistant: {REPLY}\n"
+        "</conversation_history>"
+    ) in system
+    assert REPLY not in user
 
 
 async def test_a_passage_sent_last_turn_is_sent_again_word_for_word() -> None:
@@ -453,7 +461,7 @@ async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narr
 
     system, _ = tutor.sent()
     assert system.startswith(
-        "You are a patient, friendly, conversational teacher for a Class 9 student."
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
     )
     assert "Subject:" not in system
     assert tutor.knowledge.queries[-1].subject is None

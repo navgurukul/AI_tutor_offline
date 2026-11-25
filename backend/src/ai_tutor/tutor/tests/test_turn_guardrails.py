@@ -210,3 +210,27 @@ async def test_an_ordinary_answer_streams_through_with_its_sources() -> None:
     assert shown(events) == REPLY
     finished = events[-1]
     assert isinstance(finished, AnswerFinished) and finished.guardrail is None
+
+
+# Curriculum words -----------------------------------------------------------------------------
+
+
+async def test_a_curriculum_word_the_class_teaches_is_kept_without_a_passage() -> None:
+    # A follow-up's passages often miss the word; the class's books have it.
+    sentence = "During fertilisation, sperm travel through the vagina to the egg."
+    tutor = Tutor(chat=FakeChatModel(sentence))
+    tutor.knowledge.taught = {9: {"vagina"}}  # the profile is Class 9
+
+    events = await tutor.ask("How does fertilisation happen?")
+
+    assert not [e for e in events if isinstance(e, AnswerWithdrawn)]
+    assert shown(events) == sentence
+
+
+async def test_a_curriculum_word_only_another_class_teaches_is_withdrawn() -> None:
+    tutor = Tutor(chat=FakeChatModel("Sperm travel through the vagina to the egg."))
+    tutor.knowledge.taught = {10: {"vagina"}}  # Class 10 teaches it; this student is in Class 9
+
+    events = await tutor.ask("How does fertilisation happen?")
+
+    assert [e for e in events if isinstance(e, AnswerWithdrawn)]

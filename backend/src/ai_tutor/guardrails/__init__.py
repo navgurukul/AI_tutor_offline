@@ -3,6 +3,7 @@
     L1 checks.py   the student's message: crisis words, attempts to change the rules
        redact.py   personal details, replaced in everything sent to the online model
     L4 output.py   every sentence a model writes, before it is shown or spoken
+       curriculum.py  the words allowed only when the student's class teaches them
        card.py     the crisis support card, from helplines.toml
 
 What the models are asked to do (tone, scope, honesty) is prompt text, owned by the template sets
@@ -11,6 +12,7 @@ in tutor/templates/. See docs/architecture/Guardrails for Online Answers.md.
 
 from ai_tutor.guardrails.card import Helpline, SupportCard, helpline_numbers, support_card
 from ai_tutor.guardrails.checks import InputCheck, check_question
+from ai_tutor.guardrails.curriculum import curriculum_version, curriculum_words
 from ai_tutor.guardrails.output import OutputFilter
 from ai_tutor.guardrails.redact import Redacted, Redactor, computer_name, stated_names
 
@@ -48,6 +50,8 @@ __all__ = [
     "SupportCard",
     "check_question",
     "computer_name",
+    "curriculum_version",
+    "curriculum_words",
     "stated_names",
     "helpline_numbers",
     "support_card",

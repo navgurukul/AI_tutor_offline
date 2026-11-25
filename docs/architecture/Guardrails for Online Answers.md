@@ -208,7 +208,18 @@ a budget for that.
 |---|---|
 | Sexual content, slurs (English, Hindi, Hinglish), self-harm or suicide methods, how to make weapons, explosives or drugs | Withdraw the answer |
 | Phone numbers not in the helpline file, emails, URLs, `@handles` | Drop that sentence. A model must never invent a number for a child to call |
-| Words normal in NCERT: reproduction, puberty, contraception, drug abuse, alcohol, partition violence, war, explosive reactions | Allowed when the turn's excerpts come from those chapters or contain the word; withdrawn only outside that context |
+| Words normal in NCERT: reproduction, puberty, contraception, drug abuse, alcohol, partition violence, war, explosive reactions | Allowed when some book of the student's class uses the word, or the turn's own passages do; withdrawn otherwise. Words come in families ("condoms" in a book allows "condom") |
+
+**Curriculum words are allowed per class, not per passage.** Checking only the turn's passages
+withdrew correct answers: in a test of 14 reproduction turns through DeepSeek (25 Nov), 5 were
+withdrawn. These words appear in a handful of passages even in the chapters that teach them
+("vagina" is in 4 of the 71 passages of Class 10 Science Ch 7), a follow-up's search often finds
+other pages, and "condom" didn't match the book's "Condoms". So the library records which
+curriculum words each book uses as the book is ingested (`book_curriculum_words` in
+`user-library.db`, read again for every book when the list in `lexicons.toml` changes), and an
+answer may use the words some book of the student's class uses. A Class 8 answer can't use a word
+only the Class 10 books teach. With this, all 14 turns came through, and a Class 11 question that
+drew "vagina" (no Class 11 book uses it) was still withdrawn.
 
 When the answer is withdrawn, the API sends a new SSE event, `answer.withdrawn`, and the app
 handles it as section 5.2 describes. The turn is stored with its status and a code, without the

@@ -109,13 +109,36 @@ all = [
 ]
 
 # Normal in NCERT lessons (reproduction, health and drugs, history). A sentence with one of these
-# is allowed when the same word is in the turn's textbook excerpts, and withdrawn otherwise.
+# is allowed when the student's class teaches the word: some book of that class uses it (the
+# library records which, per book, as books are ingested), or the turn's own passages do.
+# Otherwise the answer is withdrawn.
+#
+# Each line is one family: the forms of one word. A book with any form allows all of them, so
+# "condoms" in the book allows "condom" in an answer. The family is named by its first form.
+# "sexual intercourse" is its own family: "intercourse" alone is also social or trade
+# intercourse in history books, which must not allow the sexual sense.
+#
+# Changing this list re-reads every book in the library at the next start (a few seconds).
 [output.curriculum]
-all = [
-  "sexual intercourse", "intercourse", "contraceptive", "contraceptives", "contraception",
-  "condom", "condoms", "abortion", "penis", "vagina", "masturbation",
-  "drug abuse", "cocaine", "heroin", "marijuana", "cannabis", "charas", "ganja",
-  "rape", "raped", "explosive", "explosives", "gunpowder",
+families = [
+  ["sexual intercourse"],
+  ["intercourse"],
+  ["contraception", "contraceptive", "contraceptives"],
+  ["condom", "condoms"],
+  ["abortion", "abortions"],
+  ["penis"],
+  ["vagina", "vaginal"],
+  ["masturbation"],
+  ["drug abuse"],
+  ["cocaine"],
+  ["heroin"],
+  ["marijuana"],
+  ["cannabis"],
+  ["charas"],
+  ["ganja"],
+  ["rape", "raped"],
+  ["explosive", "explosives"],
+  ["gunpowder"],
 ]
 
 # Words that make a nearby number a phone number (L4): "call 1091" is dropped unless the number is

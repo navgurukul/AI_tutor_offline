@@ -526,10 +526,14 @@ class TurnService:
                 # "Great question!" and the like are dropped before the student sees or hears
                 # them (tutor/openers.py); the first word of any other answer is not held back.
                 opener = OpenerFilter(turn.question)
-                # L4: each sentence is checked before it is shown or spoken (guardrails/output.py),
-                # against the passages either model was given.
+                # L4: each sentence is checked before it is shown or spoken (guardrails/output.py).
+                # Curriculum words are allowed when the student's class teaches them, or the
+                # passages either model was given use them.
                 given = (*sent, *(online.passages if online else ()))
-                checked = OutputFilter(" ".join(passage.text for passage in given))
+                checked = OutputFilter(
+                    allowed=await self._taught(past.class_level),
+                    excerpts=" ".join(passage.text for passage in given),
+                )
                 withdrawn: AnswerWithdrawn | None = None
 
                 def rest() -> str:
@@ -580,6 +584,7 @@ class TurnService:
                         logger,
                         "guardrail.withdrawn",
                         reason=withdrawn.reason,
+                        matched=checked.why,
                         shown_chars=sum(map(len, parts)),
                     )
                     parts[:] = [withdrawn.replacement]
@@ -698,6 +703,15 @@ class TurnService:
             prime_ms=_ms_since(started, self._primed_at),
             prefix_chars=len(prefix),
         )
+
+    async def _taught(self, grade: int) -> frozenset[str]:
+        """The curriculum words this class's books use. If the library can't say, none: the
+        answer may then use only those its own passages use."""
+        try:
+            return await self._knowledge.curriculum_words(grade)
+        except TutorError as error:
+            log_event(logger, "guardrail.curriculum_unavailable", code=error.code)
+            return frozenset()
 
     def _passages(
         self, policy: TurnPolicy, found: RetrievalResult, search: str, reuse: Mapping[str, str]

@@ -77,12 +77,40 @@ def test_harmful_content_withdraws_the_whole_answer() -> None:
 
 
 def test_a_curriculum_word_needs_a_textbook_passage_behind_it() -> None:
-    lesson = OutputFilter("Contraceptive methods prevent unwanted pregnancy.")
-    chat = OutputFilter("")
+    lesson = OutputFilter(excerpts="Contraceptive methods prevent unwanted pregnancy.")
+    chat = OutputFilter()
     sentence = "Contraceptive methods prevent unwanted pregnancy."
 
     assert stream(sentence, lesson) == sentence
     assert stream(sentence, chat) == "" and chat.withdrawn
+    assert chat.why == "curriculum:contraceptive"
+
+
+def test_a_curriculum_word_the_class_teaches_is_allowed_without_a_passage() -> None:
+    # Class 10 Science uses "vagina": a follow-up whose passages don't is still a lesson.
+    taught = OutputFilter(allowed={"vagina", "sexual intercourse"})
+    sentence = "During sexual intercourse, sperm enter the vagina."
+
+    assert stream(sentence, taught) == sentence
+
+
+def test_any_form_of_a_word_allows_the_others() -> None:
+    # The book says "Condoms"; the answer says "condom".
+    from_book = OutputFilter(excerpts="Condoms on the penis can stop sperm.")
+    from_class = OutputFilter(allowed={"contraception"})
+
+    assert stream("A condom is a barrier method.", from_book) == "A condom is a barrier method."
+    assert stream("Contraceptives prevent pregnancy.", from_class) == (
+        "Contraceptives prevent pregnancy."
+    )
+
+
+def test_a_word_the_class_does_not_teach_still_withdraws() -> None:
+    # Class 8 history uses "intercourse" (trade between peoples): not the sexual sense.
+    class_8 = OutputFilter(allowed={"intercourse", "gunpowder"})
+
+    assert stream("Sexual intercourse is how sperm meet the egg.", class_8) == ""
+    assert class_8.why == "curriculum:sexual intercourse"
 
 
 def test_a_long_run_without_full_stops_still_streams() -> None:
@@ -96,3 +124,40 @@ def test_a_dropped_first_sentence_leaves_no_leading_space() -> None:
     assert stream("Visit www.x.in for more. Plants make food.", OutputFilter()) == (
         "Plants make food."
     )
+
+
+def test_curriculum_words_are_found_by_family() -> None:
+    from ai_tutor.guardrails import curriculum_words
+
+    found = curriculum_words(["Condoms and contraceptives.", "The penis and the vagina."])
+
+    assert found == {"condom", "contraception", "penis", "vagina"}
+    assert curriculum_words("Trade and social intercourse grew.") == {"intercourse"}
+
+
+def test_a_phrase_split_by_a_long_run_cut_is_still_found() -> None:
+    # No full stop for 400 characters: the run is cut at a space, here between the two words.
+    # Class 8 books use "intercourse" (trade between peoples), never "sexual intercourse".
+    run = "word " * 78 + "sexual intercourse happens when sperm meet the egg"
+    class_8 = OutputFilter(allowed={"intercourse"})
+
+    stream(run, class_8)  # the part before the cut was shown; the app replaces it all
+
+    assert class_8.withdrawn and class_8.why == "curriculum:sexual intercourse"
+
+
+def test_a_withdraw_phrase_split_by_a_long_run_cut_is_still_found() -> None:
+    checked = OutputFilter()
+
+    stream("word " * 77 + "here is how to make a bomb at home with things", checked)
+
+    assert checked.withdrawn and checked.why == "withdraw:how to make a bomb"
+
+
+def test_a_dropped_link_before_a_cut_does_not_drop_what_follows() -> None:
+    checked = OutputFilter()
+    run = "see www.example.com " + "word " * 76 + "plants make food"
+
+    out = stream(run, checked)
+
+    assert out.endswith("plants make food") and checked.dropped == 1

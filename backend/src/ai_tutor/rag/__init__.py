@@ -82,6 +82,10 @@ class LibraryKnowledgeBase(Protocol):
         """
         ...
 
+    def curriculum_words(self, grade: int) -> frozenset[str]:
+        """The curriculum words (guardrails/curriculum.py) some active book of this class uses."""
+        ...
+
     def delete_book(self, book_id: str) -> None:
         """Remove a book and all its chunks from the index."""
         ...

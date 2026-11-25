@@ -68,3 +68,6 @@ class LocalKnowledgeBase:
             subject_fallback=subject_fallback,
         )
         return RetrievalResult(passages, retrieval_ms)
+
+    async def curriculum_words(self, grade: int) -> frozenset[str]:
+        return await asyncio.to_thread(self._library.curriculum_words, grade)

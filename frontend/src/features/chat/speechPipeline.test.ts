@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import * as http from '../../api/http';
 import {
   BoundedQueue,
   BrowserAudioPlayer,
   SentenceChunker,
   SpeechPipeline,
+  type SpeechFailure,
   type SpeechMetric,
   type SpeechPlayer,
   type SpokenChunk,
@@ -27,6 +29,17 @@ const electricFluxChunks = [
   'Both are important concepts in understanding how electricity interacts with space!',
   'How does this help you visualize these ideas better?',
 ];
+const newtonAnswer = `Newton's First Law, also known as the Law of Inertia, tells us that an object will keep doing exactly what it is already doing—staying still or moving at a steady speed—unless something pushes or pulls on it.
+
+The formula for this law is written as:
+
+If no net force acts on an object, its velocity remains constant.
+
+- Formula: \`Fnet=0→v=constant\`
+- Everyday Example: A hockey puck sliding on ice will glide forever in a straight line until it hits the wall or another puck. That's because there is very little friction to stop it!
+Practice Question: If you throw a ball straight up into the air, what happens to its speed as it goes higher and higher?
+
+This means that if all the forces acting on an object cancel each other out (their sum is zero)&#xA0;then its velocity will not change.`;
 
 class FakePlayer implements SpeechPlayer {
   readonly clips: Blob[] = [];
@@ -92,6 +105,19 @@ describe('SentenceChunker', () => {
 
     expect(chunks).toEqual([
       'The formula is $\\frac{1}{C_{eff}} = \\frac{1}{C_1}$ remains useful.',
+    ]);
+  });
+
+  it('preserves dollar-delimited arithmetic and unit expressions in a full tutor response', () => {
+    const chunker = new SentenceChunker();
+    const response =
+      'The equation is $100÷10=10$. The rate is $100 meters÷10 seconds$. The answer is ten.';
+    const chunks = [...chunker.feed(response), ...chunker.flush()];
+
+    expect(chunks).toEqual([
+      'The equation is $100÷10=10$.',
+      'The rate is $100 meters÷10 seconds$.',
+      'The answer is ten.',
     ]);
   });
 });
@@ -168,6 +194,55 @@ describe('BrowserAudioPlayer', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('stops an active audio source immediately when the player is closed', async () => {
+    let started = false;
+    let stopped = false;
+    class MockAudioContext {
+      state: AudioContextState = 'running';
+      currentTime = 0;
+      destination = {};
+
+      async decodeAudioData(): Promise<AudioBuffer> {
+        return { duration: 1 } as AudioBuffer;
+      }
+
+      createBufferSource() {
+        const source = {
+          buffer: null as AudioBuffer | null,
+          onended: null as (() => void) | null,
+          connect: () => undefined,
+          start() {
+            started = true;
+          },
+          stop() {
+            stopped = true;
+            this.onended?.();
+          },
+        };
+        return source as unknown as AudioBufferSourceNode;
+      }
+
+      async close(): Promise<void> {
+        this.state = 'closed';
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: MockAudioContext });
+
+    try {
+      const player = new BrowserAudioPlayer();
+      const playback = player.play(new Blob(['wav']));
+      await vi.waitFor(() => expect(started).toBe(true));
+
+      player.close();
+      await playback;
+
+      expect(stopped).toBe(true);
+      expect(player.isPlaying()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('SpeechPipeline', () => {
@@ -224,10 +299,12 @@ describe('SpeechPipeline', () => {
     player.failure = new Error('audio output is unavailable');
     const calls: string[] = [];
     const metrics: SpeechMetric[] = [];
+    const failures: SpeechFailure[] = [];
     const pipeline = new SpeechPipeline({
       player,
       queueCapacity: 4,
       onMetric: (metric) => metrics.push(metric),
+      onError: (failure) => failures.push(failure),
       synthesize: async (text) => {
         calls.push(text);
         if (text === sentence2) throw new Error('Piper failed for one phrase');
@@ -245,6 +322,106 @@ describe('SpeechPipeline', () => {
     expect(metrics.map(({ name }) => name)).toContain('playback_start');
     expect(metrics.map(({ name }) => name)).toContain('tts_error');
     expect(metrics.map(({ name }) => name)).toContain('playback_error');
+    expect(failures.map(({ stage, chunkId }) => [stage, chunkId])).toEqual([
+      ['playback', 1],
+      ['synthesis', 2],
+      ['playback', 3],
+    ]);
+  });
+
+  it.each([
+    { label: 'Normal', speed: 1 },
+    { label: 'NormalSlow', speed: 0.85 },
+  ])('submits and plays the complete Newton response in order at $label speed', async ({ speed }) => {
+    const sent: string[] = [];
+    const player = new FakePlayer();
+    const started: SpokenChunk[] = [];
+    const failures: SpeechFailure[] = [];
+    const send = vi.spyOn(http, 'send').mockImplementation(async (_path, init) => {
+      const request = JSON.parse(String(init.body)) as { text: string; speed: number };
+      expect(request.speed).toBe(speed);
+      sent.push(request.text);
+      return new Response(new Blob([request.text]));
+    });
+    const pipeline = new SpeechPipeline({
+      player,
+      speed,
+      onChunkStart: (chunk) => started.push(chunk),
+      onError: (failure) => failures.push(failure),
+    });
+    pipeline.beginTurn('newton-turn');
+
+    try {
+      for (let offset = 0; offset < newtonAnswer.length; offset += 19) {
+        await pipeline.push(newtonAnswer.slice(offset, offset + 19));
+      }
+      await pipeline.finishResponse();
+      await pipeline.close();
+      await pipeline.whenDrained();
+
+      const completeText = sent.map((chunk) => chunk.trim()).join(' ');
+      expect(completeText.replace(/\s+/g, ' ')).toBe(newtonAnswer.replace(/\s+/g, ' ').trim());
+      expect(sent.some((chunk) => chunk.includes('Fnet=0→v=constant'))).toBe(true);
+      expect(sent.some((chunk) => chunk.includes('Everyday Example:') && chunk.includes('hockey puck'))).toBe(true);
+      expect(sent.some((chunk) => chunk.includes('\n- Everyday Example:'))).toBe(true);
+      expect(sent.some((chunk) => chunk.includes('&#xA0;'))).toBe(true);
+      expect(await Promise.all(player.clips.map((clip) => clip.text()))).toEqual(sent);
+      expect(started.map((chunk) => chunk.text)).toEqual(sent);
+      expect(started.map((chunk) => chunk.chunkId)).toEqual(
+        sent.map((_, index) => index + 1),
+      );
+      expect(failures).toEqual([]);
+      expect(send.mock.calls).toHaveLength(sent.length);
+      for (const [index, [path, init]] of send.mock.calls.entries()) {
+        expect(path).toBe('/api/v1/speech/tts');
+        expect(JSON.parse(String(init.body))).toEqual(
+          expect.objectContaining({ speed }),
+        );
+        expect(init.headers).toEqual(
+          expect.objectContaining({
+            'Content-Type': 'application/json',
+            Accept: 'audio/wav',
+            'X-Turn-Id': 'newton-turn',
+            'X-Chunk-Id': String(index + 1),
+          }),
+        );
+      }
+    } finally {
+      pipeline.cancel();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('reports a failed synthesis chunk while continuing later playback', async () => {
+    const failures: SpeechFailure[] = [];
+    const player = new FakePlayer();
+    const pipeline = new SpeechPipeline({
+      player,
+      queueCapacity: 4,
+      onError: (failure) => failures.push(failure),
+      synthesize: async (text) => {
+        if (text === sentence2) throw new Error('Piper unavailable');
+        return new Blob([text]);
+      },
+    });
+
+    await pipeline.push(`${sentence1} ${sentence2} ${sentence3}`);
+    await pipeline.finishResponse();
+    await pipeline.close();
+    await pipeline.whenDrained();
+
+    expect(await Promise.all(player.clips.map((clip) => clip.text()))).toEqual([
+      sentence1,
+      sentence3,
+    ]);
+    expect(failures).toEqual([
+      {
+        stage: 'synthesis',
+        turnId: 'unknown',
+        chunkId: 2,
+        error: expect.objectContaining({ message: 'Piper unavailable' }),
+      },
+    ]);
   });
 
   it('synthesizes and plays all ten FIFO chunks with a full text queue and slow audio consumer', async () => {

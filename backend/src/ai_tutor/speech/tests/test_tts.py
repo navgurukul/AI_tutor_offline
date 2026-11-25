@@ -13,9 +13,137 @@ def test_normalize_speech_segments_preserves_formula_and_prose_order() -> None:
     assert segments[2]["spoken"] == "and then the explanation."
 
 
+def test_normalize_speech_segments_maps_multiple_inline_and_block_formulas_in_order() -> None:
+    source = (
+        r"$\mu$ begins a line, then $\Phi_E$ follows."
+        "\n\n"
+        r"$$\frac{1}{\sqrt{2}} + \text{energy}$$"
+        "\n"
+        r"Finally $C_{eff}^{2}$ ends the line."
+    )
+
+    segments = normalize_speech_segments(source)
+
+    assert [segment["kind"] for segment in segments] == [
+        "formula",
+        "text",
+        "formula",
+        "text",
+        "formula",
+        "text",
+        "formula",
+        "text",
+    ]
+    assert [segment["visible"] for segment in segments if segment["kind"] == "formula"] == [
+        r"$\mu$",
+        r"$\Phi_E$",
+        r"$$\frac{1}{\sqrt{2}} + \text{energy}$$",
+        r"$C_{eff}^{2}$",
+    ]
+    assert segments[1]["spoken"] == "begins a line, then"
+    assert segments[-1]["spoken"] == "ends the line."
+
+
+def test_fenced_math_block_is_spoken_as_formula_and_keeps_fence_visible() -> None:
+    source = (
+        "The formula that describes this law is:\n\n"
+        "```math\n∑F=0 ⟹ v=constant\n```\n\n"
+        "Following explanation is spoken."
+    )
+    spoken = (
+        "The formula that describes this law is: The sum of all forces equals zero "
+        "therefore velocity remains constant. Following explanation is spoken."
+    )
+
+    assert normalize_speech_text(source) == spoken
+    segments = normalize_speech_segments(source)
+    assert [segment["kind"] for segment in segments] == ["text", "formula", "text"]
+    assert segments[0]["spoken"] == "The formula that describes this law is:"
+    assert segments[1] == {
+        "kind": "formula",
+        "visible": "```math\n∑F=0 ⟹ v=constant\n```",
+        "spoken": "The sum of all forces equals zero therefore velocity remains constant",
+    }
+    assert segments[2]["spoken"] == "Following explanation is spoken."
+
+
+def test_multiple_fenced_and_inline_formulas_keep_order_in_speech_segments() -> None:
+    source = (
+        r"Inline $\frac{5}{6}$, then:" + "\n\n"
+        "```math\n∑F=0 ⟹ v=constant\n```\n\n"
+        r"Finally $\frac{2}{9}$."
+    )
+
+    segments = normalize_speech_segments(source)
+
+    assert [segment["kind"] for segment in segments] == [
+        "text", "formula", "text", "formula", "text", "formula", "text"
+    ]
+    assert [segment["spoken"] for segment in segments if segment["kind"] == "formula"] == [
+        "five sixths",
+        "The sum of all forces equals zero therefore velocity remains constant",
+        "two ninths",
+    ]
+
+
+def test_ordinary_fenced_code_is_not_normalized_as_a_math_formula() -> None:
+    source = "Code sample:\n\n```python\nx=5+6\n```\n\nContinue."
+
+    assert normalize_speech_text(source) == "Code sample: x=5+6. Continue."
+    segments = normalize_speech_segments(source)
+    code_segment = next(segment for segment in segments if "```python" in segment["visible"])
+    assert code_segment["kind"] == "text"
+    assert code_segment["spoken"] == "x=5+6"
+
+
+def test_newton_response_preserves_markdown_sections_entities_and_speaks_arrow_equation() -> None:
+    source = (
+        "Newton's First Law, also known as the Law of Inertia, tells us that an object will keep "
+        "doing exactly what it is already doing—staying still or moving at a steady speed—unless "
+        "something pushes or pulls on it.\n\n"
+        "The formula for this law is written as:\n\n"
+        "If no net force acts on an object, its velocity remains constant.\n\n"
+        "- Formula: `Fnet=0→v=constant`\n"
+        "- Everyday Example: A hockey puck sliding on ice will glide forever in a straight line "
+        "until it hits the wall or another puck. That's because there is very little friction to "
+        "stop it!\n"
+        "Practice Question: If you throw a ball straight up into the air, what happens to its "
+        "speed as it goes higher and higher?\n\n"
+        "This means that if all the forces acting on an object cancel each other out "
+        "(their sum is zero)&#xA0;then its velocity will not change."
+    )
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    spoken = provider.calls[0][0]
+    assert "Newton's First Law" in spoken
+    assert "The formula for this law is written as" in spoken
+    assert "If no net force acts on an object" in spoken
+    assert "Formula: F net equals zero leads to v equals constant" in spoken
+    assert "Everyday Example: A hockey puck sliding on ice" in spoken
+    assert "That's because there is very little friction to stop it!" in spoken
+    assert "Practice Question: If you throw a ball straight up" in spoken
+    assert "This means that if all the forces acting on an object" in spoken
+    assert "zero) then its velocity will not change." in spoken
+    assert "&#xA0;" not in spoken
+    assert "`" not in spoken and "- Formula" not in spoken and "- Everyday" not in spoken
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("5×4=20", "five times four equals twenty"),
+        ("5 * 4 = 20", "five times four equals twenty"),
+        (r"5\times4=20", "five times four equals twenty"),
+        (r"5\\times4=20", "five times four equals twenty"),
+        ("5 × 4 = 20", "five times four equals twenty"),
+        ("3×4=12", "three times four equals twelve"),
+        ("100÷10=10", "one hundred divided by ten equals ten"),
+        ("5/4", "five divided by four"),
+        ("$100", "one hundred dollars"),
+        ("$100÷10=10", "one hundred divided by ten equals ten"),
+        ("$100÷10=10$", "one hundred divided by ten equals ten"),
         ("6×6=36", "six times six equals thirty-six"),
         ("6 * 6 = 36", "six times six equals thirty-six"),
         ("72/3=24", "seventy-two divided by three equals twenty-four"),
@@ -24,6 +152,8 @@ def test_normalize_speech_segments_preserves_formula_and_prose_order() -> None:
         ("mω²r", "m omega squared r"),
         (r"\frac{mv²}{r}", "m v squared divided by r"),
         ("4πε₀", "four pi epsilon naught"),
+        (r"F = ma", "f equals m times a"),
+        (r"\mu", "mu"),
     ],
 )
 def test_required_symbol_pronunciation(source: str, expected: str) -> None:
@@ -86,6 +216,15 @@ def test_leading_zero_numbers_dates_and_malformed_math(
     assert normalize_speech_text(source) == expected
 
 
+def test_empty_latex_arguments_are_safe_and_preserve_surrounding_prose() -> None:
+    assert normalize_speech_text(r"Use \text{} before the result.") == "Use before the result."
+    assert normalize_speech_text(r"The fraction is $\frac{}{}$.") == "The fraction is divided by."
+
+
+def test_html_entities_are_decoded_before_synthesis() -> None:
+    assert normalize_speech_text("Use&nbsp;one &amp; two&#xA0;times.") == "Use one & two times."
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
@@ -137,6 +276,14 @@ def test_malformed_math_does_not_abort_tts_request(source: str) -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        (r"$5 \times 4 = 20$", "five times four equals twenty"),
+        (r"$4 \times 5 = 20$", "four times five equals twenty"),
+        ("$5 × 4 = 20$", "five times four equals twenty"),
+        (r"\(5 \times 4 = 20\)", "five times four equals twenty"),
+        (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
+        ("$5", "five dollars"),
+        ("$100", "one hundred dollars"),
+        ("$12.50", "twelve point five zero dollars"),
         (
             r"Derive this formula: $F_c = \frac{m(\omega r)^2}{r} = m\omega^2r$",
             (
@@ -180,10 +327,129 @@ def test_reported_formula_prefixes(source: str, expected: str) -> None:
     assert "$" not in spoken
 
 
+def test_bare_arrow_equation_is_spoken_without_rewriting_prose_identifiers() -> None:
+    assert normalize_speech_text("Formula: Fnet=0→v=constant") == (
+        "Formula: F net equals zero leads to v equals constant"
+    )
+    assert normalize_speech_text("The identifiers rate_constant and rate_change are prose.") == (
+        "The identifiers rate_constant and rate_change are prose."
+    )
+
+
 def test_dollar_signs_in_ordinary_prose_are_preserved() -> None:
     source = "The price is $12.50, not $20!"
-    assert normalize_speech_text(source) == "The price is 12.50 dollars, not 20 dollars!"
+    assert normalize_speech_text(source) == (
+        "The price is twelve point five zero dollars, not twenty dollars!"
+    )
+
+
+def test_text_chunker_preserves_markdown_list_boundaries_and_paragraph_breaks() -> None:
+    chunks = TextChunker().consume(
+        [
+            "Introductory paragraph ends here.\n\n"
+            "- Formula: `Fnet=0→v=constant`\n"
+            "- Everyday Example: The hockey puck slides across the ice."
+        ]
+    )
+
+    assert any("Formula:" in chunk and "\n- Everyday Example:" in chunk for chunk in chunks)
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("5×4=20", "five times four equals twenty"),
+        ("5 * 4 = 20", "five times four equals twenty"),
+        (r"5\times4=20", "five times four equals twenty"),
+        (r"5\\times4=20", "five times four equals twenty"),
+        ("5 × 4 = 20", "five times four equals twenty"),
+        ("3×4=12", "three times four equals twelve"),
+        ("5/4", "five divided by four"),
+        ("$100", "one hundred dollars"),
+        ("$100÷10=10", "one hundred divided by ten equals ten"),
+        ("100 meters", "one hundred meters"),
+        ("100 meters÷10 seconds", "one hundred meters divided by ten seconds"),
+        ("20 m/s", "twenty meters per second"),
+        (
+            "A runner covers 100 meters in 10 seconds. Calculate the average speed.",
+            "A runner covers one hundred meters in ten seconds. Calculate the average speed.",
+        ),
+        (
+            "Since you ran 100 meters in 10 seconds, the calculation is 100÷10=10.",
+            "Since you ran one hundred meters in ten seconds, the calculation is one hundred divided by ten equals ten.",
+        ),
+        ("100÷10=10", "one hundred divided by ten equals ten"),
+        ("$100÷10=10$", "one hundred divided by ten equals ten"),
+        ("$100 meters÷10 seconds$", "one hundred meters divided by ten seconds"),
+        (r"$\frac{5}{6}$", "five sixths"),
+        (r"$\frac{2}{9}$", "two ninths"),
+        (r"$\frac{7}{20}$", "seven twentieths"),
+        (r"$\frac{3}{4}$", "three quarters"),
+        (r"$\frac{11}{18}$", "eleven eighteenths"),
+        (r"$\frac{5}{6}-\frac{2}{9}$", "five sixths minus two ninths"),
+        (r"$\frac{15}{18}=\frac{5}{6}$", "fifteen eighteenths equals five sixths"),
+        (r"$5 \times 4 = 20$", "five times four equals twenty"),
+        (r"$4 \times 5 = 20$", "four times five equals twenty"),
+        ("$5 × 4 = 20$", "five times four equals twenty"),
+        (r"\(5 \times 4 = 20\)", "five times four equals twenty"),
+        (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
+        ("$5", "five dollars"),
+        ("$50+25=75$", "fifty plus twenty-five equals seventy-five"),
+        ("$x^2+5x+6$", "x squared plus five x plus six"),
+        ("$100", "one hundred dollars"),
+        ("$12.50", "twelve point five zero dollars"),
+        ("₹100", "one hundred rupees"),
+    ],
+)
+def test_math_dollar_delimiters_and_currency_reach_provider_correctly(
+    source: str, expected: str
+) -> None:
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert provider.calls == [(expected, None)]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$5 \times 4 = 20$", "five times four equals twenty"),
+        (r"$4 \times 5 = 20$", "four times five equals twenty"),
+        ("$5 × 4 = 20$", "five times four equals twenty"),
+        (r"\(5 \times 4 = 20\)", "five times four equals twenty"),
+        (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
+        ("$5", "five dollars"),
+        ("$100", "one hundred dollars"),
+        ("$12.50", "twelve point five zero dollars"),
+    ],
+)
+def test_math_currency_metadata_matches_audio_normalization(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+    segments = normalize_speech_segments(source)
+    assert [segment["spoken"] for segment in segments] == [expected]
+
+
+def test_complete_tutor_response_keeps_math_number_out_of_currency_across_chunks() -> None:
+    response = (
+        "We solve the problem in two steps. First, divide one hundred by ten. "
+        "The equation is $100÷10=10$. The rate is $100 meters÷10 seconds$. "
+        "Therefore, the result is ten."
+    )
+    provider = FakeTextToSpeech()
+    service = TtsService(provider)
+
+    for chunk in TextChunker().consume([response]):
+        service.synthesize(chunk)
+
+    assert [text for text, _voice_id in provider.calls] == [
+        "We solve the problem in two steps.",
+        "First, divide one hundred by ten.",
+        "The equation is one hundred divided by ten equals ten.",
+        "The rate is one hundred meters divided by ten seconds.",
+        "Therefore, the result is ten.",
+    ]
 
 
 def test_service_synthesizes_and_returns_monotonic_timing() -> None:
@@ -215,10 +481,10 @@ def test_service_rejects_empty_text(text: str) -> None:
     [
         ("**Photosynthesis** is the process of...", "Photosynthesis is the process of..."),
         ("# Heading\n- First item\n2. Second item", "Heading First item Second item"),
-        ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = 2: print(x)"),
+        ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = two: print(x)"),
         (
             "It costs $12.50; solve $x + 2 * 3 = 5$.",
-            "It costs 12.50 dollars; solve x plus two times three equals five.",
+            "It costs twelve point five zero dollars; solve x plus two times three equals five.",
         ),
         ("(Hello, world!) That's ordinary English.", "(Hello, world!) That's ordinary English."),
         ("", ""),
@@ -246,7 +512,7 @@ def test_service_passes_normalized_text_to_provider() -> None:
         ("72÷3=24", "seventy-two divided by three equals twenty-four"),
         ("$6\\times 6=36$", "six times six equals thirty-six"),
         ("$$6\\times 6=36$$", "six times six equals thirty-six"),
-        ("$50", "50 dollars"),
+        ("$50", "fifty dollars"),
     ],
 )
 def test_math_and_currency_normalization(source: str, expected: str) -> None:
@@ -264,11 +530,11 @@ def test_calculation_steps_and_explanations_have_sentence_pauses() -> None:
     )
 
     assert normalize_speech_text(source) == (
-        "Let's use your numbers. Mass is 2 kilograms. Velocity is 6 metres per second. "
-        "Radius is 3 metres. Step 1. Square the velocity. six times six equals thirty-six. "
-        "Step 2. Multiply by mass. thirty-six times two equals seventy-two. Step 3. "
+        "Let's use your numbers. Mass is two kilograms. Velocity is six metres per second. "
+        "Radius is three metres. Step one. Square the velocity. six times six equals thirty-six. "
+        "Step two. Multiply by mass. thirty-six times two equals seventy-two. Step three. "
         "Divide by radius. seventy-two divided by three equals twenty-four. Therefore, "
-        "the centripetal force is 24 newtons."
+        "the centripetal force is twenty-four newtons."
     )
 
 
@@ -293,7 +559,7 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
     assert "six times six equals thirty-six" in spoken
     assert "thirty-six times two equals seventy-two" in spoken
     assert "$" not in spoken
-    assert "50 dollars" in spoken
+    assert "fifty dollars" in spoken
 
 
 @pytest.mark.parametrize(
@@ -312,21 +578,71 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
         ("10² + 10² = 200", "ten squared plus ten squared equals two hundred"),
         ("a2", "a2"),
         (r"$\frac{1}{2}$", "one half"),
-        (r"$\frac{a}{\frac{b}{c}}$", "a divided by b divided by c"),
+        (r"$\frac{a}{\frac{b}{c}}$", "a divided by the fraction b divided by c"),
+        (r"$\frac{5}{6}$", "five sixths"),
+        (r"$\frac{2}{9}$", "two ninths"),
+        (r"$\frac{7}{20}$", "seven twentieths"),
+        (r"$\frac{1}{2}$", "one half"),
+        (r"$\frac{3}{4}$", "three quarters"),
+        (r"$\frac{11}{18}$", "eleven eighteenths"),
+        (r"$\frac{5}{6}-\frac{2}{9}$", "five sixths minus two ninths"),
+        (r"$\frac{15}{18}=\frac{5}{6}$", "fifteen eighteenths equals five sixths"),
+        (r"$\frac{5}{6}\times 3$", "five sixths times three"),
+        (
+            r"$\frac{x+1}{y-2}$",
+            "the quantity x plus one divided by the quantity y minus two",
+        ),
+        (r"$5 \div 6$", "five divided by six"),
+        (r"5 \div 6", "five divided by six"),
+        (r"$10 / 2 = 5$", "ten divided by two equals five"),
+        ("The ratio is 10/2.", "The ratio is ten divided by two."),
+        ("The fraction 5/6 is one possible amount.", "The fraction five sixths is one possible amount."),
         (r"$\sqrt{x} + \sqrt[3]{y}$", "square root of x plus third root of y"),
-        (r"$F=ma$ and $$E=mc^2$$", "F equals m a and E equals m c squared"),
+        (r"$F=ma$ and $$E=mc^2$$", "F equals m times a and E equals m c squared"),
         (
             r"The force is $F=ma$, so motion changes.",
-            "The force is F equals m a, so motion changes.",
+            "The force is F equals m times a, so motion changes.",
         ),
         (r"$x \leq 3$ and $y \neq 0$", "x less than or equal to three and y not equal to zero"),
         (r"$u \times v \approx 0$", "u times v approximately equals zero"),
         (r"$\unknown{x}$", "x"),
-        ("Ordinary text, 12 cm.", "Ordinary text, 12 cm."),
+        ("Ordinary text, 12 cm.", "Ordinary text, twelve centimeters."),
     ],
 )
 def test_normalize_latex_for_speech(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
+
+
+def test_water_tank_fraction_solution_and_multiplication_steps_reach_tts_and_segments() -> None:
+    source = (
+        r"A water tank is filled to \(\frac{5}{6}\) of its total capacity. "
+        r"A family uses \(\frac{2}{9}\) of the tank's total capacity. "
+        r"The remaining capacity is \(\frac{5}{6}-\frac{2}{9}\). "
+        r"The multiplication steps are: 5 × 3 = 15, and 6 × 3 = 18."
+    )
+    expected = (
+        "A water tank is filled to five sixths of its total capacity. "
+        "A family uses two ninths of the tank's total capacity. "
+        "The remaining capacity is five sixths minus two ninths. "
+        "The multiplication steps are: five times three equals fifteen, and "
+        "six times three equals eighteen."
+    )
+    provider = FakeTextToSpeech()
+
+    TtsService(provider).synthesize(source)
+
+    assert provider.calls == [(expected, None)]
+    segments = normalize_speech_segments(source)
+    assert [segment["spoken"] for segment in segments if segment["kind"] == "formula"] == [
+        "five sixths",
+        "two ninths",
+        "five sixths minus two ninths",
+    ]
+    assert [segment["visible"] for segment in segments if segment["kind"] == "formula"] == [
+        r"\(\frac{5}{6}\)",
+        r"\(\frac{2}{9}\)",
+        r"\(\frac{5}{6}-\frac{2}{9}\)",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -524,7 +840,8 @@ def test_normalizer_preserves_math_currency_and_text_presentation_marks() -> Non
     source = "© 2025 Example™; x ≤ 3, 2 × 4 = 8; cost is $12.50 or ₹5."
 
     assert normalize_speech_text(source) == (
-        "© 2025 Example™; x ≤ 3, two times four equals eight; cost is 12.50 dollars or ₹5."
+        "© two thousand twenty-five Example™; x less than or equal to three, "
+        "two times four equals eight; cost is twelve point five zero dollars or five rupees."
     )
     assert normalize_speech_text("© ® ™ ©️ ®️ ™️") == "© ® ™"
 
@@ -582,15 +899,17 @@ def test_normalizer_preserves_markdown_paragraphs_numbers_units_and_technical_te
     )
 
     assert normalize_speech_text(source) == (
-        "Evaporation. Riya measured 5 mL of water at 27 °C. "
+        "Evaporation. Riya measured five milliliters of water at twenty-seven degrees Celsius. "
         "Use v = d / t; a DNA molecule contains instructions."
     )
 
 
-def test_normalizer_leaves_plain_text_unchanged() -> None:
+def test_normalizer_speaks_contextual_measurements_in_plain_prose() -> None:
     source = "Aarav measured 12 cm. What changes if the length doubles?"
 
-    assert normalize_speech_text(source) == source
+    assert normalize_speech_text(source) == (
+        "Aarav measured twelve centimeters. What changes if the length doubles?"
+    )
     assert normalize_speech_text("Punctuation stays spaced , as provided.") == (
         "Punctuation stays spaced , as provided."
     )

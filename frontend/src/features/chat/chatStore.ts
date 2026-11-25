@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
@@ -8,6 +8,7 @@ import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPi
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
+import { speechNoticeReducer } from './speechNotice';
 
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
@@ -86,6 +87,7 @@ export interface ChatStoreContextType {
   phase: ChatPhase;
   thinking: ThinkingState | null;
   error: Problem | null;
+  speechNotice: string | null;
   retryAllowed: boolean;
   voiceSettings: VoiceSettings;
   speakingId: string | null;
@@ -112,6 +114,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [thinking, setThinking] = useState<ThinkingState | null>(null);
   const [error, setError] = useState<Problem | null>(null);
+  const [speechNotice, dispatchSpeechNotice] = useReducer(speechNoticeReducer, null);
   const [retryAllowed, setRetryAllowed] = useState(true);
   const [voiceSettings, setVoiceSettingsState] = useState<VoiceSettings>({
     voiceOn: true,
@@ -214,6 +217,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setPhase('idle');
     setThinking(null);
     setError(null);
+    dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
     stopSpeaking();
     if (activeProfile) void refreshSessions(activeProfile.id);
@@ -236,6 +240,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setPhase('idle');
     setThinking(null);
     setError(null);
+    dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
     if (id && activeProfile && messages[id] === undefined) void loadHistory(activeProfile.id, id);
   };
@@ -271,9 +276,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
    * A new answer owns playback, so whatever is still playing stops. */
   const startSpeech = (messageId: string): SpeechPipeline => {
     stopSpeaking();
+    dispatchSpeechNotice({ type: 'clear' });
     let nextWord = 0;
     const pipelinePlayer = new BrowserAudioPlayer();
-    const pipeline = new SpeechPipeline({
+    let pipeline: SpeechPipeline;
+    pipeline = new SpeechPipeline({
       player: pipelinePlayer,
       speed: voiceSettings.speed === 'slow' ? 0.85 : 1.0,
       onMetric: (metric) => {
@@ -287,6 +294,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ...(metric.value === undefined ? {} : { queue_depth: metric.value }),
           }),
         );
+      },
+      onError: ({ stage, turnId, chunkId, error }) => {
+        if (speechRef.current !== pipeline) return;
+        console.error('[TTS] speech chunk failed', {
+          stage,
+          turnId,
+          chunkId,
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        dispatchSpeechNotice({ type: 'failed' });
       },
       onChunkStart: (chunk: SpokenChunk) => {
         if (speechRef.current !== pipeline) return;
@@ -373,6 +390,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     stopSpeaking();
     setError(null);
+    dispatchSpeechNotice({ type: 'clear' });
 
     const controller = new AbortController();
     runningController.current = controller;
@@ -591,6 +609,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     phase,
     thinking,
     error,
+    speechNotice,
     retryAllowed,
     voiceSettings,
     speakingId,

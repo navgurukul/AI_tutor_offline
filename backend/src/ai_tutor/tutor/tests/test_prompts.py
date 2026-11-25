@@ -74,6 +74,26 @@ def test_the_persona_is_the_same_for_every_question() -> None:
     assert first.split(PREAMBLE)[0] == second.split(PREAMBLE)[0]
 
 
+def test_the_prompt_guides_requested_math_to_latex_without_forcing_formulas() -> None:
+    [(_, system), _] = messages(question="Show the average-speed formula.")
+
+    assert "Use \\( ... \\) for short expressions embedded in prose." in system
+    assert r"Write every mathematical fraction, including values repeated from the question, as \frac{a}{b}" in system
+    assert "formatting is required" in system
+    assert "put the main equation on its own line inside \\[ ... \\]" in system
+    assert "put requested numerical substitutions/calculations in their own" in system
+    assert "never use bare a/b" in system
+    assert "Do not write equations as bold or plain Markdown text" in system
+    assert r"\text{Average Speed} = \frac{\text{Total Distance}}{\text{Total Time}}" in system
+    assert "Use LaTeX subscripts and superscripts" in system
+    assert "show calculations step by step when requested" in system
+    assert "do not force formulas into answers that do not need them." in system
+    assert (
+        "distinguish taking a fraction of the whole from taking a fraction of a current portion"
+        in system
+    )
+
+
 def test_history_and_question_are_inserted_literally() -> None:
     history = "Student: What is {mass}?\nAssistant: Use {excerpts}."
     [(_, system), (_, user)] = messages(question="Explain {history}", history=history)

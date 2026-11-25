@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+import urllib.parse
 import wave
 from io import BytesIO
 from pathlib import Path
@@ -11,9 +12,26 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
-from ai_tutor.speech import AudioClip, TtsService
+from ai_tutor.speech import AudioClip, TextChunker, TtsService
 from ai_tutor.speech.providers.piper import PiperConfig, PiperProvider
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
+
+
+NEWTON_RESPONSE = (
+    "Newton's First Law, also known as the Law of Inertia, tells us that an object will keep "
+    "doing exactly what it is already doing—staying still or moving at a steady speed—unless "
+    "something pushes or pulls on it.\n\n"
+    "The formula for this law is written as:\n\n"
+    "If no net force acts on an object, its velocity remains constant.\n\n"
+    "- Formula: `Fnet=0→v=constant`\n"
+    "- Everyday Example: A hockey puck sliding on ice will glide forever in a straight line "
+    "until it hits the wall or another puck. That's because there is very little friction to "
+    "stop it!\n"
+    "Practice Question: If you throw a ball straight up into the air, what happens to its "
+    "speed as it goes higher and higher?\n\n"
+    "This means that if all the forces acting on an object cancel each other out "
+    "(their sum is zero)&#xA0;then its velocity will not change."
+)
 
 
 def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: Any) -> None:
@@ -71,6 +89,135 @@ def test_tts_api_removes_emoji_and_preserves_following_question() -> None:
     assert spoken.endswith("Would you like to try a simple activity or quiz yourself on this topic?")
     assert "🌍" not in spoken and "✨" not in spoken
     assert " earth " not in f" {spoken.lower()} " and "sparkles" not in spoken.lower()
+
+
+def test_newton_response_chunks_reach_synthesis_and_return_playable_audio() -> None:
+    provider = FakeTextToSpeech(
+        audio=AudioClip(data=b"\x00\x00" * 2205, sample_rate=22050)
+    )
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+    chunks = TextChunker().consume([NEWTON_RESPONSE])
+    responses = [
+        client.post(
+            "/api/v1/speech/tts",
+            json={"text": chunk, "speed": 0.85},
+            headers={"X-Turn-Id": "newton", "X-Chunk-Id": str(index)},
+        )
+        for index, chunk in enumerate(chunks, 1)
+    ]
+
+    assert len(chunks) > 1
+    assert all(response.status_code == 200 for response in responses)
+    assert all(response.headers["content-type"] == "audio/wav" for response in responses)
+    assert len(provider.calls) == len(chunks)
+    spoken = " ".join(call[0] for call in provider.calls)
+    assert "Formula: F net equals zero leads to v equals constant" in spoken
+    assert "Everyday Example: A hockey puck sliding on ice" in spoken
+    assert "Practice Question: If you throw a ball straight up" in spoken
+    assert "This means that if all the forces acting on an object" in spoken
+    assert "&#xA0;" not in spoken
+    assert "`" not in spoken and "- Formula" not in spoken and "- Everyday" not in spoken
+    for response in responses:
+        with wave.open(BytesIO(response.content), "rb") as audio:
+            assert audio.getnframes() > 0
+            assert audio.getframerate() == 22050
+
+
+def test_runner_response_chunks_segments_and_provider_input_stay_currency_free() -> None:
+    source = "A runner covers 100 meters in 10 seconds. Calculate the average speed."
+    provider = FakeTextToSpeech(
+        audio=AudioClip(data=b"\x00\x00" * 2205, sample_rate=22050)
+    )
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+    chunks = TextChunker().consume([source])
+    responses = [
+        client.post(
+            "/api/v1/speech/tts",
+            json={"text": chunk},
+            headers={"X-Turn-Id": "runner", "X-Chunk-Id": str(index)},
+        )
+        for index, chunk in enumerate(chunks, 1)
+    ]
+
+    expected = [
+        "A runner covers one hundred meters in ten seconds.",
+        "Calculate the average speed.",
+    ]
+    assert chunks == [
+        "A runner covers 100 meters in 10 seconds.",
+        "Calculate the average speed.",
+    ]
+    assert all(response.status_code == 200 for response in responses)
+    assert [text for text, _voice_id in provider.calls] == expected
+    segment_headers = [
+        json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
+        for response in responses
+    ]
+    assert [segments[0]["spoken"] for segments in segment_headers] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("5 × 4 = 20", "five times four equals twenty"),
+        ("4 × 5 = 20", "four times five equals twenty"),
+        (r"5 \times 4 = 20", "five times four equals twenty"),
+        ("5 * 4 = 20", "five times four equals twenty"),
+        ("20 ÷ 4 = 5", "twenty divided by four equals five"),
+        (r"\frac{1}{2}", "one half"),
+        ("$100", "one hundred dollars"),
+    ],
+)
+def test_tts_audio_input_and_segment_metadata_match_for_math_and_currency(
+    source: str, expected: str
+) -> None:
+    """Capture the per-request input to synthesis and metadata independently."""
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post(
+        "/api/v1/speech/tts",
+        json={"text": source},
+        headers={
+            "X-Turn-Id": "math-turn",
+            "X-Chunk-Id": "7",
+        },
+    )
+
+    assert response.status_code == 200
+    assert provider.calls == [(expected, None)]
+    segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
+    assert [segment["spoken"] for segment in segments] == [expected]
+
+
+def test_fenced_math_tts_api_passes_formula_to_provider_and_metadata() -> None:
+    source = (
+        "The formula that describes this law is:\n\n"
+        "```math\n∑F=0 ⟹ v=constant\n```\n\n"
+        "Following explanation is spoken."
+    )
+    expected = (
+        "The formula that describes this law is: The sum of all forces equals zero "
+        "therefore velocity remains constant. Following explanation is spoken."
+    )
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 32, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post(
+        "/api/v1/speech/tts",
+        json={"text": source},
+        headers={"X-Turn-Id": "turn-math", "X-Chunk-Id": "3"},
+    )
+
+    assert response.status_code == 200
+    assert provider.calls == [(expected, None)]
+    segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
+    formula = next(segment for segment in segments if segment["kind"] == "formula")
+    assert formula == {
+        "kind": "formula",
+        "visible": "```math\n∑F=0 ⟹ v=constant\n```",
+        "spoken": "The sum of all forces equals zero therefore velocity remains constant",
+    }
 
 
 def test_tts_api_logs_failure_without_request_text(caplog: Any) -> None:

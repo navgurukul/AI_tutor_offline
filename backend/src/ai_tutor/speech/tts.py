@@ -11,7 +11,21 @@ from typing import Protocol
 
 import emoji
 
-from ai_tutor.speech.math_speech import normalize_latex_for_speech
+from ai_tutor.speech.math_speech import (
+    normalize_latex_for_speech,
+    normalize_number_words,
+    normalize_si_units_for_speech,
+)
+
+_FENCED_BLOCK_PATTERN = re.compile(
+    r"(?m)^[ \t]*```(?P<info>[^\r\n]*)\r?\n(?P<body>[\s\S]*?)^[ \t]*```[ \t]*$"
+)
+_SPEECH_SEGMENT_PATTERN = re.compile(
+    r"(?P<fence>^[ \t]*```(?P<info>[^\r\n]*)\r?\n[\s\S]*?^[ \t]*```[ \t]*$)"
+    r"|(?P<formula>\$\$[\s\S]*?\$\$|\$[^$\n]*?\$|"
+    r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,24 +115,52 @@ class TtsService:
 def normalize_speech_text(text: str) -> str:
     """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
     text = html.unescape(text)
+    # Remove link destinations before protecting standalone URLs from math rules.
+    text = re.sub(r"!?(?:\[([^\]]*)\]\([^)]*\))", r"\1", text)
+    urls: dict[str, str] = {}
+
+    def protect_url(match: re.Match[str]) -> str:
+        marker = f"ZZURLTOKEN{len(urls)}ZZ"
+        urls[marker] = match.group(0)
+        return marker
+
+    text = re.sub(r"https?://[^\s<>]+", protect_url, text, flags=re.IGNORECASE)
+    fenced_code: dict[str, str] = {}
+
+    def prepare_fenced_block(match: re.Match[str]) -> str:
+        info = match["info"].strip().split(maxsplit=1)
+        if info and info[0].lower() == "math":
+            formula = match["body"].strip()
+            if formula.startswith(("$", r"\[", r"\(")):
+                return formula
+            return f"$${formula}$$"
+        marker = f"ZZFENCEDCODETOKEN{len(fenced_code)}ZZ"
+        fenced_code[marker] = " ".join(match["body"].split())
+        return marker
+
+    text = _FENCED_BLOCK_PATTERN.sub(prepare_fenced_block, text)
     text = text.replace("\\\\", "\\")
     text = text.replace("&times;", "×").replace("&divide;", "÷")
-    # Links keep their label, while code spans and fences keep the enclosed text.
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    # Code spans and fences keep their enclosed text.
     text = re.sub(r"```[^\n]*\n?", "", text)
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
-    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text)
-    text = re.sub(r"(?m)^\s*(?:[*-]{1,3}\s+)+", "", text)
-    text = re.sub(r"(?m)^\s*(?:\d+[.)])\s+", "", text)
+    text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)
+    text = re.sub(r"(?m)^[ \t]*(?:[*-]{1,3}[ \t]+)+", "", text)
+    text = re.sub(r"(?m)^[ \t]*(?:\d+[.)])[ \t]+", "", text)
     text = re.sub(r"(?<!\S)#{1,6}(?=\s|$)", "", text)
     text = re.sub(r"(?<=\w)\s*\*\s*(?=\w)", " * ", text)
     text = re.sub(r"\bFc(?=\s*=)", "F_c", text)
     # Paired emphasis/strike delimiters, then any orphaned Markdown markers.
     text = re.sub(r"(?<!\w)(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
     text = text.replace("**", "").replace("~~", "")
+    # Expand explicit measurements before math parsing so a unit slash means "per",
+    # while an ordinary numeric slash remains a division operator.
+    text = normalize_si_units_for_speech(text)
+    # Consume paired dollar delimiters before the currency regex below. The
+    # currency pass must only see dollar signs that remain as actual symbols.
     text = normalize_latex_for_speech(text)
     text = text.replace("×", " times ").replace("÷", " divided by ").replace("·", " times ")
     # Markdown chunks can arrive without their closing delimiter. Remove any formatting
@@ -133,8 +175,39 @@ def normalize_speech_text(text: str) -> str:
             return f"{dollars}.{cents} dollars"
         return f"{amount} dollars"
 
-    text = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", currency, text)
+    # A math parser may leave a number-plus-unit expression intact (for example,
+    # `$100 meters÷10 seconds$`). Do not treat its opening dollar delimiter as
+    # currency when an operator or recognized unit follows the number.
+    unit_suffixes = (
+        "millimeters?", "millimetres?", "centimeters?", "centimetres?",
+        "kilometers?", "kilometres?", "meters?", "metres?", "milligrams?",
+        "grams?", "kilograms?", "tonnes?", "milliseconds?", "seconds?",
+        "minutes?", "hours?", "milliliters?", "millilitres?", "liters?",
+        "litres?", "newtons?", "kilonewtons?", "joules?", "kilojoules?",
+        "watts?", "kilowatts?", "pascals?", "kilopascals?", "megapascals?",
+        "volts?", "amperes?", "amps?", "ohms?", "hertz", "kelvins?",
+        "degrees?\\s+(?:Celsius|Fahrenheit)",
+    )
+    unit_suffix_pattern = "|".join(sorted(unit_suffixes, key=len, reverse=True))
+    currency_pattern = re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)")
+    non_currency_suffix = re.compile(
+        rf"(?:\s*[÷×+*/=^−-]|\s*\\(?:times|cdot|div)\b|\s+(?:{unit_suffix_pattern})(?![A-Za-z]))",
+        flags=re.IGNORECASE,
+    )
+
+    def currency_or_math(match: re.Match[str]) -> str:
+        if non_currency_suffix.match(text[match.end():]):
+            return match.group(0)
+        return currency(match)
+
+    text = currency_pattern.sub(currency_or_math, text)
+    text = re.sub(
+        r"₹\s*(\d+(?:,\d{3})*(?:\.\d+)?)",
+        lambda match: f"{match[1].replace(',', '')} rupees",
+        text,
+    )
     text = text.replace("$", "")
+    text = normalize_number_words(text)
     text = text.replace("\\epsilon subscript zero", "epsilon naught")
     text = text.replace("epsilon subscript zero", "epsilon naught")
     text = re.sub(r"\\+[A-Za-z]+\{([^{}]*)\}", r"\1", text)
@@ -142,26 +215,40 @@ def normalize_speech_text(text: str) -> str:
     text = _remove_emoji_sequences(text)
     text = _paragraph_breaks(text)
     text = re.sub(r"\n+", " ", text)
-    return " ".join(text.split())
+    text = " ".join(text.split())
+    for marker, code in fenced_code.items():
+        text = text.replace(marker, code)
+    for marker, url in urls.items():
+        text = text.replace(marker, url)
+    return text
 
 
 def normalize_speech_segments(text: str) -> list[dict[str, str]]:
     """Split source math from surrounding text while preserving normalized SPICOR units."""
-    formatted = re.sub(r"\\\[([\s\S]*?)\\\]", r"$$\1$$", text)
-    formatted = re.sub(r"\\\((.*?)\\\)", r"$\1$", formatted)
-    pattern = re.compile(r"\$\$([\s\S]*?)\$\$|\$([^$\n]*?)\$", re.DOTALL)
+    formatted = text
     segments: list[dict[str, str]] = []
     cursor = 0
-    for match in pattern.finditer(formatted):
+    for match in _SPEECH_SEGMENT_PATTERN.finditer(formatted):
         if match.start() > cursor:
             visible = formatted[cursor:match.start()]
             normalized = normalize_speech_text(visible)
             if normalized:
                 segments.append({"kind": "text", "visible": visible.strip(), "spoken": normalized})
         source = match.group(0)
+        is_math_fence = bool(
+            match.group("fence")
+            and match.group("info").strip().split(maxsplit=1)
+            and match.group("info").strip().split(maxsplit=1)[0].lower() == "math"
+        )
         normalized = normalize_speech_text(source)
         if normalized:
-            segments.append({"kind": "formula", "visible": source, "spoken": normalized})
+            segments.append(
+                {
+                    "kind": "formula" if is_math_fence or match.group("formula") else "text",
+                    "visible": source,
+                    "spoken": normalized,
+                }
+            )
         cursor = match.end()
     if cursor < len(formatted):
         visible = formatted[cursor:]
@@ -180,7 +267,7 @@ def _paragraph_breaks(text: str) -> str:
             continue
         if output:
             previous = output[-1].rstrip()
-            separator = "" if previous.endswith((".", "?", "!")) else "."
+            separator = "" if previous.endswith((".", "?", "!", ":")) else "."
             output[-1] = previous + separator
         output.append(stripped)
     return " ".join(output)
@@ -244,7 +331,7 @@ class TextChunker:
     def feed(self, fragment: str) -> list[str]:
         if not isinstance(fragment, str):
             raise TypeError("fragment must be a string")
-        self._pending = re.sub(r"\s+", " ", self._pending + fragment)
+        self._pending = _normalize_chunk_whitespace(self._pending + fragment)
         return self._drain(final=False)
 
     def flush(self) -> list[str]:
@@ -266,7 +353,7 @@ class TextChunker:
             if boundary is None:
                 break
             chunks.append(self._pending[:boundary].strip())
-            self._pending = re.sub(r"\s+", " ", self._pending[boundary:])
+            self._pending = _normalize_chunk_whitespace(self._pending[boundary:])
         if final and self._pending:
             chunks.append(self._pending.strip())
             self._pending = ""
@@ -290,5 +377,10 @@ def _first_speakable_boundary(text: str, minimum: int, maximum: int) -> int | No
     ]
     if eligible:
         return eligible[0]
-    space = text.rfind(" ", 0, maximum + 1)
+    space = max(text.rfind(" ", 0, maximum + 1), text.rfind("\n", 0, maximum + 1))
     return space if space >= minimum else None
+
+
+def _normalize_chunk_whitespace(text: str) -> str:
+    normalized_newlines = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"[^\S\n]+", " ", normalized_newlines)

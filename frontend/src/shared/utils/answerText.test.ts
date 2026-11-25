@@ -32,6 +32,7 @@ describe('answerText utilities', () => {
 
   it('counts rendered math as one visible speaking segment', () => {
     expect(countAnswerWords('Force $F = ma$ acts now.')).toBe(4);
+    expect(countAnswerWords('Before:\n\n```math\n∑F=0 ⟹ v=constant\n```\n\nAfter.')).toBe(3);
     expect(countAnswerWords('Before \\\\(E = mc^2\\\\) after')).toBe(3);
   });
 
@@ -62,5 +63,39 @@ describe('answerText utilities', () => {
     expect(playbackSegmentIndex(0, segments, 10000, 1000)).toBe(1);
     expect(playbackSegmentIndex(0, segments, 10000, 3500)).toBe(3);
     expect(playbackSegmentIndex(0, segments, 10000, 8000)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('does not count Markdown syntax as displayed words after a formula', () => {
+    const segments = [
+      { kind: 'text' as const, visible: '## What is **force**?\n- It is', spoken: 'What is force? It is' },
+      { kind: 'formula' as const, visible: '$F = ma$', spoken: 'F equals m times a' },
+      { kind: 'text' as const, visible: '\n- the result.', spoken: 'the result.' },
+    ];
+
+    // Heading/list syntax is ignored, and the final prose advances from its true index.
+    expect(playbackSegmentIndex(0, segments, 10000, 9500)).toBe(7);
+  });
+
+  it('allocates audio progress by spoken-word length instead of equal token slots', () => {
+    const segments = [
+      {
+        kind: 'text' as const,
+        visible: 'An extraordinary phenomenon appears.',
+        spoken: 'An extraordinary phenomenon appears.',
+      },
+    ];
+
+    expect(playbackSegmentIndex(0, segments, 10000, 1000)).toBe(0);
+    expect(playbackSegmentIndex(0, segments, 10000, 3000)).toBe(1);
+    expect(playbackSegmentIndex(0, segments, 10000, 8000)).toBe(3);
+  });
+
+  it('holds the word when playback is before or has not begun', () => {
+    const segments = [
+      { kind: 'text' as const, visible: 'A sentence.', spoken: 'A sentence.' },
+    ];
+
+    expect(playbackSegmentIndex(12, segments, 0, 0)).toBe(12);
+    expect(playbackSegmentIndex(12, segments, 1000, 0)).toBe(12);
   });
 });

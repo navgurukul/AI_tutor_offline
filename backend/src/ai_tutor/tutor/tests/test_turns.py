@@ -139,6 +139,25 @@ async def test_a_turn_streams_started_then_sources_then_words_then_finished() ->
     assert finished.timings.total_ms >= finished.timings.ttft_ms
 
 
+async def test_latex_from_the_model_stream_is_preserved_in_the_final_answer() -> None:
+    raw_reply = (
+        r"Average speed is distance divided by time: \(v = \frac{d}{t}\). "
+        r"For this runner, \[v = \frac{100}{10} = 10\text{ m/s}.\]"
+    )
+    tutor = Tutor(chat=FakeChatModel(raw_reply))
+
+    events = await tutor.ask("A runner covers 100 meters in 10 seconds. Show the formula.")
+
+    deltas = "".join(event.text for event in events if isinstance(event, AnswerDelta))
+    finished = next(event for event in events if isinstance(event, AnswerFinished))
+    system, _ = tutor.sent()
+    assert deltas == raw_reply
+    assert finished.answer == raw_reply
+    assert r"\(v = \frac{d}{t}\)" in finished.answer
+    assert r"\[v = \frac{100}{10} = 10\text{ m/s}.\]" in finished.answer
+    assert "Use \\( ... \\) for short expressions embedded in prose." in system
+
+
 async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     tutor = Tutor()
 

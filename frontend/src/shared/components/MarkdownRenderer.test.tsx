@@ -17,6 +17,14 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('class="katex"');
   });
 
+  it('keeps single-line display delimiters in display mode after math chunking', () => {
+    const raw = 'Newton says:\n\\[\\text{Net Force} = 0 \\implies \\text{Velocity is constant}\\]';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html).toContain('class="katex-display"');
+    expect(html).toContain('class="katex"');
+  });
+
   it('renders dollar delimited math correctly', () => {
     const raw = 'Dividing $-3.2 \\times 10^{-18}$ by $-1.6 \\times 10^{-19}$ gives 20. Charge is ($q_1$) and $F = \\frac{k |q_1 q_2|}{r^2}$.';
     const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
@@ -25,6 +33,30 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('10^{-19}');
     expect(html).toContain('q_1');
     expect(html).toContain('mfrac');
+  });
+
+  it('renders requested inline and display formulas without disturbing Markdown', () => {
+    const raw = [
+      'Average Speed',
+      '',
+      'The **speed** formula is \\(v = \\frac{d}{t}\\).',
+      '',
+      '\\[',
+      'v = \\frac{100}{10} = 10\\text{ m/s}',
+      '\\]',
+      '',
+      'Newton: \\[\\sum F = 0 \\implies v = \\text{constant}\\].',
+      'Fractions: \\(\\frac{3}{4} - \\frac{1}{2} = \\frac{1}{4}\\); powers: \\(x_1^2\\).',
+    ].join('\n');
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html).toContain('Average ');
+    expect(html).toContain('Speed ');
+    expect(html).toContain('<strong>speed</strong>');
+    expect(html).toContain('class="katex-display"');
+    expect(html.match(/class="mfrac"/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(html).toContain('class="msupsub"');
+    expect(html).toContain('mspace');
   });
 
   it('renders standard markdown elements like bold terms and text', () => {

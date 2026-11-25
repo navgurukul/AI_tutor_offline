@@ -21,6 +21,7 @@ export default function ChatPage() {
     phase,
     thinking,
     error,
+    speechNotice,
     retryAllowed,
     voiceSettings,
     speakingId,
@@ -115,6 +116,7 @@ export default function ChatPage() {
           messages={messages}
           thinking={thinking}
           error={error}
+          speechNotice={speechNotice}
           speakingId={speakingId}
           spokenWord={spokenWord}
           busy={phase !== 'idle'}

@@ -48,6 +48,13 @@ export interface SpeechMetric {
   value?: number;
 }
 
+export interface SpeechFailure {
+  stage: 'synthesis' | 'playback';
+  turnId: string;
+  chunkId: number;
+  error: unknown;
+}
+
 interface SpeechPipelineOptions {
   player: SpeechPlayer;
   /** Audio waiting room; text uses a larger bounded staging queue. */
@@ -58,6 +65,7 @@ interface SpeechPipelineOptions {
   speed?: number;
   synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob | SynthesizedSpeech>;
   onMetric?: (metric: SpeechMetric) => void;
+  onError?: (failure: SpeechFailure) => void;
   onChunkStart?: (chunk: SpokenChunk) => void;
   onPlaybackComplete?: () => void;
 }
@@ -213,9 +221,9 @@ export class SpeechPipeline {
             chunk.chunkId,
             this.audioQueue.size,
           );
-        } catch {
-          // A failed phrase is skipped without changing the tutor's text stream.
+        } catch (error) {
           this.metric('tts_error', chunk.turnId, chunk.chunkId);
+          this.reportFailure('synthesis', chunk.turnId, chunk.chunkId, error);
           this.settle(chunk.chunkId);
         }
       }
@@ -246,9 +254,9 @@ export class SpeechPipeline {
               // Following the voice on screen must never affect speech.
             }
           });
-        } catch {
-          // Browser audio failures are isolated from the response and later chunks.
+        } catch (error) {
           this.metric('playback_error', chunk.turnId, chunk.chunkId);
+          this.reportFailure('playback', chunk.turnId, chunk.chunkId, error);
         } finally {
           this.settle(chunk.chunkId);
         }
@@ -276,6 +284,20 @@ export class SpeechPipeline {
         this.settlementWaiters.splice(index, 1);
         waiter?.resolve();
       }
+    }
+  }
+
+  private reportFailure(
+    stage: SpeechFailure['stage'],
+    turnId: string,
+    chunkId: number,
+    error: unknown,
+  ): void {
+    if (this.closed) return;
+    try {
+      this.options.onError?.({ stage, turnId, chunkId, error });
+    } catch {
+      // Error reporting must not interrupt later chunks.
     }
   }
 
@@ -507,7 +529,7 @@ async function synthesizeSpeech(
 }
 
 function normalizeWhitespace(text: string): string {
-  return text.replace(/\s+/g, ' ');
+  return text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ');
 }
 
 function firstSpeakableBoundary(text: string, minimum: number, maximum: number): number | null {
@@ -539,6 +561,6 @@ function firstSpeakableBoundary(text: string, minimum: number, maximum: number):
     const end = match.index + 1;
     if (end >= minimum) return end;
   }
-  const space = text.lastIndexOf(' ', maximum);
+  const space = Math.max(text.lastIndexOf(' ', maximum), text.lastIndexOf('\n', maximum));
   return space >= minimum ? space : null;
 }

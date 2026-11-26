@@ -54,12 +54,12 @@ export async function saveAboutMe(profileId: string, about: AboutMeInput | null)
     about
       ? {
           interests: about.interests,
-          ...(about.hobbies ? { hobbies: about.hobbies } : {}),
-          ...(about.favouriteGames ? { favourite_games: about.favouriteGames } : {}),
-          ...(about.moviePreferences ? { movie_preferences: about.moviePreferences } : {}),
+          ...(about.hobbies !== undefined ? { hobbies: about.hobbies } : {}),
+          ...(about.favouriteGames !== undefined ? { favourite_games: about.favouriteGames } : {}),
+          ...(about.moviePreferences !== undefined ? { movie_preferences: about.moviePreferences } : {}),
           explain_style: about.explainStyle,
           onboarded: true,
-          ...(about.notes ? { notes: about.notes } : {}),
+          ...(about.notes !== undefined ? { notes: about.notes } : {}),
         }
       : { onboarded: true },
   );

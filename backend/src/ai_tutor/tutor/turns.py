@@ -883,6 +883,11 @@ class TurnService:
             return True
         return self._claimed is not None and time.monotonic() - self._claimed_at < _START_WITHIN_S
 
+    @property
+    def knowledge(self) -> KnowledgeBase:
+        """The textbooks the turns are answered from."""
+        return self._knowledge
+
     def _abandon(self) -> None:
         """Records the accepted turn whose run() never began as cancelled, and lets it go."""
         if self._waiting is None:

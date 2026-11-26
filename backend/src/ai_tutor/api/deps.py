@@ -46,7 +46,10 @@ def get_learner(services: Annotated[Services, Depends(get_services)]) -> Profile
 
 def get_suggestions(services: Annotated[Services, Depends(get_services)]) -> SuggestionService:
     if services.suggestions is None:  # Services built by hand, as some tests do
-        object.__setattr__(services, "suggestions", SuggestionService(services.chat_model))
+        object.__setattr__(
+            services, "suggestions",
+            SuggestionService(services.chat_model, services.turns.knowledge),
+        )
     assert services.suggestions is not None
     return services.suggestions
 

@@ -80,6 +80,49 @@ describe('About me', () => {
     );
     expect(html).not.toContain('What I remember');
   });
+
+  it('renders all 4 preference categories, pre-fills choices, and shows custom inputs and buttons', () => {
+    const html = renderToStaticMarkup(
+      <GetToKnowYou
+        name="Asha"
+        voiceOn={false}
+        initial={{
+          interests: ['space'],
+          hobbies: ['drawing'],
+          favouriteGames: ['cricket'],
+          moviePreferences: ['sci-fi'],
+          explainStyle: 'steps',
+        }}
+        onDone={done}
+        onCancel={none}
+      />,
+    );
+    // Categories
+    expect(html).toContain('Interests');
+    expect(html).toContain('Hobbies');
+    expect(html).toContain('Favourite Games');
+    expect(html).toContain('Movie Preferences');
+
+    // Pre-filled active chips
+    expect(html).toMatch(/aria-pressed="true"[^>]*>.*Space/);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>.*Drawing/);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>.*Cricket/);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>.*Sci-Fi/);
+
+    // Placeholders
+    expect(html).toContain('placeholder="Like astronomy or nature"');
+    expect(html).toContain('placeholder="Like origami or singing"');
+    expect(html).toContain('placeholder="Like chess or basketball"');
+    expect(html).toContain('placeholder="Like adventure or mystery"');
+
+    // How do you like things explained?
+    expect(html).toContain('How do you like things explained?');
+    expect(html).toMatch(/aria-pressed="true"[^>]*>🪜 Step by step/);
+
+    // Save and Cancel buttons
+    expect(html).toContain('Save');
+    expect(html).toContain('Cancel');
+  });
 });
 
 describe('AboutChoices', () => {

@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import Button from '../../shared/components/Button';
 import { useSay } from '../../shared/hooks/useSay';
-import conversation from '../chat/components/Conversation.module.css';
 import type { AboutMeInput, ExplainStyle } from '../profiles/profileTypes';
-import { InterestChoices, StyleChoices } from './AboutChoices';
+import { PersonalizationChoices, StyleChoices } from './AboutChoices';
 import styles from './Practice.module.css';
 
 type Props = {
@@ -17,12 +16,15 @@ type Props = {
   voiceOn?: boolean;
 };
 
-// About me: what the student enjoys, how they like things explained, and what the tutor has
-// learned about them from their questions, each one theirs to change or take back. The first
-// meeting itself is FirstChat (and the profile wizard's last two steps).
+// About me: what the student enjoys across the 4 personalization categories (interests,
+// hobbies, favourite games, movie preferences), how they like things explained, and what the
+// tutor has learned about them from their questions, each one theirs to change or take back.
 export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn = true }: Props) {
-  const [picked, setPicked] = useState<string[]>(initial.interests);
-  const [style, setStyle] = useState<ExplainStyle | null>(initial.explainStyle);
+  const [interests, setInterests] = useState<string[]>(initial.interests ?? []);
+  const [hobbies, setHobbies] = useState<string[]>(initial.hobbies ?? []);
+  const [favouriteGames, setFavouriteGames] = useState<string[]>(initial.favouriteGames ?? []);
+  const [moviePreferences, setMoviePreferences] = useState<string[]>(initial.moviePreferences ?? []);
+  const [style, setStyle] = useState<ExplainStyle | null>(initial.explainStyle ?? null);
   const [notes, setNotes] = useState<string[]>(initial.notes ?? []);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -39,7 +41,14 @@ export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn 
     setSaving(true);
     setFailed(false);
     try {
-      await onDone({ interests: picked, explainStyle: style, notes });
+      await onDone({
+        interests,
+        hobbies,
+        favouriteGames,
+        moviePreferences,
+        explainStyle: style,
+        notes,
+      });
     } catch {
       setFailed(true);
       setSaving(false);
@@ -49,16 +58,28 @@ export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn 
   const tutor = (text: string) => <p className={`text weight-medium ${styles.tutorLine}`}>{text}</p>;
 
   return (
-    <div className={conversation.scroller}>
-      <div className={`${conversation.column} ${styles.getToKnow}`} role="form" aria-label="About me">
+    <div className={styles.aboutPageScroller}>
+      <div className={styles.aboutPageContent} role="form" aria-label="About me">
         {tutor(hello)}
-        <InterestChoices picked={picked} onChange={setPicked} />
+        <PersonalizationChoices
+          interests={interests}
+          hobbies={hobbies}
+          favouriteGames={favouriteGames}
+          moviePreferences={moviePreferences}
+          onChangeInterests={setInterests}
+          onChangeHobbies={setHobbies}
+          onChangeFavouriteGames={setFavouriteGames}
+          onChangeMoviePreferences={setMoviePreferences}
+          className={styles.aboutCategories}
+        />
 
-        {tutor('How do you like things explained?')}
-        <StyleChoices value={style} onPick={(s) => setStyle(s === style ? null : s)} />
+        <div className={styles.styleSection}>
+          {tutor('How do you like things explained?')}
+          <StyleChoices value={style} onPick={(s) => setStyle(s === style ? null : s)} />
+        </div>
 
         {notes.length > 0 && (
-          <>
+          <div className={styles.notesSection}>
             {tutor('What I remember from our chats. Tap ✕ to make me forget one.')}
             <ul className={styles.notes} aria-label="What the tutor remembers">
               {notes.map((note) => (
@@ -75,19 +96,19 @@ export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn 
                 </li>
               ))}
             </ul>
-          </>
+          </div>
         )}
 
         {failed && (
-          <p className="text-sm" role="alert">
+          <p className="text-sm" role="alert" style={{ color: 'var(--error-text)' }}>
             I couldn’t save that. Please try again.
           </p>
         )}
-        <div className={styles.row}>
-          <Button busy={saving} onClick={() => void save()}>
+        <div className={styles.saveCancelRow}>
+          <Button variant="primary" busy={saving} onClick={() => void save()}>
             Save
           </Button>
-          <Button variant="text" onClick={onCancel} disabled={saving}>
+          <Button variant="outline" onClick={onCancel} disabled={saving}>
             Cancel
           </Button>
         </div>

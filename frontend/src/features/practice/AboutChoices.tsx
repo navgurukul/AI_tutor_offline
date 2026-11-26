@@ -92,6 +92,7 @@ export interface PersonalizationChoicesProps {
   onChangeHobbies: (picked: string[]) => void;
   onChangeFavouriteGames: (picked: string[]) => void;
   onChangeMoviePreferences: (picked: string[]) => void;
+  className?: string;
 }
 
 export function PersonalizationChoices({
@@ -103,6 +104,7 @@ export function PersonalizationChoices({
   onChangeHobbies,
   onChangeFavouriteGames,
   onChangeMoviePreferences,
+  className,
 }: PersonalizationChoicesProps) {
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({
     interests: '',
@@ -120,7 +122,7 @@ export function PersonalizationChoices({
 
   const toggle = (catId: CategorySpec['id'], val: string) => {
     const { list, update } = valueMap[catId];
-    update(list.includes(val) ? list.filter((v) => v !== val) : [...list, val]);
+    update(list.includes(val) ? list.filter((v: string) => v !== val) : [...list, val]);
   };
 
   const addOther = (catId: CategorySpec['id']) => {
@@ -134,7 +136,7 @@ export function PersonalizationChoices({
   };
 
   return (
-    <div className={styles.categoryScroll}>
+    <div className={className ?? styles.categoryScroll}>
       {CATEGORIES.map((cat) => {
         const { list } = valueMap[cat.id];
         const custom = list.filter((v) => !cat.options.some((o) => o.value === v));

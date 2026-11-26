@@ -202,7 +202,8 @@ async def build(
     practice = PracticeService(chat_model)
     return Services(
         profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
-        ProfileLearner(chat_model, profiles), memory, SuggestionService(chat_model),
+        ProfileLearner(chat_model, profiles), memory,
+        SuggestionService(chat_model, knowledge_base),
     )
 
 

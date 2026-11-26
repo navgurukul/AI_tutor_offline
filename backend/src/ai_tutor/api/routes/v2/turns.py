@@ -245,13 +245,14 @@ async def next_questions(
 ) -> NextQuestions:
     """One or two questions the student could ask next ("What are the types of force?"), for
     the app to show under this turn's answer. DeepSeek writes them once per turn from the
-    question, the answer and its textbook pages; offline, or for an answer that is not done,
-    there are none. A tap sends one as a new question."""
+    question, the answer and its textbook pages, and only those that find a textbook page when
+    searched in the student's class and subject are kept; offline, or for an answer that is not
+    done, there are none. A tap sends one as a new question."""
     past = sessions.turn(profile_id, session_id, turn_id)
     if past.status != "completed" or not past.answer or not past.sources:
         return NextQuestions(questions=[])
     made = await suggestions.suggest(
-        past.turn_id, past.question, past.answer, past.sources, past.class_level
+        past.turn_id, past.question, past.answer, past.sources, past.class_level, past.subject
     )
     return NextQuestions(questions=list(made))
 

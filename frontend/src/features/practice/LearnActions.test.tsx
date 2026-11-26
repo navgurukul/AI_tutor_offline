@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import AskNext from './AskNext';
 import LearnActions from './LearnActions';
 import PracticeCard from './PracticeCard';
 import WelcomeBack from './WelcomeBack';
@@ -29,6 +30,7 @@ describe('LearnActions', () => {
     );
     expect(chips({ answerCount: 1 })).toContain('Show an example');
   });
+
 });
 
 describe('PracticeCard', () => {
@@ -66,5 +68,17 @@ describe('WelcomeBack', () => {
     expect(html).toContain('Welcome back, Asha!');
     expect(html).toContain('3 days ago we talked about “What is inertia?” in Science, Chapter 8.');
     expect(html).toContain('Quick recap');
+  });
+});
+
+describe('AskNext', () => {
+  it('shows the questions to ask next only when the tutor wrote some', () => {
+    const html = renderToStaticMarkup(
+      <AskNext questions={['What are the types of force?', 'What is friction?']} onAsk={none} />,
+    );
+    expect(html).toContain('Ask next');
+    expect(html).toContain('What are the types of force?');
+    expect(html).toContain('What is friction?');
+    expect(renderToStaticMarkup(<AskNext questions={[]} onAsk={none} />)).toBe('');
   });
 });

@@ -16,6 +16,13 @@
   animation: rise 320ms var(--ease-ui, ease-out) both;
 }
 
+/* What to ask next: a small label over its chips. */
+.next {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
 /* The one that asks the student to do something stands out. */
 .primaryChip,
 .primaryChip:hover:not(:disabled) {

@@ -43,6 +43,18 @@ from ai_tutor.curriculum import Curriculum, teaching_notes
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
+from ai_tutor.tutor.interactions import (
+    MAX_PRACTICE_REPLY_WORDS,
+    STYLED,
+    ReplyTo,
+    asks_for_more,
+    choose_interaction,
+    ends_with_question,
+    is_greeting,
+    is_new_request,
+    is_question,
+    is_short_reply,
+)
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
 from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
@@ -102,8 +114,13 @@ class ContextSettings:
     # (knowledge_base.k). Lets the online prompt hold more than the local one.
     passages: int | None = None
     history_turns: int = 1  # earlier exchanges of this chat the prompt carries
+    # Each earlier answer but the last cut to about this many characters; None, kept whole.
+    # The last is kept whole: a follow-up or a practice answer is about all of it.
+    history_answer_max_chars: int | None = None
 
     def __post_init__(self) -> None:
+        if self.history_answer_max_chars is not None and self.history_answer_max_chars < 100:
+            raise ProfileError("context.history_answer_max_chars: expected at least 100")
         if self.passages is not None and self.passages < 1:
             raise ProfileError("context.passages: expected at least 1")
         if not 0 <= self.history_turns <= 10:
@@ -327,6 +344,9 @@ class TurnService:
                 favourite_games=profile.favourite_games,
                 movie_preferences=profile.movie_preferences,
                 missing_fields=profile.preferences_status["missing_fields"],
+                strengths=profile.strengths,
+                difficulties=profile.difficulties,
+                recent_interests=profile.recent_interests,
             ),
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,
@@ -398,7 +418,18 @@ class TurnService:
                 )
 
                 asked = time.perf_counter()
-                topic = self._topic(turn)
+                replies_to = self._reply_to_tutor(turn)
+                topic = self._topic(turn, replying=replies_to is not None)
+                interaction = choose_interaction(
+                    turn.question,
+                    practice_answer=turn.practice_answer,
+                    follow_up=topic is not None,
+                    keep_pages=turn.keep_pages,
+                    replies_to=replies_to,
+                    practice_due=self._practice_due(turn),
+                )
+                meter.interaction = interaction
+                log_event(logger, "turn.interaction", interaction=interaction)
                 search = f"{topic.question} {turn.question}" if topic else turn.question
                 kept = self._kept_pages(turn, topic) if turn.keep_pages else ()
                 if kept:
@@ -407,8 +438,9 @@ class TurnService:
                     found = RetrievalResult(kept, 0)
                 else:
                     found = (
+                        # A greeting needs no textbook: searched, "hi" finds some page.
                         RetrievalResult((), 0)
-                        if _nothing_to_follow(turn.question, topic)
+                        if interaction == "greeting" or _nothing_to_follow(turn.question, topic)
                         else await self._knowledge.retrieve(
                             RetrievalQuery(search, past.class_level, past.subject)
                         )
@@ -444,7 +476,7 @@ class TurnService:
                     tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
                 )
 
-                if not sent:
+                if not sent and interaction != "greeting":
                     answer = NOT_IN_BOOKS.format(grade=past.class_level)
                     meter.token()
                     parts.append(answer)
@@ -475,14 +507,17 @@ class TurnService:
                         f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
                     )
                 else:
+                    styled = interaction in STYLED
                     local_question = _with_reminders(
-                        question, offline_student.reminder, concept
+                        question, offline_student.reminder if styled else "", concept
                     )
-                    online_question = _with_reminders(question, turn.student.reminder, concept)
+                    online_question = _with_reminders(
+                        question, turn.student.reminder if styled else "", concept
+                    )
                 earlier = self._earlier(turn)
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
-                    offline_student, notes,
+                    offline_student, notes, interaction,
                 )
                 online: _Prompt | None = None
                 if self._policy.online is not None and self._online_templates is not None:
@@ -497,6 +532,7 @@ class TurnService:
                         earlier,
                         turn.student,
                         notes,
+                        interaction,
                     )
                 request = replace(local.request, online=online.request if online else None)
                 used = local
@@ -551,6 +587,7 @@ class TurnService:
                 keep_question = (
                     completed is not None
                     and completed.online
+                    and interaction == "learning_practice"
                     and topic is None
                     and not turn.keep_pages
                     and not self._last_asked_practice(turn)
@@ -725,12 +762,18 @@ class TurnService:
         earlier: Sequence[PastTurn],
         student: StudentContext | None = None,
         notes: str = "",
+        interaction: str = "",
     ) -> _Prompt:
         turns = policy.context.history_turns
         exchanges = [
             t for t in (earlier[-turns:] if turns else ()) if t.status == "completed" and t.answer
         ]
-        history = "\n".join(f"Student: {t.question}\nAssistant: {t.answer}" for t in exchanges)
+        limit = policy.context.history_answer_max_chars
+        history = "\n".join(
+            f"Student: {t.question}\nAssistant: "
+            f"{_trimmed(t.answer or '', limit) if limit and i < len(exchanges) - 1 else t.answer}"
+            for i, t in enumerate(exchanges)
+        )
         excerpts = format_excerpts(passages)
         messages = build_messages(
             templates,
@@ -741,6 +784,7 @@ class TurnService:
             history=history,
             student=student,
             teaching_notes=notes,
+            interaction=interaction,
         )
         request = ChatRequest(
             messages,
@@ -775,9 +819,54 @@ class TurnService:
             return False
         return bool(last and last[0].answer and practice_question(last[0].answer))
 
-    def _topic(self, turn: AcceptedTurn) -> PastTurn | None:
-        """For a follow-up, the earlier turn it is about; None for a question of its own."""
-        if turn.seq <= 1 or not is_follow_up(turn.question):
+    def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
+        """What the message answers, when it answers the question the last answer ended with:
+        its practice question ("practice") or a check-in question ("check_in"). None for a
+        greeting, a new question or request, an app button, or a long message."""
+        question = turn.question
+        if (
+            turn.seq <= 1
+            or turn.practice_answer
+            or turn.keep_pages
+            or is_greeting(question)
+            or is_new_request(question)
+            or is_question(question)
+        ):
+            return None
+        try:
+            last = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            ).items
+        except TutorError:
+            return None
+        answer = last[0].answer if last else None
+        if not answer:
+            return None
+        if practice_question(answer) and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
+            return "practice"
+        if ends_with_question(answer) and is_short_reply(question):
+            return "check_in"
+        return None
+
+    def _practice_due(self, turn: AcceptedTurn) -> bool:
+        """A teaching answer now should end with a practice question, unless the answer just
+        before ended with one. So every new question taught gets one, the chat's first lesson
+        too, but never two in a row. Only teaching answers read this (choose_interaction): a
+        greeting, a follow-up or a revision never gets one."""
+        if turn.practice_answer or turn.keep_pages:
+            return False
+        return not self._last_asked_practice(turn)
+
+    def _topic(self, turn: AcceptedTurn, *, replying: bool = False) -> PastTurn | None:
+        """For a follow-up, the earlier turn it is about; None for a question of its own. A reply
+        to the tutor's own question (`replying`: "no", "a little") is a follow-up too."""
+        if turn.seq <= 1:
+            return None
+        if (
+            not replying
+            and not is_follow_up(turn.question)
+            and not asks_for_more(turn.question, turn.student.interests)
+        ):
             return None
         offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
         try:
@@ -836,6 +925,7 @@ class _TurnMeter:
         self._context_chars: int | None = None
         self._prompt_chars: int | None = None
         self.history_msgs = 0
+        self.interaction: str | None = None
         self._first_token: float | None = None
         self._last_token: float | None = None
         self._max_gap_ms: int | None = None
@@ -1003,6 +1093,8 @@ class _TurnMeter:
             idle_s=self._idle_s,
             power=self._power,
             free_ram_mb=self._free_ram_mb,
+            cached_prompt_tokens=usage.cached_prompt_tokens if usage else None,
+            interaction=self.interaction,
         )
 
     def capture(self, request: ChatRequest, answer: str) -> PromptCapture:
@@ -1016,6 +1108,7 @@ class _TurnMeter:
             temperature=request.temperature,
             max_tokens=request.max_tokens,
             answer=answer,
+            interaction=self.interaction,
         )
 
     def _reached(self, stage: TurnStage, at: float, **fields: Any) -> None:
@@ -1057,6 +1150,18 @@ def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:
     if topic is None:
         return names_no_topic(question)
     return topic.status == "completed" and not topic.sources
+
+
+def _trimmed(answer: str, limit: int) -> str:
+    """The answer cut to at most `limit` characters, at the last sentence end (or word) before
+    it, marked with an ellipsis."""
+    if len(answer) <= limit:
+        return answer
+    cut = answer[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("? "), cut.rfind("! "))
+    if end >= limit // 2:
+        return cut[: end + 1] + " …"
+    return cut.rsplit(" ", 1)[0] + " …"
 
 
 def _ms_since(start: float, end: float) -> int:

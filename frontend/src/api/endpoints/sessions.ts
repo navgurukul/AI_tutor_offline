@@ -1,6 +1,7 @@
 import { getJson, postJson, send } from '../httpClient';
 import type {
   LearnResult,
+  NextQuestions,
   PracticeHint,
   PracticeHistory,
   PracticeResult,
@@ -64,6 +65,19 @@ export function practiceHint(
   return postJson<PracticeHint>(
     `/api/v2/profiles/${profileId}/sessions/${sessionId}/turns/${turnId}/practice/hint`,
     { question },
+  );
+}
+
+/** One or two questions the student could ask next, under this turn's answer. Online only:
+ * empty offline, and for an answer that is not done. */
+export function nextQuestions(
+  profileId: string,
+  sessionId: string,
+  turnId: string,
+): Promise<NextQuestions> {
+  return postJson<NextQuestions>(
+    `/api/v2/profiles/${profileId}/sessions/${sessionId}/turns/${turnId}/next`,
+    {},
   );
 }
 

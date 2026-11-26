@@ -875,9 +875,48 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
     assert "cricket" in request.online.messages[1].content
 
 
-async def test_chat_learned_memory_is_not_injected_into_the_prompt() -> None:
+async def test_the_newest_interests_come_first_across_games_and_movies() -> None:
+    """The reminder names the three most recently mentioned interests of any kind, so a game
+    told yesterday is offered before a hobby from the first day; the system lists them newest
+    first too, and the model still picks whichever fits the topic best."""
     assert ONLINE_POLICY.online is not None
-    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    for memory_id, value, domain, day in (
+        ("m-old", "cricket", "sports", "2026-11-01"),
+        ("m-mid", "cooking", "food_cooking", "2026-11-10"),
+        ("m-art", "drawing", "art_creative", "2026-11-15"),
+        ("m-new", "chess", "gaming", "2026-11-20"),
+    ):
+        tutor.store._conn.execute(
+            "INSERT INTO student_memory (memory_id, profile_id, kind, norm_key, value, "
+            "persistence, status, confidence, domain, domain_source, evidence_count, "
+            "source_turn_id, first_seen_at, last_seen_at, expires_at, created_by) "
+            "VALUES (?, ?, 'interest', ?, ?, 'persistent', 'active', 0.9, ?, 'llm', 1, NULL, "
+            "?, ?, NULL, 'llm')",
+            (memory_id, tutor.profile.profile_id, value, value, domain,
+             f"{day}T00:00:00+00:00", f"{day}T00:00:00+00:00"),
+        )
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system, user = (m.content for m in request.online.messages)
+    assert "fits this topic best (chess, drawing, cooking, newest first" in user
+    assert "Interests: drawing, cooking, cricket." in system
+    assert "Favourite games: chess." in system
+    assert "When two fit about equally well, take the more recent one." in system
+
+
+async def test_chat_learned_memory_reaches_the_online_prompt_only() -> None:
+    """What the tutor learned from the student's own words (validated and active) is used by
+    DeepSeek, except goals, which do not change how an answer is explained; the laptop's 2B is
+    told only how to explain."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
     tutor = Tutor(
         chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
     )
@@ -891,16 +930,27 @@ async def test_chat_learned_memory_is_not_injected_into_the_prompt() -> None:
         "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), NULL, 'llm')",
         (tutor.profile.profile_id,),
     )
-    assert ProfileService(tutor.store).get(tutor.profile.profile_id).notes == (
-        "finds fractions hard",
+    tutor.store._conn.execute(
+        "INSERT INTO student_memory (memory_id, profile_id, kind, norm_key, value, "
+        "persistence, status, confidence, domain, domain_source, evidence_count, "
+        "source_turn_id, first_seen_at, last_seen_at, expires_at, created_by) "
+        "VALUES ('chat-goal', ?, 'goal', 'doctor', 'wants to become a doctor', "
+        "'persistent', 'active', 0.9, 'other', 'llm', 1, NULL, "
+        "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), "
+        "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), NULL, 'llm')",
+        (tutor.profile.profile_id,),
     )
 
     await tutor.ask("What is inertia?")
 
     request = tutor.chat.requests[-1]
     assert request.online is not None
-    assert "finds fractions hard" not in request.online.messages[0].content
+    online_system = request.online.messages[0].content
+    assert "Finds hard: finds fractions hard." not in online_system  # a note, not a difficulty
+    assert "What the student has told you: finds fractions hard." in online_system
+    assert "doctor" not in online_system  # goals are left out of the answer's prompt
     assert "finds fractions hard" not in request.messages[0].content
+    assert "doctor" not in request.messages[0].content
 
 
 async def test_a_follow_up_whose_search_finds_nothing_keeps_to_the_pages_it_follows() -> None:
@@ -956,7 +1006,7 @@ async def test_an_answer_given_away_after_the_practice_question_never_reaches_th
     )
     tutor = Tutor(chat=AnsweredOnline(reply), passages=(INERTIA,))
 
-    events = await tutor.ask("What is inertia?")
+    events = await tutor.ask("What is inertia?")  # the first lesson has a practice question too
 
     streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
     finished = events[-1]
@@ -1052,8 +1102,9 @@ async def test_a_question_on_a_covered_chapter_is_taught_from_its_reviewed_notes
     )
     assert stored.concept_id == "third-law" and stored.practice_item_id is None
 
-async def test_online_a_practice_question_comes_only_now_and_then() -> None:
-    """Not after every answer: not right after another one, and not for a follow-up."""
+async def test_online_a_practice_question_never_comes_twice_in_a_row() -> None:
+    """Every new question taught gets one, the first lesson too, but never two in a row, and
+    never a follow-up."""
     reply = (
         "Inertia is the tendency of an object to stay in its state of rest or motion.\n\n"
         "Practice question: What is its state at the top?"

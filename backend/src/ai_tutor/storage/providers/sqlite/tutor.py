@@ -947,7 +947,34 @@ class SqliteTutorStore:
             ).fetchone()
             if row is None:
                 raise ProfileNotFound(*PROFILE_NOT_FOUND)
-            return self._profile_with_memory(conn, row, created_by="user")
+            # Everything the student told the tutor, typed into the profile or learned from
+            # their own words in chat (validated, active, persistent), newest kept when long.
+            # Newest first (last mentioned): the tutor tries the student's latest interests
+            # first, and still takes an older one when it fits the topic better.
+            profile = _profile(row)
+            records = sorted(
+                _prompt_memories(_profile_memories_conn(conn, profile.profile_id, now())),
+                key=lambda r: (r.last_seen_at, r.first_seen_at, r.memory_id),
+                reverse=True,
+            )
+            interests, games, movies, _, style = _profile_values(records)
+            return replace(
+                profile,
+                interests=interests,
+                hobbies=(),
+                favourite_games=games,
+                movie_preferences=movies,
+                explain_style=cast(ExplainStyle | None, style),
+                notes=_unique_values(
+                    r.value for r in records
+                    if r.kind == "note"
+                    or (r.kind == "preference" and r.norm_key not in {"explain_style", "language"})
+                ),
+                goals=_unique_values(r.value for r in records if r.kind == "goal"),
+                strengths=_unique_values(r.value for r in records if r.kind == "strength"),
+                difficulties=_unique_values(r.value for r in records if r.kind == "difficulty"),
+                recent_interests=_unique_values(r.value for r in records if r.kind == "interest"),
+            )
 
     def profiles(self, limit: int, offset: int) -> Page[StudentProfile]:
         with self._read() as conn:
@@ -1449,6 +1476,20 @@ def _profile_memories_conn(
         params,
     ).fetchall()
     return [_memory_record(row) for row in rows]
+
+
+# At most this many learned memories go into a prompt, the most recently seen kept: what the
+# student typed into their profile always goes, being few and chosen by them.
+MAX_PROMPT_LEARNED_MEMORIES = 12
+
+
+def _prompt_memories(records: Sequence[MemoryRecord]) -> list[MemoryRecord]:
+    """The memories a prompt reads: every user-entered one and the newest learned ones, in
+    their original order."""
+    learned = [r for r in records if r.created_by != "user"]
+    newest = sorted(learned, key=lambda r: (r.last_seen_at, r.memory_id), reverse=True)
+    kept = {r.memory_id for r in newest[:MAX_PROMPT_LEARNED_MEMORIES]}
+    return [r for r in records if r.created_by == "user" or r.memory_id in kept]
 
 
 def _profile_values(

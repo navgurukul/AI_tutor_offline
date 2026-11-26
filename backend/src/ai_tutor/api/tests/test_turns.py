@@ -450,3 +450,17 @@ def test_offline_nothing_is_learned_from_a_question(client: TestClient) -> None:
     assert learned.json()["profile"]["profile_id"] == profile_id
     missing = client.post(f"{turns_url(profile_id, session_id)}/{ID}/learn")
     assert missing.status_code == 404
+
+
+def test_offline_there_are_no_next_questions(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    turn = ask(client, profile_id, session_id, "What is inertia?", accept="application/json")
+
+    url = f"{turns_url(profile_id, session_id)}/{turn.json()['turn_id']}/next"
+    response = client.post(url)
+
+    assert response.status_code == 200
+    assert response.json() == {"questions": []}  # the laptop's model never writes them
+    missing = client.post(f"{turns_url(profile_id, session_id)}/{ID}/next")
+    assert missing.status_code == 404

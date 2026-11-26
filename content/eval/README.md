@@ -112,3 +112,30 @@ and answer is printed by default).
 - SourceRecall depends on retrieval, not on the model, but DeepSeek reads 4 passages and Ollama 2,
   so a multi-hop question can have its pages for DeepSeek only.
 - The reference answers are `"status": "draft"` until a teacher has read them against the pages.
+
+## Tutor behaviour: whole chats, v1 against v2
+
+`llm/tutor_conversations.py` asks the 6 chats in `golden/tutor_conversations.jsonl` turn by turn,
+each with its own profile (class, interests, style). It scores every turn for **Interaction**
+(the backend picked the right one; read from the backend's `turns-backend.csv`, no judge),
+**StepFit** (did what that moment needs) and **TutorBehaviour** (`llm/tutor_rubric.py`: answer
+first, simple English, why and an example, at most one next step), and keeps each turn's prompt,
+cached prompt and answer tokens. `compare_models` scores TutorBehaviour and keeps the tokens too.
+About 2 judge calls a turn, 50 a run.
+
+Start the DeepSeek backend as in step 2, with `AITUTOR__LOGGING__TURN_CSV=true` (on in dev.toml
+already) and the template set to compare: `AITUTOR__PROMPTS__ONLINE__TEMPLATE_SET=deepseek-v1`,
+then again with `deepseek-v2`. The interaction is picked by code for both; v1 only does not send it.
+
+```bash
+uv run python -m llm.tutor_conversations --label deepseek-v1 --expect deepseek
+uv run python -m llm.compare_models      --label deepseek-v1 --expect deepseek
+# restart the backend with deepseek-v2, then:
+uv run python -m llm.tutor_conversations --label deepseek-v2 --expect deepseek
+uv run python -m llm.compare_models      --label deepseek-v2 --expect deepseek
+
+uv run python -m llm.tutor_conversations --report deepseek-v1 deepseek-v2
+uv run python -m llm.compare_report --labels deepseek-v1 deepseek-v2
+```
+
+`EVAL_LOG_DIR` names the backend's log folder when it is not `.data/logs-compare`.

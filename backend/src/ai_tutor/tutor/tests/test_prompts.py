@@ -178,3 +178,111 @@ def test_both_prompts_tell_the_model_never_to_mark_a_practice_answer() -> None:
     # Online the tutor teaches and asks; offline it answers the doubt and stops.
     assert 'starting with "Practice question:"' in TemplateSet.load("deepseek-v1").system
     assert "Do not ask the student a practice question" in TemplateSet.load("poc-v1").system
+
+
+V2 = TemplateSet.load("deepseek-v2")
+
+
+def v2_messages(interaction: str = "learning", **fields: object) -> tuple[str, str]:
+    from ai_tutor.tutor.prompts import student_context
+
+    told = fields.pop("student", student_context(("cricket",), "steps", "en-IN"))
+    built = build_messages(
+        V2, grade=8, subject="science", question="What is friction?",
+        excerpts=str(fields.pop("excerpts", EXCERPTS)), student=told,  # type: ignore[arg-type]
+        interaction=interaction, **fields,  # type: ignore[arg-type]
+    )
+    return built[0].content, built[1].content
+
+
+def test_v2_builds_its_system_message_from_the_modules_in_order() -> None:
+    assert V2.system.startswith("You are a friendly, patient AI tutor")
+    assert V2.system.index("HOW A REPLY LOOKS") < V2.system.index("HOW YOU TEACH")
+    assert V2.system.endswith("The student is in Class {grade}. Subject: {subject}.")
+    assert V2.drops_empty and set(V2.interactions) == {
+        "learning", "learning_practice", "follow_up", "practice_answer", "greeting", "revision",
+    }
+
+
+def test_v2_starts_the_same_for_every_interaction_class_and_student() -> None:
+    """Everything before the class line is cached by DeepSeek for every question."""
+    fixed = V2.system.split("The student is in Class")[0]
+    for interaction in ("learning", "greeting", "follow_up"):
+        system, _ = v2_messages(interaction)
+        assert system.startswith(fixed)
+
+
+def test_v2_keeps_every_reply_type_in_the_cached_part_and_names_the_turns_after_it() -> None:
+    """Every reply type's instructions are before the class line, so DeepSeek caches them for
+    every question (eval of 23 Nov 2026: after the excerpts, 55% of the prompt was not cached);
+    the turn only names its reply type, at the end."""
+    system, user = v2_messages("follow_up")
+
+    fixed = system.split("The student is in Class")[0]
+    for name in V2.interactions:
+        assert f'Reply type "{name}":' in fixed
+    assert '<how_to_reply>\nReply type: "follow_up".' in system
+    assert system.index("<student>") < system.index("<how_to_reply>")
+    assert user == "What is friction?" and "What is friction?" not in system
+
+
+def test_a_modular_set_without_the_interactions_line_sends_the_turns_instructions(
+    tmp_path, monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    from ai_tutor.tutor import prompts
+    from ai_tutor.tutor.interactions import INTERACTIONS
+
+    folder = tmp_path / "inline"
+    (folder / "interactions").mkdir(parents=True)
+    (folder / "modules.txt").write_text("core\n")
+    (folder / "core.txt").write_text("Class {grade}.\n")
+    (folder / "context.txt").write_text("{excerpts}\n\n{interaction}\n")
+    for name in INTERACTIONS:
+        (folder / "interactions" / f"{name}.txt").write_text(f"Do {name}.\n")
+    monkeypatch.setattr(prompts, "TEMPLATES", tmp_path)
+    inline = TemplateSet.load("inline")
+
+    built = build_messages(
+        inline, grade=8, subject=None, question="Q", excerpts="[1] x", interaction="greeting"
+    )
+
+    assert not inline.interactions_in_system
+    assert built[0].content.endswith("Do greeting.") and "Do learning." not in built[0].content
+
+
+def test_v2_leaves_out_empty_sections() -> None:
+    system, _ = v2_messages("greeting", excerpts="")
+
+    for tag in ("<textbook_excerpts>", "<conversation_history>", "<teaching_notes>"):
+        assert tag not in system
+    assert "<student>\nInterests: cricket.\n</student>" in system
+
+
+def test_v2_states_the_interest_rule_once_and_sends_the_facts_only() -> None:
+    system, _ = v2_messages()
+
+    assert "Interests: cricket." in system
+    assert "In every explanation, after the answer itself" not in system  # v1's student note
+    assert system.count("Never bend a fact to fit an interest") == 1
+
+
+def test_v2_asks_for_a_practice_question_only_when_teaching_and_never_marks_one() -> None:
+    assert 'starting with "Practice question:"' in V2.interactions["learning_practice"]
+    assert "Do not write a practice question" in V2.interactions["learning"]
+    assert "do not say whether" in V2.interactions["practice_answer"].lower()
+
+
+def test_a_modular_set_missing_an_interaction_is_refused(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from ai_tutor.common.profile import ProfileError
+    from ai_tutor.tutor import prompts
+
+    folder = tmp_path / "broken"
+    (folder / "interactions").mkdir(parents=True)
+    (folder / "modules.txt").write_text("core\n")
+    (folder / "core.txt").write_text("Class {grade}.\n")
+    (folder / "context.txt").write_text("{excerpts}\n")
+    (folder / "interactions" / "learning.txt").write_text("Teach.\n")
+    monkeypatch.setattr(prompts, "TEMPLATES", tmp_path)
+
+    with pytest.raises(ProfileError, match="greeting"):
+        TemplateSet.load("broken")

@@ -29,6 +29,9 @@ interface MessageListProps {
   footer?: ReactNode;
   // This answer's practice question is shown as its own card, so not in the answer too.
   practiceFor?: string;
+  // Shown inside this answer, above Hear Again: the questions to ask next.
+  beforeActions?: ReactNode;
+  beforeActionsFor?: string;
 }
 
 export function MessageList({
@@ -48,6 +51,8 @@ export function MessageList({
   transcript: _transcript = '',
   footer,
   practiceFor,
+  beforeActions,
+  beforeActionsFor,
 }: MessageListProps) {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -218,6 +223,7 @@ export function MessageList({
               onStop={onStopSpeaking}
               onExplainSimpler={onExplainSimpler ? () => onExplainSimpler(message.text) : undefined}
               busy={busy}
+              beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}
             />
           ),
         )}

@@ -247,4 +247,16 @@ def _usage(usage: Mapping[str, Any]) -> UsageReport:
         prefill_ms=None,
         generation_ms=None,
         load_ms=None,
+        cached_prompt_tokens=_cached(usage),
     )
+
+
+def _cached(usage: Mapping[str, Any]) -> int | None:
+    """The prompt tokens read from the provider's cache: DeepSeek's `prompt_cache_hit_tokens`,
+    or OpenAI's `prompt_tokens_details.cached_tokens`; None when it says neither."""
+    hit = usage.get("prompt_cache_hit_tokens")
+    if isinstance(hit, int):
+        return hit
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, Mapping) else None
+    return cached if isinstance(cached, int) else None

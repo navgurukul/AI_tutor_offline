@@ -17,6 +17,7 @@ export type TurnList = Schemas['TurnList'];
 export type Source = Schemas['Source'];
 export type PracticeResult = Schemas['PracticeResult'];
 export type PracticeHint = Schemas['PracticeHint'];
+export type NextQuestions = Schemas['NextQuestions'];
 export type PracticeHistory = Schemas['PracticeHistory'];
 export type TurnCreate = Schemas['TurnCreate'];
 export type TurnStartedEvent = Schemas['TurnStartedEvent'];

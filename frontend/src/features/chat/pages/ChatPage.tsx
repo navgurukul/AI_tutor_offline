@@ -5,6 +5,7 @@ import { readAboutReply } from '../../../api/endpoints/profiles';
 import {
   answerPractice,
   learnFromTurn,
+  nextQuestions,
   practiceHint,
   selfCheckPractice,
 } from '../../../api/endpoints/sessions';
@@ -15,6 +16,7 @@ import { animalOf } from '../../../shared/utils/animals';
 import FirstChat, { type AboutAsked } from '../../practice/FirstChat';
 import GetToKnowYou from '../../practice/GetToKnowYou';
 import LearnedLine from '../../practice/LearnedLine';
+import AskNext from '../../practice/AskNext';
 import LearnActions, { type Ask } from '../../practice/LearnActions';
 import MyPractice from '../../practice/MyPractice';
 import PracticeCard from '../../practice/PracticeCard';
@@ -91,6 +93,9 @@ export default function ChatPage() {
   // What the online tutor learned from each answer's question, by answer, with an undo.
   const [learned, setLearned] = useState<Record<string, LearnedItem[]>>({});
   const learnAsked = useRef(new Set<string>());
+  // What the student could ask next, by answer: online only, asked for once per answer.
+  const [next, setNext] = useState<Record<string, string[]>>({});
+  const nextAsked = useRef(new Set<string>());
 
   const shown = activeChat?.messages ?? [];
   const lastMessage = shown.at(-1);
@@ -134,6 +139,22 @@ export default function ChatPage() {
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, activeProfile?.id, activeChatId, lastAnswer?.id, lastAnswer?.live]);
+
+  // As an online answer from the books ends, one or two questions to ask next. Offline it is
+  // not asked: the laptop's model never writes them.
+  useEffect(() => {
+    const turnId = lastAnswer?.turnId;
+    if (phase !== 'idle' || !activeProfile || !activeChatId || !turnId || !fromBooks) return;
+    if (!lastAnswer?.model?.startsWith('openai_compat:') || nextAsked.current.has(turnId)) return;
+    nextAsked.current.add(turnId);
+    const messageId = lastAnswer.id;
+    nextQuestions(activeProfile.id, activeChatId, turnId)
+      .then((result) => {
+        if (result.questions.length) setNext((now) => ({ ...now, [messageId]: result.questions }));
+      })
+      .catch(() => nextAsked.current.delete(turnId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, activeProfile?.id, activeChatId, lastAnswer?.id, fromBooks]);
 
   if (!activeProfile) {
     return <Navigate to="/profiles" replace />;
@@ -380,6 +401,16 @@ export default function ChatPage() {
           } : undefined}
           footer={footer}
           practiceFor={practice ? lastAnswer?.id : undefined}
+          beforeActionsFor={lastAnswer?.id}
+          beforeActions={
+            lastAnswer && next[lastAnswer.id] ? (
+              <AskNext
+                questions={next[lastAnswer.id] ?? []}
+                onAsk={(question) => askNext(question)}
+                busy={phase !== 'idle'}
+              />
+            ) : undefined
+          }
         />
 
         <MessageComposer

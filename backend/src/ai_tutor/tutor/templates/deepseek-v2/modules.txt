@@ -1,0 +1,8 @@
+# The system message, in this order. Every part here is the same for every question, so
+# DeepSeek's prompt cache covers all of it; the class line comes last for that reason.
+# @interactions: every reply type's instructions (interactions/*.txt); the turn then only
+# names its reply type, after the excerpts.
+core
+teaching
+@interactions
+class

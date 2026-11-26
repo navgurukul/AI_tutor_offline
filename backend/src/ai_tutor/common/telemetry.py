@@ -48,6 +48,8 @@ class TurnRecord:
     idle_s: float | None = None  # since the previous turn ended; None for the first
     power: Literal["ac", "battery"] | None = None
     free_ram_mb: int | None = None
+    cached_prompt_tokens: int | None = None  # of prompt_tokens, read from the engine's cache
+    interaction: str | None = None  # how the tutor was told to reply (tutor/interactions.py)
 
     @property
     def tokens_per_second(self) -> float | None:
@@ -69,6 +71,7 @@ class PromptCapture:
     temperature: float
     max_tokens: int
     answer: str
+    interaction: str | None = None
 
 
 class TurnLog(Protocol):

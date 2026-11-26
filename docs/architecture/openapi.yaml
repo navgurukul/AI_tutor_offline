@@ -483,6 +483,24 @@ paths:
               schema: { $ref: '#/components/schemas/PracticeHint' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/next:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: nextQuestions
+      summary: One or two questions the student could ask next, shown under this turn's answer
+      description: DeepSeek writes them once per turn from the question, the answer and its textbook pages. Offline, or for an answer that is not done, the list is empty. A tap sends one as a new question.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NextQuestions' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/v2/profiles/{profile_id}/practice:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
@@ -1343,6 +1361,15 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/Source' }
             - { type: 'null' }
+
+    NextQuestions:
+      type: object
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          maxItems: 2
+          items: { type: string }
 
     PracticeAttemptItem:
       type: object

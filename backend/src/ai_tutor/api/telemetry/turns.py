@@ -60,6 +60,8 @@ COLUMNS = (
     "profile_hash",
     "app_version",
     "run_label",
+    "cached_prompt_tokens",
+    "interaction",
 )
 
 
@@ -97,6 +99,7 @@ class FileTurnLog:
             "session_id": prompt.session_id,
             "chat_model": prompt.chat_model,
             "template_set": prompt.template_set,
+            "interaction": prompt.interaction,
             "status": prompt.status,
             "temperature": prompt.temperature,
             "max_tokens": prompt.max_tokens,
@@ -145,6 +148,8 @@ class FileTurnLog:
             "profile_hash": run.profile_hash,
             "app_version": run.app_version,
             "run_label": run.run_label,
+            "cached_prompt_tokens": turn.cached_prompt_tokens,
+            "interaction": turn.interaction,
         }
 
     def close(self) -> None:

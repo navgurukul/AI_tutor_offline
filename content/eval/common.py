@@ -29,6 +29,45 @@ RESULTS = HOME / "results"
 # The eval backend, started for the run (README.md), never the dev one on :8756.
 API = os.environ.get("EVAL_API_URL", "http://127.0.0.1:8765")
 LIBRARY = HOME.parents[1] / "backend" / "data" / "user-library.db"
+# The eval backend's log folder (its AITUTOR_LOG_DIR in README.md): turns-backend.csv has each
+# turn's interaction and cached prompt tokens, which the API does not return.
+LOG_DIR = Path(os.environ.get("EVAL_LOG_DIR", HOME / ".data" / "logs-compare"))
+
+
+def logged_turn(turn_id: str, wait_s: float = 3.0) -> dict:
+    """The turn's row of the eval backend's turns-backend.csv: {} when it is not there (an older
+    backend, or another log folder). The backend writes it on a thread, so it is waited for."""
+    import csv
+    import time
+
+    path = LOG_DIR / "turns-backend.csv"
+    deadline = time.monotonic() + wait_s
+    while True:
+        if path.exists():
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                for row in csv.DictReader(file):
+                    if row.get("turn_id") == turn_id:
+                        return row
+        if time.monotonic() >= deadline:
+            return {}
+        time.sleep(0.2)
+
+
+def token_counts(turn: dict) -> dict:
+    """Prompt, cached prompt and answer tokens of a turn, and the interaction it was given."""
+    row = logged_turn(turn["turn_id"])
+    usage = turn.get("usage") or {}
+
+    def number(value: object) -> int | None:
+        return int(value) if isinstance(value, (int, str)) and str(value).isdigit() else None
+
+    return {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "cached_prompt_tokens": number(row.get("cached_prompt_tokens")),
+        "interaction": row.get("interaction") or None,
+        "template_set": row.get("template_set") or None,
+    }
 
 
 def passages_of(turn: dict) -> list[str]:

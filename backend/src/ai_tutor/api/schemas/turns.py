@@ -187,6 +187,15 @@ class PracticeHint(BaseModel):
     source: Source | None = Field(description="The textbook page the hint is from, if any.")
 
 
+class NextQuestions(BaseModel):
+    """What the student could ask next, shown under the answer; a tap asks it as a new
+    question. Written online only: offline, and for an answer not yet done, the list is empty."""
+
+    questions: list[str] = Field(
+        max_length=2, description="One or two short questions, in the student's voice."
+    )
+
+
 class PracticeAttemptItem(BaseModel):
     attempt_id: HexId
     session_id: HexId

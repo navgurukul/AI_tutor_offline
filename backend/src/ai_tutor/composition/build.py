@@ -35,6 +35,7 @@ from ai_tutor.tutor.learning import ProfileLearner
 from ai_tutor.tutor.memory.service import MemoryService, MemorySettings
 from ai_tutor.tutor.memory.store import MemoryStore
 from ai_tutor.tutor.practice import PracticeService
+from ai_tutor.tutor.suggestions import SuggestionService
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,7 @@ class Services:
     curriculum: Curriculum | None = None
     learner: ProfileLearner | None = None
     memory: MemoryService | None = None
+    suggestions: SuggestionService | None = None
 
     async def aclose(self) -> None:
         try:
@@ -200,7 +202,7 @@ async def build(
     practice = PracticeService(chat_model)
     return Services(
         profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
-        ProfileLearner(chat_model, profiles), memory,
+        ProfileLearner(chat_model, profiles), memory, SuggestionService(chat_model),
     )
 
 

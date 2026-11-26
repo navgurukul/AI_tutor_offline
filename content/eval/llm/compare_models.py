@@ -18,7 +18,10 @@ Scores, by Claude Code as the judge (llm/claude_judge.py), the same judge for ev
   GradeFit         at the student's class level
   Faithfulness     DeepEval's: nothing that contradicts the passages the tutor was given
   SourceRecall     the golden page among those passages (no judge)
-and, from the backend, the time to the first word (TTFT) and to the end of the answer.
+  TutorBehaviour   teaches like a tutor, not a doubt solver: answer first, simple English, why
+                   and an example, at most one useful next step (llm/tutor_rubric.py)
+and, from the backend, the time to the first word (TTFT) and to the end of the answer, and the
+prompt, cached prompt and answer tokens with the interaction the turn was given (its log).
 """
 
 import argparse
@@ -32,12 +35,13 @@ from pathlib import Path
 import httpx
 
 # common first: its guards must run before DeepEval is imported.
-from common import API, RESULTS, load_golden, passages_of
+from common import API, RESULTS, load_golden, passages_of, token_counts
 
 from deepeval.metrics import FaithfulnessMetric, GEval
 from deepeval.test_case import LLMTestCase, SingleTurnParams
 
 from llm.claude_judge import ClaudeCodeJudge
+from llm.tutor_rubric import tutor_behaviour
 
 INPUT, OUTPUT, EXPECTED = (SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT,
                            SingleTurnParams.EXPECTED_OUTPUT)
@@ -105,6 +109,7 @@ def metrics_for(case: dict, judge: ClaudeCodeJudge, has_context: bool) -> list:
                "at a level such a student understands: technical words explained, no ideas or "
                "mathematics far beyond their class. A correct but too advanced answer scores "
                "low."),
+        tutor_behaviour(judge, case["grade"]),
     ]
     if has_context:
         metrics.append(FaithfulnessMetric(model=judge, threshold=0.7, async_mode=False))
@@ -233,6 +238,7 @@ def main() -> int:
             row = {**case, "answer": turn["answer"], "model": answered_by,
                    "right_model": right_model, "turn_status": turn["status"],
                    "usage": turn.get("usage"), "timings": timings, "context": context,
+                   "tokens": token_counts(turn),
                    "sources": [{k: s[k] for k in ("book_id", "page_start", "page_end", "heading")}
                                for s in turn["sources"]],
                    "scores": scores,

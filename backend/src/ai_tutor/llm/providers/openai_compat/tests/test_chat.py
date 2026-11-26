@@ -239,3 +239,17 @@ def test_the_factory_refuses_an_unknown_thinking_value() -> None:
 
     with pytest.raises(ProfileError, match="thinking"):
         create_chat_model(settings, ProviderContext("chat_model.primary"))
+
+
+@pytest.mark.parametrize(
+    ("usage", "cached"),
+    [
+        ({"prompt_tokens": 900, "prompt_cache_hit_tokens": 640}, 640),  # DeepSeek
+        ({"prompt_tokens": 900, "prompt_tokens_details": {"cached_tokens": 512}}, 512),  # OpenAI
+        ({"prompt_tokens": 900}, None),
+    ],
+)
+def test_the_cached_prompt_tokens_are_reported(usage: dict[str, Any], cached: int | None) -> None:
+    from ai_tutor.llm.providers.openai_compat.chat import _usage
+
+    assert _usage(usage).cached_prompt_tokens == cached

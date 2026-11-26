@@ -16,13 +16,14 @@ from pydantic import BaseModel
 
 from ai_tutor import tutor
 from ai_tutor.api import errors, sse
-from ai_tutor.api.deps import AllServices, Learner, Practice, Sessions, Turns
+from ai_tutor.api.deps import AllServices, Learner, Practice, Sessions, Suggestions, Turns
 from ai_tutor.api.routes.v2.profiles import _profile
 from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
 from ai_tutor.api.schemas.profiles import LearnedItem, LearnResult
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     AnswerDeltaEvent,
+    NextQuestions,
     PracticeAttemptItem,
     PracticeHint,
     PracticeHistory,
@@ -228,6 +229,31 @@ async def practice_hint(
     return PracticeHint(
         hint=hint.text, source=_source(hint.passage) if hint.passage else None
     )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{turn_id}/next",
+    operation_id="nextQuestions",
+    responses={404: {"description": "PROFILE_NOT_FOUND, SESSION_NOT_FOUND or TURN_NOT_FOUND"}},
+)
+async def next_questions(
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    sessions: Sessions,
+    suggestions: Suggestions,
+) -> NextQuestions:
+    """One or two questions the student could ask next ("What are the types of force?"), for
+    the app to show under this turn's answer. DeepSeek writes them once per turn from the
+    question, the answer and its textbook pages; offline, or for an answer that is not done,
+    there are none. A tap sends one as a new question."""
+    past = sessions.turn(profile_id, session_id, turn_id)
+    if past.status != "completed" or not past.answer or not past.sources:
+        return NextQuestions(questions=[])
+    made = await suggestions.suggest(
+        past.turn_id, past.question, past.answer, past.sources, past.class_level
+    )
+    return NextQuestions(questions=list(made))
 
 
 @router.get("/practice", operation_id="listPractice")

@@ -71,6 +71,14 @@ class StudentProfile:
     explain_style: ExplainStyle | None = None
     onboarded_at: datetime | None = None  # None: the first chat still asks what is missing
     notes: tuple[str, ...] = ()  # study notes, oldest first: "finds fractions hard"
+    # Set only for the prompt (TutorStore.profile_for_prompt), split out of `notes` so the
+    # online tutor reads them under their own heading: "wants to become a doctor".
+    goals: tuple[str, ...] = ()
+    strengths: tuple[str, ...] = ()
+    difficulties: tuple[str, ...] = ()
+    # Every interest, game and movie, newest first (last mentioned), for the reminder that
+    # names the few to take an example from. Prompt only, like the three above.
+    recent_interests: tuple[str, ...] = ()
 
     @property
     def preferences_status(self) -> dict[str, Any]:

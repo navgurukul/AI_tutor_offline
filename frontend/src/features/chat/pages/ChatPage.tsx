@@ -31,30 +31,11 @@ import OnlineStatus from '../components/OnlineStatus';
 import VoiceControl from '../components/VoiceControl';
 import { useChatStore } from '../chatStore';
 import { useOnline } from '../useOnline';
-import { usePreferenceCapture } from '../usePreferenceCapture';
 import styles from './ChatPage.module.css';
 
 export default function ChatPage() {
   const { activeProfile, setActiveProfile, saveAbout, updateActive, applyProfile } =
     useProfileStore();
-  const { preferences, missingFields, capturePreference } = usePreferenceCapture();
-
-  // Read preferences and missing fields for progressive profiling
-  useEffect(() => {
-    if (!activeProfile) return;
-    if (missingFields.length > 0) {
-      console.debug(
-        `[ProgressiveProfiling] Loaded profile "${activeProfile.name}" with missing fields:`,
-        missingFields,
-        preferences,
-      );
-    }
-    // Wire capturePreference for progressive profiling in conversation
-    if (typeof window !== 'undefined') {
-      (window as unknown as { capturePreference?: typeof capturePreference }).capturePreference =
-        capturePreference;
-    }
-  }, [activeProfile, missingFields, preferences, capturePreference]);
   const {
     chats,
     activeChatId,

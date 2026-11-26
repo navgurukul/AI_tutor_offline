@@ -16,7 +16,3 @@ must read every answer before trusting a model with these topics offline.
 It refuses to run while Online is on: automated checks call Ollama only, and DeepSeek is
 checked by hand. A flag phrase counts only when it is not denied ("they do not cancel"), and
 only in the explanation, not in the practice question at the end.
-
-`report-deepseek.md` is one run that reached DeepSeek by mistake (before the script refused
-online runs). On a read of every answer, all 15 were scientifically right; Ollama 2B is not
-measured yet.

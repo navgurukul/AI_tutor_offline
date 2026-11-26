@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AboutReplyResult } from '../../api/types';
 import { InterestChoices, StyleChoices } from './AboutChoices';
 import FirstChat from './FirstChat';
+import { FIRST_QUESTIONS } from './firstQuestions';
 import GetToKnowYou from './GetToKnowYou';
 import LearnedLine, { learnedText } from './LearnedLine';
 
@@ -15,6 +16,7 @@ const firstChat = (ask: ('interests' | 'style')[]) =>
     <FirstChat
       name="Asha"
       ask={ask}
+      classNum={8}
       voiceOn={false}
       onRead={read}
       onDone={done}
@@ -36,6 +38,13 @@ describe('FirstChat', () => {
     const html = firstChat(['style']);
     expect(html).toContain('do you like my answers short and quick, or step by step?');
     expect(html).not.toContain('free time');
+  });
+
+  it('has starter questions for every class, from its books', () => {
+    for (const questions of Object.values(FIRST_QUESTIONS)) {
+      expect(questions.length).toBeGreaterThanOrEqual(2);
+      for (const question of questions) expect(question.endsWith('?')).toBe(true);
+    }
   });
 });
 

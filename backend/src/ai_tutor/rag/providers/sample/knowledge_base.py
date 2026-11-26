@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ai_tutor.common.providers import ProviderContext, read_settings
+from ai_tutor.guardrails import curriculum_words
 from ai_tutor.rag.ports import Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.rag.providers.sample.passages import (
     BOOK_ID,
@@ -81,6 +82,11 @@ class SampleKnowledgeBase:
             _passage(sample, distance) for distance, sample in ranked[: self._settings.k]
         )
         return RetrievalResult(passages, retrieval_ms=round((time.perf_counter() - started) * 1000))
+
+    async def curriculum_words(self, grade: int) -> frozenset[str]:
+        if grade != GRADE:
+            return frozenset()
+        return curriculum_words(sample.text for sample in PASSAGES)
 
 
 def _stems(text: str) -> set[str]:

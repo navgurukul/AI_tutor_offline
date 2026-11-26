@@ -1,4 +1,4 @@
-import { getJson, patchJson, postJson } from '../httpClient';
+import { deleteEmpty, getJson, patchJson, postJson } from '../httpClient';
 import type { AboutReplyResult, Profile, ProfileCreate, ProfileList, ProfileUpdate } from '../types';
 
 /** The profiles on this laptop, oldest first, as the backend keeps them. */
@@ -24,4 +24,9 @@ export function readAboutReply(
   reply: string,
 ): Promise<AboutReplyResult> {
   return postJson<AboutReplyResult>(`/api/v2/profiles/${profileId}/about`, { asked, reply });
+}
+
+/** Deletes the profile with all its chats. */
+export function deleteProfile(profileId: string): Promise<void> {
+  return deleteEmpty(`/api/v2/profiles/${profileId}`);
 }

@@ -14,6 +14,10 @@ import { useSay } from '../../../shared/hooks/useSay';
 import { useTimeline } from '../../../shared/hooks/useTimeline';
 import { useStageFit } from '../../../shared/hooks/useStageFit';
 import { PersonalizationChoices, StyleChoices } from '../../practice/AboutChoices';
+import { answerPrivacy } from '../../../api/endpoints/privacy';
+import PrivacyPoints from '../../privacy/PrivacyPoints';
+import { POLICY_VERSION } from '../../privacy/policy';
+import { toUserProfile } from '../profileApi';
 import { useProfileStore } from '../profileStore';
 import { classNums, type ClassNum, type ExplainStyle } from '../profileTypes';
 import styles from './CreateProfilePage.module.css';
@@ -22,6 +26,7 @@ const titles = [
   'Choose Your Avatar',
   'Pick a Name',
   'Pick Your Class',
+  'Before We Start',
   'What Do You Enjoy?',
   'How Should I Explain?',
 ];
@@ -29,15 +34,22 @@ const prompts = [
   'Choose your avatar.',
   'Pick a name. This is what I will call you.',
   'Pick your class.',
+  'Before we start, here is what happens to what you tell me.',
   'What do you enjoy doing? Pick as many as you like, or skip.',
   'Do you like answers short and quick, or step by step?',
 ];
-// The last two (what they enjoy, how to explain) can be skipped: the first chat asks them then.
+// Step 4 is the privacy points: agreeing goes on to the personal questions; skipping them leaves
+// out the hobby step (the first chat asks it then, like anything else left out). The last two (what they enjoy, how
+// to explain) can be skipped too: the first chat asks them then.
+const PRIVACY_STEP = 4;
+const ENJOY_STEP = 5;
+const STYLE_STEP = 6;
 const STEPS = titles.length;
+type PrivacyChoice = 'agreed' | 'skipped';
 const pips = Array.from({ length: STEPS }, (_, i) => i + 1);
 
 export default function CreateProfilePage() {
-  const { profiles, addProfile } = useProfileStore();
+  const { profiles, addProfile, replaceProfile } = useProfileStore();
   const navigate = useNavigate();
   const stepId = useId();
   const speak = useSay();
@@ -55,6 +67,7 @@ export default function CreateProfilePage() {
   const [favouriteGames, setFavouriteGames] = useState<string[]>([]);
   const [moviePreferences, setMoviePreferences] = useState<string[]>([]);
   const [style, setStyle] = useState<ExplainStyle | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacyChoice | null>(null);
   const [saving, setSaving] = useState(false);
 
   const hasPreferences =
@@ -84,7 +97,9 @@ export default function CreateProfilePage() {
         ? cleanName(name) !== '' && !nameTaken && !rolling
         : step === 3
           ? classNum !== undefined
-          : true; // optional steps
+          : step === PRIVACY_STEP
+            ? privacy !== null
+            : true; // optional steps
 
   const animal = animalId ? animalOf(animalId) : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -178,7 +193,8 @@ export default function CreateProfilePage() {
       }, 250);
     } else {
       if (step === 3) setBooks(0);
-      setStep(step - 1);
+      // Skipped the personal questions: back past the step that asks them.
+      setStep(step === STYLE_STEP && privacy === 'skipped' ? PRIVACY_STEP : step - 1);
     }
   }
 
@@ -187,7 +203,7 @@ export default function CreateProfilePage() {
     if (!canGoOn || saving || isLeaving) return;
 
     if (step < STEPS) {
-      setStep(step + 1);
+      setStep(step === PRIVACY_STEP && privacy === 'skipped' ? STYLE_STEP : step + 1);
       return;
     }
 
@@ -197,17 +213,25 @@ export default function CreateProfilePage() {
     cancel('bubble');
     setBubble(null);
     setIsLeaving(true);
+    const skipped = privacy === 'skipped';
     try {
-      await addProfile({
+      const created = await addProfile({
         name: cleanName(name),
         animalId,
         classNum,
-        interests,
-        hobbies,
-        favouriteGames,
-        moviePreferences,
+        interests: skipped ? [] : interests,
+        hobbies: skipped ? [] : hobbies,
+        favouriteGames: skipped ? [] : favouriteGames,
+        moviePreferences: skipped ? [] : moviePreferences,
         explainStyle: style,
       });
+      // The privacy answer, so "Before we start" is not shown again before the first chat.
+      // What was not picked here (hobbies, style) the first chat asks.
+      replaceProfile(
+        toUserProfile(
+          await answerPrivacy(created.id, { version: POLICY_VERSION, choice: privacy ?? 'agreed' }),
+        ),
+      );
       window.setTimeout(() => {
         navigate('/chat', { state: { arrive: 'onboarding' } });
       }, 250);
@@ -261,10 +285,13 @@ export default function CreateProfilePage() {
           <p className={styles.intro}>Let&rsquo;s make your profile. It takes a few steps</p>
         )}
         {step === 2 && <p className={styles.intro}>This is what I will call you</p>}
-        {step === 4 && (
+        {step === PRIVACY_STEP && (
+          <p className={styles.intro}>Here is what happens to what you tell me</p>
+        )}
+        {step === ENJOY_STEP && (
           <p className={styles.intro}>I use it for examples. You can skip this</p>
         )}
-        {step === 5 && <p className={styles.intro}>You can skip this too</p>}
+        {step === STYLE_STEP && <p className={styles.intro}>You can skip this too</p>}
       </header>
 
       <form id="create-profile-form" className={styles.form} onSubmit={next}>
@@ -340,7 +367,39 @@ export default function CreateProfilePage() {
           </div>
         )}
 
-        {step === 4 && (
+        {step === PRIVACY_STEP && (
+          <div className={styles.privacyStep} key="privacy">
+            {/* Only the points scroll: the choice stays in view above the mascot. */}
+            <div className={styles.privacyScroll}>
+              <PrivacyPoints />
+            </div>
+            <div className={styles.privacyChoices} role="group" aria-label="Personal questions">
+              <Button
+                variant={privacy === 'agreed' ? 'primary' : 'ghost'}
+                aria-pressed={privacy === 'agreed'}
+                onClick={() => {
+                  setPrivacy('agreed');
+                  cheer(900);
+                }}
+              >
+                Okay, ask me
+              </Button>
+              <Button
+                variant={privacy === 'skipped' ? 'primary' : 'ghost'}
+                aria-pressed={privacy === 'skipped'}
+                onClick={() => setPrivacy('skipped')}
+              >
+                Skip the personal questions
+              </Button>
+            </div>
+            <p className={`caption ${styles.helper} ${styles.privacyNote}`}>
+              If you skip, you can still ask me anything. My answers just won&rsquo;t use what you
+              like.
+            </p>
+          </div>
+        )}
+
+        {step === ENJOY_STEP && (
           <div className={styles.preferencesStep} key="preferences">
             <PersonalizationChoices
               interests={interests}
@@ -355,7 +414,7 @@ export default function CreateProfilePage() {
           </div>
         )}
 
-        {step === 5 && (
+        {step === STYLE_STEP && (
           <div className={styles.aboutStep} key="style">
             <StyleChoices
               value={style}
@@ -397,7 +456,7 @@ export default function CreateProfilePage() {
       >
         {step === STEPS
           ? 'Start Learning'
-          : step === 4
+          : step === ENJOY_STEP
             ? (hasPreferences ? 'Continue' : 'Skip')
             : 'Next'}
         <ArrowRight aria-hidden="true" />

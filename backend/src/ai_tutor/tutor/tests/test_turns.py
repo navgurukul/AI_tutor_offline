@@ -517,7 +517,8 @@ async def test_a_completed_turn_leaves_one_record_of_timings_and_sizes() -> None
     assert record.completion_tokens == len(REPLY.split())
     assert record.ttft_ms is not None and record.total_ms is not None
     assert record.accept_ms <= record.ttft_ms <= record.total_ms
-    assert record.max_gap_ms is not None
+    # The output filter releases whole sentences: a one-sentence reply is one delta, no gap.
+    assert record.max_gap_ms is None
     assert record.idle_s is None  # the first turn since start
 
 

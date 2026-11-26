@@ -99,10 +99,10 @@ def test_the_practice_question_is_the_answers_last_paragraph() -> None:
     assert not asked_in("Something the answer never asked?", TUTOR)
 
 
-async def test_a_reply_naming_the_checked_short_answer_is_right() -> None:
+async def test_even_a_right_reply_gets_no_verdict_only_the_answer_to_compare() -> None:
     marking = await mark(DeepSeek(), "the Elephant")
 
-    assert marking.right
+    assert not marking.right  # never told right or wrong: the student compares
     assert marking.answer == KEY["answer"]
 
 

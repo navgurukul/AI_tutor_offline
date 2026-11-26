@@ -62,6 +62,8 @@ COLUMNS = (
     "run_label",
     "cached_prompt_tokens",
     "interaction",
+    "guardrail_in",
+    "guardrail_out",
 )
 
 
@@ -150,6 +152,8 @@ class FileTurnLog:
             "run_label": run.run_label,
             "cached_prompt_tokens": turn.cached_prompt_tokens,
             "interaction": turn.interaction,
+            "guardrail_in": turn.guardrail_in,
+            "guardrail_out": turn.guardrail_out,
         }
 
     def close(self) -> None:

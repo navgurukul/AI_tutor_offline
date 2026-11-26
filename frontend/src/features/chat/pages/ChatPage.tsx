@@ -207,7 +207,13 @@ export default function ChatPage() {
   // The first chat asks what the student skipped as the profile was made, once.
   const firstChat = !activeProfile.onboarded && !editingAbout;
   const toAsk: AboutAsked[] = [
-    ...(activeProfile.interests.length ? [] : (['interests'] as const)),
+    // Any of hobbies, interests, games or movies counts: what they enjoy was asked.
+    ...(activeProfile.interests.length ||
+    activeProfile.hobbies.length ||
+    activeProfile.favouriteGames.length ||
+    activeProfile.moviePreferences.length
+      ? []
+      : (['interests'] as const)),
     ...(activeProfile.explainStyle ? [] : (['style'] as const)),
   ];
   const gettingToKnow = firstChat || editingAbout;
@@ -363,6 +369,7 @@ export default function ChatPage() {
             name={activeProfile.name}
             animal={animalOf(activeProfile.animalId)}
             ask={toAsk}
+            classNum={activeProfile.classNum}
             voiceOn={voiceSettings.voiceOn}
             isSpeaking={Boolean(speakingId)}
             onStopSpeaking={stopSpeaking}

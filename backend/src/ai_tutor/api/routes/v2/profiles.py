@@ -9,9 +9,11 @@ from ai_tutor.api.schemas.profiles import (
     AboutReplyRequest,
     AboutReplyResult,
     PreferencesStatus,
+    PrivacyAnswerBody,
     Profile,
     ProfileCreate,
     ProfileList,
+    ProfilePrivacy,
     ProfileUpdate,
 )
 from ai_tutor.tutor.records import MAX_INTERESTS, MAX_NOTES
@@ -123,6 +125,17 @@ async def read_about_reply(
     )
 
 
+@router.put("/{profile_id}/privacy", operation_id="answerPrivacy")
+async def answer_privacy(
+    profile_id: HexIdPath, body: PrivacyAnswerBody, profiles: Profiles
+) -> Profile:
+    """Records the privacy policy version shown before the first chat and the student's choice.
+
+    Sent again when the app has a newer policy version, or the student changes their choice.
+    """
+    return _profile(profiles.answer_privacy(profile_id, body.version, body.choice))
+
+
 @router.delete("/{profile_id}", status_code=204, operation_id="deleteProfile")
 async def delete_profile(profile_id: HexIdPath, profiles: Profiles) -> None:
     """Deletes the profile with all its chats and turns."""
@@ -145,4 +158,13 @@ def _profile(profile: tutor.StudentProfile) -> Profile:
         notes=list(profile.notes[:MAX_NOTES]),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+        privacy=(
+            None
+            if profile.privacy is None
+            else ProfilePrivacy(
+                version=profile.privacy.version,
+                choice=profile.privacy.choice,
+                answered_at=profile.privacy.answered_at,
+            )
+        ),
     )

@@ -3,8 +3,11 @@ import { readEvents } from '../sse';
 import type {
   AnswerCompletedEvent,
   AnswerDeltaEvent,
+  AnswerWithdrawnEvent,
+  PersonalDetailsEvent,
   Problem,
   RetrievalCompletedEvent,
+  SupportCardEvent,
   TurnCreate,
   TurnStartedEvent,
 } from '../types';
@@ -15,6 +18,10 @@ export type TurnEvent =
   | { type: 'retrieval.completed'; data: RetrievalCompletedEvent }
   | { type: 'answer.delta'; data: AnswerDeltaEvent }
   | { type: 'answer.completed'; data: AnswerCompletedEvent }
+  // The guardrails' events (docs/architecture/Guardrails for Online Answers.md, 5).
+  | { type: 'support.card'; data: SupportCardEvent }
+  | { type: 'personal_details.noted'; data: PersonalDetailsEvent }
+  | { type: 'answer.withdrawn'; data: AnswerWithdrawnEvent }
   | { type: 'error'; data: Problem };
 
 const TURN_EVENTS = new Set<string>([
@@ -22,6 +29,9 @@ const TURN_EVENTS = new Set<string>([
   'retrieval.completed',
   'answer.delta',
   'answer.completed',
+  'support.card',
+  'personal_details.noted',
+  'answer.withdrawn',
   'error',
 ]);
 

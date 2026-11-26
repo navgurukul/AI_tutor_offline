@@ -3,8 +3,8 @@
 `primary` is the online model (DeepSeek through the AI gateway); `fallback` the local one
 (Ollama). Each question tries the online model first. If it fails before its first word, which
 happens when there is no internet, the gateway is down, the token is refused, the first word
-takes longer than `first_token_timeout_s` or the answer ends with no words at all (DeepSeek's
-content filter, or DeepSeek too busy), the local model answers the same question. The online
+takes longer than `first_token_timeout_s` or the answer ends with no words at all (DeepSeek too
+busy), the local model answers the same question. The online
 model is then skipped for a while, so an offline laptop does not wait on it for every question,
 and tried again after that. How long depends on the failure: as long as the online model's
 error says (`TutorError.retry_after_s`: none for a question too long for it, until UTC midnight
@@ -13,6 +13,10 @@ for a used-up daily limit, an hour for a refused token), or `cooldown_s` when it
 Words already shown cannot be taken back, so a failure after the first word, or a gap of more
 than `word_timeout_s` between two words, ends that answer with its error, and the next question
 goes to the local model.
+
+A refusal is different (ContentRefused: DeepSeek's content_filter, before or after its first
+word). It is final: it is passed on as it is, the local model is never asked the same question,
+and the online model is not paused. The turn then shows a safe reply in place of the answer.
 
     [chat_model]
     provider = "hybrid"
@@ -35,7 +39,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ai_tutor.common.errors import ModelTimeout, TutorError
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, TutorError
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
@@ -163,6 +167,11 @@ class HybridChatModel:
             try:
                 async with asyncio.timeout(self._settings.first_token_timeout_s):
                     first = await anext(primary)
+            except ContentRefused:
+                # A refusal is final: the local model is never asked a question the online one
+                # refused, and the online model is not paused, since it did its job.
+                await primary.aclose()
+                raise
             except (TutorError, TimeoutError, StopAsyncIteration) as error:
                 await primary.aclose()
                 self._primary_failed(_reason(error), self._pause(error), before_first_word=True)
@@ -171,8 +180,8 @@ class HybridChatModel:
                 raise
             else:
                 if isinstance(first, Completed):
-                    # It finished before its first word (DeepSeek's content filter, or DeepSeek
-                    # too busy): nothing for the student to read, so the local model answers
+                    # It finished before its first word (DeepSeek too busy): nothing for the
+                    # student to read, so the local model answers
                     # rather than a blank answer being shown.
                     await primary.aclose()
                     self._primary_failed(
@@ -193,6 +202,8 @@ class HybridChatModel:
                             except TimeoutError:
                                 raise ModelTimeout(*STALLED) from None
                             yield _answered_by(event, self._primary.id, online=online)
+                    except ContentRefused:
+                        raise
                     except TutorError as error:
                         self._primary_failed(
                             _reason(error), self._pause(error), before_first_word=False

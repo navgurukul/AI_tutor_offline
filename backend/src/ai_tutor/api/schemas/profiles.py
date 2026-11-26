@@ -1,7 +1,7 @@
 """HTTP models for /api/v2/profiles: the students on this device."""
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -91,6 +91,38 @@ class ProfileUpdate(BaseModel):
         return self
 
 
+PolicyVersion = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=40,
+        pattern=r"^[0-9A-Za-z][0-9A-Za-z.-]*$",
+        examples=["2026-11-25-draft"],
+        description="The privacy policy version the app showed.",
+    ),
+]
+
+
+class PrivacyAnswerBody(BaseModel):
+    """What the student chose on the privacy points shown before their first chat."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"version": "2026-11-25-draft", "choice": "agreed"}]},
+    )
+
+    version: PolicyVersion
+    choice: Literal["agreed", "skipped"] = Field(
+        description="agreed: to the personal questions. skipped: the tutor without them."
+    )
+
+
+class ProfilePrivacy(BaseModel):
+    version: str
+    choice: Literal["agreed", "skipped"]
+    answered_at: datetime
+
+
 class Profile(BaseModel):
     profile_id: HexId
     name: str
@@ -112,6 +144,9 @@ class Profile(BaseModel):
     )
     created_at: datetime
     updated_at: datetime
+    privacy: ProfilePrivacy | None = Field(
+        description="The privacy points the student last answered; null until they do."
+    )
 
 
 class ProfileList(BaseModel):

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AboutReplyResult } from '../../api/types';
 import Button from '../../shared/components/Button';
+import { Chip } from '../../shared/components/Chip';
 import { useSay } from '../../shared/hooks/useSay';
 import type { Animal } from '../../shared/utils/animals';
 import MessageComposer from '../chat/components/MessageComposer';
 import MessageStudent from '../chat/components/MessageStudent';
 import conversation from '../chat/components/Conversation.module.css';
-import type { ExplainStyle } from '../profiles/profileTypes';
+import type { ClassNum, ExplainStyle } from '../profiles/profileTypes';
+import { firstQuestions } from './firstQuestions';
 import { interestLabel } from './learnText';
 import styles from './Practice.module.css';
 
@@ -17,6 +19,8 @@ type Props = {
   animal?: Animal;
   // What the student skipped as the profile was made: asked here, once each.
   ask: AboutAsked[];
+  // For the starter questions shown once the questions are answered.
+  classNum: ClassNum;
   voiceOn?: boolean;
   isSpeaking?: boolean;
   onStopSpeaking?: () => void;
@@ -37,6 +41,11 @@ const QUESTIONS: Record<AboutAsked, string> = {
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
+// Said once the questions are answered, so the student knows what to do next; the starter
+// questions for their class are shown under it to tap.
+const READY =
+  'You’re all set! Let’s start with your first question. Tap one below, or ask me anything from your books by typing or with the mic.';
+
 const STYLE_SAID: Record<ExplainStyle, string> = {
   short: 'short and quick',
   steps: 'step by step',
@@ -44,11 +53,13 @@ const STYLE_SAID: Record<ExplainStyle, string> = {
 
 // The tutor's first chat with a student: it asks what the student skipped as the profile was
 // made, as plain questions, answered like any question (typed or spoken). Asked once: a reply
-// it cannot read, or a study question instead, moves on.
+// it cannot read, or a study question instead, moves on. After the last answer the tutor says
+// it is ready and invites a question; the student's next message is their first question.
 export default function FirstChat({
   name,
   animal,
-  ask,
+  ask: askedAtStart,
+  classNum,
   voiceOn = true,
   isSpeaking = false,
   onStopSpeaking,
@@ -56,6 +67,10 @@ export default function FirstChat({
   onDone,
   onQuestion,
 }: Props) {
+  // The questions as the chat opened: saving an answer changes the profile, and with it the
+  // list the page would pass now (hobbies saved: only the style left), which must not move the
+  // questions under the student.
+  const [ask] = useState(askedAtStart);
   const say = useSay();
   const nextId = useRef(0);
   const line = (role: Line['role'], text: string): Line => ({ id: ++nextId.current, role, text });
@@ -66,6 +81,8 @@ export default function FirstChat({
   );
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
+  // Every question answered: the next message is the student's first study question.
+  const [ready, setReady] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   const finish = async () => {
@@ -94,8 +111,14 @@ export default function FirstChat({
 
   const send = async (text: string, mode: 'text' | 'voice' = 'text') => {
     const reply = text.trim();
+    if (!reply || busy) return;
+    if (ready) {
+      setBusy(true);
+      await onQuestion(reply, mode).catch(() => setBusy(false));
+      return;
+    }
     const asked = ask[index];
-    if (!reply || !asked || busy) return;
+    if (!asked) return;
     setLines((now) => [...now, line('student', reply)]);
     setBusy(true);
     let read: AboutReplyResult | null = null;
@@ -124,11 +147,11 @@ export default function FirstChat({
       setBusy(false);
       return;
     }
-    setLines((now) => [
-      ...now,
-      line('tutor', `${thanks} Now ask me anything from your books, by voice or by typing.`),
-    ]);
-    await finish();
+    // Stays open, so the student reads (and hears) what to do next; their next message is
+    // asked as their first question, and the chat opens with its answer.
+    setLines((now) => [...now, line('tutor', `${thanks} ${READY}`)]);
+    setReady(true);
+    setBusy(false);
   };
 
   return (
@@ -141,7 +164,7 @@ export default function FirstChat({
         >
           <div className={styles.skipRow}>
             <Button variant="text" onClick={() => void finish()} disabled={busy}>
-              Skip for now
+              {ready ? 'Go to chat' : 'Skip for now'}
             </Button>
           </div>
           {lines.map((l) =>
@@ -158,6 +181,15 @@ export default function FirstChat({
                 {l.text}
               </MessageStudent>
             ),
+          )}
+          {ready && (
+            <div className={styles.row} role="group" aria-label="Start with a question">
+              {firstQuestions(classNum).map((question) => (
+                <Chip key={question} onClick={() => void send(question)} disabled={busy}>
+                  ➡️ {question}
+                </Chip>
+              ))}
+            </div>
           )}
           <div ref={end} />
         </div>

@@ -244,12 +244,13 @@ class PracticeService:
         class_level: int,
         reply: str,
     ) -> Marking:
+        """The right answer to compare with, never a verdict: the student is not told right or
+        wrong, they compare and say themselves whether they had it."""
         key = await self.prepare(turn_id, question, tutor_answer, passages, class_level)
         if key is None:
             return Marking(right=False, answer=None)
-        right = key.short_answer is not None and proves_right(reply, key.short_answer, question)
-        log_event(logger, "practice.marked", right=right, short=key.short_answer is not None)
-        return Marking(right=right, answer=key.answer)
+        log_event(logger, "practice.marked", right=False, short=key.short_answer is not None)
+        return Marking(right=False, answer=key.answer)
 
     async def hint(
         self,

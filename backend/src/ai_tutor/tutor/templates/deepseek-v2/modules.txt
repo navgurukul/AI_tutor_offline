@@ -2,7 +2,10 @@
 # DeepSeek's prompt cache covers all of it; the class line comes last for that reason.
 # @interactions: every reply type's instructions (interactions/*.txt); the turn then only
 # names its reply type, after the excerpts.
+# guardrails: the safety rules the model must follow (guardrails.txt). Change the rules there;
+# what code already enforces (crisis card, redaction, the sentence check) is not repeated.
 core
+guardrails
 teaching
 @interactions
 class

@@ -7,6 +7,12 @@ export const classNums: ClassNum[] = [8, 9, 10, 11, 12];
 
 export type ExplainStyle = 'short' | 'steps';
 
+export interface PrivacyAnswer {
+  version: string;
+  choice: 'agreed' | 'skipped';
+  answeredAt: number;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -25,6 +31,8 @@ export interface UserProfile {
   onboarded: boolean;
   // Study notes the online tutor learned from the student's words: "finds fractions hard".
   notes: string[];
+  // The privacy points the student last answered (features/privacy); null until they do.
+  privacy: PrivacyAnswer | null;
 }
 
 export interface AboutMeInput {

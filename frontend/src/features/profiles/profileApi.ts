@@ -18,6 +18,13 @@ export function toUserProfile(profile: Profile): UserProfile {
     explainStyle: profile.explain_style ?? null,
     onboarded: Boolean(profile.onboarded_at),
     notes: profile.notes ?? [],
+    privacy: profile.privacy
+      ? {
+          version: profile.privacy.version,
+          choice: profile.privacy.choice,
+          answeredAt: Date.parse(profile.privacy.answered_at),
+        }
+      : null,
   };
 }
 

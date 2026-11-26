@@ -6,6 +6,7 @@ the profile. A developer can point `base_url` at https://api.deepseek.com with t
 that variable: the API is the same.
 """
 
+import importlib.metadata
 import json
 import logging
 import os
@@ -15,7 +16,7 @@ from typing import Any, Literal
 
 import httpx
 
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TutorError
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable, TutorError
 from ai_tutor.common.logs import private_model_input
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
@@ -43,6 +44,14 @@ NOT_REACHABLE = (
 )
 STOPPED_RESPONDING = ("The online AI model stopped responding.", "Please ask again.")
 COULD_NOT_ANSWER = ("The online AI model couldn't answer that.", "Please ask again.")
+REFUSED = ("The online AI model refused to answer that.", None)
+
+# Sent with every request: the gateway counts its guardrails' refusals per app version, and can
+# refuse versions too old for its rules.
+try:
+    _APP_VERSION = importlib.metadata.version("ai-tutor-backend")
+except importlib.metadata.PackageNotFoundError:
+    _APP_VERSION = "unknown"
 
 # A refused token stays refused until the launcher registers the laptop again, which takes
 # effect at the next start: asking every minute would only add a refusal to every question.
@@ -90,9 +99,12 @@ class OpenAICompatChatModel:
         )
         self._settings = settings
         self._api_key = api_key
+        headers = {"X-Tutor-App-Version": _APP_VERSION}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         self._client = httpx.AsyncClient(
             base_url=settings.base_url.rstrip("/") + "/",
-            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+            headers=headers,
             timeout=httpx.Timeout(settings.read_timeout_s, connect=settings.connect_timeout_s),
             transport=transport,
         )
@@ -163,8 +175,13 @@ class OpenAICompatChatModel:
         if finish is None:
             logger.warning("%s's stream ended without a finish reason", self.id)
             raise ModelUnavailable(*COULD_NOT_ANSWER)
+        if finish == "content_filter":
+            # DeepSeek's own review refused it, with or without some text first. Final: the
+            # turn withdraws whatever was shown, and no other model is asked.
+            logger.warning("%s refused the answer (content_filter)", self.id)
+            raise ContentRefused(*REFUSED)
         if finish not in ("stop", "length"):
-            # content_filter or insufficient_system_resource, often with no text at all.
+            # insufficient_system_resource, often with no text at all.
             logger.warning("%s finished with %s", self.id, finish)
         reason: Literal["stop", "length"] = "length" if finish == "length" else "stop"
         yield Completed(_usage(usage), reason)
@@ -183,6 +200,11 @@ class OpenAICompatChatModel:
         return ModelUnavailable(*NOT_REACHABLE)
 
     def _refused(self, status: int, body: str, retry_after: str | None) -> TutorError:
+        if _content_refused(status, body):
+            # The gateway's content_refused, or DeepSeek's own 400 "Content Exists Risk" when a
+            # developer calls it directly: the question itself was refused.
+            logger.warning("%s refused the question (%s)", self.id, status)
+            return ContentRefused(*REFUSED)
         why = {
             401: "the token was refused",
             402: "the account has no balance left",
@@ -202,6 +224,12 @@ class OpenAICompatChatModel:
         else:
             error.retry_after_s = _seconds(retry_after)
         return error
+
+
+def _content_refused(status: int, body: str) -> bool:
+    if status == 422 and "content_refused" in body:
+        return True
+    return status == 400 and "content exists risk" in body.lower()
 
 
 def _seconds(retry_after: str | None) -> float | None:

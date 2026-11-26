@@ -20,6 +20,9 @@ InputMode = Literal["voice", "text"]
 ExplainStyle = Literal["short", "steps"]
 TurnState = Literal["streaming", "completed", "cancelled", "failed"]
 FinishReason = Literal["stop", "length"]
+# Before the first chat the student reads the privacy points, then agrees to the personal
+# questions or skips them (frontend/src/features/privacy/).
+PrivacyChoice = Literal["agreed", "skipped"]
 
 MIN_CLASS, MAX_CLASS = 6, 12
 DEFAULT_LANGUAGE: Final = "en-IN"
@@ -55,6 +58,18 @@ UNSET: Final = Unset()
 
 
 @dataclass(frozen=True)
+class PrivacyAnswer:
+    """The privacy policy version the student was shown, what they chose, and when.
+
+    A newer policy version in the app means the points are shown again.
+    """
+
+    version: str
+    choice: PrivacyChoice
+    answered_at: datetime
+
+
+@dataclass(frozen=True)
 class StudentProfile:
     profile_id: str
     name: str  # unique on the device, ignoring case
@@ -79,6 +94,7 @@ class StudentProfile:
     # Every interest, game and movie, newest first (last mentioned), for the reminder that
     # names the few to take an example from. Prompt only, like the three above.
     recent_interests: tuple[str, ...] = ()
+    privacy: PrivacyAnswer | None = None  # None: the privacy points not answered yet
 
     @property
     def preferences_status(self) -> dict[str, Any]:
@@ -138,6 +154,11 @@ class PastTurn:
     # The curriculum concept the turn taught, where a reviewed chapter covers it.
     concept_id: str | None = None
     practice_item_id: str | None = None  # unused: practice questions are the model's
+    # How a guardrail changed the answer, if one did: "crisis_card:en" or "crisis_card:hi" (the
+    # support card, in that language, in place of an answer), "withdrawn" (an answer taken back
+    # after some of it was shown) or "refused" (the model refused). The answer is then the card's
+    # text or the safe reply, never what the model wrote.
+    guardrail: str | None = None
 
 
 PracticeOutcome = Literal["right", "shown"]  # right: proved by code; shown: the answer was shown
@@ -200,6 +221,7 @@ class TutorStore(Protocol):
         movie_preferences: tuple[str, ...] | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile: ...
+    def set_privacy(self, profile_id: str, answer: PrivacyAnswer) -> StudentProfile: ...
     def delete_profile(self, profile_id: str) -> None: ...
 
     # Sessions

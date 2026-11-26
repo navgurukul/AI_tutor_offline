@@ -13,6 +13,7 @@ const DOLPHIN = {
   notes: ['finds fractions hard'],
   created_at: '2026-10-12T00:00:00Z',
   updated_at: '2026-10-12T00:00:00Z',
+  privacy: null,
 };
 
 afterEach(() => {
@@ -41,8 +42,25 @@ describe('profileApi', () => {
         explainStyle: 'steps',
         onboarded: false,
         notes: ['finds fractions hard'],
+        privacy: null,
       },
     ]);
+  });
+
+  it('keeps the privacy answer the backend has for a profile', async () => {
+    const answered = {
+      ...DOLPHIN,
+      privacy: { version: '2026-11-25-draft', choice: 'skipped', answered_at: '2026-11-25T10:00:00Z' },
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ profiles: [answered], has_more: false })));
+
+    const [profile] = await fetchProfiles();
+
+    expect(profile?.privacy).toEqual({
+      version: '2026-11-25-draft',
+      choice: 'skipped',
+      answeredAt: Date.parse('2026-11-25T10:00:00Z'),
+    });
   });
 
   it('creates a profile through the backend, with the documented payload', async () => {

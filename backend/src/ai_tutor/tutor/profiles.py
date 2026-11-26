@@ -12,6 +12,8 @@ from ai_tutor.tutor.records import (
     UNSET,
     ExplainStyle,
     Page,
+    PrivacyAnswer,
+    PrivacyChoice,
     StudentProfile,
     TutorStore,
     Unset,
@@ -114,6 +116,12 @@ class ProfileService:
             interests=(*profile.interests, *new_interests),
             updated_at=now(),
         )
+
+    def answer_privacy(
+        self, profile_id: str, version: str, choice: PrivacyChoice
+    ) -> StudentProfile:
+        """Records the policy version the student was shown and their choice, as of now."""
+        return self._store.set_privacy(profile_id, PrivacyAnswer(version, choice, now()))
 
     def delete(self, profile_id: str) -> None:
         """Deletes the profile with all its sessions and turns."""

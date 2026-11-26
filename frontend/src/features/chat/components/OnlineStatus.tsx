@@ -14,12 +14,19 @@ function lookOf(state: OnlineState): Look {
   if (state.online) {
     return { label: 'Online', tone: 'online', hint: 'Answers come from DeepSeek' };
   }
+  // Switched on, but DeepSeek can't be reached just now (no internet, or it did not answer in
+  // time and is tried again in a minute): not "Offline", so it is not taken for switched off.
+  if (state.enabled) {
+    return {
+      label: 'Reconnecting',
+      tone: 'offline',
+      hint: 'No internet or DeepSeek is slow: this laptop (Ollama) answers until DeepSeek is back',
+    };
+  }
   return {
     label: 'Offline',
     tone: 'offline',
-    hint: state.enabled
-      ? 'No internet: answers come from this laptop (Ollama)'
-      : 'Switched off: answers come from this laptop (Ollama)',
+    hint: 'Switched off: answers come from this laptop (Ollama)',
   };
 }
 

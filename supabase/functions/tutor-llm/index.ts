@@ -15,6 +15,12 @@
 // last event's token counts, or for an estimate if it ended without them (tutor_settle). A
 // refusal here makes the tutor answer with Ollama instead.
 //
+// Guardrails (docs/architecture/Guardrails for Online Answers.md, 4.3), from tutor_settings:
+// a kill switch for online answers, the oldest app version allowed, a safety preamble put first
+// in every request, DeepSeek's own review (safety_check), a check of the request's shape, and a
+// refusal by DeepSeek passed on as content_refused, which the laptop treats as final. Each
+// refusal is counted per day and app version in tutor_guardrail_daily; no text is stored.
+//
 // One file with no local imports, so it can also be pasted into the dashboard's editor.
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
@@ -34,6 +40,81 @@ const THINKING = Deno.env.get("TUTOR_LLM_THINKING") === "enabled" ? "enabled" : 
 const MAX_TOKENS = envInt("TUTOR_LLM_MAX_TOKENS", 1600);
 // The question, the textbook passages and the conversation so far, in characters.
 const MAX_PROMPT_CHARS = envInt("TUTOR_LLM_MAX_PROMPT_CHARS", 48000);
+
+interface Guardrails {
+  online_enabled: boolean;
+  safety_check_level: "off" | "low" | "high";
+  safety_preamble: string;
+  safety_preamble_version: number;
+  min_app_version: string;
+}
+
+// Read at most once a minute: a change in the dashboard reaches every laptop within a minute.
+const SETTINGS_TTL_MS = 60_000;
+let cachedGuardrails: { at: number; value: Guardrails } | null = null;
+
+async function guardrails(db: SupabaseClient): Promise<Guardrails | null> {
+  if (cachedGuardrails && performance.now() - cachedGuardrails.at < SETTINGS_TTL_MS) {
+    return cachedGuardrails.value;
+  }
+  const { data, error } = await db
+    .from("tutor_settings")
+    .select(
+      "online_enabled, safety_check_level, safety_preamble, safety_preamble_version, min_app_version",
+    )
+    .single<Guardrails>();
+  if (error || !data) {
+    console.error("tutor-llm: reading the guardrail settings failed", error?.message);
+    return cachedGuardrails?.value ?? null;
+  }
+  cachedGuardrails = { at: performance.now(), value: data };
+  return data;
+}
+
+// Counted after the response: the laptop does not wait for it.
+function countGuardrail(
+  db: SupabaseClient,
+  event: "shape_refused" | "input_refused" | "output_refused" | "app_too_old",
+  appVersion: string,
+  preambleVersion: number,
+): void {
+  const work = Promise.resolve(db.rpc("tutor_count_guardrail", {
+    p_event: event,
+    p_app_version: appVersion,
+    p_preamble_version: preambleVersion,
+  })).then(({ error }) => {
+    if (error) console.error("tutor-llm: counting a guardrail failed", error.message);
+  });
+  edgeRuntime?.waitUntil?.(work);
+}
+
+// The roles the tutor sends. Anything else, or any tool, is not a tutor's request.
+const ROLES = new Set(["system", "user", "assistant"]);
+const NOT_ALLOWED = ["tools", "tool_choice", "functions", "function_call", "response_format"];
+
+function shapeProblem(body: Record<string, unknown>, messages: unknown[]): string | null {
+  for (const key of NOT_ALLOWED) {
+    if (key in body) return `${key} are not allowed`;
+  }
+  for (const message of messages) {
+    if (typeof message !== "object" || message === null) return "messages must be objects";
+    const { role, content } = message as { role?: unknown; content?: unknown };
+    if (typeof role !== "string" || !ROLES.has(role)) return "unknown message role";
+    if (typeof content !== "string") return "message content must be text";
+  }
+  return null;
+}
+
+// "0.3.10" is newer than "0.3.9": compared number by number.
+function olderThan(version: string, minimum: string): boolean {
+  if (!minimum) return false;
+  const parts = (v: string) => v.split(/[.+-]/).map((p) => Number.parseInt(p, 10) || 0);
+  const [a, b] = [parts(version), parts(minimum)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return false;
+}
 
 interface Device {
   device_id: string;
@@ -100,16 +181,43 @@ Deno.serve(async (req) => {
   if (device === "error") return errorReply(503, "the gateway could not check the token");
   if (!device) return errorReply(401, "token refused");
 
-  let body: { messages?: unknown; temperature?: unknown; max_tokens?: unknown };
+  // The kill switch and the oldest app allowed: refused before anything is reserved, so the
+  // laptop answers with Ollama.
+  const rules = await guardrails(db);
+  if (!rules) return errorReply(503, "the gateway could not read its settings", 60);
+  const appVersion = (req.headers.get("x-tutor-app-version") ?? "").slice(0, 40);
+  if (!rules.online_enabled) {
+    return errorReply(503, "online answers are switched off", 600);
+  }
+  if (olderThan(appVersion || "0", rules.min_app_version)) {
+    countGuardrail(db, "app_too_old", appVersion, rules.safety_preamble_version);
+    // 426, not 403: the laptop reads 401 and 403 as a refused token.
+    return errorReply(426, "this version of the tutor must be updated to answer online", 86400);
+  }
+
+  let body: Record<string, unknown> & {
+    messages?: unknown;
+    temperature?: unknown;
+    max_tokens?: unknown;
+  };
   try {
     body = await req.json();
   } catch {
     return errorReply(400, "expected a JSON body");
   }
-  const messages = body.messages;
-  if (!Array.isArray(messages) || messages.length === 0) {
+  const sent = body.messages;
+  if (!Array.isArray(sent) || sent.length === 0) {
     return errorReply(400, "messages is required");
   }
+  const problem = shapeProblem(body, sent);
+  if (problem) {
+    countGuardrail(db, "shape_refused", appVersion, rules.safety_preamble_version);
+    return errorReply(400, problem);
+  }
+  // Our preamble first, whatever the laptop sent: a modified laptop cannot remove it.
+  const messages = rules.safety_preamble
+    ? [{ role: "system", content: rules.safety_preamble }, ...sent]
+    : sent;
   const promptChars = JSON.stringify(messages).length;
   if (promptChars > MAX_PROMPT_CHARS) {
     return errorReply(413, "the question is too long for the online model");
@@ -154,6 +262,11 @@ Deno.serve(async (req) => {
   const settle = (failed = false) => {
     if (settled) return;
     settled = true;
+    if (usage.refused) {
+      // DeepSeek's review refused the answer (finish_reason content_filter); the laptop sees the
+      // same event and withdraws what it showed.
+      countGuardrail(db, "output_refused", appVersion, rules.safety_preamble_version);
+    }
     if (failed) {
       settleUsage(db, usageId, "upstream_error", 0, null, firstByteMs);
     } else if (usage.usage) {
@@ -178,6 +291,9 @@ Deno.serve(async (req) => {
         model: MODEL,
         messages,
         thinking: { type: THINKING },
+        ...(rules.safety_check_level !== "off"
+          ? { safety_check: { level: rules.safety_check_level } }
+          : {}),
         stream: true,
         stream_options: { include_usage: true },
         max_tokens: maxTokens,
@@ -202,6 +318,16 @@ Deno.serve(async (req) => {
   if (!upstream.ok || !upstream.body) {
     // DeepSeek's own status stays here: a 401 means our key, not the laptop's token.
     const detail = upstream.body ? (await upstream.text()).slice(0, 300) : "";
+    if (upstream.status === 400 && /content exists risk/i.test(detail)) {
+      // DeepSeek's review refused the question. Final: the laptop shows a safe reply and does
+      // not ask Ollama instead. DeepSeek bills the question, so it is charged.
+      countGuardrail(db, "input_refused", appVersion, rules.safety_preamble_version);
+      settle();
+      return Response.json(
+        { error: { code: "content_refused", message: "the online model refused the question" } },
+        { status: 422 },
+      );
+    }
     console.error(`tutor-llm: DeepSeek answered ${upstream.status}`, detail);
     settle(true);
     // DeepSeek's own Retry-After, if it sent one, is passed on.
@@ -307,6 +433,7 @@ interface Usage {
 class UsageReader {
   usage: Usage | null = null;
   streamedChars = 0;
+  refused = false; // a finish_reason of content_filter went past
   #decoder = new TextDecoder();
   #pending = "";
 
@@ -321,6 +448,7 @@ class UsageReader {
       try {
         const event = JSON.parse(data);
         if (event && typeof event.usage === "object" && event.usage) this.usage = event.usage;
+        if (event?.choices?.[0]?.finish_reason === "content_filter") this.refused = true;
         const delta = event?.choices?.[0]?.delta;
         for (const text of [delta?.content, delta?.reasoning_content]) {
           if (typeof text === "string") this.streamedChars += text.length;

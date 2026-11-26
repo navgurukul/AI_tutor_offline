@@ -22,15 +22,13 @@ type Props = {
 type Stage =
   | { kind: 'answering' }
   | { kind: 'checking'; reply: string }
-  | { kind: 'right'; reply: string; answer: string | null }
   | { kind: 'compare'; reply: string; answer: string; attemptId: string | null }
   | { kind: 'checked'; reply: string; answer: string; gotIt: boolean }
   | { kind: 'explaining'; reply: string }
   | { kind: 'skipped' };
 
 // Your turn: the student answers the practice question the answer ended with. It never says
-// wrong: "right" only when the backend proved it, and otherwise the student sees the right
-// answer and says themselves whether they had it.
+// right or wrong: the student sees the right answer and says themselves whether they had it.
 export default function PracticeCard({
   question,
   onAnswer,
@@ -69,8 +67,7 @@ export default function PracticeCard({
     setStage({ kind: 'checking', reply: text });
     try {
       const result = await onAnswer(text);
-      if (result.right) setStage({ kind: 'right', reply: text, answer: result.answer });
-      else if (result.answer) {
+      if (result.answer) {
         setStage({ kind: 'compare', reply: text, answer: result.answer, attemptId: result.attempt_id });
       } else {
         setStage({ kind: 'explaining', reply: text });
@@ -150,21 +147,6 @@ export default function PracticeCard({
           <p className={`text-sm ${styles.status}`} role="status">
             Looking at your answer…
           </p>
-        </>
-      )}
-
-      {stage.kind === 'right' && (
-        <>
-          {yours(stage.reply)}
-          <p className={`text ${styles.rightLine}`} role="status">
-            ✅ Yes, that’s right!
-          </p>
-          {stage.answer && <p className={`text ${styles.modelAnswer}`}>{stage.answer}</p>}
-          {onProgress && (
-            <Button variant="text" onClick={onProgress}>
-              📈 See my practice
-            </Button>
-          )}
         </>
       )}
 

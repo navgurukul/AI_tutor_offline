@@ -304,3 +304,24 @@ def test_profile_personalization_preferences_and_completion_status(
         "missing_fields": [],
     }
 
+
+def test_a_database_from_before_the_privacy_points_gains_them_unanswered(tmp_path: Path) -> None:
+    path = tmp_path / "tutor.db"
+    store = SqliteTutorStore(path)
+    asha = ProfileService(store).create("Asha", 9)
+    store.close()
+    conn = sqlite3.connect(path)
+    for column in ("privacy_version", "privacy_choice", "privacy_answered_at"):
+        conn.execute(f"ALTER TABLE profiles DROP COLUMN {column}")
+    conn.commit()
+    conn.close()
+
+    reopened = SqliteTutorStore(path)
+    profiles = ProfileService(reopened)
+    assert profiles.get(asha.profile_id).privacy is None
+
+    answered = profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", "skipped")
+    reopened.close()
+    assert answered.privacy is not None
+    assert (answered.privacy.version, answered.privacy.choice) == ("2026-11-25-draft", "skipped")
+    assert answered.updated_at == answered.privacy.answered_at

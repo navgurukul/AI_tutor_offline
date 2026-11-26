@@ -22,6 +22,7 @@ describe('usePreferenceCapture', () => {
     explainStyle: 'short',
     onboarded: true,
     notes: [],
+    privacy: null,
   };
 
   it('reads preferences, completion status, and missing fields from activeProfile', () => {

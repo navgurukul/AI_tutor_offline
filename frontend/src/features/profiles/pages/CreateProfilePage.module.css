@@ -218,6 +218,56 @@
 }
 
 /* Step 4: Personalization preferences - scrollable container with bottom mascot clearance */
+/* Before we start: the privacy points scroll in their box; the choice under them stays in view,
+   and the whole step ends above the mascot and the seated avatar, as the other steps do. */
+.privacyStep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  flex: 1;
+  width: 100%;
+  max-width: 672px;
+  min-height: 0;
+  margin-bottom: calc(300px * var(--stage-fit, 1));
+  z-index: 3;
+  text-align: left;
+}
+
+.privacyScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: var(--space-xs);
+  /* The bottom edge fades, so it is clear there is more to scroll. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  padding-bottom: 32px;
+}
+
+/* Compact points in the wizard: all four fit on most screens. */
+.privacyScroll ul {
+  gap: var(--space-s);
+}
+
+.privacyScroll li {
+  padding: var(--space-s) var(--space-m);
+}
+
+.privacyChoices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-s);
+  flex: none;
+}
+
+.privacyNote {
+  flex: none;
+  margin: 0;
+  text-align: center;
+}
+
 .preferencesStep {
   display: flex;
   flex-direction: column;

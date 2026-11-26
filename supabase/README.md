@@ -16,7 +16,7 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 |---|---|
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, and the `tutor_usage_last_30_days` view |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -52,7 +52,7 @@ The same, without the CLI:
 1. **Tables.** SQL Editor → New query → paste all of
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
    `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
-   `20261116120000_tutor_reserve_tokens.sql`).
+   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
@@ -107,6 +107,36 @@ update tutor_devices set enabled = false where label = 'DESKTOP-4F2K9';
 update tutor_devices set daily_token_limit = 400000 where label = 'Lab PC 3';
 update tutor_settings set global_daily_token_limit = 10000000;
 ```
+
+## Guardrails
+
+`tutor-llm` applies the gateway's guardrails (`docs/architecture/Guardrails for Online
+Answers.md`, 4.3) from columns of `tutor_settings`. It reads them at most once a minute, so a
+change in the dashboard (Table Editor → `tutor_settings`) reaches every laptop within a minute.
+
+| Column | What it does |
+|---|---|
+| `online_enabled` | **The kill switch.** `false`: every laptop answers with Ollama (503, ask again in 10 minutes). Use it first in an incident, while the cause is found |
+| `safety_preamble`, `safety_preamble_version` | Put first in every request, before the laptop's own prompt, which a laptop can't remove. Raise the version with every change |
+| `safety_check_level` | DeepSeek's own review of each question and answer: `off` (the default), `low` or `high`. Measure its cost (billed as output tokens) and its effect on the first word's time before turning it on |
+| `min_app_version` | Laptops older than this answer with Ollama (426) until they are updated. Empty: all versions |
+
+Also, without any setting: a request with tools or an unknown role is refused (400), and a
+question DeepSeek refuses ("Content Exists Risk") goes back as 422 `content_refused`, which the
+laptop treats as final: it shows a safe reply and never asks Ollama instead.
+
+Each refusal is counted, with no text, per UTC day, app version and preamble version:
+
+```sql
+select day, event, app_version, preamble_version, count
+from tutor_guardrail_daily
+where day > current_date - 14
+order by day desc, event;
+```
+
+`output_refused` counts answers DeepSeek stopped part-way (`finish_reason` of `content_filter`).
+DeepSeek has default checks of its own, so it can happen with `safety_check_level` off, and more
+often with it on.
 
 ## Usage
 

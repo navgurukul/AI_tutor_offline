@@ -18,6 +18,10 @@ export interface ProfileStoreContextType {
   updateActive: (update: ProfileUpdate) => Promise<UserProfile | null>;
   // The profile as the backend now has it, after it learned or saved something itself.
   applyProfile: (profile: Profile) => void;
+  // Puts a profile the backend changed in place of the old copy, in the list and as active.
+  replaceProfile: (profile: UserProfile) => void;
+  // Forgets a profile the backend deleted; if it was active, none is.
+  removeProfile: (profileId: string) => void;
   refreshProfiles: () => Promise<void>;
   hasProfiles: boolean;
 }
@@ -102,6 +106,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const applyProfile = (profile: Profile) => replace(toUserProfile(profile));
 
+  const replaceProfile = (profile: UserProfile) => {
+    setProfiles((prev) => prev.map((p) => (p.id === profile.id ? profile : p)));
+    setActiveProfileState((active) => (active?.id === profile.id ? profile : active));
+  };
+
+  const removeProfile = (profileId: string) => {
+    setProfiles((prev) => prev.filter((p) => p.id !== profileId));
+    if (activeProfile?.id === profileId) setActiveProfile(null);
+  };
+
   const value: ProfileStoreContextType = {
     profiles,
     activeProfile,
@@ -112,6 +126,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     saveAbout,
     updateActive,
     applyProfile,
+    replaceProfile,
+    removeProfile,
     refreshProfiles,
     hasProfiles: profiles.length > 0,
   };

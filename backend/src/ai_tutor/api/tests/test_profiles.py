@@ -193,3 +193,42 @@ def test_a_first_chat_reply_is_read_and_saved(client: TestClient) -> None:
     assert style["profile"]["interests"] == ["cricket"]
     assert question["kind"] == "question"
     assert client.post(about, json={"asked": "age", "reply": "12"}).status_code == 422
+
+
+def test_a_new_profile_has_not_answered_the_privacy_points(client: TestClient) -> None:
+    profile = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()
+
+    assert profile["privacy"] is None
+
+
+def test_the_privacy_answer_is_kept_and_can_be_given_again(client: TestClient) -> None:
+    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
+    url = f"{PROFILES}/{profile_id}/privacy"
+
+    skipped = client.put(url, json={"version": "2026-11-25-draft", "choice": "skipped"})
+    assert skipped.status_code == 200
+    privacy = skipped.json()["privacy"]
+    assert (privacy["version"], privacy["choice"]) == ("2026-11-25-draft", "skipped")
+    assert privacy["answered_at"].endswith("Z")
+    assert client.get(f"{PROFILES}/{profile_id}").json()["privacy"] == privacy
+
+    # A newer policy: shown again, answered again.
+    agreed = client.put(url, json={"version": "2027-01-10", "choice": "agreed"}).json()
+    assert (agreed["privacy"]["version"], agreed["privacy"]["choice"]) == ("2027-01-10", "agreed")
+    assert agreed["updated_at"] == agreed["privacy"]["answered_at"]
+
+
+def test_a_privacy_answer_is_checked(client: TestClient) -> None:
+    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
+    url = f"{PROFILES}/{profile_id}/privacy"
+
+    for body in (
+        {"version": "2026-11-25", "choice": "maybe"},
+        {"version": "", "choice": "agreed"},
+        {"version": "../etc", "choice": "agreed"},
+        {"choice": "agreed"},
+        {"version": "2026-11-25", "choice": "agreed", "name": "x"},
+    ):
+        assert client.put(url, json=body).status_code == 422, body
+    unknown = client.put(f"{PROFILES}/{UNKNOWN}/privacy", json={"version": "1", "choice": "agreed"})
+    assert unknown.status_code == 404

@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import type { Problem, Source } from '../../api/types';
+import type { Problem, Source, SupportCard } from '../../api/types';
 
 export interface ChatSource {
   label: string;
@@ -17,6 +17,14 @@ export interface ChatMessage {
   // The model that wrote a tutor answer, such as "ollama:qwen3.5:2b-q4_K_M".
   model?: string;
   small?: boolean;
+  // The crisis support card, shown instead of an answer. `text` is then what the voice reads.
+  supportCard?: SupportCard;
+  // A guardrail took the model's answer back; `text` is the reply that replaced it.
+  withdrawn?: boolean;
+  // The answer is fading out, just before it is replaced.
+  fading?: boolean;
+  // Shown above the answer, once a chat: the question held personal details.
+  note?: string;
   about?: string;
   plain?: boolean;
   simpler?: boolean;

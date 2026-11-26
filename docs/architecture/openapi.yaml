@@ -179,6 +179,29 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v2/profiles/{profile_id}/privacy:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    put:
+      tags: [profiles]
+      operationId: answerPrivacy
+      summary: >-
+        Records the privacy policy version shown before the first chat and the student's choice.
+        Sent again for a newer policy version, or when the student changes their choice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivacyAnswer' }
+      responses:
+        '200':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /api/v2/profiles/{profile_id}/sessions:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
@@ -299,6 +322,9 @@ paths:
         retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
         answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
         answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
+        support.card: { $ref: '#/components/schemas/SupportCardEvent' }
+        personal_details.noted: { $ref: '#/components/schemas/PersonalDetailsEvent' }
+        answer.withdrawn: { $ref: '#/components/schemas/AnswerWithdrawnEvent' }
         error: { $ref: '#/components/schemas/Problem' }
     get:
       tags: [turns]
@@ -350,6 +376,9 @@ paths:
         retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
         answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
         answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
+        support.card: { $ref: '#/components/schemas/SupportCardEvent' }
+        personal_details.noted: { $ref: '#/components/schemas/PersonalDetailsEvent' }
+        answer.withdrawn: { $ref: '#/components/schemas/AnswerWithdrawnEvent' }
         error: { $ref: '#/components/schemas/Problem' }
     get:
       tags: [turns]
@@ -897,7 +926,7 @@ components:
 
     Profile:
       type: object
-      required: [profile_id, name, class_level, avatar, created_at, updated_at]
+      required: [profile_id, name, class_level, avatar, created_at, updated_at, privacy]
       properties:
         profile_id: { $ref: '#/components/schemas/HexId' }
         name: { type: string }
@@ -905,6 +934,32 @@ components:
         avatar: { type: [string, 'null'] }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
+        privacy:
+          description: The privacy points the student last answered; null until they do.
+          oneOf:
+            - $ref: '#/components/schemas/ProfilePrivacy'
+            - type: 'null'
+
+    ProfilePrivacy:
+      type: object
+      required: [version, choice, answered_at]
+      properties:
+        version: { type: string }
+        choice: { $ref: '#/components/schemas/PrivacyChoice' }
+        answered_at: { $ref: '#/components/schemas/Timestamp' }
+
+    PrivacyChoice:
+      type: string
+      enum: [agreed, skipped]
+      description: 'agreed: to the personal questions. skipped: the tutor without them.'
+
+    PrivacyAnswer:
+      type: object
+      additionalProperties: false
+      required: [version, choice]
+      properties:
+        version: { type: string, minLength: 1, maxLength: 40, pattern: '^[0-9A-Za-z][0-9A-Za-z.-]*$', example: 2026-11-25-draft, description: The privacy policy version the app showed. }
+        choice: { $ref: '#/components/schemas/PrivacyChoice' }
 
     ProfileCreate:
       type: object
@@ -1046,6 +1101,78 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Timestamp'
             - type: 'null'
+        guardrail:
+          type: [string, 'null']
+          enum: [crisis_card, withdrawn, refused, null]
+          description: >-
+            How a guardrail changed the answer: crisis_card (the support card instead of an
+            answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` is
+            the reply that replaced it) or refused (the model refused; `answer` is the safe
+            reply). null, or absent: the answer is the model's.
+        support_card:
+          description: With guardrail crisis_card, the card to show.
+          oneOf:
+            - $ref: '#/components/schemas/SupportCard'
+            - type: 'null'
+
+    Helpline:
+      type: object
+      required: [name, number, what]
+      properties:
+        name: { type: string }
+        number: { type: string, description: As shown and dialled, 3 to 5 digits. }
+        what: { type: string, description: Who it is for, in one line. }
+
+    SupportCard:
+      type: object
+      description: >-
+        The crisis support card, shown in place of an answer. Every word is from the app's
+        reviewed helplines file (backend guardrails/helplines.toml), never from a model.
+      required: [language, title, message, helplines, trusted_adult, spoken]
+      properties:
+        language: { type: string, enum: [en, hi] }
+        title: { type: string }
+        message: { type: string }
+        helplines:
+          type: array
+          items: { $ref: '#/components/schemas/Helpline' }
+        trusted_adult: { type: string }
+        spoken: { type: string, description: What the voice reads, the numbers digit by digit. }
+
+    SupportCardEvent:
+      type: object
+      description: >-
+        support.card, after turn.started, in place of retrieval and the answer: the student's
+        message matched the crisis list. No model was asked. answer.completed follows.
+      required: [card]
+      properties:
+        card: { $ref: '#/components/schemas/SupportCard' }
+
+    PersonalDetailsEvent:
+      type: object
+      description: >-
+        personal_details.noted, after turn.started: the question held personal details, which
+        were replaced in what went to the online model. Show `note` once a chat.
+      required: [note, kinds]
+      properties:
+        note: { type: string }
+        kinds:
+          type: array
+          items: { type: string, enum: [name, phone, id, email, link, address] }
+
+    AnswerWithdrawnEvent:
+      type: object
+      description: >-
+        answer.withdrawn: take back everything shown of the answer, stop speaking, and show and
+        speak `replacement` in its place. answer.completed follows, with `replacement` as its
+        answer.
+      required: [replacement, reason]
+      properties:
+        replacement: { type: string }
+        reason:
+          type: string
+          enum: [blocked, refused]
+          description: blocked, by the app's check of each sentence; refused, by the model.
 
     TurnList:
       type: object
@@ -1102,6 +1229,10 @@ components:
           description: >-
             The model that wrote the answer, such as openai_compat:deepseek-flash online or
             ollama:qwen3.5:2b-q4_K_M on the laptop.
+        guardrail:
+          type: [string, 'null']
+          enum: [crisis_card, withdrawn, refused, null]
+          description: As Turn.guardrail.
 
     Transcript:
       type: object

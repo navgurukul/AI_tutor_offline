@@ -5,7 +5,14 @@ from fastapi import APIRouter, Request, Response
 from ai_tutor import tutor
 from ai_tutor.api.deps import Profiles
 from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
-from ai_tutor.api.schemas.profiles import Profile, ProfileCreate, ProfileList, ProfileUpdate
+from ai_tutor.api.schemas.profiles import (
+    PrivacyAnswerBody,
+    Profile,
+    ProfileCreate,
+    ProfileList,
+    ProfilePrivacy,
+    ProfileUpdate,
+)
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -59,6 +66,17 @@ async def update_profile(profile_id: HexIdPath, body: ProfileUpdate, profiles: P
     return _profile(profile)
 
 
+@router.put("/{profile_id}/privacy", operation_id="answerPrivacy")
+async def answer_privacy(
+    profile_id: HexIdPath, body: PrivacyAnswerBody, profiles: Profiles
+) -> Profile:
+    """Records the privacy policy version shown before the first chat and the student's choice.
+
+    Sent again when the app has a newer policy version, or the student changes their choice.
+    """
+    return _profile(profiles.answer_privacy(profile_id, body.version, body.choice))
+
+
 @router.delete("/{profile_id}", status_code=204, operation_id="deleteProfile")
 async def delete_profile(profile_id: HexIdPath, profiles: Profiles) -> None:
     """Deletes the profile with all its chats and turns."""
@@ -73,4 +91,13 @@ def _profile(profile: tutor.StudentProfile) -> Profile:
         avatar=profile.avatar,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+        privacy=(
+            None
+            if profile.privacy is None
+            else ProfilePrivacy(
+                version=profile.privacy.version,
+                choice=profile.privacy.choice,
+                answered_at=profile.privacy.answered_at,
+            )
+        ),
     )

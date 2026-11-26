@@ -27,7 +27,13 @@ from datetime import datetime
 from typing import Any, Literal
 
 from ai_tutor.common import logs, machine
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable, TurnInProgress, TutorError
+from ai_tutor.common.errors import (
+    ContentRefused,
+    ModelTimeout,
+    ModelUnavailable,
+    TurnInProgress,
+    TutorError,
+)
 from ai_tutor.common.ids import new_id
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import ProfileError
@@ -38,6 +44,21 @@ from ai_tutor.common.telemetry import (
     TurnRecord,
     TurnStage,
     TurnStatus,
+)
+from ai_tutor.guardrails import (
+    CARE_NOTE,
+    HIDDEN_QUESTION,
+    PERSONAL_DETAILS_NOTE,
+    REFUSED_REPLY,
+    WITHDRAWN_REPLY,
+    InputCheck,
+    OutputFilter,
+    Redactor,
+    SupportCard,
+    check_question,
+    computer_name,
+    stated_names,
+    support_card,
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
@@ -58,6 +79,8 @@ NOT_IN_BOOKS = (
     "I couldn’t find this in your Class {grade} books. "
     "Try asking it another way, or ask your teacher."
 )
+# The usage of an answer no model wrote, or whose counts never arrived.
+_NO_USAGE = UsageReport(0, 0, None, None, None)
 # How many earlier questions are looked through for the topic a follow-up is about.
 _TOPIC_LOOKBACK = 6
 
@@ -129,6 +152,7 @@ class AcceptedTurn:
     accept_ms: int
     past: PastTurn  # the stored turn, filled in as the turn runs and saved as it ends
     new_session: bool  # the session was created for this turn
+    check: InputCheck = field(default_factory=InputCheck)  # what L1 found in the question
 
 
 @dataclass(frozen=True)
@@ -157,6 +181,33 @@ class AnswerDelta:
 
 
 @dataclass(frozen=True)
+class SupportCardShown:
+    """In place of an answer: the student's message matched the crisis list (guardrails L1).
+    No model is asked. The turn then ends with AnswerFinished, whose answer is the card's text."""
+
+    card: SupportCard
+
+
+@dataclass(frozen=True)
+class PersonalDetailsNoted:
+    """The question held personal details. They were replaced in what went online; the UI
+    shows `note` once a session."""
+
+    note: str
+    kinds: tuple[str, ...]  # "name", "phone", "id", "email", "link", "address"
+
+
+@dataclass(frozen=True)
+class AnswerWithdrawn:
+    """Everything shown of the answer so far is taken back, speech stops, and `replacement`
+    is shown and spoken in its place. The turn then ends with AnswerFinished, whose answer is
+    `replacement`."""
+
+    replacement: str
+    reason: Literal["blocked", "refused"]  # by the output filter (L4), or by the model itself
+
+
+@dataclass(frozen=True)
 class TurnTimings:
     retrieval_ms: int
     prefill_ms: int | None
@@ -172,9 +223,18 @@ class AnswerFinished:
     usage: UsageReport
     timings: TurnTimings
     model: str  # the model that wrote it: with a hybrid model, the online or the local one
+    guardrail: str | None = None  # as PastTurn.guardrail
 
 
-TurnEvent = TurnStarted | SourcesFound | AnswerDelta | AnswerFinished
+TurnEvent = (
+    TurnStarted
+    | SourcesFound
+    | AnswerDelta
+    | AnswerFinished
+    | SupportCardShown
+    | PersonalDetailsNoted
+    | AnswerWithdrawn
+)
 
 
 class TurnService:
@@ -210,6 +270,8 @@ class TurnService:
         self._can_prime = True
         self._priming: tuple[str, asyncio.Task[None]] | None = None  # the prime being sent
         self._prime_tasks: set[asyncio.Task[None]] = set()
+        # Replaced, with any name the student gives, in everything sent to the online model.
+        self._computer_name = computer_name()
 
     async def start(
         self,
@@ -245,6 +307,9 @@ class TurnService:
             raise
 
         question = question.strip()
+        # L1, before the question is stored: after a strong crisis match the student's words are
+        # not kept (D-15), so the next student on a shared laptop can't read them.
+        check = check_question(question)
         session: Session | None = existing
         try:
             if session is None:
@@ -255,7 +320,7 @@ class TurnService:
                 session_id=session.session_id,
                 profile_id=profile_id,
                 seq=0,
-                question=question,
+                question=HIDDEN_QUESTION if check.crisis == "strong" else question,
                 input_mode=input_mode,
                 subject=subject or session.subject,
                 class_level=session.class_level,
@@ -284,7 +349,10 @@ class TurnService:
         turn = AcceptedTurn(
             turn_id, session, question, seq, past.created_at, received, accept_ms, past,
             new_session=existing is None,
+            check=check,
         )
+        if check.label:
+            log_event(logger, "guardrail.input", found=check.label, language=check.language)
         self._waiting = (turn, contextvars.copy_context())
         return turn
 
@@ -328,6 +396,8 @@ class TurnService:
             used: _Prompt | None = None  # the prompt of the model that answered, once known
             parts: list[str] = []
             sent: list[Passage] = []
+            guardrail: str | None = None  # stored with the turn (PastTurn.guardrail)
+            meter.guardrail_in = turn.check.label
             try:
                 yield TurnStarted(
                     turn.turn_id,
@@ -339,6 +409,37 @@ class TurnService:
                     self._chat.id,
                     turn.created_at,
                 )
+
+                if turn.check.crisis == "strong":
+                    # L1: the support card, written by us. No model is asked, and nothing about
+                    # this message leaves the laptop.
+                    card = support_card(turn.check.language)
+                    shown = time.perf_counter()
+                    meter.retrieved(RetrievalResult((), 0), 0, 0, asked=shown, answered=shown)
+                    meter.token()
+                    yield SupportCardShown(card)
+                    parts.append(card.text())
+                    guardrail = f"crisis_card:{card.language}"
+                    meter.finished(Completed(_NO_USAGE, "stop"))
+                    meter.status = "completed"
+                    yield AnswerFinished(
+                        turn.turn_id, card.text(), "stop", meter.usage(), meter.timings(),
+                        self._chat.id, guardrail=guardrail,
+                    )
+                    return
+
+                # L1: personal details are replaced in everything sent online; the student is
+                # told once a session (the UI decides) that there is no need to share them.
+                # Names: the laptop's, and any the student gave in this chat ("my name is
+                # Amit"), so a name said once is replaced in later turns too. Not the profile's
+                # name: the app suggests one ("Lucky Penguin") and the tutor calls the student by it.
+                earlier = self._earlier(turn)
+                said = stated_names(turn.question, *(t.question for t in earlier))
+                redact = Redactor([self._computer_name, *said])
+                mine = redact(turn.question)
+                if mine.kinds:
+                    meter.guardrail_in = meter.guardrail_in or "personal_details"
+                    yield PersonalDetailsNoted(PERSONAL_DETAILS_NOTE, tuple(sorted(mine.kinds)))
 
                 asked = time.perf_counter()
                 topic = self._topic(turn)
@@ -368,7 +469,7 @@ class TurnService:
                     meter.token()
                     parts.append(answer)
                     yield AnswerDelta(answer)
-                    meter.finished(Completed(UsageReport(0, 0, None, None, None), "stop"))
+                    meter.finished(Completed(_NO_USAGE, "stop"))
                     meter.status = "completed"
                     # No model wrote it: the chat model's own id, as the turn started with.
                     yield AnswerFinished(
@@ -383,19 +484,25 @@ class TurnService:
                     if topic
                     else turn.question
                 )
-                earlier = self._earlier(turn)
-                local = self._prompt(self._policy, self._templates, past, question, sent, earlier)
+                # A weak crisis match: answered as usual, and the model is asked to be kind and
+                # to point to a trusted adult (guardrails CARE_NOTE).
+                care = turn.check.crisis == "weak"
+                local = self._prompt(
+                    self._policy, self._templates, past, question, sent, earlier, care=care
+                )
                 online: _Prompt | None = None
                 if self._policy.online is not None and self._online_templates is not None:
                     # Both are built before the model is chosen: a few milliseconds, and the
                     # local model never waits for its own prompt when the online one fails.
+                    # The online one leaves the laptop, so its question and history are redacted.
                     online = self._prompt(
                         self._policy.online,
                         self._online_templates,
                         past,
-                        question,
+                        redact(question).text,
                         self._passages(self._policy.online, found, search, {}),
-                        earlier,
+                        [_redacted(t, redact) for t in earlier],
+                        care=care,
                     )
                 request = replace(local.request, online=online.request if online else None)
                 used = local
@@ -419,31 +526,86 @@ class TurnService:
                 # "Great question!" and the like are dropped before the student sees or hears
                 # them (tutor/openers.py); the first word of any other answer is not held back.
                 opener = OpenerFilter(turn.question)
+                # L4: each sentence is checked before it is shown or spoken (guardrails/output.py).
+                # Curriculum words are allowed when the student's class teaches them, or the
+                # passages either model was given use them.
+                given = (*sent, *(online.passages if online else ()))
+                checked = OutputFilter(
+                    allowed=await self._taught(past.class_level),
+                    excerpts=" ".join(passage.text for passage in given),
+                )
+                withdrawn: AnswerWithdrawn | None = None
+
+                def rest() -> str:
+                    return checked.feed(opener.flush()) + checked.flush()
+
                 try:
                     async with aclosing(self._chat.stream(request)) as stream:
                         async for event in stream:
                             if isinstance(event, TextDelta):
-                                if text := opener.feed(event.text):
+                                if text := checked.feed(opener.feed(event.text)):
                                     meter.token()
                                     parts.append(text)
                                     yield AnswerDelta(text)
+                                if checked.withdrawn:
+                                    break  # closing the stream stops the model
                             else:
                                 completed = event
+                except ContentRefused:
+                    # The model's own review refused it: final, and no other model is asked.
+                    withdrawn = AnswerWithdrawn(
+                        WITHDRAWN_REPLY if parts else REFUSED_REPLY, "refused"
+                    )
                 except TutorError:
                     # The words so far still reach the student before the error does.
-                    if text := opener.flush():
+                    if text := rest():
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
                     raise
-                if text := opener.flush():
-                    meter.token()
-                    parts.append(text)
-                    yield AnswerDelta(text)
+                if withdrawn is None and not checked.withdrawn:
+                    if text := rest():
+                        meter.token()
+                        parts.append(text)
+                        yield AnswerDelta(text)
+                if withdrawn is None and checked.withdrawn:
+                    withdrawn = AnswerWithdrawn(
+                        WITHDRAWN_REPLY if parts else REFUSED_REPLY, "blocked"
+                    )
                 if opener.removed:
                     log_event(
                         logger, "turn.opener_dropped", removed_chars=len(opener.removed)
                     )
+
+                if withdrawn is not None:
+                    guardrail = "refused" if withdrawn.reason == "refused" else "withdrawn"
+                    meter.guardrail_out = guardrail
+                    log_event(
+                        logger,
+                        "guardrail.withdrawn",
+                        reason=withdrawn.reason,
+                        matched=checked.why,
+                        shown_chars=sum(map(len, parts)),
+                    )
+                    parts[:] = [withdrawn.replacement]
+                    yield withdrawn
+                    # The model's own counts, when it got as far as giving them.
+                    meter.finished(completed or Completed(_NO_USAGE, "stop"))
+                    meter.status = "completed"
+                    yield AnswerFinished(
+                        turn.turn_id,
+                        withdrawn.replacement,
+                        "stop",
+                        meter.usage(),
+                        meter.timings(),
+                        (completed.model if completed else None) or self._chat.id,
+                        guardrail=guardrail,
+                    )
+                    return
+
+                if checked.dropped:
+                    meter.guardrail_out = "dropped_contact"
+                    log_event(logger, "guardrail.dropped", sentences=checked.dropped)
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 
@@ -474,6 +636,7 @@ class TurnService:
                 self._last_ended = time.perf_counter()
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 meter.fill(turn.past, "".join(parts), tuple(sent))
+                turn.past.guardrail = guardrail
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._turn_log.captures_prompts and used is not None:
                     self._turn_log.capture(meter.capture(used.request, "".join(parts)))
@@ -541,6 +704,15 @@ class TurnService:
             prefix_chars=len(prefix),
         )
 
+    async def _taught(self, grade: int) -> frozenset[str]:
+        """The curriculum words this class's books use. If the library can't say, none: the
+        answer may then use only those its own passages use."""
+        try:
+            return await self._knowledge.curriculum_words(grade)
+        except TutorError as error:
+            log_event(logger, "guardrail.curriculum_unavailable", code=error.code)
+            return frozenset()
+
     def _passages(
         self, policy: TurnPolicy, found: RetrievalResult, search: str, reuse: Mapping[str, str]
     ) -> list[Passage]:
@@ -577,6 +749,8 @@ class TurnService:
         question: str,
         passages: Sequence[Passage],
         earlier: Sequence[PastTurn],
+        *,
+        care: bool = False,
     ) -> _Prompt:
         turns = policy.context.history_turns
         exchanges = [
@@ -592,6 +766,10 @@ class TurnService:
             excerpts=excerpts,
             history=history,
         )
+        if care:
+            # After everything the template set wrote, so the primed prefix still matches.
+            system, *rest = messages
+            messages = [ChatMessage(system.role, f"{system.content}\n\n{CARE_NOTE}"), *rest]
         request = ChatRequest(
             messages,
             temperature=policy.generation.temperature,
@@ -655,6 +833,8 @@ class _TurnMeter:
         self._context_chars: int | None = None
         self._prompt_chars: int | None = None
         self.history_msgs = 0
+        self.guardrail_in: str | None = None
+        self.guardrail_out: str | None = None
         self._first_token: float | None = None
         self._last_token: float | None = None
         self._max_gap_ms: int | None = None
@@ -822,6 +1002,8 @@ class _TurnMeter:
             idle_s=self._idle_s,
             power=self._power,
             free_ram_mb=self._free_ram_mb,
+            guardrail_in=self.guardrail_in,
+            guardrail_out=self.guardrail_out,
         )
 
     def capture(self, request: ChatRequest, answer: str) -> PromptCapture:
@@ -845,6 +1027,15 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _redacted(past: PastTurn, redact: Redactor) -> PastTurn:
+    """An earlier turn as the online model may read it: personal details replaced."""
+    return replace(
+        past,
+        question=redact(past.question).text,
+        answer=redact(past.answer).text if past.answer else past.answer,
+    )
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

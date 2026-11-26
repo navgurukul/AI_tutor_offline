@@ -2,7 +2,7 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator
 
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm.ports import (
     ChatCapabilities,
@@ -15,6 +15,7 @@ from ai_tutor.llm.ports import (
 
 UNAVAILABLE = ("The tutor's AI model isn't running.", "This is the test model, switched off.")
 STOPPED = ("The tutor's AI model stopped responding.", "Please ask again.")
+REFUSED = ("The test model refused to answer that.", None)
 
 
 class FakeChatModel:
@@ -32,6 +33,7 @@ class FakeChatModel:
         delay_s: float = 0.0,
         available: bool = True,
         fail_after_words: int | None = None,
+        refuse_after_words: int | None = None,
     ) -> None:
         self.capabilities = ChatCapabilities(
             streaming=True,
@@ -45,6 +47,8 @@ class FakeChatModel:
         self.fail_after_words = (
             fail_after_words  # then raise ModelTimeout, as a stalled engine would
         )
+        # then raise ContentRefused, as DeepSeek's content filter does
+        self.refuse_after_words = refuse_after_words
         self.requests: list[ChatRequest] = []
         self.streams_opened = 0
         self.streams_closed = 0
@@ -79,6 +83,8 @@ class FakeChatModel:
             for count, word in enumerate(words):
                 if count == self.fail_after_words:
                     raise ModelTimeout(*STOPPED)
+                if count == self.refuse_after_words:
+                    raise ContentRefused(*REFUSED)
                 await asyncio.sleep(self.delay_s)
                 yield TextDelta(word)
             prompt = sum(len(message.content.split()) for message in request.messages)

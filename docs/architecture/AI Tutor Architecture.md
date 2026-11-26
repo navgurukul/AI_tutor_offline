@@ -5449,6 +5449,13 @@ while any document is a draft, 1.0 when everything is reviewed.
 
 Add a line here in every pull request that changes the pack: the document, what changed, and why.
 
+- **03 and openapi.yaml · Guardrails on the answer stream.** New events `support.card`,
+  `personal_details.noted` and `answer.withdrawn`, and `guardrail` and `support_card` on turns,
+  for the guardrails in `docs/architecture/Guardrails for Online Answers.md` (Phase 0). A crisis
+  message gets a support card and no model; a sentence that fails the output check, or a
+  refusal by DeepSeek, withdraws the answer; a refusal is never retried on Ollama. The turn CSV
+  gains `guardrail_in` and `guardrail_out` (15 §4.2), labels only.
+
 - **ADR-0013, new: an optional online model.** DeepSeek answers through a Supabase gateway when the
   laptop has internet, and Ollama otherwise. 01 §1, §3 and §5.3 no longer say "no network at
   runtime"; ADR-0003's "a cloud model: not allowed" is amended. 09 has threats T17–T23 (the

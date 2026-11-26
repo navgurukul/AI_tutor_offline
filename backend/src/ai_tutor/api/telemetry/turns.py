@@ -60,6 +60,8 @@ COLUMNS = (
     "profile_hash",
     "app_version",
     "run_label",
+    "guardrail_in",
+    "guardrail_out",
 )
 
 
@@ -145,6 +147,8 @@ class FileTurnLog:
             "profile_hash": run.profile_hash,
             "app_version": run.app_version,
             "run_label": run.run_label,
+            "guardrail_in": turn.guardrail_in,
+            "guardrail_out": turn.guardrail_out,
         }
 
     def close(self) -> None:

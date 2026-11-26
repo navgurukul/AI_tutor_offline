@@ -41,3 +41,8 @@ class RetrievalResult:
 
 class KnowledgeBase(Protocol):
     async def retrieve(self, query: RetrievalQuery) -> RetrievalResult: ...
+
+    async def curriculum_words(self, grade: int) -> frozenset[str]:
+        """The curriculum words (guardrails/curriculum.py) some book of this class uses: an
+        answer for a student of the class may use them."""
+        ...

@@ -148,7 +148,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 0 var(--space-3) clamp(260px, calc(280px * var(--stage-fit, 1)), 320px);
+  padding: 0 var(--space-3) clamp(300px, calc(320px * var(--stage-fit, 1)), 360px);
   box-sizing: border-box;
   scrollbar-width: thin;
   scrollbar-color: var(--purple-tint) transparent;
@@ -169,6 +169,70 @@
 
 .categoryScroll::-webkit-scrollbar-thumb:hover {
   background: var(--purple);
+}
+
+/* Redesigned "What I enjoy" scrollable container in /#/chat */
+.aboutPageScroller {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--purple-tint) transparent;
+}
+
+.aboutPageScroller::-webkit-scrollbar {
+  width: 6px;
+}
+
+.aboutPageScroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.aboutPageScroller::-webkit-scrollbar-thumb {
+  background: var(--purple-tint);
+  border-radius: var(--radius-pill);
+}
+
+.aboutPageScroller::-webkit-scrollbar-thumb:hover {
+  background: var(--purple);
+}
+
+.aboutPageContent {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 672px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  box-sizing: border-box;
+}
+
+.aboutCategories {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+.styleSection,
+.notesSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  width: 100%;
+}
+
+.saveCancelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
+  margin-top: var(--space-s);
+  padding-bottom: var(--space-xl);
 }
 
 .categoryGroup {

@@ -154,24 +154,21 @@ export default function ChatPage() {
     },
     chats,
     activeChatId,
+    isPreferencesOpen: editingAbout,
     onNewChat: () => {
       setShowPractice(false);
+      setEditingAbout(false);
       newChat();
       setDrawerOpen(false);
     },
     onOpenChat: (id: string) => {
       setShowPractice(false);
+      setEditingAbout(false);
       openChat(id);
       setDrawerOpen(false);
     },
     onSwitch: handleSwitch,
-    onPractice: activeProfile.onboarded
-      ? () => {
-          setShowPractice(true);
-          setEditingAbout(false);
-          setDrawerOpen(false);
-        }
-      : undefined,
+    onPractice: undefined,
     onAboutMe: activeProfile.onboarded
       ? () => {
           setEditingAbout(true);
@@ -327,6 +324,9 @@ export default function ChatPage() {
             voiceOn={voiceSettings.voiceOn}
             initial={{
               interests: activeProfile.interests,
+              hobbies: activeProfile.hobbies,
+              favouriteGames: activeProfile.favouriteGames,
+              moviePreferences: activeProfile.moviePreferences,
               explainStyle: activeProfile.explainStyle,
               notes: activeProfile.notes,
             }}

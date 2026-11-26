@@ -22,6 +22,7 @@ interface ChatSidebarProps {
   onAboutMe?: () => void;
   // Opens My practice: every practice answer and how it went.
   onPractice?: () => void;
+  isPreferencesOpen?: boolean;
 }
 
 export function ChatSidebar({
@@ -34,7 +35,7 @@ export function ChatSidebar({
   onSwitch,
   onExpand,
   onAboutMe,
-  onPractice,
+  isPreferencesOpen = false,
 }: ChatSidebarProps) {
   const labelId = useId();
   const navigate = useNavigate();
@@ -111,17 +112,19 @@ export function ChatSidebar({
         <ChatHistoryList
           chats={chats}
           activeChatId={activeChatId}
+          isPreferencesOpen={isPreferencesOpen}
           onOpenChat={onOpenChat}
         />
       </nav>
 
-      {onPractice && (
-        <Button variant="text" className={styles.aboutMe} onClick={onPractice}>
-          📈 My practice
-        </Button>
-      )}
       {onAboutMe && (
-        <Button variant="text" className={styles.aboutMe} onClick={onAboutMe}>
+        <Button
+          variant="text"
+          className={[styles.aboutMe, isPreferencesOpen && styles.aboutMeActive]
+            .filter(Boolean)
+            .join(' ')}
+          onClick={onAboutMe}
+        >
           ✏️ What I enjoy
         </Button>
       )}

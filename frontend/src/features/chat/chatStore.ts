@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
-import { askQuestion } from '../../api/endpoints/turns';
+import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Session, Source, Turn } from '../../api/types';
+import type { Problem, Session, Source, SupportCard, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
@@ -12,6 +12,13 @@ import { speechNoticeReducer } from './speechNotice';
 
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
+
+// How long a withdrawn answer fades before its replacement takes its place (--t-fade).
+const WITHDRAW_FADE_MS = 200;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -46,12 +53,17 @@ function turnMessages(turn: Turn): ChatMessage[] {
   const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
   if (turn.answer) {
     const [first] = turn.sources;
+    const card = turn.support_card ?? undefined;
     messages.push({
       id: turn.turn_id,
       role: 'tutor',
-      text: turn.answer,
-      source: first ? formatSource(first) : undefined,
+      // A support card is read aloud from its own script, the numbers digit by digit.
+      text: card ? card.spoken : turn.answer,
+      supportCard: card,
+      withdrawn: turn.guardrail === 'withdrawn' || turn.guardrail === 'refused' || undefined,
+      source: card ? undefined : first ? formatSource(first) : undefined,
       rawSources: turn.sources,
+      model: card ? undefined : turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
   }
@@ -127,6 +139,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const submittingRef = useRef(false);
   const requestGenerationRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
+  // Chats in which the student has been told not to share personal details: once a chat.
+  const notedChatsRef = useRef<Set<string>>(new Set());
   const tickerRef = useRef<number | null>(null);
   // Answers from a profile that is no longer active are dropped.
   const profileIdRef = useRef<string | null>(null);
@@ -222,6 +236,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     stopSpeaking();
     if (activeProfile) void refreshSessions(activeProfile.id);
   }, [activeProfile?.id]);
+
+  // The model reads the start every prompt shares once, for this student's class, so the first
+  // answer starts as quickly as the next ones. Only a speed-up: failures are ignored.
+  useEffect(() => {
+    if (activeProfile) primeTutor(activeProfile.id).catch(() => {});
+  }, [activeProfile?.id, activeProfile?.classNum]);
 
   const setVoiceSettings = (update: Partial<VoiceSettings>) => {
     setVoiceSettingsState((prev) => ({ ...prev, ...update }));
@@ -445,18 +465,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     const tutorMsgId = generateId();
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
-    const speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
+    let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let accumulatedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
+    let answeredBy: string | undefined;
+    // The guardrails (docs/architecture/Guardrails for Online Answers.md, 5).
+    let turnId = tutorMsgId;
+    let supportCard: SupportCard | undefined;
+    let withdrawn = false;
+    let fading = false;
+    let note: string | undefined;
 
     const showAnswer = () => {
       const answer: ChatMessage = {
         id: tutorMsgId,
         role: 'tutor',
         text: accumulatedText,
-        source: retrievedSource,
+        source: supportCard ? undefined : retrievedSource,
         rawSources,
+        model: supportCard ? undefined : answeredBy,
+        supportCard,
+        withdrawn: withdrawn || undefined,
+        fading: fading || undefined,
+        note,
         at: Date.now(),
       };
       updateMessages(chatKey, (list) =>
@@ -506,7 +538,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             setActiveChatId(newSessionId);
             setRetryAllowed(true);
           }
+          turnId = event.data.turn_id;
           speech?.beginTurn(event.data.turn_id);
+        } else if (event.type === 'support.card') {
+          // In place of an answer: no model wrote it, and it is read aloud from its script.
+          supportCard = event.data.card;
+          accumulatedText = event.data.card.spoken;
+          setPhase('answering');
+          setThinking(null);
+          showAnswer();
+          await speech?.push(event.data.card.spoken);
+        } else if (event.type === 'personal_details.noted') {
+          if (!notedChatsRef.current.has(chatKey)) {
+            notedChatsRef.current.add(chatKey);
+            note = event.data.note;
+          }
+        } else if (event.type === 'answer.withdrawn') {
+          // Take back everything shown and stop speaking at once; then the replacement takes
+          // the answer's place, read aloud when the voice is on.
+          if (speech) {
+            speech.cancel();
+            if (speechRef.current === speech) stopSpeaking();
+            speech = null;
+          }
+          setThinking(null);
+          if (accumulatedText && !prefersReducedMotion()) {
+            fading = true;
+            showAnswer();
+            await new Promise((resolve) => setTimeout(resolve, WITHDRAW_FADE_MS));
+          }
+          fading = false;
+          withdrawn = true;
+          accumulatedText = event.data.replacement;
+          setPhase('answering');
+          showAnswer();
+          if (voiceSettings.voiceOn) {
+            speech = startSpeech(tutorMsgId);
+            speech.beginTurn(turnId);
+            await speech.push(event.data.replacement);
+          }
         } else if (event.type === 'retrieval.completed') {
           if (event.data.sources && event.data.sources.length > 0 && event.data.sources[0]) {
             rawSources = event.data.sources;
@@ -554,11 +624,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
           setThinking(null);
+          if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
           accumulatedText += event.data.text;
           await speech?.push(event.data.text);
           showAnswer();
         } else if (event.type === 'answer.completed') {
-          accumulatedText = event.data.answer;
+          // A support card keeps its spoken script as the text; the card itself is shown.
+          if (!supportCard) accumulatedText = event.data.answer;
+          answeredBy = event.data.model;
           showAnswer();
           if (event.data.finish_reason === 'length') {
             setError({

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
 from ai_tutor.api.routes import health, internal, v1, v2
+from ai_tutor.api.routes.v2.online import restore_online_switch
 from ai_tutor.api.settings import ApiSettings
 from ai_tutor.api.telemetry import FileTurnLog, LoggingSettings, RunIdentity, configure_logging
 from ai_tutor.api.telemetry.run import app_version, is_packaged
@@ -69,6 +70,7 @@ def create_app(
             app.state.settings = ApiSettings.from_env()
             # The profile-driven tutor and library routes share the same local RAG instance.
             services = await build(profile, turn_log, rag_settings=rag_settings)
+            restore_online_switch(services)
             app.state.services = services
             rag = services.rag
             if rag is not None:

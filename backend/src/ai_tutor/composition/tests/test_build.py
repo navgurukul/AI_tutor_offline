@@ -82,3 +82,39 @@ def test_speech_takes_its_model_from_the_profile_overrides(
         assert service.model_id == "canary-180m-flash-int8"
     finally:
         service.close()
+
+
+async def test_an_online_section_replaces_only_the_values_it_names() -> None:
+    profile = Profile(
+        "test",
+        {
+            "chat_model": {"provider": "fake", "reply": "Hello."},
+            "knowledge_base": {"provider": "sample"},
+            "generation": {"temperature": 0.3, "max_tokens": 400, "online": {"max_tokens": 600}},
+            "context": {"budget_chars": 1000, "online": {"budget_chars": 3000}},
+        },
+    )
+
+    services = await build(profile, tutor_db=":memory:")
+    try:
+        policy = services.turns._policy
+        assert policy.online is not None
+        assert (policy.generation.max_tokens, policy.online.generation.max_tokens) == (400, 600)
+        assert policy.online.generation.temperature == 0.3
+        assert (policy.context.budget_chars, policy.online.context.budget_chars) == (1000, 3000)
+        assert policy.online.prompts == policy.prompts
+    finally:
+        await services.aclose()
+
+
+async def test_without_online_sections_there_is_no_online_policy() -> None:
+    profile = Profile(
+        "test",
+        {"chat_model": {"provider": "fake", "reply": "Hello."}, "knowledge_base": {"provider": "sample"}},
+    )
+
+    services = await build(profile, tutor_db=":memory:")
+    try:
+        assert services.turns._policy.online is None
+    finally:
+        await services.aclose()

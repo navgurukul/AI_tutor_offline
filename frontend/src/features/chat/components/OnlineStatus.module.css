@@ -1,0 +1,88 @@
+/* Sized and shaped like the speed toggle beside it. */
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-40);
+  padding: 0 var(--space-3);
+  border: var(--border-1) solid var(--gray-300);
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* The switch: a small track whose knob is the status dot, right when on, left when off. */
+.toggle {
+  cursor: pointer;
+  padding-left: var(--space-2);
+  transition: transform var(--motion), background var(--motion);
+}
+
+.toggle:hover {
+  background: var(--gray-100);
+}
+
+.toggle:active {
+  transform: scale(0.97);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--purple-dark);
+  outline-offset: 2px;
+}
+
+.track {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--gray-200);
+  transition: background var(--motion);
+}
+
+.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transition: transform var(--motion), background var(--motion);
+}
+
+.track .dot {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+}
+
+/* Switched on: the knob moves right. Its colour still says who answers. */
+.on .track .dot {
+  transform: translateX(12px);
+}
+
+.online {
+  color: var(--success-text);
+}
+
+.online .track {
+  background: var(--green-tint);
+}
+
+.online .dot {
+  background: var(--green);
+}
+
+.offline {
+  color: var(--gray-700);
+}
+
+.offline .dot {
+  background: var(--gray-400);
+}

@@ -1,0 +1,11 @@
+#!/bin/sh
+# An upgrade replaces the app whole, so no file from an older build lingers (the Windows
+# installer's [InstallDelete]). The package installs for one user, as that user: $2 is their home.
+# Their data in ~/Library/Application Support/AITutor-Test is never touched.
+set -eu
+app="${2%/}/Applications/AI Tutor (test build).app"
+if [ -d "$app" ]; then
+  echo "removing the previous $app"
+  rm -rf "$app"
+fi
+exit 0

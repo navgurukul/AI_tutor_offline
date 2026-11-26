@@ -28,7 +28,7 @@ git tag installer-0.2.0-test1
 git push origin installer-0.2.0-test1
 ```
 
-The **Windows installer** workflow (`.github/workflows/windows-installer.yml`) does the following:
+The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac installers too (see `packaging/macos/README.md`). For Windows it does the following:
 
 1. Tests the model downloader on Windows.
 2. Builds the payload once on a Windows runner.
@@ -94,16 +94,17 @@ To make sure a laptop never meets a file it cannot fetch, the build asks every a
 
    A laptop with no library gets this build's. One that has a library keeps it, unless you tick **Replace the textbook library on this laptop**, which also replaces any books added there. Enter a school or site ID if you have one, then choose **Install**.
 5. Setup copies the files and checks that Python and Ollama run. This takes a minute or two.
-6. The AI Tutor opens by itself.
-   - The first time, a window shows the models downloading: how much has arrived, and about how long is left. It needs internet for this.
-   - **Cancel**, or closing the window, keeps what has arrived; the next start carries on from there.
-   - If the download stops, the window says why (no connection, a busy server, a blocked network, a full disk), with **Try again**.
-   - Once the models are in place, a "Starting…" window shows, then the AI Tutor opens in a Chrome or Edge window. The first start can take a minute or more on a slow laptop.
+6. The AI Tutor opens by itself, in its Chrome or Edge window.
+   - The first time, that window shows **Getting AI Tutor ready**: how much of the models has arrived, and about how long is left. It needs internet for this.
+   - Closing the window keeps what has arrived; the next start carries on from there.
+   - If a download attempt fails, the page says it is trying again. If the download stops, it says why (no connection, a busy server, a blocked network, a full disk), with **Try again**.
+   - Once the models are in place, the page says the AI Tutor is starting, then becomes the app in the same window. The first start can take a minute or more on a slow laptop.
+   - The launcher serves that page itself until tutor-api takes over the address (`launcher\aitutor_setup.py`). Without Chrome or Edge, or when the address is taken, a small window shows the same progress instead.
 7. Turn off Wi-Fi, close the AI Tutor and open it again, to prove it works offline.
 
 To test resuming:
 1. Turn Wi-Fi off partway through the download.
-2. The window retries a few times, then offers **Try again**.
+2. The page says it is trying again, a few times, then offers **Try again**.
 3. Turn Wi-Fi back on and choose it. The bar carries on from where it was.
 
 Closing the AI Tutor window stops everything and frees the memory. Open it again with **AI Tutor (test build)** on the desktop or in the Start menu. **AI Tutor (test build) Logs** in the Start menu opens the log viewer.

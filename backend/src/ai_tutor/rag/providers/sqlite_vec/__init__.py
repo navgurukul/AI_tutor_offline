@@ -16,6 +16,7 @@ import sqlite_vec
 
 from ai_tutor.common.errors import IndexUnavailable, IngestionCancelled, TutorError
 from ai_tutor.common.logs import log_event
+from ai_tutor.guardrails import curriculum_version, curriculum_words
 from ai_tutor.rag import Chunk, EmbeddingModel, IngestedBook, pack_f32
 from ai_tutor.rag.chunking import ParsedDocument, chunk_document
 from ai_tutor.rag.config import RagSettings
@@ -84,6 +85,22 @@ class SqliteVecKnowledgeBase:
             );
             CREATE INDEX IF NOT EXISTS idx_chunks_book ON chunks(book_id, ordinal);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            -- The curriculum words each book uses (guardrails/curriculum.py), by family name: an
+            -- answer may use the ones some book of the student's class uses.
+            CREATE TABLE IF NOT EXISTS book_curriculum_words (
+                book_id TEXT NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+                word TEXT NOT NULL,
+                PRIMARY KEY (book_id, word)
+            );
+            -- Which book text those words were read from: the word list's version and the
+            -- book's first chunk id. Chunk ids are never reused, so a book ingested again by a
+            -- build that doesn't record words (an older installer) no longer matches, and is
+            -- read again at the next start. A book with no curriculum words has a row here too.
+            CREATE TABLE IF NOT EXISTS book_curriculum_read (
+                book_id TEXT PRIMARY KEY REFERENCES books(book_id) ON DELETE CASCADE,
+                version TEXT NOT NULL,
+                first_chunk INTEGER NOT NULL
+            );
         """)
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
         if "warnings" not in columns:
@@ -124,6 +141,7 @@ class SqliteVecKnowledgeBase:
         """)
         conn.executemany("INSERT OR IGNORE INTO meta VALUES (?, ?)", expected.items())
         conn.commit()
+        _refresh_curriculum_words(conn)
         _flush_wal(conn)
 
     def initialize(self) -> None:
@@ -209,6 +227,7 @@ class SqliteVecKnowledgeBase:
             progress(len(vectors), len(chunks))
         if cancelled():
             raise IngestionCancelled()
+        words = curriculum_words(chunk.text for chunk in chunks)
         try:
             with self._lock:
                 conn = self._connect()
@@ -242,6 +261,7 @@ class SqliteVecKnowledgeBase:
                             INSERT INTO chunk_vectors (chunk_id, grade, subject, embedding)
                             VALUES (?, ?, ?, ?)
                         """, (cursor.lastrowid, grade, subject, pack_f32(vector)))
+                    _record_curriculum_words(conn, book_id, words)
                 _flush_wal(conn)
             logger.info("Indexed book %s with %d passages", book_id, len(chunks))
             return IngestedBook(
@@ -249,6 +269,20 @@ class SqliteVecKnowledgeBase:
             )
         except sqlite3.Error as exc:
             raise IndexUnavailable(f"Book indexing failed and was rolled back: {exc}") from exc
+
+    def curriculum_words(self, grade: int) -> frozenset[str]:
+        """The curriculum words some active book of this class uses (guardrails/curriculum.py).
+        Per class: a Class 8 answer may not use a word only the Class 10 books teach."""
+        try:
+            with self._lock:
+                rows = self._connect().execute("""
+                    SELECT DISTINCT w.word FROM book_curriculum_words w
+                    JOIN books b ON b.book_id = w.book_id
+                    WHERE b.grade = ? AND b.status = 'active'
+                """, (grade,)).fetchall()
+            return frozenset(row["word"] for row in rows)
+        except sqlite3.Error as exc:
+            raise IndexUnavailable(f"Reading the curriculum words failed: {exc}") from exc
 
     def delete_book(self, book_id: str) -> None:
         try:
@@ -271,6 +305,49 @@ class SqliteVecKnowledgeBase:
             return [{**dict(row), "warnings": json.loads(row["warnings"])} for row in rows]
         except sqlite3.Error as exc:
             raise IndexUnavailable(f"Book listing failed: {exc}") from exc
+
+
+def _refresh_curriculum_words(conn: sqlite3.Connection) -> None:
+    """Reads again every book whose curriculum words weren't read from its current text with
+    the current word list: all of them when the list changed, a book ingested by a build that
+    doesn't record words, and one from before the table existed."""
+    version = curriculum_version()
+    stale = [row["book_id"] for row in conn.execute("""
+        SELECT b.book_id FROM books b
+        LEFT JOIN (SELECT book_id, MIN(id) AS first_chunk FROM chunks GROUP BY book_id) c
+            ON c.book_id = b.book_id
+        LEFT JOIN book_curriculum_read r ON r.book_id = b.book_id
+        WHERE r.book_id IS NULL OR r.version != ? OR r.first_chunk != COALESCE(c.first_chunk, 0)
+    """, (version,))]
+    if not stale:
+        return
+    started = time.perf_counter()
+    with conn:
+        for book_id in stale:
+            texts = [row["text"] for row in conn.execute(
+                "SELECT text FROM chunks WHERE book_id = ?", (book_id,)
+            )]
+            _record_curriculum_words(conn, book_id, curriculum_words(texts))
+    log_event(
+        logger, "rag.curriculum_words_read", books=len(stale),
+        read_ms=_ms(started, time.perf_counter()),
+    )
+
+
+def _record_curriculum_words(conn: sqlite3.Connection, book_id: str, words: frozenset[str]) -> None:
+    """Stores the words read from the book's chunks as they are now, inside the caller's
+    transaction."""
+    conn.execute("DELETE FROM book_curriculum_words WHERE book_id = ?", (book_id,))
+    conn.executemany(
+        "INSERT INTO book_curriculum_words (book_id, word) VALUES (?, ?)",
+        [(book_id, word) for word in sorted(words)],
+    )
+    first = conn.execute("SELECT MIN(id) FROM chunks WHERE book_id = ?", (book_id,)).fetchone()[0]
+    conn.execute(
+        "INSERT OR REPLACE INTO book_curriculum_read (book_id, version, first_chunk) "
+        "VALUES (?, ?, ?)",
+        (book_id, curriculum_version(), first or 0),
+    )
 
 
 def _flush_wal(conn: sqlite3.Connection) -> None:

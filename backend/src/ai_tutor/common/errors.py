@@ -5,6 +5,10 @@ class TutorError(Exception):
     code = "INTERNAL"
     status = 503
     title = "Something went wrong"
+    # When asking again can help: None for no idea, 0 for at once (the failure was this
+    # request's own), or seconds, as a server's Retry-After says. The hybrid model waits this
+    # long before trying its online model again.
+    retry_after_s: float | None = None
 
     def __init__(
         self, code: str, detail: str, *, hint: str | None = None,
@@ -71,6 +75,16 @@ class ModelTimeout(_ConversationError):
     code = "LLM_TIMEOUT"
     status = 504
     title = "The AI model stopped responding"
+
+
+class ContentRefused(_ConversationError):
+    """The model's own safety review refused the question or its answer (DeepSeek's
+    content_filter). Final: the question is never asked again of another model, and the turn
+    ends with a safe reply in place of the answer, not with this error."""
+
+    code = "CONTENT_REFUSED"
+    status = 422
+    title = "The AI model refused to answer"
 
 
 class EmbeddingModelUnavailable(TutorError):

@@ -49,10 +49,16 @@ STT sample-rate constant used by the speech routes. Every turn stage, retrieval,
 embedding call is logged with its latency to `backend/logs/backend.log` (see the architecture doc,
 logging §3.3).
 
-Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (Ollama, the
-default) or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and
-override a single value with a variable named after its key, such as
-`AITUTOR__CHAT_MODEL__MODEL=qwen2.5:1.5b`.
+Which engine runs, and how, is set by a profile in `backend/profiles/`: `dev.toml` (the default)
+or `test.toml` (a fake model, no Ollama needed). Pick one with `AITUTOR_PROFILE`, and override a
+single value with a variable named after its key, such as
+`AITUTOR__CHAT_MODEL__FALLBACK__MODEL=qwen2.5:1.5b`.
+
+`dev.toml` answers with DeepSeek when the machine is online and with Ollama when it is not. It
+uses DeepSeek only when a key is set (`export AITUTOR_LLM_API_KEY=sk-...`), so without one every
+answer comes from Ollama. When DeepSeek fails or takes more than 4 s to start an answer, Ollama
+answers that question, and DeepSeek is skipped for the next minute. `backend/logs/turns-backend.csv`
+records which model wrote each answer.
 
 ```bash
 ollama pull qwen3.5:2b-q4_K_M                                    # once; Ollama must be running
@@ -230,14 +236,21 @@ where it opens `C:\ProgramData\AITutor\logs`.
 You can also double-click the file and choose a logs folder (a parent folder works too). Chrome
 remembers the folder: if you allow it on every visit, the folder opens without asking next time.
 
-### Windows test installer
+### Test installers (Windows and Mac)
 
-`AITutor-Setup-<version>-<commit>.exe` installs everything on an offline Windows laptop: Python,
-Ollama, the models and the UI. To build one, push a tag such as `installer-0.1.0-test1`; the
-**Windows installer** workflow uploads the `.exe` and its `.bin`. A tag containing `lite` builds a
-smaller variant that reuses the Ollama and chat model the POC installed. Test builds install
-beside the POC without changing it. Building by hand, testing on the laptop and the build's
-known limits are in [`packaging/installer/README.md`](packaging/installer/README.md).
+Push a tag such as `installer-0.1.0-test1`, and the **Installers** workflow
+(`.github/workflows/installers.yml`) builds every platform's installer in one run:
+
+- `AITutor-Setup-<version>-<commit>.exe` installs Python, Ollama and the UI on a Windows laptop,
+  without admin rights; `-lite.exe` reuses the Ollama and chat model the POC installed. Test builds
+  install beside the POC without changing it.
+- `AITutor-Setup-<version>-<commit>-macos.pkg` (Apple silicon) and `-macos-intel.pkg` (Intel)
+  install the same on a Mac with macOS 14 or later, also for one user without an administrator's
+  password.
+
+None carries the models: the first start downloads them. Building by hand, testing on the laptop
+and each build's known limits are in [`packaging/installer/README.md`](packaging/installer/README.md)
+(Windows) and [`packaging/macos/README.md`](packaging/macos/README.md) (Mac).
 
 To run the installed app's start command against a checkout, with the UI from `pnpm build`:
 

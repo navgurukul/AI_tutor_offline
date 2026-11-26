@@ -261,3 +261,119 @@ def test_configuration_is_independent_of_cwd(tmp_path: Path, monkeypatch: pytest
     assert settings.model_path.is_absolute()
     assert settings.model_path == RagSettings().model_path
     assert settings.db_path.parent.parent.name == "backend"
+
+
+def test_curriculum_words_are_recorded_per_book_and_read_per_class(tmp_path: Path):
+    kb = SqliteVecKnowledgeBase(tmp_path / "library.db", FakeEmbedding())
+    try:
+        kb.ingest_document(
+            parsed_document("Condoms on the penis can stop sperm reaching the vagina."),
+            "cbse-10-sci", "Class 10 Science", 10, "science",
+        )
+        kb.ingest_document(
+            parsed_document("Trade and social intercourse grew along the roads."),
+            "cbse-8-ss", "Class 8 Social Science", 8, "social_science",
+        )
+
+        assert kb.curriculum_words(10) == {"condom", "penis", "vagina"}
+        # Per class: a Class 8 answer may not use what only the Class 10 books teach.
+        assert kb.curriculum_words(8) == {"intercourse"}
+        assert kb.curriculum_words(9) == frozenset()
+
+        kb.ingest_document(parsed_document("Delhi is the capital."), "cbse-10-sci", "C", 10, "science")
+        assert kb.curriculum_words(10) == frozenset()  # re-ingested: its words are read again
+        kb.delete_book("cbse-8-ss")
+        assert kb.curriculum_words(8) == frozenset()
+    finally:
+        kb.close()
+
+
+def test_books_ingested_before_the_word_list_are_read_at_the_next_start(tmp_path: Path):
+    path = tmp_path / "library.db"
+    kb = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document("Contraceptives prevent pregnancy."), "a", "A", 10, "science")
+    finally:
+        kb.close()
+    with sqlite3.connect(path) as conn:  # as a library from before these tables existed
+        conn.execute("DROP TABLE book_curriculum_words")
+        conn.execute("DROP TABLE book_curriculum_read")
+
+    reopened = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        assert reopened.curriculum_words(10) == {"contraception"}
+    finally:
+        reopened.close()
+
+
+def _open_as_an_older_build(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
+    return conn
+
+
+def test_a_book_an_older_build_ingested_is_read_at_the_next_start(tmp_path: Path):
+    path = tmp_path / "library.db"
+    kb = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document("Photosynthesis uses sunlight."), "a", "A", 10, "science")
+    finally:
+        kb.close()
+    # An older installer adds a book: chunks, but no words and no record of reading it. The
+    # word list hasn't changed, so only the missing record says the book needs reading.
+    with _open_as_an_older_build(path) as conn:
+        conn.execute(
+            "INSERT INTO books (book_id, title, grade, subject, page_count, chunk_count, created_at)"
+            " VALUES ('b', 'B', 10, 'science', 1, 1, '2026-11-25')"
+        )
+        conn.execute(
+            "INSERT INTO chunks (book_id, ordinal, chapter, heading, kind, page_start, page_end,"
+            " text) VALUES ('b', 0, '', '', 'paragraph', 1, 1, 'Condoms prevent pregnancy.')"
+        )
+
+    reopened = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        assert reopened.curriculum_words(10) == {"condom"}
+    finally:
+        reopened.close()
+
+
+def test_a_book_an_older_build_ingested_again_is_read_again(tmp_path: Path):
+    path = tmp_path / "library.db"
+    kb = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document("Condoms prevent pregnancy."), "a", "A", 10, "science")
+    finally:
+        kb.close()
+    # The older build replaces the book's chunks (new ids) and leaves its old words behind.
+    with _open_as_an_older_build(path) as conn:
+        conn.execute("DELETE FROM chunks WHERE book_id = 'a'")
+        conn.execute(
+            "INSERT INTO chunks (book_id, ordinal, chapter, heading, kind, page_start, page_end,"
+            " text) VALUES ('a', 0, '', '', 'paragraph', 1, 1, 'Delhi is the capital.')"
+        )
+
+    reopened = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        assert reopened.curriculum_words(10) == frozenset()
+    finally:
+        reopened.close()
+
+
+def test_a_book_without_curriculum_words_is_not_read_at_every_start(tmp_path: Path, caplog):
+    path = tmp_path / "library.db"
+    kb = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        kb.ingest_document(parsed_document("Photosynthesis uses sunlight."), "a", "A", 10, "science")
+    finally:
+        kb.close()
+
+    caplog.set_level(logging.INFO, logger="ai_tutor.rag.providers.sqlite_vec")
+    reopened = SqliteVecKnowledgeBase(path, FakeEmbedding())
+    try:
+        reopened.initialize()
+        assert not [r for r in caplog.records if r.getMessage() == "rag.curriculum_words_read"]
+    finally:
+        reopened.close()

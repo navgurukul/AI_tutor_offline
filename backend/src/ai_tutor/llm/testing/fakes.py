@@ -2,7 +2,7 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator
 
-from ai_tutor.common.errors import ModelTimeout, ModelUnavailable
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm.ports import (
     ChatCapabilities,
@@ -15,6 +15,7 @@ from ai_tutor.llm.ports import (
 
 UNAVAILABLE = ("The tutor's AI model isn't running.", "This is the test model, switched off.")
 STOPPED = ("The tutor's AI model stopped responding.", "Please ask again.")
+REFUSED = ("The test model refused to answer that.", None)
 
 
 class FakeChatModel:
@@ -32,6 +33,7 @@ class FakeChatModel:
         delay_s: float = 0.0,
         available: bool = True,
         fail_after_words: int | None = None,
+        refuse_after_words: int | None = None,
     ) -> None:
         self.capabilities = ChatCapabilities(
             streaming=True,
@@ -45,13 +47,26 @@ class FakeChatModel:
         self.fail_after_words = (
             fail_after_words  # then raise ModelTimeout, as a stalled engine would
         )
+        # then raise ContentRefused, as DeepSeek's content filter does
+        self.refuse_after_words = refuse_after_words
         self.requests: list[ChatRequest] = []
         self.streams_opened = 0
         self.streams_closed = 0
+        self.online = False  # plays a model that does not run on the laptop
+        self.primed: list[str] = []  # each system prefix it was primed with, in order
 
     async def warm(self) -> None:
         if not self.available:
             raise ModelUnavailable(*UNAVAILABLE)
+
+    async def prime(self, system_prefix: str) -> bool:
+        if not self.available:
+            raise ModelUnavailable(*UNAVAILABLE)
+        self.primed.append(system_prefix)
+        return True
+
+    async def online_ready(self) -> bool:
+        return self.online and self.available
 
     async def health(self) -> ComponentHealth:
         if not self.available:
@@ -68,6 +83,8 @@ class FakeChatModel:
             for count, word in enumerate(words):
                 if count == self.fail_after_words:
                     raise ModelTimeout(*STOPPED)
+                if count == self.refuse_after_words:
+                    raise ContentRefused(*REFUSED)
                 await asyncio.sleep(self.delay_s)
                 yield TextDelta(word)
             prompt = sum(len(message.content.split()) for message in request.messages)

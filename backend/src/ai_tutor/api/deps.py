@@ -25,6 +25,7 @@ def get_turns(services: Annotated[Services, Depends(get_services)]) -> TurnServi
     return services.turns
 
 
+AllServices = Annotated[Services, Depends(get_services)]
 Profiles = Annotated[ProfileService, Depends(get_profiles)]
 Sessions = Annotated[SessionService, Depends(get_sessions)]
 Turns = Annotated[TurnService, Depends(get_turns)]

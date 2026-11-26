@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 
 import pytest
 
@@ -14,6 +15,7 @@ from ai_tutor.common.errors import (
     SessionNotFound,
     TurnInProgress,
 )
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.telemetry import PromptCapture, TurnRecord
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm import ChatEvent, ChatRequest, Completed
@@ -24,6 +26,8 @@ from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor import (
     AnswerDelta,
     AnswerFinished,
+    ContextSettings,
+    GenerationSettings,
     ProfileService,
     SessionService,
     SourcesFound,
@@ -32,7 +36,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
-from ai_tutor.tutor.turns import AcceptedTurn
+from ai_tutor.tutor.turns import AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
 INERTIA = Passage(
@@ -175,7 +179,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
 
 async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
-    """Nothing from the last turn is carried: not its question, and never its answer."""
+    """Searched and asked as it is. The last exchange reaches the model only as history (#19)."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
 
@@ -193,7 +197,8 @@ async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
 
 
 async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() -> None:
-    """"Explain this simpler" searched alone matches any book; the last answer is never sent."""
+    """"Explain this simpler" searched alone matches any book. The last answer reaches the
+    model only as history (#19), never as part of the question."""
     tutor = Tutor()
     await tutor.ask("What is inertia?")
     await tutor.ask("How is it related to mass?")
@@ -394,7 +399,7 @@ async def test_a_failure_mid_answer_raises_after_the_words_so_far() -> None:
             if isinstance(event, AnswerDelta):
                 words.append(event.text)
 
-    assert words == ["Inertia", " is"]
+    assert "".join(words) == "Inertia is"
     await tutor.start("Why?")  # the gate is free again
 
 
@@ -410,6 +415,28 @@ class EndsEarly(FakeChatModel):
 async def test_an_answer_the_engine_cut_short_is_a_timeout() -> None:
     with pytest.raises(ModelTimeout):
         await Tutor(chat=EndsEarly(REPLY)).ask("What is inertia?")
+
+
+class AnsweredByLocal(FakeChatModel):
+    """A hybrid model whose local model wrote the answer."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        async for event in super().stream(request):
+            if isinstance(event, Completed):
+                event = replace(event, model="ollama:qwen3.5:2b-q4_K_M")
+            yield event
+
+
+async def test_the_turn_records_the_model_that_wrote_the_answer() -> None:
+    tutor = Tutor(chat=AnsweredByLocal(REPLY))
+
+    *_, finished = await tutor.ask("What is inertia?")
+
+    assert isinstance(finished, AnswerFinished)
+    assert tutor.log.records[-1].chat_model == "ollama:qwen3.5:2b-q4_K_M"
+    profile_id, session_id = tutor.profile.profile_id, tutor.session.session_id
+    stored = tutor.sessions.turn(profile_id, session_id, finished.turn_id)
+    assert stored.model == "ollama:qwen3.5:2b-q4_K_M"
 
 
 async def test_an_unknown_session_is_refused() -> None:
@@ -515,7 +542,8 @@ async def test_a_completed_turn_leaves_one_record_of_timings_and_sizes() -> None
     assert record.completion_tokens == len(REPLY.split())
     assert record.ttft_ms is not None and record.total_ms is not None
     assert record.accept_ms <= record.ttft_ms <= record.total_ms
-    assert record.max_gap_ms is not None
+    # The output filter releases whole sentences: a one-sentence reply is one delta, no gap.
+    assert record.max_gap_ms is None
     assert record.idle_s is None  # the first turn since start
 
 
@@ -614,3 +642,233 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
     assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 1600)
+SECOND_LAW = replace(
+    INERTIA,
+    chunk_id="cbse-2026-g9-science:118",
+    text=(
+        "The second law of motion states that the rate of change of momentum of an object is "
+        "proportional to the applied unbalanced force in the direction of the force. A larger "
+        "force on the same ball makes it speed up faster, which is why a fielder pulls the hands "
+        "back while catching a fast cricket ball."
+    ),
+    heading="Second Law of Motion",
+    page_start=118,
+    page_end=118,
+)
+# Asked online with two passages, two earlier exchanges and its own limits; locally one passage.
+ONLINE_POLICY = TurnPolicy(
+    context=ContextSettings(passages=1),
+    online=TurnPolicy(
+        generation=GenerationSettings(temperature=0.5, max_tokens=600),
+        context=ContextSettings(passage_max_chars=900, budget_chars=3000, history_turns=2),
+    ),
+)
+
+
+class AnsweredOnline(FakeChatModel):
+    """A hybrid model whose online model wrote the answer, to the request's online prompt."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        async for event in super().stream(request):
+            if isinstance(event, Completed):
+                event = replace(event, model="openai_compat:deepseek-flash", online=True)
+            yield event
+
+
+async def test_without_an_online_policy_both_models_get_the_same_prompt() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+
+    assert tutor.chat.requests[0].online is None
+
+
+async def test_the_online_prompt_has_its_own_templates_passages_history_and_limits() -> None:
+    tutor = Tutor(passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    await tutor.ask("What is inertia?")
+    await tutor.ask("What is the second law of motion?")
+
+    await tutor.ask("What is mass?")
+
+    request = tutor.chat.requests[-1]
+    local_system = request.messages[0].content
+    assert request.online is not None
+    online_system, online_user = (message.content for message in request.online.messages)
+    assert "[1] Science, Class 9 - First Law of Motion" in local_system
+    assert "[2]" not in local_system
+    assert local_system.count("Student: ") == 1
+    assert online_system.startswith(
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
+    )
+    assert "[2] Science, Class 9 - Second Law of Motion - p. 118" in online_system
+    assert online_system.count("Student: ") == 2
+    assert online_user == "What is mass?"
+    assert (request.online.temperature, request.online.max_tokens) == (0.5, 600)
+    assert (request.temperature, request.max_tokens) == (0.3, 1600)
+
+
+async def test_an_online_answer_is_recorded_with_the_prompt_the_online_model_read() -> None:
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY),
+        passages=(INERTIA, SECOND_LAW),
+        policy=ONLINE_POLICY,
+        captures_prompts=True,
+    )
+
+    *_, finished = await tutor.ask("What is inertia?")
+
+    assert isinstance(finished, AnswerFinished)
+    online = tutor.chat.requests[-1].online
+    assert online is not None
+    record = tutor.log.records[-1]
+    assert (record.template_set, record.passages_read) == ("poc-v1", 2)
+    assert record.prompt_chars == sum(len(message.content) for message in online.messages)
+    [capture] = tutor.log.captures
+    assert capture.messages == tuple((m.role, m.content) for m in online.messages)
+    assert capture.max_tokens == 600
+    profile_id, session_id = tutor.profile.profile_id, tutor.session.session_id
+    stored = tutor.sessions.turn(profile_id, session_id, finished.turn_id)
+    assert len(stored.sources) == 2
+
+
+async def test_deepseek_reads_its_own_template_set_and_ollama_keeps_the_short_one() -> None:
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
+    tutor = Tutor(
+        chat=AnsweredOnline(REPLY),
+        passages=(INERTIA, SECOND_LAW),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.messages[0].content.startswith(
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
+    )
+    online_system = request.online.messages[0].content
+    assert online_system.startswith("You are a friendly, patient and knowledgeable AI teacher")
+    assert "The student is in Class 9. Subject: Science." in online_system
+    assert tutor.log.records[-1].template_set == "deepseek-v1"
+
+
+async def test_a_local_answer_is_recorded_with_the_local_prompt() -> None:
+    tutor = Tutor(passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY, captures_prompts=True)
+
+    await tutor.ask("What is inertia?")
+
+    record = tutor.log.records[-1]
+    assert (record.template_set, record.passages_read) == ("poc-v1", 1)
+    assert tutor.log.captures[0].max_tokens == 1600
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [({"passages": 0}, "context.passages"), ({"history_turns": 11}, "context.history_turns")],
+)
+def test_context_settings_out_of_range_are_refused(settings: dict[str, int], message: str) -> None:
+    with pytest.raises(ProfileError, match=message):
+        ContextSettings(**settings)
+
+
+async def test_a_question_reads_a_prefix_its_system_message_starts_with() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+
+    system, _ = tutor.sent()
+    (prefix,) = tutor.chat.primed
+    assert system.startswith(prefix)
+    assert prefix.endswith("<textbook_excerpts>\n")
+    assert "Subject: Science." in prefix
+
+
+async def test_the_next_questions_in_the_same_class_and_subject_do_not_prime_again() -> None:
+    tutor = Tutor()
+
+    await tutor.ask("What is inertia?")
+    await tutor.ask("What is mass?")
+
+    assert len(tutor.chat.primed) == 1
+
+
+async def test_opening_the_tutor_primes_the_class_without_a_subject() -> None:
+    tutor = Tutor()
+
+    await tutor.service.prime(tutor.profile.profile_id)
+    await tutor.service.prime(tutor.profile.profile_id)  # still fresh: not sent again
+
+    (prefix,) = tutor.chat.primed
+    assert prefix.startswith("You are a friendly, patient, conversational teacher for a Class 9")
+    assert "Subject:" not in prefix
+
+
+async def test_priming_an_unknown_profile_is_refused() -> None:
+    with pytest.raises(ProfileNotFound):
+        await Tutor().service.prime("0" * 32)
+
+
+async def test_when_the_online_model_answers_the_prime_does_not_hold_up_the_answer() -> None:
+    chat = FakeChatModel(REPLY)
+    chat.online = True
+    released = asyncio.Event()
+
+    async def slow_prime(prefix: str) -> bool:
+        await released.wait()
+        chat.primed.append(prefix)
+        return True
+
+    chat.prime = slow_prime  # type: ignore[assignment]
+    tutor = Tutor(chat)
+
+    events = await asyncio.wait_for(tutor.ask("What is inertia?"), timeout=2)
+
+    assert isinstance(events[-1], AnswerFinished)
+    assert chat.primed == []  # the answer finished while the prime was still being read
+    released.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert len(chat.primed) == 1
+
+
+async def test_a_model_that_cannot_be_primed_is_not_asked_again() -> None:
+    chat = FakeChatModel(REPLY)
+    asked: list[str] = []
+
+    async def cannot(prefix: str) -> bool:
+        asked.append(prefix)
+        return False
+
+    chat.prime = cannot  # type: ignore[assignment]
+    tutor = Tutor(chat)
+
+    await tutor.ask("What is inertia?")
+    await tutor.service.prime(tutor.profile.profile_id)
+
+    assert len(asked) == 1
+
+
+async def test_a_failed_prime_still_answers(caplog: pytest.LogCaptureFixture) -> None:
+    chat = FakeChatModel(REPLY)
+
+    async def down(prefix: str) -> bool:
+        raise ModelUnavailable("down", "try again")
+
+    chat.prime = down  # type: ignore[assignment]
+
+    events = await Tutor(chat).ask("What is inertia?")
+
+    assert isinstance(events[-1], AnswerFinished)
+    assert "The model was not primed: down" in caplog.text
+
+
+async def test_great_question_is_dropped_from_what_is_shown_and_stored() -> None:
+    tutor = Tutor(chat=FakeChatModel("Great question! " + REPLY))
+
+    events = await tutor.ask("What is inertia?")
+
+    shown = "".join(event.text for event in events if isinstance(event, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert shown == finished.answer == REPLY

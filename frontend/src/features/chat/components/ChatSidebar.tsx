@@ -1,4 +1,4 @@
-import { PanelLeftOpen, Plus } from 'lucide-react';
+import { PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
@@ -64,6 +64,9 @@ export function ChatSidebar({
             />
           </span>
         </IconButton>
+        <IconButton label="Privacy" onClick={() => navigate('/privacy')}>
+          <ShieldCheck aria-hidden="true" />
+        </IconButton>
         <button
           type="button"
           className={styles.railSwitch}
@@ -108,6 +111,15 @@ export function ChatSidebar({
           onOpenChat={onOpenChat}
         />
       </nav>
+
+      <Button
+        variant="text"
+        className={styles.privacyLink}
+        icon={<ShieldCheck aria-hidden="true" />}
+        onClick={() => navigate('/privacy')}
+      >
+        Privacy
+      </Button>
 
       <div className={styles.profile}>
         <Avatar animal={profile.animal} size="sm" />

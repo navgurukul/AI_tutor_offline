@@ -22,7 +22,7 @@
 ;
 ; Build the payload first (backend/tools/payload/build_payload.py), then, on Windows:
 ;   ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=1d64d1c /DPayloadMB=600 AITutor.iss
-; .github/workflows/windows-installer.yml does both. Keep this file ASCII: ISCC reads it as ANSI,
+; .github/workflows/installers.yml does both. Keep this file ASCII: ISCC reads it as ANSI,
 ; and never start a line with # unless it is a preprocessor directive.
 
 #ifndef Payload
@@ -46,6 +46,13 @@
 #endif
 #ifndef ChatModelTag
   #define ChatModelTag "2b-q4_K_M"
+#endif
+; The online model's gateway (supabase/functions, which holds the DeepSeek key), such as
+; https://<project-ref>.supabase.co/functions/v1. Public: no token is built in. Each laptop
+; registers itself under its computer name and gets its own token, without asking anything.
+; Left empty, the laptop never registers and the tutor answers with Ollama only.
+#ifndef LlmGateway
+  #define LlmGateway ""
 #endif
 ; What the first start downloads, from config\models.ini, which the payload build writes.
 #define ModelsIni Payload + "\config\models.ini"
@@ -120,6 +127,8 @@ Name: "{localappdata}\{#InstallName}"; Flags: uninsneveruninstall
 Name: "{localappdata}\{#InstallName}\data"; Flags: uninsneveruninstall
 Name: "{localappdata}\{#InstallName}\logs"; Flags: uninsneveruninstall
 Name: "{localappdata}\{#InstallName}\models"; Flags: uninsneveruninstall
+; online.json: the laptop's token for the online model, which the launcher may finish getting.
+Name: "{localappdata}\{#InstallName}\config"; Flags: uninsneveruninstall
 
 [InstallDelete]
 ; An upgrade replaces the program whole, so no file from an older build lingers.
@@ -256,6 +265,21 @@ begin
     Mark.Caption := '!';
     Mark.Font.Color := $0066E0;
   end;
+  Line := AddLabel(StartPage, Top, Text);
+  Line.Left := ScaleX(20);
+  Line.Width := StartPage.SurfaceWidth - ScaleX(20);
+  Result := Top + Line.Height + ScaleY(6);
+end;
+
+{ A line to read rather than a check: a blue "i" in place of the tick. }
+function AddNotice(Top: Integer; Text: String): Integer;
+var
+  Mark, Line: TNewStaticText;
+begin
+  Mark := AddLabel(StartPage, Top, 'i');
+  Mark.Width := ScaleX(16);
+  Mark.Font.Style := [fsBold];
+  Mark.Font.Color := $C06000;
   Line := AddLabel(StartPage, Top, Text);
   Line.Left := ScaleX(20);
   Line.Width := StartPage.SurfaceWidth - ScaleX(20);
@@ -549,9 +573,15 @@ begin
   CreatePathsPage;
   AfterID := PathsPage.ID;
 #endif
+#if LlmGateway != ""
+  StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
+    'Ask questions about your textbooks, by voice or text. After its first start, the AI ' +
+    'Tutor works without internet, and answers better when it has internet.');
+#else
   StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
     'Ask questions about your textbooks, by voice or text. Everything runs on this laptop: ' +
     'after its first start, the AI Tutor works without internet.');
+#endif
 
   Heading := AddLabel(StartPage, 0, 'This laptop');
   Heading.Font.Style := [fsBold];
@@ -567,6 +597,12 @@ begin
 #endif
   Top := AddCheck(Top, True, 'AI models: ' + GB({#ModelsMB}) + ' to download, once, the first ' +
     'time the AI Tutor starts. It needs internet then, and carries on if it is interrupted.');
+#if LlmGateway != ""
+  { Privacy: say before installing where questions go when there is internet (D2). }
+  Top := AddNotice(Top, 'Online answers: when this laptop has internet, students'' questions, ' +
+    'with the textbook passages they need, go through NavGurukul''s server to DeepSeek, an AI ' +
+    'service. Without internet, the AI Tutor answers on this laptop.');
+#endif
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
   SiteIdEdit := TNewEdit.Create(StartPage);
@@ -575,7 +611,6 @@ begin
   SiteIdEdit.Width := ScaleX(220);
   SiteIdEdit.MaxLength := 40;
   SiteIdEdit.Text := ExpandConstant('{param:SITEID|' + GetPreviousData('SiteId', '') + '}');
-
   Note := AddLabel(StartPage, SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
     'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs for this Windows ' +
     'user only, beside the earlier AI Tutor, and leaves that unchanged. When Setup finishes, ' +
@@ -667,9 +702,10 @@ begin
   Result := '"' + Value + '"';
 end;
 
-{ config\launcher.json tells the launcher this install's name, data folder, and which Ollama
-  and model folder to use: its own, where the first start downloads the chat model, or, for a
-  lite install, the ones on the first page, whose chat model is never downloaded. }
+{ config\launcher.json tells the launcher this install's name, data folder, which Ollama and
+  model folder to use (its own, where the first start downloads the chat model, or, for a lite
+  install, the ones on the first page, whose chat model is never downloaded), and the online
+  model's gateway. }
 procedure WriteLauncherConfig(App: String);
 var
   OllamaExe, OllamaModels, ChatModel: String;
@@ -688,7 +724,8 @@ begin
     '  "data_dir": ' + JsonString(DataDir) + ',' + #13#10 +
     '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
     '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
-    '  "chat_model": "' + ChatModel + '"' + #13#10 + '}' + #13#10, False);
+    '  "chat_model": "' + ChatModel + '",' + #13#10 +
+    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -706,6 +743,13 @@ begin
     SaveStringToFile(App + '\config\device.json',
       '{"site_id": "' + SiteIdEdit.Text + '"}' + #13#10, False);
     WriteLauncherConfig(App);
+#if LlmGateway != ""
+    { Registers under the computer's name and id; nobody is asked anything. }
+    WizardForm.StatusLabel.Caption := 'Setting up online answers...';
+    Exec(App + '\python\python.exe', AddQuotes(App + '\launcher\aitutor_launcher.py') +
+      ' --enroll', App, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('register exit code ' + IntToStr(ResultCode));
+#endif
 
     WizardForm.StatusLabel.Caption := 'Checking that the AI Tutor runs. This can take a minute...';
     CheckPassed := Exec(App + '\python\python.exe',

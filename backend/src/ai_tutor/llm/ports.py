@@ -18,6 +18,9 @@ class ChatRequest:
     messages: Sequence[ChatMessage]
     temperature: float
     max_tokens: int
+    # What to ask a hybrid model's online model instead: a prompt sized for a model that does
+    # not run on the laptop. Every other model reads only the fields above.
+    online: "ChatRequest | None" = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,11 @@ class TextDelta:
 class Completed:
     usage: UsageReport
     finish_reason: Literal["stop", "length"]
+    # The model that wrote this answer, when it is not the ChatModel's own id: a hybrid model
+    # names the online or the local one, so the turn records which answered.
+    model: str | None = None
+    # The answer was to ChatRequest.online, so the turn records the prompt that was sent.
+    online: bool = False
 
 
 ChatEvent = TextDelta | Completed
@@ -60,6 +68,18 @@ class ChatModel(Protocol):
 
     async def warm(self) -> None:
         """Loads the model so the first question does not pay for it."""
+        ...
+
+    async def prime(self, system_prefix: str) -> bool:
+        """Reads the start of a system message ahead of the question, so each request whose
+        system message starts with it reads only the rest. False when the engine cannot keep
+        it, and then nothing was sent."""
+        ...
+
+    async def online_ready(self) -> bool:
+        """True when the next question will go to a model that does not run on the laptop (a
+        hybrid model's online one), as far as can be told without asking it. A prime then runs
+        beside the answer instead of before it."""
         ...
 
     async def health(self) -> ComponentHealth: ...

@@ -1,6 +1,8 @@
+import { Cpu, ShieldCheck } from 'lucide-react';
 import { useMemo, type CSSProperties } from 'react';
 import Button from '../../../shared/components/Button';
 import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
+import { answeredBy } from '../answeredBy';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -9,6 +11,8 @@ type Props = {
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
   source?: { label: string; detail: string }
+  // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
+  model?: string
   speaking?: boolean
   // While speaking: the word the voice is on, counted through the whole
   // answer from 0. Before the first word it is -1.
@@ -20,12 +24,19 @@ type Props = {
   busy?: boolean
   // Just arrived: its paragraphs fade up one after another.
   fresh?: boolean
+  // A guardrail took the model's answer back: `text` is the reply that replaced it.
+  withdrawn?: boolean
+  // Fading out, just before it is replaced.
+  fading?: boolean
+  // Shown above the answer: the question held personal details (once a chat).
+  note?: string
 }
 
 // No bubble: the answer is the page.
 export default function TutorAnswer({
   text,
   source,
+  model,
   speaking = false,
   spokenWord = -1,
   onHearAgain,
@@ -33,19 +44,33 @@ export default function TutorAnswer({
   onExplainSimpler,
   busy = false,
   fresh = false,
+  withdrawn = false,
+  fading = false,
+  note,
 }: Props) {
   const blocks = useMemo(() => text.split(/\n{2,}/), [text])
+  const writer = answeredBy(model)
   const hasActions = onHearAgain || onExplainSimpler
   const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking} speaking` : `text weight-medium ${styles.body}`
   return (
     <article
-      className={[styles.answer, fresh && styles.fresh].filter(Boolean).join(' ')}
+      className={[styles.answer, fresh && styles.fresh, fading && styles.fading].filter(Boolean).join(' ')}
       style={{ '--blocks': Math.min(blocks.length, 6) } as CSSProperties}
       aria-label="Tutor's answer"
       data-inspect="TutorAnswer"
       data-answer-start="true"
       data-speaking={speaking ? 'true' : undefined}
     >
+      {note && (
+        <p className={`caption ${styles.note}`} data-inspect="PersonalDetailsNote">
+          <ShieldCheck aria-hidden="true" />
+          {note}
+        </p>
+      )}
+
+      {/* Screen readers hear that the answer they were reading was taken back. */}
+      {withdrawn && <span className="visually-hidden" role="status">The answer was replaced.</span>}
+
       <div className={body}>
         <MarkdownRenderer
           content={text}
@@ -55,6 +80,13 @@ export default function TutorAnswer({
       </div>
 
       {source && <SourceLine label={source.label} detail={source.detail} />}
+
+      {writer && (
+        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy" title={model}>
+          <Cpu aria-hidden="true" />
+          Answered by {writer}
+        </p>
+      )}
 
       {hasActions && (
         <div className={styles.actions}>

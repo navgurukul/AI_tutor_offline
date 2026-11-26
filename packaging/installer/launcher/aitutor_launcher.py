@@ -11,7 +11,9 @@ standard library. What it keeps from 12:
 - Closing the app window stops everything and gives the memory back (8 GB laptops).
 
 The installer carries no models. The first start downloads them (aitutor_models.py) and shows
-how far it got; an interrupted download carries on where it stopped at the next start.
+how far it got in the app window itself, on a "Getting the AI Tutor ready" page that this
+launcher serves until tutor-api takes over the address (aitutor_setup.py), or in a small window
+without Chrome or Edge. An interrupted download carries on where it stopped at the next start.
 `--download-models` does the same with no window, for a script, or for Setup to run in the
 background. `--check` proves an installed copy works without starting it; the installer runs it.
 
@@ -22,12 +24,19 @@ students' data, the logs and the downloaded models. A lite install points Ollama
 earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
 outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
+
+The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
+python/bin/python3, installed for one user in ~/Applications. Its launcher.json, written by the
+payload build, names the install, so the data folder is ~/Library/Application Support/AITutor-Test.
+macOS has no job objects, so the children are stopped on the way out instead, and
+whatever a force quit left running is stopped at the next start.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -48,8 +57,10 @@ from pathlib import Path
 from typing import BinaryIO
 
 import aitutor_models as models
+import aitutor_setup as setup
 
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 APP = Path(__file__).resolve().parents[1]
 
 
@@ -90,6 +101,18 @@ MUTEX_NAME = f"Global\\{NAME}.Launcher"
 CREATE_NO_WINDOW = 0x08000000
 
 log = logging.getLogger("launcher")
+
+# The online model's gateway (supabase/functions), such as
+# https://<project-ref>.supabase.co/functions/v1. Public: what a laptop may do there depends on
+# the token it gets for itself by registering.
+GATEWAY = str(SETTINGS.get("llm_gateway", "")).rstrip("/")
+# This laptop's id, computer name and token for the gateway. In the data folder, not the
+# install: Setup may run without internet, so the launcher can finish registering on a later start.
+ONLINE = DATA / "config" / "online.json"
+ENROLL_TIMEOUT_S = 5
+# How long the backend's start waits for registering in the background to finish, so that a
+# laptop registered just now answers online from this start, not the next.
+ENROLL_WAIT_S = 3
 
 
 class LaunchError(Exception):
@@ -142,9 +165,13 @@ def model_groups() -> list[models.Group]:
 
 def backend_env(control_token: str | None = None) -> dict[str, str]:
     """The process settings of 02 §8, and the token for its /internal/ routes (12 §7)."""
+    # The online model, once this laptop is enrolled; until then Ollama answers everything.
+    token = read_online().get("token")
     return {
         **os.environ,
         **({"AITUTOR_CONTROL_TOKEN": control_token} if control_token else {}),
+        **({"AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL": f"{GATEWAY}/tutor-llm",
+            "AITUTOR_LLM_API_KEY": token} if GATEWAY and token else {}),
         **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
@@ -167,6 +194,142 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- logging
+
+
+def read_online() -> dict[str, str]:
+    """online.json, or {} when it is missing, unreadable or not what the launcher wrote."""
+    try:
+        online = json.loads(ONLINE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return online if isinstance(online, dict) else {}
+
+
+def laptop_id() -> str | None:
+    """The same id for every Windows user and every reinstall of this laptop: a SHA-256 of
+    Windows' MachineGuid, so the gateway never sees an id other software also uses. It changes
+    only when Windows itself is reinstalled. None when it cannot be read, as off Windows."""
+    if not WINDOWS:
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            guid = str(winreg.QueryValueEx(key, "MachineGuid")[0]).strip().lower()
+    except OSError as error:
+        log.warning("could not read this laptop's MachineGuid: %s", error)
+        return None
+    if not guid:
+        return None
+    return hashlib.sha256(f"aitutor:{guid}".encode()).hexdigest()[:32]
+
+
+def enroll() -> bool:
+    """Registers this laptop for the online model (supabase/functions/tutor-enroll) and keeps
+    the token it gets. True when the laptop has one.
+
+    Nobody is asked anything: the laptop registers under its computer name and its laptop_id(),
+    so every Windows user of it counts as the same laptop. It registers again when either
+    changed, as from an earlier build's random id, and when the token is from another gateway
+    (one moved to a new Supabase project, say), which would refuse it. Without internet nothing
+    is lost: every start tries again until the laptop is registered.
+    """
+    online = read_online()
+    install_id = laptop_id() or online.get("install_id") or secrets.token_hex(16)
+    label = socket.gethostname()[:100] or "laptop"
+    if (online.get("install_id") != install_id or online.get("label") != label
+            or online.get("gateway") != GATEWAY):
+        online = {"install_id": install_id, "label": label, "gateway": GATEWAY}
+    if online.get("token") or not GATEWAY:
+        return bool(online.get("token"))
+    request = urllib.request.Request(
+        f"{GATEWAY}/tutor-enroll",
+        data=json.dumps({"install_id": online["install_id"], "label": online["label"]}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ENROLL_TIMEOUT_S) as response:
+            reply = json.load(response)
+        token = reply.get("token") if isinstance(reply, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError("the reply holds no token")
+        online["token"] = token
+        log.info("registered for online answers as %s", online["label"])
+    except urllib.error.HTTPError as error:
+        log.warning("registering for online answers refused (%s)", error.code)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        log.info("could not register for online answers yet: %s", error)
+    try:
+        write_online(online)
+    except OSError as error:
+        # The token is lost with it, and the next start registers again.
+        log.warning("could not save the online registration: %s", error)
+    return "token" in online
+
+
+def write_online(online: dict[str, str]) -> None:
+    # Whole or not at all: check_token() writes while the start may be reading it.
+    ONLINE.parent.mkdir(parents=True, exist_ok=True)
+    partial = ONLINE.with_suffix(".tmp")
+    partial.write_text(json.dumps(online, indent=2), encoding="utf-8")
+    os.replace(partial, ONLINE)
+
+
+def check_token() -> None:
+    """Asks the gateway, at most once a day, whether this laptop's token still works, and
+    registers again when it does not: after the gateway's database was reset, the token is
+    unknown there, and the online model would refuse it forever. The new token is used from the
+    next start. A laptop that was turned off on the gateway stays off: it is not registered
+    again. In the background, so a slow or missing network never holds up the start."""
+    online = read_online()
+    token = online.get("token")
+    if not GATEWAY or not token:
+        return
+    today = time.strftime("%Y-%m-%d")
+    if online.get("token_checked") == today:
+        return
+    request = urllib.request.Request(
+        f"{GATEWAY}/tutor-enroll", headers={"Authorization": f"Bearer {token}"}, method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ENROLL_TIMEOUT_S):
+            pass
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            log.warning("the gateway no longer knows this laptop's token; registering again")
+            online.pop("token", None)
+            write_online(online)
+            enroll()
+            online = read_online()
+        elif error.code == 403:
+            log.warning("this laptop is turned off for online answers on the gateway")
+        else:
+            log.info("could not check the online token (%s)", error.code)
+            return
+    except (urllib.error.URLError, OSError) as error:
+        log.info("could not check the online token: %s", error)
+        return
+    online["token_checked"] = today
+    write_online(online)
+
+
+def set_up_online_in_background() -> threading.Thread:
+    """Registers this laptop if it is not yet (enroll) and checks its token (check_token), off
+    the start: without internet a DNS lookup alone can hang for 10-15 s, beyond any timeout,
+    and the splash must not wait for it. Online answers are optional, so nothing that goes wrong
+    here stops the AI Tutor: Ollama answers until it works."""
+    def set_up() -> None:
+        try:
+            enroll()
+            check_token()
+        except Exception:
+            log.exception("setting up online answers failed; Ollama answers everything")
+
+    thread = threading.Thread(target=set_up, name="online-setup", daemon=True)
+    thread.start()
+    return thread
 
 
 def setup_logging() -> None:
@@ -269,6 +432,17 @@ class JobObject:
 def first_instance() -> bool:
     """False when another launcher is already running on this machine."""
     if not WINDOWS:
+        import fcntl
+
+        # flock, so the lock goes with the process however it ends, a force quit included.
+        DATA.mkdir(parents=True, exist_ok=True)
+        handle = (DATA / "launcher.lock").open("a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        first_instance.lock = handle  # type: ignore[attr-defined]
         return True
     import ctypes
 
@@ -391,10 +565,123 @@ def browser_still_open(profile: Path) -> bool:
     return True
 
 
+def stop_leftovers() -> None:
+    """macOS has no job objects: a launcher that was force quit leaves Ollama, its runner and
+    tutor-api running, holding the ports and gigabytes of memory. Only called with the launcher
+    lock held, so nothing else running from the app folder can be another launcher's."""
+    if not MACOS:
+        return
+    listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True,
+                            check=False).stdout
+    ours = f"{APP}/"
+    leftovers = []
+    for line in listed.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        if ours in command and pid_text.isdigit() and int(pid_text) != os.getpid():
+            leftovers.append(int(pid_text))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in leftovers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and any(alive(pid) for pid in leftovers):
+            time.sleep(0.5)
+    if leftovers:
+        log.warning("stopped %d processes an earlier run left behind: %s", len(leftovers), leftovers)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def close_window(profile: Path) -> None:
+    """Closes the tutor's own browser window (its profile is ours alone), after a Quit."""
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        os.kill(int(os.readlink(profile / "SingletonLock").rsplit("-", 1)[1]), signal.SIGTERM)
+
+
+def watch_window_on_macos(window: subprocess.Popen[bytes]) -> bool:
+    """macOS sends Quit, from the Dock, the menu, or at log out, as an Apple event, which only an
+    event loop can answer: without one the app ignores Quit, and a force quit leaves Ollama and
+    tutor-api running. So a hidden Tk window runs that loop while the browser window is watched;
+    Quit stops the tutor as closing the window does, and closes the window too. Clicking the
+    Dock icon opens the window again. False when Tk cannot start."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.withdraw()
+    quit_asked: list[bool] = []
+
+    def quit_app() -> None:
+        quit_asked.append(True)
+        root.destroy()
+
+    def watch() -> None:
+        if window.poll() is None or browser_still_open(browser_profile()):
+            root.after(2000, watch)
+        else:
+            root.destroy()
+
+    root.createcommand("::tk::mac::Quit", quit_app)
+    root.createcommand("::tk::mac::ReopenApplication", lambda: open_window(find_browser()))
+    root.after(2000, watch)
+    root.mainloop()
+    if quit_asked:
+        log.info("quit from the Dock or the menu")
+        close_window(browser_profile())
+    return True
+
+
+def control_window() -> bool:
+    """On a Mac without Chrome or Edge the tutor opens in Safari, which cannot be watched, so a
+    small window keeps it running: it reopens the tutor, and closing it or quitting the app from
+    the Dock stops everything. False when Tk cannot show a window."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return False
+    root.title("AI Tutor")
+    root.resizable(False, False)
+    frame = tk.Frame(root, padx=24, pady=18)
+    frame.pack(fill="both", expand=True)
+    tk.Label(frame, text="AI Tutor is running", font=("Helvetica", 15, "bold")).pack(anchor="w")
+    tk.Label(frame, text="It opened in your browser. Close this window to stop it.").pack(
+        anchor="w", pady=(4, 12))
+    buttons = tk.Frame(frame)
+    buttons.pack(anchor="e")
+    tk.Button(buttons, text="Open AI Tutor", command=lambda: webbrowser.open(APP_URL)).pack(
+        side="left", padx=(0, 8))
+    tk.Button(buttons, text="Stop", command=root.destroy).pack(side="left")
+    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.createcommand("::tk::mac::Quit", root.destroy)  # Quit from the Dock or the menu
+    root.createcommand("::tk::mac::ReopenApplication", lambda: webbrowser.open(APP_URL))
+    root.mainloop()
+    return True
+
+
 def wait_for_window_to_close(window: subprocess.Popen[bytes] | None) -> None:
     if window is None:
+        if MACOS and control_window():
+            return
         # The default browser cannot be watched; stay up until signed out or killed.
         threading.Event().wait()
+    if MACOS and watch_window_on_macos(window):
+        return
     window.wait()
     while browser_still_open(browser_profile()):
         time.sleep(2)
@@ -410,6 +697,8 @@ class Stack:
         self.stopping = threading.Event()
         # Only the backend learns it, through its environment, so no web page can stop it.
         self.control_token = secrets.token_urlsafe(32)
+        # Registering for online answers, in the background (set_up_online_in_background).
+        self.online_setup: threading.Thread | None = None
 
     def spawn(self, args: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen[bytes]:
         if self.stopping.is_set():  # a child started now would miss the closed job object
@@ -437,6 +726,10 @@ class Stack:
         )
 
     def start_backend(self) -> None:
+        if self.online_setup is not None:
+            # The backend reads the token once, as it starts: give a registration under way a
+            # moment to finish. Past it, the token is used from the next start.
+            self.online_setup.join(ENROLL_WAIT_S)
         process = self.spawn(
             [str(python_exe()), "-m", "ai_tutor.api.serve"], backend_env(self.control_token),
             "backend.stdio.log",
@@ -540,6 +833,16 @@ def explain(error: models.DownloadError) -> str:
 
 def size(count: int) -> str:
     return f"{count / 1024**3:.1f} GB" if count >= 1024**3 else f"{count / 1024**2:.0f} MB"
+
+
+def estimate_left(since: tuple[float, int] | None, report: models.Progress,
+                  now: float) -> float | None:
+    """Seconds still to go at the rate since `since`, a (time, bytes done) pair; None until
+    five seconds of it."""
+    started, done_then = since or (now, report.done)
+    if now - started >= 5 and report.done > done_then:
+        return (report.total - report.done) * (now - started) / (report.done - done_then)
+    return None
 
 
 def time_left(seconds: float) -> str:
@@ -674,9 +977,8 @@ class Window(Quiet):
         if report.checking:
             return f"Checking {report.label}, already on this laptop…"
         line = f"{size(report.done)} of {size(report.total)}"
-        started, done_then = self.since or (now, report.done)
-        if now - started >= 5 and report.done > done_then:
-            left = (report.total - report.done) * (now - started) / (report.done - done_then)
+        left = estimate_left(self.since, report, now)
+        if left is not None:
             line += f", {time_left(left)}"
         line += f". Now downloading {report.label}."
         if report.trouble:
@@ -711,6 +1013,42 @@ class Window(Quiet):
         self.cancelled.set()
         self.answered.set()
         self.root.destroy()
+
+
+class Page(Quiet):
+    """The start-up window as a page in the app's own window (aitutor_setup): what the small
+    window shows, handed to the page as JSON. Try again on the page answers ask_retry; closing
+    the app window cancels, as closing the small window does."""
+
+    def __init__(self, state: setup.SetupState) -> None:
+        super().__init__()
+        self.state = state
+        self.since: tuple[float, int] | None = None
+
+    def status(self, text: str) -> None:
+        super().status(text)
+        self.state.update(state="starting", message=text, trouble=None, seconds_left=None)
+
+    def progress(self, report: models.Progress) -> None:
+        now = time.monotonic()
+        if self.since is None or report.checking:
+            self.since = (now, report.done)
+        state = "checking" if report.checking else "retrying" if report.trouble else "downloading"
+        self.state.update(
+            state=state, done_bytes=report.done, total_bytes=report.total, item=report.label,
+            attempt=report.attempt, attempts=models.ATTEMPTS, trouble=report.trouble,
+            seconds_left=estimate_left(self.since, report, now), message=None,
+        )
+
+    def ask_retry(self, message: str) -> bool:
+        self.state.retry_asked.clear()
+        self.state.update(state="stopped", message=message, seconds_left=None)
+        while not self.state.retry_asked.wait(0.5):
+            if self.cancelled.is_set():
+                return False
+        self.since = None  # the time left is measured again from the new attempt
+        self.state.update(state="downloading", message=None, trouble=None)
+        return True
 
 
 def with_splash(work: Callable[[Quiet], None], downloading: bool) -> None:
@@ -791,6 +1129,51 @@ def get_ready(stack: Stack, ui: Quiet) -> None:
     stack.start(ui.status)
 
 
+def setup_server(state: setup.SetupState) -> setup.SetupServer | None:
+    try:
+        return setup.SetupServer(state, APP / "web", API_PORT)
+    except OSError as error:
+        log.warning("cannot serve the setup page on port %s (%s); using the small window",
+                    API_PORT, error)
+        return None
+
+
+def get_ready_in_window(stack: Stack, browser: Path, state: setup.SetupState,
+                        server: setup.SetupServer) -> subprocess.Popen[bytes] | None:
+    """The first start, in the app window: it opens at once on the page that shows the download,
+    and becomes the app when the tutor has started, so the student never sees a second window.
+    Closing it cancels the download, as closing the small window does; what arrived is kept."""
+    page = Page(state)
+    server.start()
+    window = open_window(browser)
+    failure: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            get_models(page)
+            page.status("Starting the AI Tutor…")
+            server.stop()  # tutor-api takes the address; the page waits for its /health
+            stack.start(page.status)
+        except BaseException as error:  # noqa: BLE001 (raised again on the main thread)
+            failure.append(error)
+
+    worker = threading.Thread(target=work, name="get-ready", daemon=True)
+    worker.start()
+    profile = browser_profile()
+    while worker.is_alive():
+        worker.join(1)
+        if (not page.cancelled.is_set() and window is not None and window.poll() is not None
+                and not browser_still_open(profile)):
+            log.info("the window closed before the AI Tutor was ready")
+            page.cancelled.set()
+    server.stop()
+    if page.cancelled.is_set():
+        raise models.Cancelled()
+    if failure:
+        raise failure[0]
+    return window
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -798,12 +1181,18 @@ def run(no_browser: bool) -> int:
     setup_logging()
     log.info("launcher starting from %s", APP)
     browser = find_browser()
-    if not first_instance() or answers(f"{APP_URL}health"):
+    first = first_instance()
+    if first:
+        stop_leftovers()
+    if not first or answers(f"{APP_URL}health"):
         log.info("already running; opening another window")
         if not no_browser:
             open_window(browser)
         return 0
     stack = Stack()
+    # Registers the laptop if it is not yet, and checks its token once a day, while the splash
+    # shows: a network with no internet must not hold up the start.
+    stack.online_setup = set_up_online_in_background()
     # Ctrl+C or a polite kill still stops the children; on Windows the job object covers the rest.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
@@ -812,8 +1201,13 @@ def run(no_browser: bool) -> int:
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
-        with_splash(lambda ui: get_ready(stack, ui), downloading)
-        window = open_window(browser)
+        state = setup.SetupState()
+        server = setup_server(state) if downloading and browser is not None else None
+        if server is not None:
+            window = get_ready_in_window(stack, browser, state, server)
+        else:
+            with_splash(lambda ui: get_ready(stack, ui), downloading)
+            window = open_window(browser)
         wait_for_window_to_close(window)
         log.info("window closed")
         return 0
@@ -913,7 +1307,8 @@ def check_ollama(with_chat_model: bool) -> list[str]:
     if not with_chat_model:
         return []
     profile = tomllib.loads((APP / "profiles" / "reference-8gb.toml").read_text(encoding="utf-8"))
-    name, _, tag = profile["chat_model"]["model"].partition(":")
+    chat_model = profile["chat_model"]
+    name, _, tag = chat_model.get("fallback", chat_model)["model"].partition(":")
     store = ollama_models()
     manifests = (store / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest"),
                  store / "manifests-v2" / "ollama.com" / "library" / name / (tag or "latest"))
@@ -933,7 +1328,16 @@ def main() -> int:
                              "the exit code says how it went")
     parser.add_argument("--no-browser", action="store_true",
                         help="start the tutor without a window or splash, for support and tests")
+    parser.add_argument("--enroll", action="store_true",
+                        help="register this laptop for the online model, then exit")
     args = parser.parse_args()
+    if args.enroll:
+        setup_logging()
+        try:
+            enroll()
+        except Exception:
+            log.exception("registering for online answers failed")
+        return 0  # without internet now, the launcher registers on a later start
     if args.download_models:
         return download_models()
     return check(args.models) if args.check else run(args.no_browser)

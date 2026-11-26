@@ -1,0 +1,183 @@
+# Online gateway (Supabase)
+
+The tutor answers with DeepSeek when the laptop is online and with Ollama when it is not
+(`backend/src/ai_tutor/llm/providers/hybrid`). Laptops never hold the DeepSeek key. They call
+this gateway, a Supabase project of its own (separate from Ella's), which holds the key as a
+secret.
+
+```
+Setup ── computer name + laptop id ──▶ tutor-enroll ──▶ token for this laptop (stored on the laptop)
+Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streamed back unchanged
+                              ├─ before: reserves the most the answer can cost (tutor_reserve)
+                              └─ after: swaps it for what it cost (tutor_settle)
+```
+
+| Path | What it is |
+|---|---|
+| `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
+| `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, and the `tutor_usage_last_30_days` view |
+
+Anyone with the installer can register a laptop. The token proves a call comes from a
+registered laptop; the limits keep what any laptop, or all of them, can spend.
+
+No question or answer text is stored or logged: token counts, timings, and the public IP of the
+network each laptop is on (a school's router or a phone's hotspot, so laptops in one school
+share it; never the laptop's own address).
+
+Each function is one file with no local imports, so the same file deploys with the CLI or
+pastes into the dashboard. Change it here first, then deploy, so Git and Supabase match.
+
+## First setup with the CLI
+
+Needs the [Supabase CLI](https://supabase.com/docs/guides/cli) (`brew install
+supabase/tap/supabase`) and membership of the project. Run from the repository's root.
+
+```bash
+supabase login                                      # opens the browser
+supabase link --project-ref <project-ref>           # from the project's URL; asks the DB password
+supabase db push                                    # creates the tables
+supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
+supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
+supabase functions deploy tutor-llm
+```
+
+After a change to a function, deploy that function again. After a new file in `migrations/`,
+run `supabase db push` again.
+
+## First setup in the dashboard
+
+The same, without the CLI:
+
+1. **Tables.** SQL Editor → New query → paste all of
+   `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
+   `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
+   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`).
+2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
+3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
+   replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
+   for `tutor-llm` with `functions/tutor-llm/index.ts`. The names must be exactly these: they
+   are the laptops' URLs.
+4. **JWT verification off, for both functions.** Open each function → Details → turn off
+   "Enforce JWT verification" (or "Verify JWT") → save. Laptops send their own token, not a
+   Supabase JWT, so with it on every request is refused with 401.
+
+To update a function later, open it → Code → paste the new file → deploy.
+
+Optional secrets, with their defaults:
+
+| Secret | Default | |
+|---|---|---|
+| `TUTOR_LLM_MODEL` | `deepseek-flash` | The only model laptops get |
+| `TUTOR_LLM_THINKING` | `disabled` | `enabled` lets DeepSeek think before answering: slower and more tokens |
+| `TUTOR_LLM_MAX_TOKENS` | `1600` | Longest answer; the same as the laptop's own limit, so online answers are not cut shorter than offline ones |
+| `TUTOR_LLM_MAX_PROMPT_CHARS` | `48000` | Longest question with its passages and history |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | |
+
+## Laptops and limits
+
+Laptops register themselves when Setup runs, without asking anything: under the computer's
+name (`label`), and an `install_id` that is a hash of Windows' MachineGuid. That id is the same
+for every Windows user of the laptop and survives reinstalling the AI Tutor, so a laptop stays one
+row with one usage history; each Windows user gets a token of their own in `tutor_device_tokens`.
+The limits are in the Table Editor, and take effect on the next question; no redeploy:
+
+| Where | Column | Default | |
+|---|---|---|---|
+| `tutor_settings` | `global_daily_token_limit` | 5,000,000 | All laptops together, per UTC day |
+| `tutor_settings` | `max_new_devices_per_hour` | 30 | New registrations per hour |
+| `tutor_settings` | `default_daily_token_limit` | 200,000 | A new laptop's daily limit |
+| `tutor_settings` | `max_questions_per_minute` | 6 | Questions one laptop may ask per minute |
+| `tutor_settings` | `max_open_answers_per_device` | 2 | Answers of one laptop streaming at once |
+| `tutor_settings` | `open_answer_seconds` | 120 | How long an answer whose end was never heard counts as streaming |
+| `tutor_devices` | `daily_token_limit` | from the above | One laptop's daily limit |
+
+Every answer reserves the most it can cost (its question, at about 3 characters a token, plus
+`max_tokens`) before DeepSeek is asked, so questions sent at the same moment cannot all slip
+under a limit. When it ends, the reservation becomes what DeepSeek counted. An answer the
+laptop stopped before DeepSeek's counts arrived is charged an estimate (the question plus the
+text sent so far), not 0, and one whose end the gateway never heard about keeps its whole
+reservation. A laptop near its limit is refused a long question it might not fit.
+
+Past a limit the laptop answers with Ollama until the next UTC day. Turning a laptop off stops
+its tokens at once, and it gets no new one by registering again:
+
+```sql
+update tutor_devices set enabled = false where label = 'DESKTOP-4F2K9';
+update tutor_devices set daily_token_limit = 400000 where label = 'Lab PC 3';
+update tutor_settings set global_daily_token_limit = 10000000;
+```
+
+## Guardrails
+
+`tutor-llm` applies the gateway's guardrails (`docs/architecture/Guardrails for Online
+Answers.md`, 4.3) from columns of `tutor_settings`. It reads them at most once a minute, so a
+change in the dashboard (Table Editor → `tutor_settings`) reaches every laptop within a minute.
+
+| Column | What it does |
+|---|---|
+| `online_enabled` | **The kill switch.** `false`: every laptop answers with Ollama (503, ask again in 10 minutes). Use it first in an incident, while the cause is found |
+| `safety_preamble`, `safety_preamble_version` | Put first in every request, before the laptop's own prompt, which a laptop can't remove. Raise the version with every change |
+| `safety_check_level` | DeepSeek's own review of each question and answer: `off` (the default), `low` or `high`. Measure its cost (billed as output tokens) and its effect on the first word's time before turning it on |
+| `min_app_version` | Laptops older than this answer with Ollama (426) until they are updated. Empty: all versions |
+
+Also, without any setting: a request with tools or an unknown role is refused (400), and a
+question DeepSeek refuses ("Content Exists Risk") goes back as 422 `content_refused`, which the
+laptop treats as final: it shows a safe reply and never asks Ollama instead.
+
+Each refusal is counted, with no text, per UTC day, app version and preamble version:
+
+```sql
+select day, event, app_version, preamble_version, count
+from tutor_guardrail_daily
+where day > current_date - 14
+order by day desc, event;
+```
+
+`output_refused` counts answers DeepSeek stopped part-way (`finish_reason` of `content_filter`).
+DeepSeek has default checks of its own, so it can happen with `safety_check_level` off, and more
+often with it on.
+
+## Usage
+
+```sql
+select * from tutor_usage_last_30_days;                -- per laptop
+
+select d.label as laptop, u.day, u.tokens, u.questions  -- per laptop per day
+from tutor_daily_usage u join tutor_devices d using (device_id)
+order by u.day desc, u.tokens desc;
+
+select day, sum(tokens), sum(questions)                 -- all laptops per day
+from tutor_daily_usage group by day order by day desc;
+
+select d.label, d.enroll_ip, d.last_ip, d.last_seen      -- where each laptop is
+from tutor_devices d order by d.last_seen desc nulls last;
+
+select u.ip, count(distinct u.device_id) as laptops, count(*) as answers  -- per network
+from tutor_usage u where u.created_at > now() - interval '7 days'
+group by u.ip order by answers desc;
+```
+
+Only online answers reach this table. Answers from Ollama stay on the laptop, in its own
+`turns` table.
+
+## Trying it
+
+```bash
+curl -s https://<project-ref>.supabase.co/functions/v1/tutor-enroll \
+  -d '{"install_id":"dev-laptop-0001","label":"Dev laptop"}'
+
+curl -N https://<project-ref>.supabase.co/functions/v1/tutor-llm/chat/completions \
+  -H "Authorization: Bearer tut_..." \
+  -d '{"messages":[{"role":"user","content":"What is photosynthesis?"}],"stream":true}'
+```
+
+The tutor then needs, in `backend/profiles/*.toml`:
+
+```toml
+[chat_model.primary]
+provider    = "openai_compat"
+base_url    = "https://<project-ref>.supabase.co/functions/v1/tutor-llm"
+model       = "deepseek-flash"
+api_key_env = "AITUTOR_LLM_API_KEY"   # the laptop's token from tutor-enroll
+```

@@ -133,3 +133,8 @@
   }
 }
 
+
+/* Privacy, always one tap away (features/privacy). */
+.privacyLink {
+  align-self: flex-start;
+}

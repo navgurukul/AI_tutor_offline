@@ -18,6 +18,9 @@ from ai_tutor.rag.ports import Passage
 InputMode = Literal["voice", "text"]
 TurnState = Literal["streaming", "completed", "cancelled", "failed"]
 FinishReason = Literal["stop", "length"]
+# Before the first chat the student reads the privacy points, then agrees to the personal
+# questions or skips them (frontend/src/features/privacy/).
+PrivacyChoice = Literal["agreed", "skipped"]
 
 MIN_CLASS, MAX_CLASS = 6, 12
 DEFAULT_LANGUAGE: Final = "en-IN"
@@ -45,6 +48,18 @@ UNSET: Final = Unset()
 
 
 @dataclass(frozen=True)
+class PrivacyAnswer:
+    """The privacy policy version the student was shown, what they chose, and when.
+
+    A newer policy version in the app means the points are shown again.
+    """
+
+    version: str
+    choice: PrivacyChoice
+    answered_at: datetime
+
+
+@dataclass(frozen=True)
 class StudentProfile:
     profile_id: str
     name: str  # unique on the device, ignoring case
@@ -52,6 +67,7 @@ class StudentProfile:
     avatar: str | None
     created_at: datetime
     updated_at: datetime
+    privacy: PrivacyAnswer | None = None  # None: the privacy points not answered yet
 
 
 @dataclass(frozen=True)
@@ -93,6 +109,11 @@ class PastTurn:
     ttft_ms: int | None = None
     total_ms: int | None = None
     completed_at: datetime | None = None
+    # How a guardrail changed the answer, if one did: "crisis_card:en" or "crisis_card:hi" (the
+    # support card, in that language, in place of an answer), "withdrawn" (an answer taken back
+    # after some of it was shown) or "refused" (the model refused). The answer is then the card's
+    # text or the safe reply, never what the model wrote.
+    guardrail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +143,7 @@ class TutorStore(Protocol):
         avatar: str | None | Unset = UNSET,
         updated_at: datetime,
     ) -> StudentProfile: ...
+    def set_privacy(self, profile_id: str, answer: PrivacyAnswer) -> StudentProfile: ...
     def delete_profile(self, profile_id: str) -> None: ...
 
     # Sessions

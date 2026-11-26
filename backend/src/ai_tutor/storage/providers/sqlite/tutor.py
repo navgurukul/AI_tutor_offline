@@ -38,6 +38,7 @@ from ai_tutor.tutor.records import (
     UNSET,
     Page,
     PastTurn,
+    PrivacyAnswer,
     Session,
     StudentProfile,
     Unset,
@@ -101,7 +102,22 @@ _MIGRATIONS: tuple[str, ...] = (
     """,
 )
 
-_PROFILE_COLUMNS = "profile_id, name, class_level, avatar, created_at, updated_at"
+# Columns added outside the numbered migrations, each only when it is missing. Other branches
+# number their own migrations from 2 (the learner profile, Hindi), so a numbered guardrail
+# migration would collide with theirs when they merge; a check by name can't.
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    # How a guardrail changed a turn's answer (PastTurn.guardrail).
+    ("turns", "guardrail", "TEXT"),
+    # The privacy points the student answered (StudentProfile.privacy): all three, or none.
+    ("profiles", "privacy_version", "TEXT"),
+    ("profiles", "privacy_choice", "TEXT"),
+    ("profiles", "privacy_answered_at", "TEXT"),
+)
+
+_PROFILE_COLUMNS = (
+    "profile_id, name, class_level, avatar, created_at, updated_at, "
+    "privacy_version, privacy_choice, privacy_answered_at"
+)
 _SESSION_COLUMNS = (
     "session_id, profile_id, class_level, subject, language, title, turn_count, "
     "created_at, updated_at"
@@ -109,7 +125,7 @@ _SESSION_COLUMNS = (
 _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
-    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at"
+    "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, guardrail"
 )
 
 
@@ -158,6 +174,13 @@ class SqliteTutorStore:
                         f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;"
                     )
                     log_event(logger, "tutor_db.migrated", version=number)
+                for table, column, kind in _ADDED_COLUMNS:
+                    present = {
+                        row[1] for row in self._conn.execute(f"PRAGMA table_info({table})")
+                    }
+                    if column not in present:
+                        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                        log_event(logger, "tutor_db.column_added", table=table, column=column)
             except sqlite3.Error as exc:
                 if self._conn.in_transaction:
                     self._conn.rollback()
@@ -207,10 +230,12 @@ class SqliteTutorStore:
         with self._write() as conn:
             try:
                 conn.execute(
-                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
+                    f"INSERT INTO profiles ({_PROFILE_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile.profile_id, profile.name, profile.class_level, profile.avatar,
                         _iso(profile.created_at), _iso(profile.updated_at),
+                        *_privacy_values(profile.privacy),
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -253,6 +278,15 @@ class SqliteTutorStore:
             except sqlite3.IntegrityError as exc:
                 raise _name_taken(exc) from exc
             if not updated:
+                raise ProfileNotFound(*PROFILE_NOT_FOUND)
+        return self.profile(profile_id)
+
+    def set_privacy(self, profile_id: str, answer: PrivacyAnswer) -> StudentProfile:
+        changes = dict(zip(_PRIVACY_FIELDS, _privacy_values(answer), strict=True))
+        with self._write() as conn:
+            if not _update(
+                conn, "profiles", changes, answer.answered_at, "profile_id = ?", (profile_id,)
+            ):
                 raise ProfileNotFound(*PROFILE_NOT_FOUND)
         return self.profile(profile_id)
 
@@ -347,7 +381,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 22)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 23)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -362,14 +396,15 @@ class SqliteTutorStore:
             with self._write() as conn:
                 conn.execute(
                     "UPDATE turns SET status = ?, answer = ?, finish_reason = ?, error_code = ?, "
-                    "sources = ?, prompt_tokens = ?, completion_tokens = ?, retrieval_ms = ?, "
-                    "prefill_ms = ?, ttft_ms = ?, total_ms = ?, completed_at = ? "
-                    "WHERE turn_id = ?",
+                    "sources = ?, model = ?, prompt_tokens = ?, completion_tokens = ?, "
+                    "retrieval_ms = ?, prefill_ms = ?, ttft_ms = ?, total_ms = ?, "
+                    "completed_at = ?, guardrail = ? WHERE turn_id = ?",
                     (
                         turn.status, turn.answer, turn.finish_reason, turn.error_code,
-                        _sources_json(turn.sources), turn.prompt_tokens, turn.completion_tokens,
+                        _sources_json(turn.sources), turn.model, turn.prompt_tokens,
+                        turn.completion_tokens,
                         turn.retrieval_ms, turn.prefill_ms, turn.ttft_ms, turn.total_ms,
-                        _iso_or_none(turn.completed_at), turn.turn_id,
+                        _iso_or_none(turn.completed_at), turn.guardrail, turn.turn_id,
                     ),
                 )
         except Exception:
@@ -482,6 +517,26 @@ def _profile(row: sqlite3.Row) -> StudentProfile:
         avatar=row["avatar"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
+        privacy=_privacy(row),
+    )
+
+
+_PRIVACY_FIELDS = ("privacy_version", "privacy_choice", "privacy_answered_at")
+
+
+def _privacy_values(answer: PrivacyAnswer | None) -> tuple[str | None, str | None, str | None]:
+    if answer is None:
+        return None, None, None
+    return answer.version, answer.choice, _iso(answer.answered_at)
+
+
+def _privacy(row: sqlite3.Row) -> PrivacyAnswer | None:
+    if row["privacy_version"] is None:
+        return None
+    return PrivacyAnswer(
+        version=row["privacy_version"],
+        choice=row["privacy_choice"],
+        answered_at=datetime.fromisoformat(row["privacy_answered_at"]),
     )
 
 
@@ -524,6 +579,7 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         ttft_ms=row["ttft_ms"],
         total_ms=row["total_ms"],
         completed_at=_time(row["completed_at"]),
+        guardrail=row["guardrail"],
     )
 
 
@@ -534,4 +590,5 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.finish_reason, turn.error_code, _sources_json(turn.sources), turn.model,
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
+        turn.guardrail,
     )

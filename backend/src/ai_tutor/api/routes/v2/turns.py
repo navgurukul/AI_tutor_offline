@@ -8,7 +8,7 @@ import itertools
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import assert_never
+from typing import Literal, assert_never
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -21,8 +21,13 @@ from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     AnswerDeltaEvent,
+    AnswerWithdrawnEvent,
+    Helpline,
+    PersonalDetailsEvent,
     RetrievalCompletedEvent,
     Source,
+    SupportCard,
+    SupportCardEvent,
     Turn,
     TurnCreate,
     TurnList,
@@ -31,6 +36,8 @@ from ai_tutor.api.schemas.turns import (
     Usage,
 )
 from ai_tutor.common.errors import TutorError
+from ai_tutor.guardrails import SupportCard as Card
+from ai_tutor.guardrails import support_card
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +48,8 @@ _ANSWER_RESPONSES: dict[int | str, dict[str, object]] = {
         "model": Turn,
         "description": "The answer as Server-Sent Events (turn.started, retrieval.completed, "
         "answer.delta..., then answer.completed or error), or the finished turn as JSON when "
-        "the request sends `Accept: application/json`.",
+        "the request sends `Accept: application/json`. The guardrails add support.card (in "
+        "place of retrieval and the answer), personal_details.noted and answer.withdrawn.",
         "content": {"text/event-stream": {"schema": {"type": "string"}}},
     },
     404: {"description": "PROFILE_NOT_FOUND or SESSION_NOT_FOUND"},
@@ -49,6 +57,19 @@ _ANSWER_RESPONSES: dict[int | str, dict[str, object]] = {
     503: {"description": "LLM_UNAVAILABLE"},
     504: {"description": "LLM_TIMEOUT"},
 }
+
+
+@router.post(
+    "/prime",
+    status_code=204,
+    operation_id="primeTutor",
+    responses={404: {"description": "PROFILE_NOT_FOUND"}},
+)
+async def prime(profile_id: HexIdPath, turns: Turns) -> None:
+    """Gets the model ready for this student's next new chat, so its first answer starts as
+    soon as the next ones do. The app sends it when a student opens the tutor; it returns once
+    the model is ready, and does nothing while an answer is being written."""
+    await turns.prime(profile_id)
 
 
 @router.post(
@@ -172,6 +193,17 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
             )
         case tutor.AnswerDelta():
             return "answer.delta", AnswerDeltaEvent(text=event.text)
+        case tutor.SupportCardShown():
+            return "support.card", SupportCardEvent(card=_card(event.card))
+        case tutor.PersonalDetailsNoted():
+            return "personal_details.noted", PersonalDetailsEvent(
+                note=event.note,
+                kinds=list(event.kinds),  # type: ignore[arg-type]  # from guardrails/redact.py
+            )
+        case tutor.AnswerWithdrawn():
+            return "answer.withdrawn", AnswerWithdrawnEvent(
+                replacement=event.replacement, reason=event.reason
+            )
         case tutor.AnswerFinished():
             return "answer.completed", AnswerCompletedEvent(
                 turn_id=event.turn_id,
@@ -187,6 +219,8 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                     ttft_ms=event.timings.ttft_ms,
                     total_ms=event.timings.total_ms,
                 ),
+                model=event.model,
+                guardrail=_guardrail(event.guardrail),
             )
         case _:
             assert_never(event)
@@ -227,6 +261,35 @@ def _turn(past: tutor.PastTurn) -> Turn:
         timings=timings,
         created_at=past.created_at,
         completed_at=past.completed_at,
+        guardrail=_guardrail(past.guardrail),
+        support_card=_stored_card(past.guardrail),
+    )
+
+
+def _guardrail(stored: str | None) -> Literal["crisis_card", "withdrawn", "refused"] | None:
+    """PastTurn.guardrail on the wire: "crisis_card:hi" is crisis_card."""
+    if stored is None:
+        return None
+    kind = stored.split(":", 1)[0]
+    return kind if kind in ("crisis_card", "withdrawn", "refused") else None  # type: ignore[return-value]
+
+
+def _stored_card(stored: str | None) -> SupportCard | None:
+    """The card a crisis turn showed, in its language, from today's helplines file."""
+    if stored is None or not stored.startswith("crisis_card"):
+        return None
+    language = "hi" if stored.endswith(":hi") else "en"
+    return _card(support_card(language))
+
+
+def _card(card: Card) -> SupportCard:
+    return SupportCard(
+        language=card.language,
+        title=card.title,
+        message=card.message,
+        helplines=[Helpline(name=h.name, number=h.number, what=h.what) for h in card.helplines],
+        trusted_adult=card.trusted_adult,
+        spoken=card.spoken,
     )
 
 

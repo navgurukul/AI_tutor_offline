@@ -5,6 +5,7 @@ import type { Animal } from '../../../shared/utils/animals';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
+import SupportCard from './SupportCard';
 import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
@@ -210,18 +211,34 @@ export function MessageList({
             >
               {message.text}
             </MessageStudent>
+          ) : message.supportCard ? (
+            <SupportCard
+              key={message.id}
+              card={message.supportCard}
+              fresh={!known.has(message.id)}
+              speaking={message.id === speakingId}
+              onReadAgain={onSpeak ? () => onSpeak(message) : undefined}
+              onStop={onStopSpeaking}
+            />
           ) : (
             <TutorAnswer
               key={message.id}
               text={message.text}
               source={message.source}
               fresh={!known.has(message.id)}
+              model={message.model}
               speaking={message.id === speakingId}
               spokenWord={spokenWord}
               onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
               onStop={onStopSpeaking}
-              onExplainSimpler={onExplainSimpler ? () => onExplainSimpler(message.text) : undefined}
+              // A withdrawn answer's replacement has nothing to simplify.
+              onExplainSimpler={
+                onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
+              }
               busy={busy}
+              withdrawn={message.withdrawn}
+              fading={message.fading}
+              note={message.note}
             />
           ),
         )}

@@ -1,0 +1,211 @@
+/* "Before we start" and the Privacy page: one readable column on the app's paper. */
+.page {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-xl) var(--space-l);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-l);
+  width: 100%;
+  max-width: var(--answer-max);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--h3-size);
+  line-height: var(--h3-line);
+  font-weight: var(--weight-bold);
+  text-wrap: balance;
+}
+
+.lead {
+  margin: 0;
+  font-size: var(--body-size);
+  line-height: var(--body-line);
+  color: var(--text-secondary);
+}
+
+.points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.point {
+  display: flex;
+  gap: var(--space-m);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius-l);
+  background: var(--blue-wash);
+}
+
+.pointIcon {
+  flex: none;
+  width: var(--icon-24);
+  height: var(--icon-24);
+  margin-top: 2px;
+  color: var(--info-text);
+}
+
+.pointTitle {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  font-size: var(--body-size);
+  line-height: var(--body-line);
+}
+
+.pointBody {
+  margin: 0;
+  font-size: var(--body-s-size);
+  line-height: var(--body-s-line);
+}
+
+.more {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--purple);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.policyBox {
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: var(--space-m) var(--space-l);
+  border: var(--border-1) solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--white);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--body-s-size);
+  line-height: var(--body-s-line);
+  color: var(--text-secondary);
+}
+
+.error {
+  margin: 0;
+  color: var(--error-text);
+}
+
+.back {
+  align-self: flex-start;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-l);
+  border: var(--border-1) solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--white);
+}
+
+.card p {
+  margin: 0;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--h5-size);
+  line-height: var(--h5-line);
+  font-weight: var(--weight-bold);
+}
+
+/* Inside .actions, so it outweighs the primary button's own colours. */
+.actions .danger {
+  background: var(--error-text);
+  border-color: var(--error-text);
+  color: var(--white);
+}
+
+.actions .danger:hover:not(:disabled, [aria-disabled='true']),
+.actions .danger:active:not(:disabled, [aria-disabled='true']) {
+  background: var(--error-text);
+  filter: brightness(0.9);
+}
+
+/* The policy's markdown. */
+.policy {
+  font-size: var(--body-s-size);
+  line-height: var(--body-s-line);
+}
+
+.policy h1 {
+  margin: 0 0 var(--space-xs);
+  font-family: var(--font-heading);
+  font-size: var(--h4-size);
+  line-height: var(--h4-line);
+}
+
+.policy h2 {
+  margin: var(--space-l) 0 var(--space-xs);
+  font-family: var(--font-heading);
+  font-size: var(--h5-size);
+  line-height: var(--h5-line);
+}
+
+.policy h3 {
+  margin: var(--space-m) 0 var(--space-2xs);
+  font-size: var(--body-size);
+}
+
+.policy p,
+.policy ul,
+.policy ol {
+  margin: 0 0 var(--space-s);
+}
+
+.policy ul,
+.policy ol {
+  padding-left: var(--space-l);
+}
+
+.policy li + li {
+  margin-top: var(--space-2xs);
+}
+
+.policy blockquote {
+  margin: 0 0 var(--space-m);
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-m);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.policy blockquote p {
+  margin: 0;
+}

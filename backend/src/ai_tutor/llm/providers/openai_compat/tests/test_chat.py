@@ -100,6 +100,37 @@ async def test_it_sends_the_token_the_messages_and_the_generation_settings() -> 
     assert (payload["stream"], payload["temperature"], payload["max_tokens"]) == (True, 0.3, 400)
 
 
+async def test_no_mobile_number_email_or_aadhaar_leaves_the_laptop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Whatever built the request: here a profile note in the system message and a message the
+    # memory extractor or a suggestion would send as it is.
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, content=sse(word("", "stop"), "[DONE]"))
+
+    request = ChatRequest(
+        [
+            ChatMessage("system", "Patient tutor. Notes: likes cricket, mail riya@example.com"),
+            ChatMessage("user", "mera number nau aath saat chhe paanch chaar teen do ek shunya"),
+        ],
+        temperature=0.3,
+        max_tokens=400,
+    )
+    caplog.set_level("INFO")
+    _ = [event async for event in model_with(handler).stream(request)]
+
+    payload = json.loads(sent[0].content)
+    assert payload["messages"] == [
+        {"role": "system", "content": "Patient tutor. Notes: likes cricket, mail [email]"},
+        {"role": "user", "content": "mera number [phone]"},
+    ]
+    assert "guardrail.contact_hidden" in caplog.text
+    assert "nau aath" not in caplog.text and "riya@" not in caplog.text
+
+
 async def test_an_answer_cut_at_max_tokens_finishes_with_length() -> None:
     events = await collect(model_with(answering(word("Inertia", "length"), "[DONE]")))
 

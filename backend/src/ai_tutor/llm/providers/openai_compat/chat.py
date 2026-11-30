@@ -17,10 +17,11 @@ from typing import Any, Literal
 import httpx
 
 from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable, TutorError
-from ai_tutor.common.logs import private_model_input
+from ai_tutor.common.logs import log_event, private_model_input
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.types import ComponentHealth
+from ai_tutor.guardrails.redact import hide_contact_details
 from ai_tutor.llm.ports import (
     ChatCapabilities,
     ChatEvent,
@@ -129,9 +130,22 @@ class OpenAICompatChatModel:
         if not self._api_key:
             logger.warning("No token for %s: %s is not set", self.id, self._settings.api_key_env)
             raise ModelUnavailable(*NOT_SET_UP)
+        # The last check before text leaves the laptop, whatever feature built the request
+        # (answers, memory, suggestions, the getting-to-know-you questions): no mobile number,
+        # email or Aadhaar number reaches the provider.
+        messages: list[dict[str, str]] = []
+        hidden: set[str] = set()
+        for message in request.messages:
+            checked = hide_contact_details(message.content)
+            hidden |= checked.kinds
+            messages.append({"role": message.role, "content": checked.text})
+        if hidden:
+            # Kinds only, never the text. Answers are redacted before this, so for them a hit
+            # here is a detail the earlier check missed.
+            log_event(logger, "guardrail.contact_hidden", kinds=sorted(hidden))
         payload = {
             "model": self._settings.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": messages,
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": request.temperature,

@@ -1,6 +1,6 @@
 import pytest
 
-from ai_tutor.guardrails import Redactor, stated_names
+from ai_tutor.guardrails import Redactor, hide_contact_details, stated_names
 
 
 def test_the_profile_name_and_a_mobile_number_are_replaced() -> None:
@@ -36,6 +36,36 @@ def test_personal_details_are_replaced(text: str, expected: str, kind: str) -> N
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my number is 98765.43210", "my number is [phone]"),
+        ("98765/43210", "[phone]"),
+        ("98765  43210", "[phone]"),
+        ("(+91) 98765 43210 pe call karo", "[phone] pe call karo"),
+        ("+91 - 9876543210", "[phone]"),
+        ("98765\n43210", "[phone]"),
+        ("मेरा नंबर ९८७६५४३२१० है", "मेरा नंबर [phone] है"),
+        # As a voice transcript can give it.
+        ("my number is nine eight seven six five four three two one zero", "my number is [phone]"),
+        ("Nine, eight, seven, six, five, four, three, two, one, zero.", "[phone]."),
+        (
+            "mera number nau aath saat chhe paanch chaar teen do ek shunya hai",
+            "mera number [phone] hai",
+        ),
+        ("मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य है", "मेरा नंबर [phone] है"),
+        ("my number is 98765 four three two one zero", "my number is [phone]"),
+        ("nine eight double seven six five triple four zero ok", "[phone] ok"),
+        ("plus nine one nine eight seven six five four three two one zero", "plus [phone]"),
+    ],
+)
+def test_a_mobile_number_is_found_however_it_is_written(text: str, expected: str) -> None:
+    redacted = Redactor()(text)
+
+    assert redacted.text == expected
+    assert redacted.kinds == {"phone"}
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "What is 2 + 2?",
@@ -43,12 +73,30 @@ def test_personal_details_are_replaced(text: str, expected: str, kind: str) -> N
         "India became independent in 1947",
         "Find the area of a field 120 m by 45 m",
         "The PIN of a pressure cooker",  # "pin" without a number
+        "The world's population is about 8,000,000,000",
+        "Avogadro's number is 6.022 x 10^23",
+        "Do one thing: tell me why the sky is blue",
+        "Which is bigger, nine or one?",
+        "The Salt March was on 12.3.1930 and ended on 6.4.1930",
     ],
 )
 def test_lessons_are_left_alone(text: str) -> None:
     redacted = Redactor(["Riya Sharma"])(text)
 
     assert (redacted.text, redacted.kinds) == (text, frozenset())
+
+
+def test_contact_details_are_hidden_but_names_and_links_are_left() -> None:
+    redacted = hide_contact_details(
+        "Gandhiji walked to Dandi (see www.ncert.nic.in). Call me on 98765 43210 "
+        "or mail riya.s@example.com, aadhaar 2345 6789 0123"
+    )
+
+    assert redacted.text == (
+        "Gandhiji walked to Dandi (see www.ncert.nic.in). Call me on [phone] "
+        "or mail [email], aadhaar [id number]"
+    )
+    assert redacted.kinds == {"phone", "email", "id"}
 
 
 def test_the_computer_name_is_replaced_but_not_its_machine_words() -> None:

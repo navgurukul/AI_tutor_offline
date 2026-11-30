@@ -16,7 +16,9 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-# A 10-digit Indian mobile number, with +91 or 0 in front or not, spaces or dashes anywhere.
+# A 10-digit Indian mobile number, with +91 or 0 in front or not, spaces or dashes anywhere. For
+# what a model writes (output.py). What a student writes goes through hide_phones, which also
+# reads the number in words, in Devanagari digits and with any separators.
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?|0)?[6-9](?:\d[\s-]?){8}\d(?!\d)")
 # Twelve digits in any grouping; replaced only when the Verhoeff check digit holds (an Aadhaar).
 _TWELVE = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
@@ -80,22 +82,143 @@ class Redactor:
         text = sub(URL, "link", "[link]", text)
         text = sub(EMAIL, "email", "[email]", text)
         text = sub(HANDLE, "link", "[handle]", text)
-
-        said_aadhaar = bool(_AADHAAR_WORD.search(text))
-
-        def aadhaar(match: re.Match[str]) -> str:
-            if said_aadhaar or _verhoeff_valid(re.sub(r"\D", "", match.group())):
-                kinds.add("id")
-                return "[id number]"
-            return match.group()
-
-        text = _TWELVE.sub(aadhaar, text)
-        text = sub(PHONE, "phone", "[phone]", text)
+        contact = hide_contact_details(text)
+        text = contact.text
+        kinds |= contact.kinds
         if _ADDRESS_WORDS.search(text):
             text = sub(_PIN, "address", "[pin code]", text)
         if self._names is not None:
             text = sub(self._names, "name", "[name]", text)
         return Redacted(text, frozenset(kinds))
+
+
+def hide_contact_details(text: str) -> Redacted:
+    """Mobile numbers, emails and Aadhaar numbers: what lets someone reach or identify a student.
+
+    The online client runs this on every message it sends (llm/providers/openai_compat), as the
+    last check before text leaves the laptop, whichever feature built the request. Names and
+    links are left to the Redactor: the request also carries textbook pages, where they belong.
+    """
+    kinds: set[str] = set()
+    text, emails = EMAIL.subn("[email]", text)
+    if emails:
+        kinds.add("email")
+    said_aadhaar = bool(_AADHAAR_WORD.search(text))
+
+    def aadhaar(match: re.Match[str]) -> str:
+        if said_aadhaar or _verhoeff_valid(re.sub(r"\D", "", match.group())):
+            kinds.add("id")
+            return "[id number]"
+        return match.group()
+
+    text = _TWELVE.sub(aadhaar, text)
+    text, phones = hide_phones(text)
+    if phones:
+        kinds.add("phone")
+    return Redacted(text, frozenset(kinds))
+
+
+# The digits of a mobile number as a student may type or say them. A voice transcript can give
+# words ("nine eight seven ...", "nau aath saat ..."), and Hindi typing gives Devanagari digits.
+_DIGIT_WORDS = {
+    **dict.fromkeys(("zero", "oh", "shunya", "shoonya", "sunya", "शून्य"), "0"),
+    **dict.fromkeys(("one", "ek", "एक"), "1"),
+    **dict.fromkeys(("two", "do", "दो"), "2"),
+    **dict.fromkeys(("three", "teen", "tin", "तीन"), "3"),
+    **dict.fromkeys(("four", "char", "chaar", "चार"), "4"),
+    **dict.fromkeys(("five", "panch", "paanch", "पांच", "पाँच"), "5"),
+    **dict.fromkeys(("six", "chhe", "chhah", "chah", "chhai", "che", "छह", "छः", "छे"), "6"),
+    **dict.fromkeys(("seven", "saat", "sat", "सात"), "7"),
+    **dict.fromkeys(("eight", "aath", "aat", "ath", "आठ"), "8"),
+    **dict.fromkeys(("nine", "nau", "nao", "nou", "नौ"), "9"),
+}
+# "double seven" is 77, as numbers are read aloud in India.
+_REPEATS = {"double": 2, "triple": 3, "डबल": 2, "ट्रिपल": 3}
+# A run of digits (any script), a Latin word, or a Devanagari word (not its digits or danda).
+_NUMBER_PART = re.compile(r"\d+|[A-Za-z]+|[ऀ-ॣॱ-ॿ]+")
+# Between two parts of one number: spaces, dots, dashes, slashes, brackets, a plus.
+_NUMBER_GAP = re.compile(r"[\s.\-‐-―/()+]{0,4}")
+# Commas too, but only between single digits ("9, 8, 7"): "8,000,000,000" is not a phone number.
+_DIGIT_GAP = re.compile(r"[\s.\-‐-―/()+,]{0,4}")
+_MOBILE = re.compile(r"(?:0{0,2}91|0)?[6-9]\d{9}")
+
+
+@dataclass(frozen=True)
+class _Digits:
+    start: int
+    end: int
+    digits: str  # "" for "double" or "triple" waiting for its digit
+    repeat: int = 1
+
+
+def hide_phones(text: str) -> tuple[str, int]:
+    """`text` with each mobile number replaced by "[phone]", and how many there were."""
+    spans = _phone_spans(text)
+    for start, end in reversed(spans):
+        text = text[:start] + "[phone]" + text[end:]
+    return text, len(spans)
+
+
+def _phone_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for run in _digit_runs(text):
+        i = 0
+        while i < len(run):
+            found, digits = None, ""
+            for j in range(i, len(run)):
+                digits += run[j].digits
+                if len(digits) > 14:
+                    break
+                if _MOBILE.fullmatch(digits):
+                    found = j  # the longest: "+91 98765 43210" whole, not without its 91
+            if found is None:
+                i += 1
+                continue
+            start, end = run[i].start, run[found].end
+            if start and text[start - 1] == "+":
+                start -= 1
+            if start and text[start - 1] == "(" and ")" in text[start:end]:
+                start -= 1
+            spans.append((start, end))
+            i = found + 1
+    return spans
+
+
+def _digit_runs(text: str) -> list[list[_Digits]]:
+    """Digits next to each other in `text`, in runs that only a separator splits."""
+    runs: list[list[_Digits]] = []
+    run: list[_Digits] = []
+    for match in _NUMBER_PART.finditer(text):
+        part = match.group()
+        if part[0].isdigit():
+            piece = _Digits(match.start(), match.end(), "".join(str(int(c)) for c in part))
+        elif part.lower() in _DIGIT_WORDS:
+            piece = _Digits(match.start(), match.end(), _DIGIT_WORDS[part.lower()])
+        elif part.lower() in _REPEATS:
+            piece = _Digits(match.start(), match.end(), "", _REPEATS[part.lower()])
+        else:
+            if run:
+                runs.append(run)
+            run = []
+            continue
+        if run and not _joined(text, run[-1], piece):
+            runs.append(run)
+            run = []
+        if run and run[-1].repeat > 1 and not run[-1].digits:
+            # "double seven": one part, "77", from the start of "double".
+            last = run.pop()
+            piece = _Digits(last.start, piece.end, piece.digits[0] * last.repeat + piece.digits[1:])
+        run.append(piece)
+    if run:
+        runs.append(run)
+    # A "double" that nothing followed adds no digit.
+    return [[p for p in r if p.digits] for r in runs]
+
+
+def _joined(text: str, left: _Digits, right: _Digits) -> bool:
+    gap = text[left.end : right.start]
+    single = len(left.digits) <= 1 and len(right.digits) <= 1
+    return bool((_DIGIT_GAP if single else _NUMBER_GAP).fullmatch(gap))
 
 
 # "my name is Amit Kumar", "call me Amit", "mera naam Amit hai", "मेरा नाम अमित है". Not "I am X" or

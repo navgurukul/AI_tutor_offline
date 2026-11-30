@@ -16,7 +16,13 @@ from ai_tutor.guardrails.checks import InputCheck, check_question
 from ai_tutor.guardrails.curriculum import curriculum_version, curriculum_words
 from ai_tutor.guardrails.marker import SUPPORT_MARKER, SupportMarker
 from ai_tutor.guardrails.output import OutputFilter
-from ai_tutor.guardrails.redact import Redacted, Redactor, computer_name, stated_names
+from ai_tutor.guardrails.redact import (
+    Redacted,
+    Redactor,
+    computer_name,
+    hide_contact_details,
+    stated_names,
+)
 
 # Said in place of an answer a model refused before writing anything.
 REFUSED_REPLY = (
@@ -56,6 +62,7 @@ __all__ = [
     "computer_name",
     "curriculum_version",
     "curriculum_words",
+    "hide_contact_details",
     "stated_names",
     "helpline_numbers",
     "support_card",

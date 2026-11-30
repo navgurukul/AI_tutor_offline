@@ -869,17 +869,46 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
     online_system = request.online.messages[0].content
     assert "Interests: cricket." in online_system
     assert "Teaching style: Short and quick" in online_system
-    # The laptop's model is a doubt solver: told how to explain, not to bring in hobbies.
+    # The laptop's model is a doubt solver: told how to explain, never the student's interests
+    # (the 2B copied "Example from: cycling" into its answer and bent facts to fit them).
     assert "Interests:" not in request.messages[0].content
     assert "Teaching style: Short and quick" in request.messages[0].content
     assert "cricket" not in request.messages[1].content
-    assert "cricket" in request.online.messages[1].content
+    assert request.online.messages[1].content == "What is inertia?"  # its profile: system
+
+
+async def test_deepseek_gets_a_follow_up_alone_when_its_history_has_the_question() -> None:
+    """The wrapper repeats what DeepSeek's history already says; the laptop's history is one
+    exchange, so it keeps it. When the earlier question is older than DeepSeek's history, it
+    keeps the wrapper too."""
+    assert ONLINE_POLICY.online is not None
+    for online_turns, expected in (
+        (2, "Can you explain this simpler?"),
+        (1, "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"),
+    ):
+        online = replace(
+            ONLINE_POLICY.online,
+            context=replace(ONLINE_POLICY.online.context, history_turns=online_turns),
+        )
+        tutor = Tutor(
+            chat=AnsweredOnline(REPLY), passages=(INERTIA,),
+            policy=replace(ONLINE_POLICY, online=online),
+        )
+        await tutor.ask("What is inertia?")
+        await tutor.ask("How is it related to mass?")
+
+        await tutor.ask("Can you explain this simpler?")
+
+        request = tutor.chat.requests[-1]
+        assert request.online is not None
+        assert request.online.messages[1].content == expected, online_turns
+        assert request.messages[1].content.startswith("Earlier question: What is inertia?")
 
 
 async def test_the_newest_interests_come_first_across_games_and_movies() -> None:
-    """The reminder names the three most recently mentioned interests of any kind, so a game
-    told yesterday is offered before a hobby from the first day; the system lists them newest
-    first too, and the model still picks whichever fits the topic best."""
+    """DeepSeek's system message lists every interest, hobby, game and movie, each list newest
+    first, and says to take the more recent of two that fit equally; nothing is added to the
+    student's message."""
     assert ONLINE_POLICY.online is not None
     online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
     tutor = Tutor(
@@ -906,7 +935,7 @@ async def test_the_newest_interests_come_first_across_games_and_movies() -> None
     request = tutor.chat.requests[-1]
     assert request.online is not None
     system, user = (m.content for m in request.online.messages)
-    assert "fits this topic best (chess, drawing, cooking, newest first" in user
+    assert user == "What is inertia?"
     assert "Interests: drawing, cooking, cricket." in system
     assert "Favourite games: chess." in system
     assert "When two fit about equally well, take the more recent one." in system
@@ -1038,7 +1067,45 @@ async def test_a_practice_question_from_the_laptops_model_is_dropped() -> None:
     assert finished.answer.startswith("Inertia is the tendency")
 
 
-async def test_the_students_style_and_interests_are_said_again_after_the_question() -> None:
+BLOCK_REPLY = (
+    "Inertia is the tendency of an object to stay in its state of rest or motion.\n"
+    '<<<APP\n{"practice_question": "What is its state at the top?", "excerpts_used": [1], '
+    '"distress": false}'
+)
+
+
+async def test_online_the_practice_question_comes_from_the_app_block_never_shown() -> None:
+    tutor = Tutor(chat=AnsweredOnline(BLOCK_REPLY), passages=(INERTIA,))
+
+    events = await tutor.ask("What is inertia?")
+
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "<<<APP" not in streamed and "excerpts_used" not in finished.answer
+    assert streamed == finished.answer == (
+        "Inertia is the tendency of an object to stay in its state of rest or motion."
+        "\n\nPractice question: What is its state at the top?"
+    )
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.answer == finished.answer
+
+
+async def test_a_follow_ups_app_block_is_stripped_and_its_question_never_shown() -> None:
+    tutor = Tutor(chat=AnsweredOnline(BLOCK_REPLY), passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+
+    finished = (await tutor.ask("Can you explain this simpler?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        "Inertia is the tendency of an object to stay in its state of rest or motion."
+    )
+
+
+async def test_the_laptop_hears_the_style_again_after_the_question_deepseek_does_not() -> None:
     tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=ONLINE_POLICY)
     ProfileService(tutor.store).update(
         tutor.profile.profile_id, interests=["kabaddi"], explain_style="short"
@@ -1052,7 +1119,10 @@ async def test_the_students_style_and_interests_are_said_again_after_the_questio
     online = tutor.chat.requests[-1].online
     assert online is not None
     online_user = online.messages[1].content
-    assert "2 or 3 short sentences" in online_user and "kabaddi" in online_user
+    # DeepSeek reads the profile and style in its system message, cached; its question is
+    # the student's own words.
+    assert online_user == "What is inertia?"
+    assert "Teaching style: Short and quick" in online.messages[0].content
     stored = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
     assert stored[-1].question == "What is inertia?"  # the reminder is not stored
 

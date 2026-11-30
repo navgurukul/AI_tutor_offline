@@ -217,7 +217,8 @@ def test_v2_carries_the_guardrail_rules_in_its_cached_part() -> None:
 
 def test_v2_starts_the_same_for_every_interaction_class_and_student() -> None:
     """Everything before the class line is cached by DeepSeek for every question."""
-    fixed = V2.system.split("The student is in Class")[0]
+    # As sent: the app block's JSON example is written with {{ }} in the template.
+    fixed = V2.system.split("The student is in Class")[0].replace("{{", "{").replace("}}", "}")
     for interaction in ("learning", "greeting", "follow_up"):
         system, _ = v2_messages(interaction)
         assert system.startswith(fixed)
@@ -278,7 +279,85 @@ def test_v2_states_the_interest_rule_once_and_sends_the_facts_only() -> None:
 
 
 def test_v2_asks_for_a_practice_question_only_when_teaching_and_never_marks_one() -> None:
-    assert 'starting with "Practice question:"' in V2.interactions["learning_practice"]
+    assert "put it in the app block as practice_question" in V2.interactions["learning_practice"]
+    assert "<<<APP" in V2.system
+
+
+def test_v2_says_each_rule_once() -> None:
+    """The interest rule, the style rule and the one-question rule each have one home. A rule
+    said in several places tipped the model into forcing an example into every answer."""
+    from ai_tutor.tutor.prompts import student_context
+
+    system = V2.system
+    assert system.count("Ask at most one question") == 1  # HOW A REPLY ENDS
+    assert system.count("Never bend a fact to fit an interest") == 1  # HOW YOU TEACH
+    assert system.count("3 to 5 small numbered steps") == 1  # TEACHING STYLE
+    assert "with one example" not in system
+    # Only the real case of the idea comes every time; never an interest example.
+    assert system.count("in every explanation") == 1
+    assert "Give one example from what the student enjoys in every explanation" not in system
+    assert "never force an analogy" in system
+    assert "ask no other question" not in system and "Never ask more than one" not in system
+    told = student_context(("space",), "short", "en-IN", difficulties=["fractions"])
+    assert told.reminder == ""  # DeepSeek: nothing said again after the question
+    assert "Finds hard: fractions." in told.facts and told.teaching_style == "Short and quick"
+    assert "If the student struggles" not in system  # "Finds hard" and follow_up cover it
+    assert system.count("compare") == system.count("compare students") + system.count(
+        "compare it with their own") + system.count("ask them to compare")
+    assert "Class 7 to 12" not in system and system.count("aged 13 to 18") == 1
+    assert "everyday English" not in system  # the preferred language, not always English
+    assert "computer science" not in system.lower()  # no such books in the library
+    assert "For numericals, state the formula" in system
+    follow_up = V2.interactions["follow_up"]
+    for case in ('"Exactly!"', "Partly right", "never call it wrong", "Unclear:", "small hint"):
+        assert case in follow_up  # the four answered cases, kept in fewer words
+    # Bad fits shown, not only forbidden (30 Nov 2026: eggs, a cooker lid and dal still came).
+    assert "a number of eggs does not decide what a dish is" in system
+    assert "Abstract ideas such as atoms, shells and numbers rarely happen in a hobby" in system
+    # A real case of the idea always; a mistake only when there is one; no lead-in; no repeat.
+    assert "Give one concrete, real case of the idea in every explanation" in system
+    assert "When it helps, point out one common mistake" not in system
+    assert "Point out a common mistake only when the reviewed teaching notes name one" in system
+    assert 'with no lead-in such as "Here is how it works, step by step:"' in system
+    assert "not the same thing as the last practice question" in system
+    # The block only with a practice question: DeepSeek left it out of 4 in 7 other replies
+    # even when asked (30 Nov 2026), and nothing else in it changes what the student sees.
+    assert "A reply without a practice question has no block." in system
+    assert "never end with the same offer or question as your previous reply" in system
+    # 30 Nov 2026: "A real case:" copied as a label, a second forced example, current along a
+    # cricket bat, and a Class 6 question in a Class 12 lesson.
+    assert 'never under a label such as "A real case:"' in system
+    assert "Give one example in an answer unless the student asks for more" in system
+    assert "wood barely conducts" in system
+    assert "for Class 11 and 12, it uses what you just taught" in system
+    assert "say so kindly in one sentence and give the closest accurate example" in system
+    assert "with smaller steps or a new example" not in follow_up
+    assert "a new example only if one truly fits" in follow_up
+
+
+def test_v2_shows_a_good_and_a_bad_practice_question_and_a_filled_app_block() -> None:
+    """Models copy examples more reliably than they follow "never" rules, so the block's own
+    example carries a question (not null) and the reply type shows one good and one bad."""
+    teaching = V2.interactions["learning_practice"]
+    assert '- Good: "Which is harder to start pushing' in teaching
+    assert '- Bad: "Explain inertia in your own words.' in teaching
+    system, _ = v2_messages("learning_practice")
+    assert '{"practice_question": "Which gas do plants take in' in system
+
+
+def test_v2_puts_the_students_profile_and_style_before_the_excerpts_and_history() -> None:
+    """The profile changes between sessions, not between turns, so before the excerpts it is
+    read from DeepSeek's cache with the rest of the start; after them it never was."""
+    system, _ = v2_messages(history="Student: hi\nAssistant: Hello!")
+
+    student = system.index("<student>")
+    assert student < system.index("Teaching style:") < system.index("<textbook_excerpts>")
+    assert system.index("<textbook_excerpts>") < system.index("<conversation_history>")
+    assert system.index("<conversation_history>") < system.index("<how_to_reply>")
+    first, _ = v2_messages()
+    second, _ = v2_messages(excerpts="[1] Another page\nOther text.")
+    cut = first.index("<textbook_excerpts>")
+    assert second[:cut] == first[:cut]  # the same up to the excerpts, turn after turn
     assert "Do not write a practice question" in V2.interactions["learning"]
     assert "do not say whether" in V2.interactions["practice_answer"].lower()
 

@@ -79,7 +79,7 @@ from ai_tutor.tutor.interactions import (
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
 from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
-from ai_tutor.tutor.practice import PracticeFilter, practice_question
+from ai_tutor.tutor.practice import AppBlock, PracticeFilter, practice_question
 from ai_tutor.tutor.prompts import (
     StudentContext,
     TemplateSet,
@@ -599,12 +599,20 @@ class TurnService:
                     if topic
                     else turn.question
                 )
+                # DeepSeek reads the earlier question in its own history when it is there, so it
+                # gets the student's words alone; the wrapper only when the history has not got it.
+                online_asked = (
+                    turn.question
+                    if topic and self._policy.online is not None
+                    and _in_history(topic, earlier, self._policy.online.context.history_turns)
+                    else question
+                )
                 # A weak crisis match: answered as usual, and the model is asked to be kind and
                 # to point to a trusted adult (guardrails CARE_NOTE).
                 care = turn.check.crisis == "weak"
                 # The laptop's model is a doubt solver: it answers, told only how the student
-                # likes it explained. The online model teaches: an example from the student's
-                # interests, and a practice question that uses them now and then.
+                # likes it explained. The online model teaches: the whole profile, and a practice
+                # question now and then.
                 offline_student = turn.student.offline()
                 local_question = online_question = question
                 if turn.practice_answer:
@@ -617,9 +625,9 @@ class TurnService:
                     local_question = _with_reminders(
                         question, offline_student.reminder if styled else "", concept
                     )
-                    online_question = _with_reminders(
-                        question, turn.student.reminder if styled else "", concept
-                    )
+                    # DeepSeek: only the reviewed correction. The profile and style are in its
+                    # system message, cached, so nothing of the app's is added to the question.
+                    online_question = _with_reminders(online_asked, "", concept)
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
                     offline_student, notes, interaction, care=care,
@@ -738,6 +746,8 @@ class TurnService:
                         removed_chars=len(practice.removed),
                         reason="OFFLINE" if practice.offline else None,
                     )
+                if practice.had_block:
+                    self._log_app_block(practice.block, online.passages if online else ())
                 if opener.removed:
                     log_event(
                         logger, "turn.opener_dropped", removed_chars=len(opener.removed)
@@ -984,6 +994,28 @@ class TurnService:
         except TutorError:
             return ()
         return last[0].sources if last else ()
+
+    @staticmethod
+    def _log_app_block(block: AppBlock | None, passages: Sequence[Passage]) -> None:
+        """What the online model's app block said, for the log only. Its excerpt numbers are
+        kept only when they name an excerpt it was sent; the sources the student sees are still
+        the turn's pages. Its distress flag never decides anything: the crisis check on the
+        student's own message (guardrails) does, before any model runs."""
+        if block is None:
+            log_event(logger, "turn.app_block", valid=False, level=logging.WARNING)
+            return
+        used = [n for n in block.excerpts_used if n <= len(passages)]
+        log_event(
+            logger,
+            "turn.app_block",
+            valid=True,
+            practice=block.practice_question is not None,
+            excerpts_used=used,
+            excerpts_invalid=len(block.excerpts_used) - len(used),
+            excerpts_sent=len(passages),
+            distress=block.distress,
+            level=logging.WARNING if block.distress else logging.INFO,
+        )
 
     def _last_asked_practice(self, turn: AcceptedTurn) -> bool:
         """The answer before this one in the chat ended with a practice question."""
@@ -1306,6 +1338,14 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> bool:
+    """`topic` is one of the exchanges a prompt's history holds (TurnService._prompt)."""
+    shown = earlier[-turns:] if turns else ()
+    return any(
+        t.turn_id == topic.turn_id and t.status == "completed" and t.answer for t in shown
+    )
 
 
 def _with_reminders(question: str, reminder: str, concept: Any) -> str:

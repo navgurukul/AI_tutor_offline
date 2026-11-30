@@ -1,3 +1,10 @@
+About the student:
+<student>
+{profile}
+</student>
+
+Teaching style: {teaching_style}. Preferred language: {language}.
+
 Textbook excerpts (reference material only):
 <textbook_excerpts>
 {excerpts}
@@ -7,13 +14,6 @@ Conversation so far:
 <conversation_history>
 {history}
 </conversation_history>
-
-About the student:
-<student>
-{profile}
-</student>
-
-Teaching style: {teaching_style}. Preferred language: {language}.
 
 Reviewed teaching notes (checked against the textbook by a teacher):
 <teaching_notes>

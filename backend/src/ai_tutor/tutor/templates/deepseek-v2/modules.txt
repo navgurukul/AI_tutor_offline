@@ -2,10 +2,14 @@
 # DeepSeek's prompt cache covers all of it; the class line comes last for that reason.
 # @interactions: every reply type's instructions (interactions/*.txt); the turn then only
 # names its reply type, after the excerpts.
+# app_block: what the app reads from the end of a reply with a practice question (the question,
+# excerpts used, distress), after a marker; code strips it before the student sees it
+# (tutor/practice.py).
 # guardrails: the safety rules the model must follow (guardrails.txt). Change the rules there;
 # what code already enforces (crisis card, redaction, the sentence check) is not repeated.
 core
 guardrails
 teaching
 @interactions
+app_block
 class

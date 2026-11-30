@@ -43,14 +43,26 @@ _UNSURE = re.compile(
     re.I,
 )
 # "Practice question:", "**Quick Practice Question:**" and the like, at the start of a line.
+# Online, the question comes in the app block and code writes this heading itself, so the app
+# finds it in the stored answer as before; the model writes one itself only offline.
 _PRACTICE = re.compile(
     r"(?:^|\n)[ \t>*_#-]*(?:quick\s+)?practice\s+question\s*[:*_]*\s*:?[ \t*_]*", re.I
 )
+# What may stand before "Practice question" on its line.
+_LINE_MARKS = re.compile(r"[ \t>*_#-]*")
 # An answer a small model gives away after its question: "(Short answer: at rest)",
 # "Answer: mass". Cut off, so the student never sees it.
 _GIVEN_AWAY = re.compile(
     r"\s*[(\[]?\s*(?:short\s+|correct\s+|expected\s+)?answers?\s*[:=-].*$", re.I
 )
+# The app block an online answer ends with (deepseek-v2 app_block.txt): its marker, or, should
+# the marker come out wrong, JSON that opens with one of its keys. Neither is ever in a sentence,
+# so it is found wherever it is, and everything from it on is the app's, never the student's.
+_APP_BLOCK = re.compile(
+    r'<{2,}\s*APP\b|\{\s*"(?:practice_question|excerpts_used|distress)"\s*:', re.IGNORECASE
+)
+# A code fence the model opened for the block: dropped with it.
+_FENCE = re.compile(r"\s*`{3}[a-z]*\s*$", re.IGNORECASE)
 
 _KEY = """You make the answer key for a practice question a tutor asked a Class {grade} student \
 in India. Use only the textbook excerpts and the tutor's answer.
@@ -104,48 +116,145 @@ def practice_question(answer: str) -> str | None:
     return question
 
 
-class PracticeFilter:
-    """Holds an answer's practice question back until the answer ends, then lets it through
-    without an answer a small model gave away after it ("(Short answer: at rest)"). Everything
-    before it streams as it comes, a few words behind, so the student never sees or hears the
-    answer to their own practice question."""
+@dataclass(frozen=True)
+class AppBlock:
+    """What an online answer tells the app at its end, after the answer the student reads.
+    Only what passed validation is here: a field the model left out or got wrong is empty."""
 
-    _LOOKBEHIND = 40  # held back in case "Practice question:" starts across two chunks
+    practice_question: str | None = None  # as practice_question() would read it back
+    excerpts_used: tuple[int, ...] = ()  # the excerpt numbers ([1], [2]) it says it used
+    distress: bool | None = None  # its own reading of the student; code's check decides
+
+
+def read_app_block(text: str) -> AppBlock | None:
+    """The app block from its marker on; None when it holds no JSON object. Never raises."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    asked = data.get("practice_question")
+    # Read back the way the stored answer will be, so the app finds exactly this question.
+    question = (
+        practice_question(f"Practice question: {asked}") if isinstance(asked, str) else None
+    )
+    used = data.get("excerpts_used")
+    numbers = (
+        {n for n in used if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+        if isinstance(used, list)
+        else set()
+    )
+    distress = data.get("distress")
+    return AppBlock(
+        question, tuple(sorted(numbers)), distress if isinstance(distress, bool) else None
+    )
+
+
+class PracticeFilter:
+    """What the student sees of an answer, as it streams.
+
+    Online, an answer with a practice question ends with an app block ("<<<APP" and JSON): it
+    is never shown, it is read at the end (`block`), and its practice question, when one is
+    wanted and on topic, is added under a "Practice question:" heading code writes. Offline, a
+    practice question the model wrote itself is held back until the answer ends, then let
+    through without an answer it gave away after it ("(Short answer: at rest)"), or dropped.
+    Everything else streams as it comes, a few words behind."""
+
+    # Held back in case "Practice question:" or the app block starts across two chunks.
+    _LOOKBEHIND = 40
 
     def __init__(self, *, cut: bool = True, about: frozenset[str] = frozenset()) -> None:
         # Off for the turn that explains a practice question's answer: there the answer is the
-        # point, and it must not be cut.
+        # point, and it must not be cut. The app block is still never shown.
         self._cut = cut
         # The topic's words (as passages._stems cuts them): a practice question with none of
         # them is about something else, and is dropped. Empty: every question is kept.
         self._about = about
         self._pending = ""
+        self._tail: str | None = None  # the app block, from its marker on, once it starts
+        # `_pending` starts where a line starts (the answer's start or just after a newline). The
+        # filter streams all but its last 40 characters, so it usually starts mid-sentence, and
+        # there `^` in _PRACTICE must not count: "…try the practice question?" is no heading.
+        self._line_start = True
         self._said = ""  # what streamed before the question: the explanation it should test
         self._holding = False
+        self.block: AppBlock | None = None  # the app block, read at the end; None: none valid
+        self.had_block = False  # the answer had an app block, valid or not
         self.removed = ""  # what was cut, for the log
         self.dropped = False  # the practice question was not about the turn, or not wanted
-        self.offline = False  # it was dropped because the laptop's model wrote it
+        self.offline = False  # it was dropped because it was not wanted (offline, a follow-up)
 
     def feed(self, text: str) -> str:
-        if not self._cut:
-            return text
+        if self._tail is not None:
+            self._tail += text
+            return ""
         self._pending += text
         if self._holding:
-            return ""
-        found = _PRACTICE.search(self._pending)
+            return ""  # the app block in held text is split off at the end
+        if found := _APP_BLOCK.search(self._pending):
+            self._pending, self._tail = (
+                self._pending[: found.start()], self._pending[found.start() :]
+            )
+        found = _PRACTICE.search(self._pending) if self._cut else None
+        at_line_start = self._line_start or self._pending.startswith("\n")
+        if found and found.start() == 0 and not at_line_start:
+            # Matched only at the buffer's start, which is mid-line: look on, where `^` cannot.
+            found = _PRACTICE.search(self._pending, 1)
         if found:
             self._holding = True
             out, self._pending = self._pending[: found.start()], self._pending[found.start() :]
         else:
             cut = max(0, len(self._pending) - self._LOOKBEHIND)
             out, self._pending = self._pending[:cut], self._pending[cut:]
+            if out:
+                # Still at a line start if only a heading's marks ("**", "> ") follow the newline.
+                was = self._line_start or "\n" in out
+                line = out.rsplit("\n", 1)[-1]
+                self._line_start = was and _LINE_MARKS.fullmatch(line) is not None
         self._said += out
         return out
 
     def flush(self, *, keep_question: bool = True) -> str:
         """The rest of the answer. `keep_question=False` drops its practice question, as when
-        the laptop's model wrote one it was not asked for."""
+        it is not wanted: offline, or in a follow-up."""
         text, self._pending = self._pending, ""
+        tail, self._tail = self._tail, None
+        if tail is None and (found := _APP_BLOCK.search(text)):
+            text, tail = text[: found.start()], text[found.start() :]
+        if tail is not None:
+            self.had_block = True
+            self.block = read_app_block(tail)
+            text = _FENCE.sub("", text).rstrip()
+        if not self._cut:
+            return text
+        if not self._holding:
+            self._said += text
+        asked = self.block.practice_question if self.block else None
+        if asked is None:
+            return self._held_question(text, keep_question)
+        if self._holding:
+            # A question the model wrote in the answer as well: the app block's is the one.
+            self.removed, text = text.strip(), ""
+        if not keep_question:
+            self.dropped = self.offline = True
+            self.removed = (self.removed + " " + asked).strip()
+            return text
+        if not self._on_topic(asked):
+            self.dropped, self.removed = True, (self.removed + " " + asked).strip()
+            return text
+        # Its own paragraph, as the app reads it, counting the newlines already streamed.
+        text = text.rstrip()
+        end = text or self._said
+        gap = "\n" * max(0, 2 - (len(end) - len(end.rstrip("\n"))))
+        return f"{text}{gap}Practice question: {asked}"
+
+    def _held_question(self, text: str, keep_question: bool) -> str:
+        """The rest of an answer with no question in an app block: a practice question the
+        model wrote under its own heading, if it did, cleaned, or dropped."""
         if not self._holding:
             return text
         cleaned = _GIVEN_AWAY.sub("", text).rstrip()
@@ -155,14 +264,16 @@ class PracticeFilter:
             self.dropped = self.offline = True
             self.removed = cleaned.strip()
             return ""
-        # About the turn: it shares a word with what was asked, the pages' headings, or the
-        # explanation just given ("its state at the top" after "a state of rest or motion").
-        about = self._about | _stems(self._said)
-        if question is not None and self._about and not (_stems(question) & about):
+        if question is not None and not self._on_topic(question):
             # Not about what the student asked: better no question than an unrelated one.
             self.dropped, self.removed = True, cleaned.strip()
             return ""
         return cleaned
+
+    def _on_topic(self, question: str) -> bool:
+        """It shares a word with what was asked, the pages' headings, or the explanation just
+        given ("its state at the top" after "a state of rest or motion")."""
+        return not self._about or bool(_stems(question) & (self._about | _stems(self._said)))
 
 
 def asked_in(question: str, answer: str) -> bool:

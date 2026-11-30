@@ -283,7 +283,7 @@ async def test_after_a_practice_question_a_question_is_still_a_question() -> Non
     ]
 
 
-async def test_a_greeting_gets_no_style_reminder_and_a_lesson_does() -> None:
+async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_system() -> None:
     from ai_tutor.tutor import ProfileService
 
     tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=V2_POLICY)
@@ -294,6 +294,7 @@ async def test_a_greeting_gets_no_style_reminder_and_a_lesson_does() -> None:
     await tutor.ask("What is inertia?")
     await tutor.ask("thank you")
 
-    lesson, thanks = (r.online.messages[1].content for r in tutor.chat.requests)  # type: ignore[union-attr]
-    assert "step by step" in lesson and "cricket" in lesson
-    assert thanks == "thank you"
+    lesson, thanks = (r.online.messages for r in tutor.chat.requests)  # type: ignore[union-attr]
+    assert lesson[1].content == "What is inertia?" and thanks[1].content == "thank you"
+    assert "Teaching style: Step by step." in lesson[0].content
+    assert "Interests: cricket." in lesson[0].content

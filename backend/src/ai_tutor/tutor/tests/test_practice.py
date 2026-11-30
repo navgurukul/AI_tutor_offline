@@ -10,12 +10,14 @@ from ai_tutor.llm import ChatEvent, ChatRequest, Completed, TextDelta, UsageRepo
 from ai_tutor.llm.testing.fakes import FakeChatModel
 from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.practice import (
+    AppBlock,
     PracticeFilter,
     PracticeService,
     _ask_json,
     asked_in,
     practice_question,
     proves_right,
+    read_app_block,
     same_word,
 )
 
@@ -216,6 +218,144 @@ def test_the_practice_filter_lets_an_answer_without_a_question_through_whole() -
     text = "Hello! I am your tutor. Ask me anything from your books. " * 3
 
     assert practice.feed(text) + practice.flush() == text
+
+
+def test_practice_question_in_a_sentence_is_never_taken_for_a_heading() -> None:
+    """The heading counts only at a real line start: the filter streams all but its last 40
+    characters, and "…try the practice question?" must not be cut wherever a chunk ends."""
+    text = (
+        "Isotopes of carbon have 6 protons but different numbers of neutrons, so they weigh "
+        "a little differently. Would you like to try the practice question again, or see "
+        "another example?"
+    )
+    for size in range(1, len(text) + 1):
+        practice = PracticeFilter(about=frozenset({"isotop"}))
+        chunks = [text[i : i + size] for i in range(0, len(text), size)]
+        streamed = "".join(practice.feed(chunk) for chunk in chunks) + practice.flush()
+        assert streamed == text, size
+        assert not practice.dropped
+
+
+def test_a_practice_question_heading_is_found_wherever_a_chunk_ends() -> None:
+    text = "Inertia keeps things moving.\n\n**Practice question:** Which is heavier?"
+    for size in range(1, len(text) + 1):
+        practice = PracticeFilter()
+        chunks = [text[i : i + size] for i in range(0, len(text), size)]
+        streamed = "".join(practice.feed(chunk) for chunk in chunks)
+        assert "Practice" not in streamed, size  # held back until the answer ends
+        assert streamed + practice.flush() == text, size
+
+
+BODY = "Inertia keeps things moving until a force stops them."
+BLOCK = (
+    '\n<<<APP\n{"practice_question": "Which has more inertia, a cat or an elephant?", '
+    '"excerpts_used": [1, 3], "distress": false}'
+)
+
+
+def _stream(text: str, size: int, practice: PracticeFilter, keep: bool = True) -> tuple[str, str]:
+    """What streamed while the answer came, and what the student has once it ended."""
+    chunks = [text[i : i + size] for i in range(0, len(text), size)]
+    streamed = "".join(practice.feed(chunk) for chunk in chunks)
+    return streamed, streamed + practice.flush(keep_question=keep)
+
+
+def test_the_app_block_is_never_shown_and_its_question_gets_codes_heading() -> None:
+    text = BODY + BLOCK
+    for size in range(1, len(text) + 1):
+        practice = PracticeFilter()
+        streamed, shown = _stream(text, size, practice)
+        assert "<" not in shown and "{" not in shown and "excerpts" not in shown, size
+        assert shown == BODY + "\n\nPractice question: " + QUESTION, size
+        assert "Practice question" not in streamed, size  # added only once the answer ends
+        assert practice_question(shown) == QUESTION  # the app finds it as it always has
+        assert practice.block == AppBlock(QUESTION, (1, 3), False)
+
+
+def test_without_an_app_block_the_answer_is_left_as_it_is() -> None:
+    practice = PracticeFilter()
+    _, shown = _stream(BODY, 7, practice)
+
+    assert shown == BODY
+    assert not practice.had_block and practice.block is None
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "\n<<<APP\n{not json at all",  # broken
+        '\n<<<APP\n{"practice_question": "Which has more',  # cut off: never closes
+        "\n<<<APP",  # the marker alone
+        '\n<<<APP\n["a list", "not an object"]',
+    ],
+)
+def test_a_broken_app_block_is_still_never_shown_and_gives_no_question(tail: str) -> None:
+    for size in (1, 5, 40, 1000):
+        practice = PracticeFilter()
+        _, shown = _stream(BODY + tail, size, practice)
+        assert shown == BODY, size
+        assert practice.had_block and practice.block is None
+
+
+def test_an_app_block_without_its_marker_or_in_a_code_fence_is_still_never_shown() -> None:
+    bare = BODY + '\n{"practice_question": null, "excerpts_used": [], "distress": false}'
+    fenced = BODY + '\n```json\n{"practice_question": null, "excerpts_used": [2]}\n```'
+    for text in (bare, fenced):
+        for size in (1, 3, 1000):
+            practice = PracticeFilter()
+            _, shown = _stream(text, size, practice)
+            assert shown == BODY, (text, size)
+            assert practice.block is not None
+
+
+def test_everything_after_a_marker_in_the_middle_is_the_apps() -> None:
+    text = "Inertia keeps things moving. <<<APP {} and some words after it"
+    practice = PracticeFilter()
+    _, shown = _stream(text, 4, practice)
+
+    assert shown == "Inertia keeps things moving."
+    assert practice.block == AppBlock()
+
+
+def test_the_app_blocks_question_is_dropped_when_not_wanted_or_off_topic() -> None:
+    unwanted = PracticeFilter()
+    _, shown = _stream(BODY + BLOCK, 6, unwanted, keep=False)
+    assert shown == BODY and unwanted.dropped
+
+    from ai_tutor.tutor.passages import _stems
+
+    off = BLOCK.replace(QUESTION, "What is the capital of India?")
+    off_topic = PracticeFilter(about=frozenset(_stems("What is friction?")))
+    _, shown = _stream("Friction slows things down." + off, 6, off_topic)
+    assert shown == "Friction slows things down." and off_topic.dropped
+
+
+def test_the_app_blocks_question_wins_over_one_the_model_wrote_as_well() -> None:
+    text = BODY + "\n\nPractice question: Is a bus heavier than a bike?" + BLOCK
+    practice = PracticeFilter()
+    _, shown = _stream(text, 9, practice)
+
+    assert shown == BODY + "\n\nPractice question: " + QUESTION
+    assert shown.count("Practice question") == 1
+
+
+def test_the_app_block_is_never_shown_even_in_the_turn_that_explains_the_answer() -> None:
+    practice = PracticeFilter(cut=False)
+    _, shown = _stream("The elephant: it has more mass." + BLOCK, 5, practice)
+
+    assert shown == "The elephant: it has more mass."
+
+
+def test_only_valid_fields_of_the_app_block_are_kept() -> None:
+    block = read_app_block(
+        '<<<APP {"practice_question": "Name it. (Answer: mass)", '
+        '"excerpts_used": [2, 0, -1, "3", true, 2, 1.5], "distress": "yes"}'
+    )
+    assert block == AppBlock(None, (2,), None)  # no "?": not a question the card can ask
+
+    given_away = read_app_block('{"practice_question": "What is it? (Short answer: mass)"}')
+    assert given_away is not None and given_away.practice_question == "What is it?"
+    assert read_app_block("<<<APP nothing") is None
 
 
 def test_the_turn_that_explains_the_answer_is_never_cut() -> None:

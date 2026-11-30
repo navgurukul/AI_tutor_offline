@@ -156,10 +156,12 @@ _CONTEXT_FIELDS = frozenset(
 class StudentContext:
     """What the student told the tutor, as the prompt says it.
 
-    As built, it is the online model's: their interests, for an example in every explanation
+    As built, it is the online model's: their interests, for an example when one fits the topic
     and now and then in the practice question, and the study notes learned from their words.
     `offline()` is the laptop model's: a doubt solver, told only how to explain. Its examples
-    come from the app's "example from football" button, not from the 2B on its own.
+    are everyday life, or the interest the student asks for (the app's "Example from" button):
+    given the student's interests, the 2B copied "Example from: cycling" into its answer and
+    bent facts to fit them (30 Nov 2026).
     """
 
     student: str = ""  # their interests and study notes (student_note)
@@ -168,11 +170,13 @@ class StudentContext:
     facts: str = ""
     teaching_style: str = "not chosen"
     language: str = "English"
-    # Said again right after the question: a small model follows what it read last, and lets
-    # a rule deep in a long prompt slip (02 §5: the 2B wrote steps when asked for short).
+    # Said again right after the question, for the laptop's model only (offline()): a small
+    # model follows what it read last, and lets a rule deep in a long prompt slip (02 §5: the
+    # 2B wrote steps when asked for short). DeepSeek gets none: its system message holds the
+    # profile and style, cached, and app text stays out of the student's message.
     reminder: str = ""
     interests: tuple[str, ...] = ()  # as the student chose them, for the reviewed examples
-    offline_reminder: str = ""  # the reminder without the interests
+    offline_reminder: str = ""  # the laptop's: the style only
 
     def offline(self) -> "StudentContext":
         return replace(self, student="", facts="", reminder=self.offline_reminder)
@@ -300,9 +304,8 @@ def student_context(
         ),
         teaching_style=_STYLES.get(explain_style or "", "not chosen"),
         language=name,
-        reminder=_reminder(all_prefs, explain_style, name, difficulties),
         interests=tuple(all_prefs),
-        offline_reminder=_reminder((), explain_style, name),
+        offline_reminder=_REMINDERS.get(explain_style or "", ""),
     )
 
 
@@ -310,34 +313,6 @@ _REMINDERS = {
     "short": "Keep it short and quick: 2 or 3 short sentences, no headings or lists.",
     "steps": "Explain it step by step: 3 to 5 short numbered steps, one idea in each.",
 }
-
-
-def _reminder(
-    interests: Sequence[str],
-    explain_style: str | None,
-    language: str,
-    difficulties: Sequence[str] = (),
-) -> str:
-    """How the student wants it, in one line for the end of their message: their style, an
-    example from their interests, and the level to pitch it at when the topic is one they find
-    hard. Goals are left out: they do not change how an answer is explained."""
-    parts = []
-    if explain_style in _REMINDERS:
-        parts.append(_REMINDERS[explain_style])
-    if interests:
-        choices = ", ".join(interests[:3])
-        parts.append(
-            f"Add one short example from the interest that fits this topic best ({choices}, "
-            f"newest first; if two fit equally, take the newer), in {language}, after the "
-            "answer; keep the facts correct."
-        )
-    if difficulties:
-        hard = "; ".join(difficulties[:3])
-        parts.append(
-            f"They find this hard: {hard}. If the question touches it, use simpler words and "
-            "smaller steps, without mentioning it."
-        )
-    return " ".join(parts)
 
 
 def student_facts(

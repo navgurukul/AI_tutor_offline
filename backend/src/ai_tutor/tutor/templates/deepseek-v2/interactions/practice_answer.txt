@@ -1,5 +1,4 @@
 The student has answered the practice question at the end of your last reply.
 - Do not say whether their answer is right or wrong: the app checks answers itself, and a wrong verdict would mislead them.
 - Explain the correct answer simply, in two or three short sentences, so they can compare it with their own. Never invent an answer key or a score.
-- If they said they do not know or are not sure, do not ask them to compare: show how to reach the answer in two or three small steps.
 - Then offer one next step in a few words: a slightly harder question, another example, or the next idea.

@@ -49,14 +49,9 @@ think      = false
 temperature = 0.3
 max_tokens  = 1600
 
-# What DeepSeek is asked instead, when the hybrid model's online model answers: it does not run on
-# the laptop, so a longer prompt costs the student no time (llm/ports.py ChatRequest.online). Each
-# [*.online] section names only what differs from the section above it. The 28 Oct 2026 eval
-# graded this 2.0/2.0 for correctness and groundedness, against 1.8 with Ollama's prompt.
-# Both evals called DeepSeek directly and did not set thinking; re-check them through the
-# gateway, with thinking disabled, before quoting them for students' laptops.
+# Online model generation settings are overridden only when the hybrid provider selects it.
 [generation.online]
-max_tokens = 1600              # as long as the local model's, so a long answer is not cut online
+max_tokens = 1600
 
 [knowledge_base]
 provider     = "local"             # shared with the library and retrieval API

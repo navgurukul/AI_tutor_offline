@@ -92,10 +92,16 @@ def new_session(client: TestClient, grade: int = 10, subject: str = "science") -
     return f"{sessions}/{response.json()['session_id']}/turns"
 
 
-def ask(client: TestClient, turns_url: str, *, stream: bool = False):
+def ask(
+    client: TestClient,
+    turns_url: str,
+    *,
+    stream: bool = False,
+    question: str = "Explain photosynthesis.",
+):
     return client.post(
         turns_url,
-        json={"question": "Explain photosynthesis.", "input_mode": "text"},
+        json={"question": question, "input_mode": "text"},
         headers={"Accept": "text/event-stream" if stream else "application/json"},
     )
 
@@ -122,11 +128,11 @@ def test_uploaded_book_feeds_prompt_json_and_sse_then_disappears_when_deleted(cl
     fallback = ask(client, new_session(client, subject="math")).json()["sources"]
     assert [s["book_id"] for s in fallback] == [job["book_id"]]
     assert client.delete(f"/api/v1/library/books/{job['book_id']}").status_code == 204
-    assert ask(client, session_id).json()["sources"] == []
-    system = chat.requests[-1].messages[0].content
-    assert "<textbook_excerpts>\n\n</textbook_excerpts>" in system
-    assert "Student: Explain photosynthesis." in system
-    assert f"Assistant: {response.json()['answer']}" in system
+    requests_before_deleted_book_question = len(chat.requests)
+    assert ask(client, session_id, question="What is chlorophyll?").json()["sources"] == []
+    # With no passages left, the tutor answers from its no-context path and never reuses
+    # the earlier request that contained the deleted book's excerpt.
+    assert len(chat.requests) == requests_before_deleted_book_question
 
 
 def test_embedding_and_llm_failures_keep_distinct_codes_and_request_ids(client: TestClient):

@@ -11,11 +11,18 @@ _logger = logging.getLogger(__name__)
 _GREEK = {
     "alpha": "alpha", "beta": "beta", "gamma": "gamma", "delta": "delta",
     "epsilon": "epsilon", "theta": "theta", "lambda": "lambda", "mu": "mu",
-    "pi": "pi", "rho": "rho", "sigma": "sigma", "tau": "tau", "omega": "omega",
-    "Phi": "Phi", "phi": "phi",
+    "zeta": "zeta", "eta": "eta", "theta": "theta", "iota": "iota",
+    "kappa": "kappa", "lambda": "lambda", "mu": "mu", "nu": "nu",
+    "xi": "xi", "pi": "pi", "rho": "rho", "sigma": "sigma", "tau": "tau",
+    "upsilon": "upsilon", "phi": "phi", "chi": "chi", "psi": "psi", "omega": "omega",
+    "Gamma": "Gamma", "Delta": "Delta", "Theta": "Theta", "Lambda": "Lambda",
+    "Xi": "Xi", "Pi": "Pi", "Sigma": "Sigma", "Upsilon": "Upsilon",
+    "Phi": "Phi", "Psi": "Psi", "Omega": "Omega",
 }
 _COMMANDS = {
-    "times": "times", "cdot": "times", "leq": "less than or equal to",
+    "times": "times", "cdot": "times", "div": "divided by",
+    "sum": "sum of", "forcesum": "The sum of all forces", "implies": "therefore",
+    "leq": "less than or equal to",
     "le": "less than or equal to", "geq": "greater than or equal to",
     "ge": "greater than or equal to", "neq": "not equal to", "approx": "approximately equals",
     "pm": "plus or minus", "infty": "infinity",
@@ -59,7 +66,7 @@ _SUPERSCRIPTS = str.maketrans({
 _SUPERSCRIPT_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾"
 _SUPERSCRIPT_RUN = re.compile(rf"(?<=[\w)\]])([{_SUPERSCRIPT_CHARS}]+)")
 _BARE_MATH_ATOM = r"(?:[A-Za-z]|\d+(?:\.\d+)?)(?:_\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]+))?"
-_BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|leq|le|geq|ge|neq|approx|pm))"
+_BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|div|leq|le|geq|ge|neq|approx|pm))"
 _BARE_MATH_EXPRESSION = re.compile(
     rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?!\w|\.\d)"
 )
@@ -86,8 +93,16 @@ def normalize_latex_for_speech(text: str) -> str:
                 output.append(_safe_latex_fallback(text[start + len(opener):]))
                 break
             expression = text[content_start:end]
+            expression = expression.replace("≤", r"\leq").replace("≥", r"\geq")
             try:
-                spoken = _ExpressionParser(expression).parse()
+                implicit_product = re.fullmatch(
+                    r"\s*[A-Z]\s*=\s*[a-z]{2,3}\s*", expression
+                )
+                spoken = (
+                    _normalize_implicit_product_equations(expression)
+                    if implicit_product
+                    else _ExpressionParser(expression).parse()
+                )
             except (ValueError, RecursionError):
                 spoken = _safe_latex_fallback(expression)
                 _logger.warning(
@@ -99,7 +114,129 @@ def normalize_latex_for_speech(text: str) -> str:
             cursor = end + len(closer)
         text = "".join(output)
 
+    # Outside math delimiters, speak Unicode comparisons as prose. Keeping
+    # them out of the LaTeX command path prevents it from swallowing nearby text.
+    text = text.replace("≤", " less than or equal to ")
+    text = text.replace("≥", " greater than or equal to ")
+
+    text = re.sub(r"\\text\{\}", "", text)
     return _normalize_bare_math(text)
+
+
+_UNIT_NAMES = {
+    "mm": ("millimeter", "millimeters"), "cm": ("centimeter", "centimeters"),
+    "m": ("meter", "meters"), "km": ("kilometer", "kilometers"),
+    "mg": ("milligram", "milligrams"), "g": ("gram", "grams"),
+    "kg": ("kilogram", "kilograms"), "tonne": ("tonne", "tonnes"), "t": ("tonne", "tonnes"),
+    "ms": ("millisecond", "milliseconds"), "s": ("second", "seconds"),
+    "min": ("minute", "minutes"), "h": ("hour", "hours"),
+    "mL": ("milliliter", "milliliters"), "L": ("liter", "liters"),
+    "N": ("newton", "newtons"), "kN": ("kilonewton", "kilonewtons"),
+    "J": ("joule", "joules"), "kJ": ("kilojoule", "kilojoules"),
+    "W": ("watt", "watts"), "kW": ("kilowatt", "kilowatts"),
+    "Pa": ("pascal", "pascals"), "kPa": ("kilopascal", "kilopascals"),
+    "MPa": ("megapascal", "megapascals"), "V": ("volt", "volts"),
+    "A": ("ampere", "amperes"), "Ω": ("ohm", "ohms"), "Hz": ("hertz", "hertz"),
+    "K": ("kelvin", "kelvins"),
+}
+_COMPOUND_UNITS = {
+    "mm/s": ("millimeter", "millimeters", "per second"),
+    "cm/s": ("centimeter", "centimeters", "per second"),
+    "m/s": ("meter", "meters", "per second"),
+    "km/s": ("kilometer", "kilometers", "per second"),
+    "km/h": ("kilometer", "kilometers", "per hour"),
+    "m/s²": ("meter", "meters", "per second squared"),
+    "m/s^2": ("meter", "meters", "per second squared"),
+    "cm/s²": ("centimeter", "centimeters", "per second squared"),
+    "cm/s^2": ("centimeter", "centimeters", "per second squared"),
+    "cm²": ("centimeter", "centimeters", "squared"),
+    "cm^2": ("centimeter", "centimeters", "squared"),
+    "m²": ("meter", "meters", "squared"), "m^2": ("meter", "meters", "squared"),
+    "km²": ("kilometer", "kilometers", "squared"), "km^2": ("kilometer", "kilometers", "squared"),
+    "m³": ("meter", "meters", "cubed"), "m^3": ("meter", "meters", "cubed"),
+    "km³": ("kilometer", "kilometers", "cubed"), "km^3": ("kilometer", "kilometers", "cubed"),
+}
+_UNIT_ALTERNATION = "|".join(
+    re.escape(unit)
+    for unit in sorted((*_UNIT_NAMES, *_COMPOUND_UNITS, "°C", "°F", "degC", "degF"), key=len, reverse=True)
+)
+_MEASUREMENT = re.compile(
+    rf"(?<![\w./])(?P<number>[+−-]?\d+(?:,\d{{3}})*(?:\.\d+)?)\s*"
+    rf"(?P<unit>{_UNIT_ALTERNATION})(?![A-Za-z])"
+)
+_LATEX_MEASUREMENT = re.compile(
+    rf"(?<![\w./])(?P<number>[+−-]?\d+(?:,\d{{3}})*(?:\.\d+)?)\s*"
+    rf"(?:\\[,; ]\s*)?\\(?:mathrm|text)\s*\{{(?P<unit>{_UNIT_ALTERNATION})\}}"
+)
+
+
+def normalize_si_units_for_speech(text: str) -> str:
+    """Expand unambiguous number-plus-SI-unit forms before math slash parsing."""
+    text = _LATEX_MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
+    return _MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
+
+
+def _measurement_for_context(match: re.Match[str], text: str) -> str:
+    spoken = _speak_measurement(match)
+    return rf"\text{{{spoken}}}" if _inside_math(text, match.start()) else spoken
+
+
+def _inside_math(text: str, position: int) -> bool:
+    for opener, closer in _DELIMITERS:
+        opening = text.rfind(opener, 0, position)
+        closing = text.rfind(closer, 0, position)
+        if opening > closing:
+            return True
+    return False
+
+
+def normalize_number_words(text: str) -> str:
+    """Speak standalone numeric tokens and numeric ordinals after contextual parsing."""
+    text = re.sub(
+        r"(?<!\w)(?P<number>\d+)(?P<suffix>st|nd|rd|th)(?!\w)",
+        lambda match: _ordinal_number(int(match["number"])),
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\b(?:in|since|year)\s+(?P<year>1[0-9]{3}|20[0-9]{2})\b",
+        lambda match: match.group(0).replace(match["year"], _year_number(int(match["year"]))),
+        text,
+        flags=re.IGNORECASE,
+    )
+    number = re.compile(
+        r"(?<![\w./$\uFE0F])(?P<number>[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+−-]?\d+)?)(?![\w/\uFE0F\u20E3])"
+    )
+    url_pattern = re.compile(r"https?://[^\s]+", re.IGNORECASE)
+    output: list[str] = []
+    cursor = 0
+    for url in url_pattern.finditer(text):
+        prefix = text[cursor:url.start()]
+        output.append(number.sub(lambda match: _number(match["number"].replace(",", "").replace("−", "-")), prefix))
+        output.append(url.group(0))
+        cursor = url.end()
+    output.append(number.sub(lambda match: _number(match["number"].replace(",", "").replace("−", "-")), text[cursor:]))
+    return "".join(output)
+
+
+def _speak_measurement(match: re.Match[str]) -> str:
+    number = match["number"].replace(",", "")
+    numeric_value = float(number.replace("−", "-"))
+    spoken_number = _number(number.replace("−", "-"))
+    unit = match["unit"]
+    if unit in {"°C", "degC"}:
+        spoken_unit = f"{'degree' if abs(numeric_value) == 1 else 'degrees'} Celsius"
+        return f"{spoken_number} {spoken_unit}"
+    if unit in {"°F", "degF"}:
+        spoken_unit = f"{'degree' if abs(numeric_value) == 1 else 'degrees'} Fahrenheit"
+        return f"{spoken_number} {spoken_unit}"
+    if unit in _COMPOUND_UNITS:
+        singular, plural, ending = _COMPOUND_UNITS[unit]
+        spoken_unit = f"{singular if abs(numeric_value) == 1 else plural} {ending}"
+        return f"{spoken_number} {spoken_unit}"
+    singular, plural = _UNIT_NAMES[unit]
+    spoken_unit = singular if abs(numeric_value) == 1 else plural
+    return f"{spoken_number} {spoken_unit}"
 
 
 def _safe_latex_fallback(expression: str) -> str:
@@ -138,6 +275,14 @@ def _safe_latex_fallback(expression: str) -> str:
 
 def _normalize_unicode_math(text: str) -> str:
     text = text.replace("4π", "four π")
+    text = text.replace("−", "-")
+    text = re.sub(r"∑\s*F\b", r"\\forcesum", text)
+    text = re.sub(
+        r"(?<=⟹)\s*v\s*=\s*constant(?!\w)",
+        r"\\text{velocity remains constant}",
+        text,
+    )
+    text = text.replace("∑", r"\sum").replace("⟹", r"\implies")
     text = text.replace("ε₀", " epsilon_0 ").replace("epsilon₀", " epsilon subscript naught ")
     replacements = {
         "ω": "\\omega",
@@ -146,19 +291,46 @@ def _normalize_unicode_math(text: str) -> str:
         "μ": "\\mu",
         "Φ": "\\Phi",
         "φ": "\\phi",
+        "√": r"\sqrt",
     }
     for symbol, command in replacements.items():
         text = text.replace(symbol, command)
     text = re.sub(r"(?<=\w)(\\(?:omega|Omega|pi|mu|phi|Phi))(?=\w|\d|\^|$)", r" \1 ", text)
-    text = re.sub(r"(?<=\\omega)(?=\^)", "", text)
+    text = re.sub(r"(\\(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega))(?=[A-Za-z0-9])", r"\1 ", text)
     return text
 
 
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
+    # A nearby explicit "fraction" label disambiguates a plain numeric slash.
+    # Otherwise, slash remains the consistent spoken division fallback.
+    text = re.sub(
+        r"(?i)(\bfraction(?:\s+(?:is|of))?\s+)(?P<numerator>\d+)\s*/\s*(?P<denominator>\d+)\b",
+        lambda match: match[1] + _speak_fraction(
+            _integer_number(match["numerator"]),
+            _integer_number(match["denominator"]),
+            numerator_source=match["numerator"],
+            denominator_source=match["denominator"],
+        ),
+        text,
+    )
+    text = re.sub(
+        r"(?<![\w.])(?P<number>[+-]?\d+(?:\.\d+)?)\s*%(?!\w)",
+        lambda match: f"{_number(match['number'])} percent",
+        text,
+    )
+    text = _normalize_implicit_product_equations(text)
+    text = _normalize_arrow_equations(text)
     text = _normalize_dates(text)
     text = _normalize_phone_numbers(text)
     text = _normalize_numeric_ranges(text)
+    text = re.sub(
+        r"(?i)(\bratio(?:\s+(?:of|is))?\s+)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\b",
+        lambda match: (
+            match[1] + _number(match[2]) + " to " + _number(match[3])
+        ),
+        text,
+    )
 
     nested_power = re.compile(r"[A-Za-z0-9]+\^\{[^{}]*\{[^{}]*\}[^{}]*\}")
     text = nested_power.sub(
@@ -227,12 +399,53 @@ def _normalize_bare_math(text: str) -> str:
     return "".join(output)
 
 
+def _normalize_implicit_product_equations(text: str) -> str:
+    pattern = re.compile(r"(?<!\w)(?P<symbol>[A-Z])\s*=\s*(?P<product>[a-z]{2,3})(?!\w)")
+    return pattern.sub(
+        lambda match: (
+            f"{match['symbol']} equals "
+            + " times ".join(match["product"])
+        ),
+        text,
+    )
+
+
+def _normalize_arrow_equations(text: str) -> str:
+    assignment = (
+        r"[A-Za-z][A-Za-z0-9_]*\s*=\s*"
+        r"(?:\d+(?:\.\d+)?|[A-Za-z][A-Za-z0-9_]*)"
+    )
+    pattern = re.compile(
+        rf"(?<![\w.])(?P<expression>{assignment}(?:\s*→\s*{assignment})+)(?!\w)"
+    )
+
+    def speak(match: re.Match[str]) -> str:
+        assignments = re.split(r"\s*→\s*", match["expression"])
+        spoken: list[str] = []
+        for assignment_text in assignments:
+            left, right = re.split(r"\s*=\s*", assignment_text, maxsplit=1)
+            spoken.append(f"{_math_atom(left)} equals {_math_atom(right)}")
+        return " leads to ".join(spoken)
+
+    return pattern.sub(speak, text)
+
+
+def _math_atom(value: str) -> str:
+    if re.fullmatch(r"\d+(?:\.\d+)?", value):
+        return _number(value)
+    if re.fullmatch(r"[A-Z][a-z]+", value):
+        return f"{value[0]} {value[1:]}"
+    return value
+
+
 def _speak_bare_expression(match: re.Match[str]) -> str:
     expression = match.group("expression")
     if not any(marker in expression for marker in "_^"):
         return expression
     preceding = match.string[:match.start()]
     if preceding.rfind("{") > preceding.rfind("}"):
+        return expression
+    if preceding.rfind("\\") > preceding.rfind("}"):
         return expression
     following = match.string[match.end():]
     if re.match(r"\s*(?:[=+*/<>-]\s*)?\\", following):
@@ -363,8 +576,14 @@ def _ordinal_number(value: int) -> str:
     if cardinal in _ORDINALS:
         return _ORDINALS[cardinal]
     tens, ones = divmod(value, 10)
-    if tens * 10 in {20, 30} and ones:
+    ordinal_tens = {
+        20: "twentieth", 30: "thirtieth", 40: "fortieth", 50: "fiftieth",
+        60: "sixtieth", 70: "seventieth", 80: "eightieth", 90: "ninetieth",
+    }
+    if tens * 10 in _SMALL_NUMBERS and ones:
         return f"{_SMALL_NUMBERS[tens * 10]}-{_ORDINALS[_DIGITS[str(ones)]]}"
+    if value in ordinal_tens:
+        return ordinal_tens[value]
     return cardinal + "th"
 
 
@@ -398,6 +617,9 @@ def _normalize_bare_power_expressions(text: str) -> str:
         expression = match.group("expression")
         if "^" not in expression:
             return expression
+        preceding = match.string[:match.start()]
+        if preceding.rfind("\\") > preceding.rfind("}"):
+            return expression
         try:
             return _ExpressionParser(expression).parse()
         except (ValueError, RecursionError):
@@ -412,16 +634,21 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         position = text.find(opener, start)
         while position >= 0:
             # A currency value such as $12.50 is not inline math.
-            if opener == "$" and (currency_match := re.match(
-                r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,.;:!?)]|\Z)",
-                text[position:],
-            )) and (
-                currency_match.start(1) >= 0
-                and text.find(closer, position + len(opener)) >= 0
-                and text.find(closer, position + len(opener)) < len(text)
-            ):
-                position = text.find(opener, position + 1)
-                continue
+            if opener == "$":
+                closing = text.find(closer, position + len(opener))
+                currency_match = re.match(
+                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,.;:!?)]|\Z)",
+                    text[position:],
+                )
+                if currency_match and closing >= 0:
+                    contents = text[position + len(opener):closing]
+                    has_math_operator = re.search(
+                        r"(?:\\(?:times|cdot|div)\b|=)",
+                        contents,
+                    )
+                    if not has_math_operator:
+                        position = text.find(opener, position + 1)
+                        continue
             if text.find(closer, position + len(opener)) >= 0:
                 candidates.append((position, -len(opener), opener, closer))
             break
@@ -429,6 +656,46 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         return None
     position, _, opener, closer = min(candidates)
     return position, opener, closer
+
+
+def _speak_fraction(
+    numerator: str,
+    denominator: str,
+    *,
+    numerator_source: str,
+    denominator_source: str,
+) -> str:
+    """Speak numeric LaTeX fractions by name; make expression fallbacks explicit.
+
+    Bare slash operators remain "divided by". Explicit ``\\frac`` syntax is
+    read as a named fraction only when both arguments are integer literals.
+    """
+    if not numerator or not denominator:
+        return _join([numerator, "divided by", denominator])
+
+    integer_argument = re.compile(r"\{\s*([+-]?\d+)\s*\}|([+-]?\d+)")
+    numerator_match = integer_argument.fullmatch(numerator_source)
+    denominator_match = integer_argument.fullmatch(denominator_source)
+    if numerator_match and denominator_match:
+        numerator_value = int(numerator_match.group(1) or numerator_match.group(2))
+        denominator_value = int(denominator_match.group(1) or denominator_match.group(2))
+        if denominator_value > 1:
+            if denominator_value == 2:
+                denominator_name = "half" if abs(numerator_value) == 1 else "halves"
+            elif denominator_value == 4:
+                denominator_name = "quarter" if abs(numerator_value) == 1 else "quarters"
+            else:
+                ordinal = _ordinal_number(denominator_value)
+                denominator_name = ordinal if abs(numerator_value) == 1 else ordinal + "s"
+            return _join([numerator, denominator_name])
+        return _join([numerator, "over", denominator])
+
+    if r"\frac" in denominator_source:
+        return _join([numerator, "divided by the fraction", denominator])
+    compound = re.compile(r"[=+*/-]")
+    if compound.search(numerator_source) or compound.search(denominator_source):
+        return _join(["the quantity", numerator, "divided by the quantity", denominator])
+    return _join([numerator, "divided by", denominator])
 
 
 class _ExpressionParser:
@@ -495,11 +762,18 @@ class _ExpressionParser:
         if command in {"left", "right"}:
             return ""
         if command == "frac":
+            numerator_start = self.index
             numerator = self._argument()
+            numerator_source = self.source[numerator_start:self.index].strip()
+            denominator_start = self.index
             denominator = self._argument()
-            if numerator == "one" and denominator == "two":
-                return "one half"
-            return _join([numerator, "divided by", denominator])
+            denominator_source = self.source[denominator_start:self.index].strip()
+            return _speak_fraction(
+                numerator,
+                denominator,
+                numerator_source=numerator_source,
+                denominator_source=denominator_source,
+            )
         if command == "sqrt":
             degree = self._optional_brackets()
             radicand = self._argument()

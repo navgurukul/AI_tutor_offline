@@ -15,6 +15,7 @@ interface MessageListProps {
   messages: ChatMessage[];
   thinking: ThinkingState | null;
   error: Problem | null;
+  speechNotice?: string | null;
   speakingId: string | null;
   spokenWord: number;
   busy?: boolean;
@@ -32,6 +33,7 @@ export function MessageList({
   messages,
   thinking,
   error,
+  speechNotice = null,
   speakingId,
   spokenWord,
   busy = false,
@@ -48,7 +50,9 @@ export function MessageList({
   const autoScrollAllowedRef = useRef(true);
   const previousConversationId = useRef(conversationId);
   const previousMessageCount = useRef(messages.length);
-  const previousLayoutState = useRef(`${thinking?.steps.length ?? 0}:${Boolean(error)}`);
+  const previousLayoutState = useRef(
+    `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
+  );
   const ttsFollowEnabledRef = useRef(true);
   const followingScrollUntilRef = useRef(0);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
@@ -149,7 +153,7 @@ export function MessageList({
     if (!container) return;
     const conversationChanged = previousConversationId.current !== conversationId;
     const messageCountChanged = previousMessageCount.current !== messages.length;
-    const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}`;
+    const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`;
     const layoutStateChanged = previousLayoutState.current !== layoutState;
     const target = messageListScrollTarget({
       conversationChanged,
@@ -172,7 +176,15 @@ export function MessageList({
     previousConversationId.current = conversationId;
     previousMessageCount.current = messages.length;
     previousLayoutState.current = layoutState;
-  }, [conversationId, messages.length, thinking?.steps.length, error, isGenerating, lastMessage?.role]);
+  }, [
+    conversationId,
+    messages.length,
+    thinking?.steps.length,
+    error,
+    speechNotice,
+    isGenerating,
+    lastMessage?.role,
+  ]);
 
   if (messages.length === 0) {
     return null;
@@ -241,6 +253,8 @@ export function MessageList({
             {error.detail || 'Something went wrong.'}
           </StatusBanner>
         )}
+
+        {speechNotice && <StatusBanner tone="warning">{speechNotice}</StatusBanner>}
 
         <div ref={messagesEndRef} />
       </div>

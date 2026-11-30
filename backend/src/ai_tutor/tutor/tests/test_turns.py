@@ -143,6 +143,25 @@ async def test_a_turn_streams_started_then_sources_then_words_then_finished() ->
     assert finished.timings.total_ms >= finished.timings.ttft_ms
 
 
+async def test_latex_from_the_model_stream_is_preserved_in_the_final_answer() -> None:
+    raw_reply = (
+        r"Average speed is distance divided by time: \(v = \frac{d}{t}\). "
+        r"For this runner, \[v = \frac{100}{10} = 10\text{ m/s}.\]"
+    )
+    tutor = Tutor(chat=FakeChatModel(raw_reply))
+
+    events = await tutor.ask("A runner covers 100 meters in 10 seconds. Show the formula.")
+
+    deltas = "".join(event.text for event in events if isinstance(event, AnswerDelta))
+    finished = next(event for event in events if isinstance(event, AnswerFinished))
+    system, _ = tutor.sent()
+    assert deltas == raw_reply
+    assert finished.answer == raw_reply
+    assert r"\(v = \frac{d}{t}\)" in finished.answer
+    assert r"\[v = \frac{100}{10} = 10\text{ m/s}.\]" in finished.answer
+    assert "Use \\( ... \\) for short expressions embedded in prose." in system
+
+
 async def test_the_model_reads_the_excerpts_and_the_question() -> None:
     tutor = Tutor()
 
@@ -170,7 +189,10 @@ async def test_a_question_of_its_own_is_searched_and_asked_on_its_own() -> None:
     assert tutor.knowledge.queries[-1].text == "What is the second law of motion?"
     system, user = tutor.sent()
     assert user == "What is the second law of motion?"
-    assert f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n" in system
+    assert (
+        f"<conversation_history>\nStudent: What is inertia?\nAssistant: {REPLY}\n"
+        "</conversation_history>"
+    ) in system
     assert REPLY not in user
 
 
@@ -187,7 +209,10 @@ async def test_a_follow_up_is_searched_and_asked_with_the_question_it_follows() 
     assert tutor.knowledge.queries[-1].text == "What is inertia? Can you explain this simpler?"
     system, user = tutor.sent()
     assert user == "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"
-    assert system.count(REPLY) == 1  # the previous exchange's answer, as history
+    assert (
+        f"<conversation_history>\nStudent: How is it related to mass?\nAssistant: {REPLY}\n"
+        "</conversation_history>"
+    ) in system
     assert REPLY not in user
 
 
@@ -617,8 +642,6 @@ async def test_prompts_are_handed_over_only_to_a_log_that_captures_them() -> Non
     [prompt] = capturing.log.captures
     assert prompt.messages[-1] == ("user", "What is inertia?")
     assert (prompt.answer, prompt.status, prompt.max_tokens) == (REPLY, "completed", 1600)
-
-
 SECOND_LAW = replace(
     INERTIA,
     chunk_id="cbse-2026-g9-science:118",
@@ -709,6 +732,7 @@ async def test_an_online_answer_is_recorded_with_the_prompt_the_online_model_rea
 
 
 async def test_deepseek_reads_its_own_template_set_and_ollama_keeps_the_short_one() -> None:
+    assert ONLINE_POLICY.online is not None
     online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v1"))
     tutor = Tutor(
         chat=AnsweredOnline(REPLY),
@@ -795,7 +819,7 @@ async def test_when_the_online_model_answers_the_prime_does_not_hold_up_the_answ
         chat.primed.append(prefix)
         return True
 
-    chat.prime = slow_prime  # type: ignore[method-assign]
+    chat.prime = slow_prime  # type: ignore[assignment]
     tutor = Tutor(chat)
 
     events = await asyncio.wait_for(tutor.ask("What is inertia?"), timeout=2)
@@ -816,7 +840,7 @@ async def test_a_model_that_cannot_be_primed_is_not_asked_again() -> None:
         asked.append(prefix)
         return False
 
-    chat.prime = cannot  # type: ignore[method-assign]
+    chat.prime = cannot  # type: ignore[assignment]
     tutor = Tutor(chat)
 
     await tutor.ask("What is inertia?")
@@ -831,7 +855,7 @@ async def test_a_failed_prime_still_answers(caplog: pytest.LogCaptureFixture) ->
     async def down(prefix: str) -> bool:
         raise ModelUnavailable("down", "try again")
 
-    chat.prime = down  # type: ignore[method-assign]
+    chat.prime = down  # type: ignore[assignment]
 
     events = await Tutor(chat).ask("What is inertia?")
 

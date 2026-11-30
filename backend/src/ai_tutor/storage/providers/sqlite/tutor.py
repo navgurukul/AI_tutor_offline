@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import Any, cast
@@ -36,6 +36,7 @@ from ai_tutor.tutor.memory.domains import (
     classify_memory_domain,
     normalize_profile_value,
 )
+from ai_tutor.tutor.memory.validator import difficulty_topic
 from ai_tutor.tutor.memory.models import (
     JobStatus,
     MemoryCandidate,
@@ -994,7 +995,7 @@ class SqliteTutorStore:
                 ),
                 goals=_unique_values(r.value for r in records if r.kind == "goal"),
                 strengths=_unique_values(r.value for r in records if r.kind == "strength"),
-                difficulties=_unique_values(r.value for r in records if r.kind == "difficulty"),
+                difficulties=_unique_values(_difficulties(records, now())),
                 recent_interests=_unique_values(r.value for r in records if r.kind == "interest"),
             )
 
@@ -1533,6 +1534,24 @@ def _profile_memories_conn(
 # At most this many learned memories go into a prompt, the most recently seen kept: what the
 # student typed into their profile always goes, being few and chosen by them.
 MAX_PROMPT_LEARNED_MEMORIES = 12
+
+
+# A learned difficulty not mentioned again for this long is left out of the prompt: a topic
+# found hard once is not hard for good. One the student typed into the profile always stays.
+DIFFICULTY_FRESH_DAYS = 30
+
+
+def _difficulties(records: Sequence[MemoryRecord], moment: datetime) -> Iterable[str]:
+    """The topics the prompt says the student finds hard. A learned one must name a topic, so
+    one saved before that rule ("asks for clarification about protons") is never said."""
+    since = moment - timedelta(days=DIFFICULTY_FRESH_DAYS)
+    for record in records:
+        if record.kind != "difficulty":
+            continue
+        if record.created_by == "user":
+            yield record.value
+        elif record.last_seen_at >= since and (topic := difficulty_topic(record.value)):
+            yield topic
 
 
 def _prompt_memories(records: Sequence[MemoryRecord]) -> list[MemoryRecord]:

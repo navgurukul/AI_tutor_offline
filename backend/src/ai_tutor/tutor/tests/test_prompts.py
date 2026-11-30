@@ -388,3 +388,12 @@ def test_a_modular_set_missing_an_interaction_is_refused(tmp_path, monkeypatch) 
 
     with pytest.raises(ProfileError, match="greeting"):
         TemplateSet.load("broken")
+
+
+def test_v2_says_a_comparison_is_the_one_example_and_a_loose_one_is_named() -> None:
+    """30 Nov 2026: a democracy-and-SI reply added a cricket example after its comparison, and
+    a football follow-up stretched goalposts into three steps about derived units."""
+    system = V2.system
+    assert system.count("A comparison or analogy counts as that one example") == 1
+    assert system.count("say plainly that it is a loose comparison") == 1
+    assert "never stretch it into steps" in system

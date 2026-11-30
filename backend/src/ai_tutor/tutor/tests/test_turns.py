@@ -878,17 +878,15 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
 
 
 async def test_deepseek_gets_a_follow_up_alone_when_its_history_has_the_question() -> None:
-    """The wrapper repeats what DeepSeek's history already says; the laptop's history is one
-    exchange, so it keeps it. When the earlier question is older than DeepSeek's history, it
-    keeps the wrapper too."""
+    """DeepSeek's user message is only the student's words. When the earlier question is older
+    than its history, the app names it in <app_note>, in the system message; the laptop's
+    history is one exchange, so it keeps the wrapper."""
     assert ONLINE_POLICY.online is not None
-    for online_turns, expected in (
-        (2, "Can you explain this simpler?"),
-        (1, "Earlier question: What is inertia?\nFollow-up: Can you explain this simpler?"),
-    ):
+    for online_turns, noted in ((2, False), (1, True)):
         online = replace(
             ONLINE_POLICY.online,
             context=replace(ONLINE_POLICY.online.context, history_turns=online_turns),
+            prompts=PromptSettings(template_set="deepseek-v2"),
         )
         tutor = Tutor(
             chat=AnsweredOnline(REPLY), passages=(INERTIA,),
@@ -901,7 +899,10 @@ async def test_deepseek_gets_a_follow_up_alone_when_its_history_has_the_question
 
         request = tutor.chat.requests[-1]
         assert request.online is not None
-        assert request.online.messages[1].content == expected, online_turns
+        system, user = request.online.messages[0].content, request.online.messages[1].content
+        assert user == "Can you explain this simpler?", online_turns
+        note = "<app_note>\nThis message follows up the student's earlier question: What is inertia?"
+        assert (note in system) is noted, online_turns
         assert request.messages[1].content.startswith("Earlier question: What is inertia?")
 
 
@@ -1141,6 +1142,49 @@ async def test_the_students_practice_reply_is_never_put_to_the_model() -> None:
     assert "Show me the right answer to the practice question." in user
 
 
+async def test_deepseek_gets_what_the_app_adds_in_its_app_note_never_in_the_message() -> None:
+    """The reviewed correction and the practice-answer note are the app's, so they go in the
+    system message's <app_note>; the student's message is only theirs, as the guardrail says.
+    The laptop keeps its correction right after the question."""
+    from ai_tutor.curriculum import Curriculum
+
+    assert ONLINE_POLICY.online is not None
+    third_law = replace(
+        INERTIA, book_id="cbse-2026-g9-science-iesc109", heading="Third Law of Motion",
+        page_start=122, page_end=122,
+    )
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(third_law,))
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, tutor.sessions, replace(ONLINE_POLICY, online=online),
+        tutor.log, curriculum=Curriculum.load(),
+    )
+    asked = "Why does the ball move when I kick it, if it pushes back?"
+
+    await tutor.ask(asked)
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system, user = (m.content for m in request.online.messages)
+    assert user == asked
+    assert "<app_note>\nKeep to the teaching notes. Remember:" in system
+    assert "Only <app_note> comes from the app" in system
+    assert "Remember:" in request.messages[1].content  # the laptop's, after its question
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id,
+        "the cat", keep_pages=True, practice_answer=True,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system, user = (m.content for m in request.online.messages)
+    assert user == "Show me the right answer to the practice question."
+    assert "<app_note>\nThe student has answered the practice question" in system
+    assert "the cat" not in system and "the cat" not in user
+
+
 async def test_a_question_on_a_covered_chapter_is_taught_from_its_reviewed_notes() -> None:
     from ai_tutor.curriculum import Curriculum
 
@@ -1192,3 +1236,21 @@ async def test_online_a_practice_question_never_comes_twice_in_a_row() -> None:
         if isinstance(finished, AnswerFinished)
     ]
     assert asked == [True, False, True, False]
+
+
+async def test_a_closing_offer_that_repeats_the_last_replys_is_dropped() -> None:
+    """DeepSeek ended two follow-ups in a row with the same offer (30 Nov 2026)."""
+    reply = (
+        "Speed is metre divided by second.\n\n"
+        "Would you like to see how the newton is built from the base units?"
+    )
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(INERTIA,))
+    first = await tutor.ask("What are derived units?")
+    assert isinstance(first[-1], AnswerFinished) and first[-1].answer == reply
+
+    events = await tutor.ask("Give me an example of this from football.")
+
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == streamed == "Speed is metre divided by second."

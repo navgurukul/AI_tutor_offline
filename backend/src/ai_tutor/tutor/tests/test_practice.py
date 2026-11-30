@@ -358,6 +358,40 @@ def test_only_valid_fields_of_the_app_block_are_kept() -> None:
     assert read_app_block("<<<APP nothing") is None
 
 
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "An atom has 11 protons and 12 neutrons. Which element is it, and what is its mass number?",
+        "Which falls faster? Why?",
+        "What happens to the current and why?",
+        "Name the gas plants take in, and also state where it enters the leaf?",
+    ],
+)
+def test_a_practice_question_that_asks_two_things_is_dropped(asked: str) -> None:
+    """It has no one short answer; the reply then simply ends with its explanation."""
+    block = read_app_block(json.dumps({"practice_question": asked}))
+    assert block == AppBlock(None, (), "two_asks")
+    practice = PracticeFilter()
+    shown = practice.feed("Atoms differ by protons.\n<<<APP\n") + practice.feed(
+        json.dumps({"practice_question": asked})
+    ) + practice.flush()
+    assert shown == "Atoms differ by protons."
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "Which is harder to start pushing, an empty cart or a full one?",
+        "How many protons and neutrons does carbon-12 have in all?",
+        "Does a carbon atom have 6 or 8 protons?",
+    ],
+)
+def test_a_practice_question_with_one_answer_is_kept(asked: str) -> None:
+    block = read_app_block(json.dumps({"practice_question": asked}))
+    assert block is not None and block.practice_question == asked
+    assert block.question_dropped is None
+
+
 def test_the_turn_that_explains_the_answer_is_never_cut() -> None:
     practice = PracticeFilter(cut=False)
     text = "Practice question: Which is heavier?\n\nAnswer: the elephant, it has more mass."

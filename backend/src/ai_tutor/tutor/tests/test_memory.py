@@ -695,3 +695,66 @@ def test_memory_service_worker_completes_atomically_or_fails_without_memories(
         assert len(store.profile_memories(profile.profile_id, now=NOW)) == 1
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("message", "value", "statement_type"),
+    [
+        # What the student did in a chat is never a difficulty (30 Nov 2026).
+        ("explain it differently", "asks for clarification about protons", "explicit_self_report"),
+        ("explain it differently", "protons", "inferred"),
+        ("I don't get protons, explain again", "protons", "explicit_self_report"),
+    ],
+)
+def test_a_difficulty_needs_the_students_own_words_that_it_is_hard(
+    message: str, value: str, statement_type: str
+) -> None:
+    quote = message.split(",")[0]
+    raw = _raw_candidate(
+        kind="difficulty", key="protons", value=value, quote=quote,
+        statement_type=statement_type, domain="academics",
+    )
+    assert validate_output(raw, message, now=NOW).candidates == ()
+
+
+@pytest.mark.parametrize(
+    ("message", "value", "topic"),
+    [
+        ("I find fractions hard", "finds fractions hard", "fractions"),
+        ("I struggle with algebra", "struggles with algebra", "algebra"),
+        ("mujhe algebra mushkil lagta hai", "algebra", "algebra"),
+    ],
+)
+def test_a_stated_difficulty_is_kept_as_its_topic(message: str, value: str, topic: str) -> None:
+    raw = _raw_candidate(
+        kind="difficulty", key=value, value=value, quote=message, domain="academics",
+    )
+    (kept,) = validate_output(raw, message, now=NOW).candidates
+    assert (kept.value, kept.norm_key, kept.status) == (topic, topic, "active")
+
+
+def test_the_prompt_says_only_recent_topic_difficulties() -> None:
+    """A learned difficulty not mentioned for 30 days is left out; one saved before the topic
+    rule ("asks for clarification ...") is never said; one typed into the profile stays."""
+    store = SqliteTutorStore(":memory:")
+    profile = ProfileService(store).create("Asha", 9)
+    today = datetime.now(UTC)
+    for memory_id, value, days, creator in (
+        ("d-new", "finds fractions hard", 2, "llm"),
+        ("d-old", "algebra", 45, "llm"),
+        ("d-behaviour", "asks for clarification about protons and neutrons", 1, "llm"),
+        ("d-typed", "graphs", 90, "user"),
+    ):
+        stamp = (today - timedelta(days=days)).isoformat()
+        store._conn.execute(
+            "INSERT INTO student_memory (memory_id, profile_id, kind, norm_key, value, "
+            "persistence, status, confidence, domain, domain_source, evidence_count, "
+            "source_turn_id, first_seen_at, last_seen_at, expires_at, created_by) "
+            "VALUES (?, ?, 'difficulty', ?, ?, 'persistent', 'active', 0.9, 'academics', "
+            "'llm', 1, NULL, ?, ?, NULL, ?)",
+            (memory_id, profile.profile_id, value, value, stamp, stamp, creator),
+        )
+
+    told = store.profile_for_prompt(profile.profile_id)
+
+    assert set(told.difficulties) == {"fractions", "graphs"}

@@ -77,6 +77,7 @@ from ai_tutor.tutor.interactions import (
     is_question,
     is_short_reply,
 )
+from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
 from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
@@ -603,14 +604,20 @@ class TurnService:
                     if topic
                     else turn.question
                 )
-                # DeepSeek reads the earlier question in its own history when it is there, so it
-                # gets the student's words alone; the wrapper only when the history has not got it.
-                online_asked = (
-                    turn.question
-                    if topic and self._policy.online is not None
+                # DeepSeek's user message is only the student's words: what the app adds goes in
+                # the system message's <app_note>, so a student cannot pass for the app. The
+                # earlier question is named there only when its history has not got it.
+                # An older set has no <app_note>, and gets them in the question as before.
+                noted = _takes_app_note(self._online_templates)
+                in_history = bool(
+                    topic and self._policy.online is not None
                     and _in_history(topic, earlier, self._policy.online.context.history_turns)
-                    else question
                 )
+                online_notes: list[str] = []
+                if topic and not in_history and noted:
+                    online_notes.append(
+                        f"This message follows up the student's earlier question: {topic.question}"
+                    )
                 # A weak crisis match: answered as usual, and the model is asked to be kind and
                 # to point to a trusted adult (guardrails CARE_NOTE).
                 care = turn.check.crisis == "weak"
@@ -618,20 +625,31 @@ class TurnService:
                 # likes it explained. The online model teaches: the whole profile, and a practice
                 # question now and then.
                 offline_student = turn.student.offline()
-                local_question = online_question = question
+                online_question = turn.question
                 if turn.practice_answer:
                     # The student's own answer (the stored question) is never put to the model.
-                    local_question = online_question = (
+                    local_question = (
                         f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
                     )
+                    if noted:
+                        online_question = "Show me the right answer to the practice question."
+                        online_notes = [PRACTICE_NOTE]
+                    else:
+                        online_question = local_question
                 else:
                     styled = interaction in STYLED
+                    # The laptop's small model follows best what it reads last, so its reminders
+                    # stay right after the question.
                     local_question = _with_reminders(
                         question, offline_student.reminder if styled else "", concept
                     )
-                    # DeepSeek: only the reviewed correction. The profile and style are in its
-                    # system message, cached, so nothing of the app's is added to the question.
-                    online_question = _with_reminders(online_asked, "", concept)
+                    # DeepSeek: the profile and style are in its system message, cached.
+                    if not noted:
+                        asked = turn.question if in_history else question
+                        online_question = _with_reminders(asked, "", concept)
+                    elif correction := _correction(concept):
+                        online_notes.append(correction)
+                online_note = "\n".join(online_notes)
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
                     offline_student, notes, interaction, care=care,
@@ -652,6 +670,7 @@ class TurnService:
                         notes,
                         interaction,
                         care=care,
+                        app_note=redact(online_note).text if online_note else "",
                     )
                 request = replace(local.request, online=online.request if online else None)
                 used = local
@@ -680,6 +699,9 @@ class TurnService:
                 practice = PracticeFilter(
                     cut=not turn.practice_answer, about=_topic_words(turn, topic, sent)
                 )
+                # A closing offer that repeats the previous reply's is dropped
+                # (tutor/closings.py); only an offer-like last sentence is held back.
+                closing = ClosingFilter(_last_answer(earlier))
                 # L4: each sentence is checked before it is shown or spoken (guardrails/output.py).
                 # Curriculum words are allowed when the student's class teaches them, or the
                 # passages either model was given use them.
@@ -699,6 +721,7 @@ class TurnService:
                     held = practice.feed(
                         opener.feed(marker.flush()) + opener.flush()
                     ) + practice.flush(keep_question=keep_question)
+                    held = closing.feed(held) + closing.flush()
                     return checked.feed(held) + checked.flush()
 
                 def card_after() -> SupportCardShown:
@@ -719,7 +742,9 @@ class TurnService:
                         async for event in stream:
                             if isinstance(event, TextDelta):
                                 visible = marker.feed(event.text)
-                                if text := checked.feed(practice.feed(opener.feed(visible))):
+                                if text := checked.feed(
+                                    closing.feed(practice.feed(opener.feed(visible)))
+                                ):
                                     meter.token()
                                     parts.append(text)
                                     yield AnswerDelta(text)
@@ -776,6 +801,10 @@ class TurnService:
                 if opener.removed:
                     log_event(
                         logger, "turn.opener_dropped", removed_chars=len(opener.removed)
+                    )
+                if closing.removed:
+                    log_event(
+                        logger, "turn.repeated_offer_dropped", removed_chars=len(closing.removed)
                     )
 
                 if withdrawn is not None:
@@ -978,6 +1007,7 @@ class TurnService:
         interaction: str = "",
         *,
         care: bool = False,
+        app_note: str = "",
     ) -> _Prompt:
         turns = policy.context.history_turns
         exchanges = [
@@ -1000,6 +1030,7 @@ class TurnService:
             student=student,
             teaching_notes=notes,
             interaction=interaction,
+            app_note=app_note,
         )
         if care:
             # After everything the template set wrote, so the primed prefix still matches.
@@ -1040,6 +1071,7 @@ class TurnService:
             "turn.app_block",
             valid=True,
             practice=block.practice_question is not None,
+            practice_dropped=block.question_dropped,
             excerpts_used=used,
             excerpts_invalid=len(block.excerpts_used) - len(used),
             excerpts_sent=len(passages),
@@ -1376,6 +1408,12 @@ def _card_language(turn: AcceptedTurn) -> Literal["en", "hi"]:
     return "en"
 
 
+def _last_answer(earlier: Sequence[PastTurn]) -> str | None:
+    """The previous reply in the chat, as the student saw it; None when there is none."""
+    last = earlier[-1] if earlier else None
+    return last.answer if last and last.status == "completed" else None
+
+
 def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> bool:
     """`topic` is one of the exchanges a prompt's history holds (TurnService._prompt)."""
     shown = earlier[-turns:] if turns else ()
@@ -1388,11 +1426,21 @@ def _with_reminders(question: str, reminder: str, concept: Any) -> str:
     """The question with, right after it where a small model follows best, how the student
     wants it and the reviewed correction of the concept's common mistakes, so the explanation
     does not repeat them."""
-    reminders = [reminder] if reminder else []
-    if concept is not None and concept.misconceptions:
-        remember = " ".join(right for _, right in concept.misconceptions)
-        reminders.append(f"Keep to the teaching notes. Remember: {remember}")
+    reminders = [r for r in (reminder, _correction(concept)) if r]
     return f"{question}\n\n({' '.join(reminders)})" if reminders else question
+
+
+def _takes_app_note(templates: TemplateSet | None) -> bool:
+    """Whether the set's context has an <app_note> for what the app adds to a message."""
+    return templates is not None and "{app_note}" in templates.context
+
+
+def _correction(concept: Any) -> str:
+    """The reviewed correction of the concept's common mistakes; "" when it has none."""
+    if concept is None or not concept.misconceptions:
+        return ""
+    remember = " ".join(right for _, right in concept.misconceptions)
+    return f"Keep to the teaching notes. Remember: {remember}"
 
 
 def _topic_words(

@@ -116,6 +116,16 @@ def practice_question(answer: str) -> str | None:
     return question
 
 
+# A practice question that asks two things ("Which element is it, and what is its mass
+# number?"): it has no one short answer, so the card could not take it. Two question marks, or a
+# second question word joined on with "and" or "also".
+_TWO_ASKS = re.compile(
+    r"\?.*\?|\b(?:and|also)\s+(?:what|which|how|why|when|where|who|whose|name|state|give|"
+    r"find|calculate|explain|write)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 @dataclass(frozen=True)
 class AppBlock:
     """What an online answer tells the app at its end, after the answer the student reads.
@@ -123,6 +133,8 @@ class AppBlock:
 
     practice_question: str | None = None  # as practice_question() would read it back
     excerpts_used: tuple[int, ...] = ()  # the excerpt numbers ([1], [2]) it says it used
+    # Why a practice question it wrote was not kept, for the log: "two_asks".
+    question_dropped: str | None = None
 
 
 def read_app_block(text: str) -> AppBlock | None:
@@ -141,13 +153,16 @@ def read_app_block(text: str) -> AppBlock | None:
     question = (
         practice_question(f"Practice question: {asked}") if isinstance(asked, str) else None
     )
+    dropped = None
+    if question is not None and _TWO_ASKS.search(question):
+        question, dropped = None, "two_asks"
     used = data.get("excerpts_used")
     numbers = (
         {n for n in used if isinstance(n, int) and not isinstance(n, bool) and n > 0}
         if isinstance(used, list)
         else set()
     )
-    return AppBlock(question, tuple(sorted(numbers)))
+    return AppBlock(question, tuple(sorted(numbers)), dropped)
 
 
 class PracticeFilter:

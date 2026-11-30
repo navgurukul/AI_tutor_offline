@@ -66,6 +66,37 @@ _TEMPORARY_GOAL = re.compile(
     re.IGNORECASE,
 )
 
+# A difficulty is a topic the student says, in their own words, they find hard ("I find
+# fractions hard"), never what they did in a chat: one "explain it differently" once became
+# "Finds hard: asks for clarification about protons and neutrons", and every later answer was
+# told the student found it hard (30 Nov 2026).
+_HARD_WORDS = re.compile(
+    r"\b(?:hard|difficult|tough|tricky|confus\w*|struggl\w*|trouble|weak\s+(?:at|in)|"
+    r"mushkil\w*|kathin|dikkat|samajh\s+nahi|nahi\s+samajh)",
+    re.IGNORECASE,
+)
+_BEHAVIOUR = re.compile(
+    r"\b(?:asks?|asked|asking|requests?|requested|clarif\w*|explain\w*|again|differently|"
+    r"simpler|repeat\w*|re-?explain\w*)\b",
+    re.IGNORECASE,
+)
+_DIFFICULTY_WRAP = re.compile(
+    r"^(?:the\s+)?(?:student\s+)?(?:finds?|found|is\s+finding|struggles?\s+(?:with|in)|"
+    r"has\s+(?:trouble|difficulty)\s+(?:with|in)|is\s+weak\s+(?:at|in))\s+"
+    r"|\s+(?:is\s+|are\s+)?(?:very\s+|really\s+|quite\s+)?"
+    r"(?:hard|difficult|tough|tricky|confusing)(?:\s+for\s+(?:me|them|the\s+student))?\.?$",
+    re.IGNORECASE,
+)
+
+
+def difficulty_topic(value: str) -> str | None:
+    """The topic a learned difficulty names ("finds fractions hard": "fractions"); None when it
+    says what the student did ("asks for clarification about protons") instead of a topic."""
+    if _BEHAVIOUR.search(value):
+        return None
+    topic = " ".join(_DIFFICULTY_WRAP.sub("", value.strip()).split()).strip(" .")
+    return topic or None
+
 
 def validate_output(
     raw: str,
@@ -217,6 +248,14 @@ def _candidate(
         if statement_type == "event" or kind == "event" or _PAST_EVENT.search(quote)
         else kind
     )
+    if kind == "difficulty":
+        # Only from the student's own words that something is hard, and stored as its topic.
+        if statement_type != "explicit_self_report" or not _HARD_WORDS.search(quote):
+            return None
+        topic = difficulty_topic(normalized_value)
+        if topic is None:
+            return None
+        normalized_value, normalized_key = topic, topic.lower()[:40].rstrip()
     expires_at: datetime | None = None
     if kind == "event":
         persistence = "temporary"

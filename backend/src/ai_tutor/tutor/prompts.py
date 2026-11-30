@@ -147,7 +147,7 @@ _SYSTEM_FIELDS = frozenset({"grade", "subject"})
 _CONTEXT_FIELDS = frozenset(
     {
         "excerpts", "history", "user_message", "student", "teaching_style", "language",
-        "teaching_notes", "interaction", "profile",
+        "teaching_notes", "interaction", "profile", "app_note",
     }
 )
 
@@ -193,9 +193,13 @@ def build_messages(
     student: StudentContext | None = None,
     teaching_notes: str = "",
     interaction: str = "",
+    app_note: str = "",
 ) -> list[ChatMessage]:
     """With no subject, the template's sentence that names it is left out. `interaction` names
-    how to reply (tutor/interactions.py); a set without interactions ignores it."""
+    how to reply (tutor/interactions.py); a set without interactions ignores it. `app_note` is
+    what the app itself tells the model about this message (the question a follow-up is about,
+    the reviewed correction), kept out of the student's message so that message is only the
+    student's; a set whose context does not name {app_note} ignores it."""
     told = student or StudentContext()
     values = {
         "excerpts": excerpts,
@@ -207,6 +211,7 @@ def build_messages(
         "language": told.language,
         "teaching_notes": teaching_notes,
         "interaction": _interaction(templates, interaction),
+        "app_note": app_note,
     }
     layout = templates.context
     if templates.drops_empty:

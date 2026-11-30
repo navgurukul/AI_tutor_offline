@@ -77,7 +77,7 @@ class TurnTimings(BaseModel):
     total_ms: int | None = None
 
 
-Guardrail = Literal["crisis_card", "withdrawn", "refused"]
+Guardrail = Literal["crisis_card", "distress_card", "withdrawn", "refused"]
 
 
 class Helpline(BaseModel):
@@ -87,8 +87,8 @@ class Helpline(BaseModel):
 
 
 class SupportCard(BaseModel):
-    """The crisis support card, shown in place of an answer. Every word is from the app's
-    reviewed helplines file, never from a model."""
+    """The crisis support card, shown in place of an answer or under it. Every word is from the
+    app's reviewed helplines file, never from a model."""
 
     language: Literal["en", "hi"]
     title: str
@@ -120,12 +120,16 @@ class Turn(BaseModel):
     guardrail: Guardrail | None = Field(
         default=None,
         description="How a guardrail changed the answer: crisis_card (the support card instead "
-        "of an answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` "
-        "is the reply that replaced it) or refused (the model refused; `answer` is the safe "
-        "reply). null: the answer is the model's.",
+        "of an answer; `answer` is the card as text), distress_card (the model sensed distress: "
+        "the support card under the answer, which is the model's, or its safe reply if it was "
+        "also withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced "
+        "it) or refused (the model refused; `answer` is the safe reply). null: the answer is the "
+        "model's.",
     )
     support_card: SupportCard | None = Field(
-        default=None, description="With guardrail crisis_card: the card to show."
+        default=None,
+        description="With guardrail crisis_card, the card to show in place of the answer; with "
+        "distress_card, the card to show under it.",
     )
 
 
@@ -172,6 +176,12 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
 
 class SupportCardEvent(BaseModel):  # support.card
     card: SupportCard
+    after_answer: bool = Field(
+        default=False,
+        description="false: in place of the answer (the message matched the crisis list, no "
+        "model was asked). true: under the answer that streamed before it, which stays (the "
+        "model sensed distress).",
+    )
 
 
 class PersonalDetailsEvent(BaseModel):  # personal_details.noted

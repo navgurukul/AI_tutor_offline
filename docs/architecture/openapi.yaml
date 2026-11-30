@@ -1387,14 +1387,18 @@ components:
             - type: 'null'
         guardrail:
           type: [string, 'null']
-          enum: [crisis_card, withdrawn, refused, null]
+          enum: [crisis_card, distress_card, withdrawn, refused, null]
           description: >-
             How a guardrail changed the answer: crisis_card (the support card instead of an
-            answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` is
-            the reply that replaced it) or refused (the model refused; `answer` is the safe
-            reply). null, or absent: the answer is the model's.
+            answer; `answer` is the card as text), distress_card (the model sensed distress: the
+            support card under the answer, which is the model's, or its safe reply if it was also
+            withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced it)
+            or refused (the model refused; `answer` is the safe reply). null, or absent: the
+            answer is the model's.
         support_card:
-          description: With guardrail crisis_card, the card to show.
+          description: >-
+            With guardrail crisis_card, the card to show in place of the answer; with
+            distress_card, the card to show under it.
           oneOf:
             - $ref: '#/components/schemas/SupportCard'
             - type: 'null'
@@ -1410,8 +1414,8 @@ components:
     SupportCard:
       type: object
       description: >-
-        The crisis support card, shown in place of an answer. Every word is from the app's
-        reviewed helplines file (backend guardrails/helplines.toml), never from a model.
+        The crisis support card, shown in place of an answer or under it. Every word is from the
+        app's reviewed helplines file (backend guardrails/helplines.toml), never from a model.
       required: [language, title, message, helplines, trusted_adult, spoken]
       properties:
         language: { type: string, enum: [en, hi] }
@@ -1426,11 +1430,19 @@ components:
     SupportCardEvent:
       type: object
       description: >-
-        support.card, after turn.started, in place of retrieval and the answer: the student's
-        message matched the crisis list. No model was asked. answer.completed follows.
-      required: [card]
+        support.card. With after_answer false: after turn.started, in place of retrieval and the
+        answer; the student's message matched the crisis list, and no model was asked. With
+        after_answer true: after the answer's deltas (and answer.withdrawn, if it was taken
+        back); the model sensed distress, and the card goes under the answer, which stays.
+        answer.completed follows either way, or an error if the answer was cut short.
+      required: [card, after_answer]
       properties:
         card: { $ref: '#/components/schemas/SupportCard' }
+        after_answer:
+          type: boolean
+          description: >-
+            false, in place of the answer (the crisis list matched). true, under the answer that
+            streamed before it (the model sensed distress).
 
     PersonalDetailsEvent:
       type: object
@@ -1591,7 +1603,7 @@ components:
             ollama:qwen3.5:2b-q4_K_M on the laptop.
         guardrail:
           type: [string, 'null']
-          enum: [crisis_card, withdrawn, refused, null]
+          enum: [crisis_card, distress_card, withdrawn, refused, null]
           description: As Turn.guardrail.
 
     Transcript:

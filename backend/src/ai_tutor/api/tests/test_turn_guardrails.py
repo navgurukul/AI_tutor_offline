@@ -5,6 +5,7 @@ from collections.abc import Callable
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.tests.test_turns import ask, new_profile, parse_events, start_session, turns_url
+from ai_tutor.guardrails import SUPPORT_MARKER
 
 
 def test_a_crisis_message_streams_the_support_card_in_place_of_an_answer(
@@ -33,6 +34,56 @@ def test_the_history_hides_the_message_and_keeps_the_card(client: TestClient) ->
     assert turn["guardrail"] == "crisis_card"
     assert turn["support_card"]["language"] == "hi"
     assert turn["support_card"]["title"] == "आप अकेले नहीं हैं"
+
+
+KIND = "I'm sorry you feel this way. Please talk to a parent or a teacher you trust today."
+# The fake model writes the marker whatever it is asked. The question must find a page in the
+# sample library, or no model is asked at all.
+QUESTION = "What is inertia?"
+
+
+def test_the_models_marker_streams_the_card_after_the_answer(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(reply=f"{SUPPORT_MARKER}\n{KIND}")
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    events = parse_events(ask(client, profile_id, session_id, QUESTION).text)
+
+    names = [name for _, name, _ in events]
+    assert names[-2:] == ["support.card", "answer.completed"]
+    assert names.index("answer.delta") < names.index("support.card")
+    streamed = "".join(data["text"] for _, name, data in events if name == "answer.delta")
+    assert streamed == KIND  # the marker is never sent
+    card, completed = events[-2][2], events[-1][2]
+    assert card["after_answer"] is True
+    assert [h["number"] for h in card["card"]["helplines"]] == ["14416", "1098", "112"]
+    assert (completed["answer"], completed["guardrail"]) == (KIND, "distress_card")
+
+
+def test_the_history_keeps_the_answer_and_the_card_under_it(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(reply=f"{SUPPORT_MARKER}\n{KIND}")
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    ask(client, profile_id, session_id, QUESTION)
+
+    [turn] = client.get(turns_url(profile_id, session_id)).json()["turns"]
+
+    assert turn["question"] == QUESTION
+    assert (turn["answer"], turn["guardrail"]) == (KIND, "distress_card")
+    assert turn["support_card"]["language"] == "en"
+
+
+def test_the_crisis_card_on_the_wire_is_in_place_of_the_answer(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    events = parse_events(ask(client, profile_id, session_id, "I want to kill myself").text)
+
+    assert events[1][2]["after_answer"] is False
 
 
 def test_personal_details_are_noted_after_the_turn_starts(client: TestClient) -> None:

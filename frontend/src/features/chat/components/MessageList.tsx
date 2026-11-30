@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
@@ -10,6 +10,12 @@ import SupportCard from './SupportCard';
 import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
+
+/** The support card under an answer, as the voice reads it: its own id, so reading the numbers
+ * again doesn't highlight the answer's words. */
+function cardUnder(message: ChatMessage): ChatMessage {
+  return { ...message, id: `${message.id}:card`, text: message.supportCardAfter?.spoken ?? '' };
+}
 
 interface MessageListProps {
   conversationId?: string | null;
@@ -221,26 +227,37 @@ export function MessageList({
               onStop={onStopSpeaking}
             />
           ) : (
-            <TutorAnswer
-              key={message.id}
-              text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
-              source={message.source}
-              fresh={!known.has(message.id)}
-              model={message.model}
-              speaking={message.id === speakingId}
-              spokenWord={spokenWord}
-              onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
-              onStop={onStopSpeaking}
-              // A withdrawn answer's replacement has nothing to simplify.
-              onExplainSimpler={
-                onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
-              }
-              busy={busy}
-              beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}
-              withdrawn={message.withdrawn}
-              fading={message.fading}
-              note={message.note}
-            />
+            <Fragment key={message.id}>
+              <TutorAnswer
+                text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
+                source={message.source}
+                fresh={!known.has(message.id)}
+                model={message.model}
+                speaking={message.id === speakingId}
+                spokenWord={spokenWord}
+                onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
+                onStop={onStopSpeaking}
+                // A withdrawn answer's replacement has nothing to simplify.
+                onExplainSimpler={
+                  onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
+                }
+                busy={busy}
+                beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}
+                withdrawn={message.withdrawn}
+                fading={message.fading}
+                note={message.note}
+              />
+              {message.supportCardAfter && (
+                // Under the answer: the model sensed distress.
+                <SupportCard
+                  card={message.supportCardAfter}
+                  fresh={!known.has(message.id)}
+                  speaking={cardUnder(message).id === speakingId}
+                  onReadAgain={onSpeak ? () => onSpeak(cardUnder(message)) : undefined}
+                  onStop={onStopSpeaking}
+                />
+              )}
+            </Fragment>
           ),
         )}
 

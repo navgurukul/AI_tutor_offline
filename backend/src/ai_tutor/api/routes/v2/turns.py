@@ -8,7 +8,7 @@ import itertools
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import Literal, assert_never
+from typing import assert_never, get_args
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -24,6 +24,7 @@ from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     AnswerDeltaEvent,
     AnswerWithdrawnEvent,
+    Guardrail,
     Helpline,
     NextQuestions,
     PersonalDetailsEvent,
@@ -394,7 +395,9 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
         case tutor.AnswerDelta():
             return "answer.delta", AnswerDeltaEvent(text=event.text)
         case tutor.SupportCardShown():
-            return "support.card", SupportCardEvent(card=_card(event.card))
+            return "support.card", SupportCardEvent(
+                card=_card(event.card), after_answer=event.after_answer
+            )
         case tutor.PersonalDetailsNoted():
             return "personal_details.noted", PersonalDetailsEvent(
                 note=event.note,
@@ -466,17 +469,18 @@ def _turn(past: tutor.PastTurn) -> Turn:
     )
 
 
-def _guardrail(stored: str | None) -> Literal["crisis_card", "withdrawn", "refused"] | None:
+def _guardrail(stored: str | None) -> Guardrail | None:
     """PastTurn.guardrail on the wire: "crisis_card:hi" is crisis_card."""
     if stored is None:
         return None
     kind = stored.split(":", 1)[0]
-    return kind if kind in ("crisis_card", "withdrawn", "refused") else None  # type: ignore[return-value]
+    return kind if kind in get_args(Guardrail) else None  # type: ignore[return-value]
 
 
 def _stored_card(stored: str | None) -> SupportCard | None:
-    """The card a crisis turn showed, in its language, from today's helplines file."""
-    if stored is None or not stored.startswith("crisis_card"):
+    """The card a turn showed, in place of its answer or under it, in its language, from
+    today's helplines file."""
+    if stored is None or stored.split(":", 1)[0] not in ("crisis_card", "distress_card"):
         return None
     language = "hi" if stored.endswith(":hi") else "en"
     return _card(support_card(language))

@@ -1069,8 +1069,7 @@ async def test_a_practice_question_from_the_laptops_model_is_dropped() -> None:
 
 BLOCK_REPLY = (
     "Inertia is the tendency of an object to stay in its state of rest or motion.\n"
-    '<<<APP\n{"practice_question": "What is its state at the top?", "excerpts_used": [1], '
-    '"distress": false}'
+    '<<<APP\n{"practice_question": "What is its state at the top?", "excerpts_used": [1]}'
 )
 
 

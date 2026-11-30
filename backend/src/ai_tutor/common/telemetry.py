@@ -52,7 +52,8 @@ class TurnRecord:
     interaction: str | None = None  # how the tutor was told to reply (tutor/interactions.py)
     # What the guardrails found, as labels only, never text: on the question ("crisis_strong",
     # "crisis_weak", "rule_change", "personal_details") and on the answer ("withdrawn",
-    # "refused", "dropped_contact").
+    # "refused", "dropped_contact", "distress_card": the model wrote the support marker, which
+    # outranks the others).
     guardrail_in: str | None = None
     guardrail_out: str | None = None
 

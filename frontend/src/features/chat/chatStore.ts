@@ -52,7 +52,9 @@ function turnMessages(turn: Turn): ChatMessage[] {
   const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
   if (turn.answer) {
     const [first] = turn.sources;
-    const card = turn.support_card ?? undefined;
+    // In place of the answer (the crisis list matched), or under it (the model sensed distress).
+    const card = turn.guardrail === 'crisis_card' ? (turn.support_card ?? undefined) : undefined;
+    const cardAfter = turn.guardrail === 'distress_card' ? (turn.support_card ?? undefined) : undefined;
     messages.push({
       id: turn.turn_id,
       turnId: turn.turn_id,
@@ -60,6 +62,7 @@ function turnMessages(turn: Turn): ChatMessage[] {
       // A support card is read aloud from its own script, the numbers digit by digit.
       text: card ? card.spoken : turn.answer,
       supportCard: card,
+      supportCardAfter: cardAfter,
       withdrawn: turn.guardrail === 'withdrawn' || turn.guardrail === 'refused' || undefined,
       source: card ? undefined : first ? formatSource(first) : undefined,
       rawSources: turn.sources,
@@ -449,6 +452,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // The guardrails (docs/architecture/Guardrails for Online Answers.md, 5).
     let turnId: string | undefined;
     let supportCard: SupportCard | undefined;
+    let supportCardAfter: SupportCard | undefined;
     let withdrawn = false;
     let fading = false;
     let note: string | undefined;
@@ -463,6 +467,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         rawSources,
         model: supportCard ? undefined : answeredBy,
         supportCard,
+        supportCardAfter,
         withdrawn: withdrawn || undefined,
         fading: fading || undefined,
         note,
@@ -520,6 +525,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             setRetryAllowed(true);
           }
           speech?.beginTurn(event.data.turn_id);
+        } else if (event.type === 'support.card' && event.data.after_answer) {
+          // Under the answer, which stays: the model sensed distress. Read after the answer.
+          supportCardAfter = event.data.card;
+          setPhase('answering');
+          setThinking(null);
+          showAnswer();
+          await speech?.push(` ${event.data.card.spoken}`);
         } else if (event.type === 'support.card') {
           // In place of an answer: no model wrote it, and it is read aloud from its script.
           supportCard = event.data.card;

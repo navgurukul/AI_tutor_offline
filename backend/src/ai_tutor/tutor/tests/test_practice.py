@@ -249,7 +249,7 @@ def test_a_practice_question_heading_is_found_wherever_a_chunk_ends() -> None:
 BODY = "Inertia keeps things moving until a force stops them."
 BLOCK = (
     '\n<<<APP\n{"practice_question": "Which has more inertia, a cat or an elephant?", '
-    '"excerpts_used": [1, 3], "distress": false}'
+    '"excerpts_used": [1, 3]}'
 )
 
 
@@ -269,7 +269,7 @@ def test_the_app_block_is_never_shown_and_its_question_gets_codes_heading() -> N
         assert shown == BODY + "\n\nPractice question: " + QUESTION, size
         assert "Practice question" not in streamed, size  # added only once the answer ends
         assert practice_question(shown) == QUESTION  # the app finds it as it always has
-        assert practice.block == AppBlock(QUESTION, (1, 3), False)
+        assert practice.block == AppBlock(QUESTION, (1, 3))
 
 
 def test_without_an_app_block_the_answer_is_left_as_it_is() -> None:
@@ -298,7 +298,7 @@ def test_a_broken_app_block_is_still_never_shown_and_gives_no_question(tail: str
 
 
 def test_an_app_block_without_its_marker_or_in_a_code_fence_is_still_never_shown() -> None:
-    bare = BODY + '\n{"practice_question": null, "excerpts_used": [], "distress": false}'
+    bare = BODY + '\n{"practice_question": null, "excerpts_used": []}'
     fenced = BODY + '\n```json\n{"practice_question": null, "excerpts_used": [2]}\n```'
     for text in (bare, fenced):
         for size in (1, 3, 1000):
@@ -349,9 +349,9 @@ def test_the_app_block_is_never_shown_even_in_the_turn_that_explains_the_answer(
 def test_only_valid_fields_of_the_app_block_are_kept() -> None:
     block = read_app_block(
         '<<<APP {"practice_question": "Name it. (Answer: mass)", '
-        '"excerpts_used": [2, 0, -1, "3", true, 2, 1.5], "distress": "yes"}'
+        '"excerpts_used": [2, 0, -1, "3", true, 2, 1.5]}'
     )
-    assert block == AppBlock(None, (2,), None)  # no "?": not a question the card can ask
+    assert block == AppBlock(None, (2,))  # no "?": not a question the card can ask
 
     given_away = read_app_block('{"practice_question": "What is it? (Short answer: mass)"}')
     assert given_away is not None and given_away.practice_question == "What is it?"

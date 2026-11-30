@@ -23,6 +23,8 @@ export interface ChatMessage {
   small?: boolean;
   // The crisis support card, shown instead of an answer. `text` is then what the voice reads.
   supportCard?: SupportCard;
+  // The same card, shown under the answer: the model sensed distress. `text` is the answer.
+  supportCardAfter?: SupportCard;
   // A guardrail took the model's answer back; `text` is the reply that replaced it.
   withdrawn?: boolean;
   // The answer is fading out, just before it is replaced.

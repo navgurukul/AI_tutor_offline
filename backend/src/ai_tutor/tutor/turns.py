@@ -56,6 +56,7 @@ from ai_tutor.guardrails import (
     OutputFilter,
     Redactor,
     SupportCard,
+    SupportMarker,
     check_question,
     computer_name,
     stated_names,
@@ -223,10 +224,13 @@ class AnswerDelta:
 
 @dataclass(frozen=True)
 class SupportCardShown:
-    """In place of an answer: the student's message matched the crisis list (guardrails L1).
-    No model is asked. The turn then ends with AnswerFinished, whose answer is the card's text."""
+    """The crisis support card. In place of an answer when the student's message matched the
+    crisis list (guardrails L1): no model is asked, and the turn ends with AnswerFinished, whose
+    answer is the card's text. Or, `after_answer`, under the answer when the model wrote the
+    support marker (guardrails/marker.py): the answer stays, and AnswerFinished follows."""
 
     card: SupportCard
+    after_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -685,19 +689,37 @@ class TurnService:
                     excerpts=" ".join(passage.text for passage in given),
                 )
                 withdrawn: AnswerWithdrawn | None = None
+                # The model's own sign that the student may need help (guardrails/marker.py):
+                # stripped first, so no other filter and never the student sees it. The card then
+                # follows the answer, whatever L1 found.
+                marker = SupportMarker()
 
                 def rest(keep_question: bool) -> str:
                     # The practice question, held back to the end, is checked like the rest.
-                    held = practice.feed(opener.flush()) + practice.flush(
-                        keep_question=keep_question
-                    )
+                    held = practice.feed(
+                        opener.feed(marker.flush()) + opener.flush()
+                    ) + practice.flush(keep_question=keep_question)
                     return checked.feed(held) + checked.flush()
+
+                def card_after() -> SupportCardShown:
+                    nonlocal guardrail
+                    card = support_card(_card_language(turn))
+                    guardrail = f"distress_card:{card.language}"
+                    # Over withdrawn or dropped_contact: a card shown is what the gate counts.
+                    meter.guardrail_out = "distress_card"
+                    # Labels only. crisis_list None: a distress the lists missed, for review.
+                    log_event(
+                        logger, "guardrail.distress_flagged",
+                        language=card.language, crisis_list=turn.check.crisis,
+                    )
+                    return SupportCardShown(card, after_answer=True)
 
                 try:
                     async with aclosing(self._chat.stream(request)) as stream:
                         async for event in stream:
                             if isinstance(event, TextDelta):
-                                if text := checked.feed(practice.feed(opener.feed(event.text))):
+                                visible = marker.feed(event.text)
+                                if text := checked.feed(practice.feed(opener.feed(visible))):
                                     meter.token()
                                     parts.append(text)
                                     yield AnswerDelta(text)
@@ -711,11 +733,14 @@ class TurnService:
                         WITHDRAWN_REPLY if parts else REFUSED_REPLY, "refused"
                     )
                 except TutorError:
-                    # The words so far still reach the student before the error does.
+                    # The words so far still reach the student before the error does, and so
+                    # does the card the model asked for.
                     if text := rest(keep_question=False):
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
+                    if marker.found:
+                        yield card_after()
                     raise
                 # A practice question is the online tutor's, and only now and then: for a new
                 # question, not a follow-up or an app button's, and not right after another one.
@@ -765,6 +790,9 @@ class TurnService:
                     )
                     parts[:] = [withdrawn.replacement]
                     yield withdrawn
+                    if marker.found:
+                        # The answer is gone, but the student it was for still gets the card.
+                        yield card_after()
                     # The model's own counts, when it got as far as giving them.
                     meter.finished(completed or Completed(_NO_USAGE, "stop"))
                     meter.status = "completed"
@@ -782,6 +810,8 @@ class TurnService:
                 if checked.dropped:
                     meter.guardrail_out = "dropped_contact"
                     log_event(logger, "guardrail.dropped", sentences=checked.dropped)
+                if marker.found:
+                    yield card_after()  # before a cut-short answer's error, too
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 
@@ -804,6 +834,7 @@ class TurnService:
                     completed.usage,
                     timings,
                     completed.model or self._chat.id,
+                    guardrail=guardrail,
                 )
             except TutorError as error:
                 meter.failed(error.code)
@@ -999,8 +1030,7 @@ class TurnService:
     def _log_app_block(block: AppBlock | None, passages: Sequence[Passage]) -> None:
         """What the online model's app block said, for the log only. Its excerpt numbers are
         kept only when they name an excerpt it was sent; the sources the student sees are still
-        the turn's pages. Its distress flag never decides anything: the crisis check on the
-        student's own message (guardrails) does, before any model runs."""
+        the turn's pages."""
         if block is None:
             log_event(logger, "turn.app_block", valid=False, level=logging.WARNING)
             return
@@ -1013,8 +1043,6 @@ class TurnService:
             excerpts_used=used,
             excerpts_invalid=len(block.excerpts_used) - len(used),
             excerpts_sent=len(passages),
-            distress=block.distress,
-            level=logging.WARNING if block.distress else logging.INFO,
         )
 
     def _last_asked_practice(self, turn: AcceptedTurn) -> bool:
@@ -1338,6 +1366,14 @@ class _TurnMeter:
 
     def _since_received(self, mark: float | None) -> int | None:
         return None if mark is None else _ms_since(self._turn.received, mark)
+
+
+def _card_language(turn: AcceptedTurn) -> Literal["en", "hi"]:
+    """The support card's language when the model asked for it: Hindi when L1 read the message
+    as Hindi (Devanagari or a Hinglish phrase), or the chat is in Hindi."""
+    if turn.check.language == "hi" or turn.session.language.split("-")[0].lower() == "hi":
+        return "hi"
+    return "en"
 
 
 def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> bool:

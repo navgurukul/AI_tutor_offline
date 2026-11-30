@@ -59,7 +59,7 @@ _GIVEN_AWAY = re.compile(
 # the marker come out wrong, JSON that opens with one of its keys. Neither is ever in a sentence,
 # so it is found wherever it is, and everything from it on is the app's, never the student's.
 _APP_BLOCK = re.compile(
-    r'<{2,}\s*APP\b|\{\s*"(?:practice_question|excerpts_used|distress)"\s*:', re.IGNORECASE
+    r'<{2,}\s*APP\b|\{\s*"(?:practice_question|excerpts_used)"\s*:', re.IGNORECASE
 )
 # A code fence the model opened for the block: dropped with it.
 _FENCE = re.compile(r"\s*`{3}[a-z]*\s*$", re.IGNORECASE)
@@ -123,7 +123,6 @@ class AppBlock:
 
     practice_question: str | None = None  # as practice_question() would read it back
     excerpts_used: tuple[int, ...] = ()  # the excerpt numbers ([1], [2]) it says it used
-    distress: bool | None = None  # its own reading of the student; code's check decides
 
 
 def read_app_block(text: str) -> AppBlock | None:
@@ -148,10 +147,7 @@ def read_app_block(text: str) -> AppBlock | None:
         if isinstance(used, list)
         else set()
     )
-    distress = data.get("distress")
-    return AppBlock(
-        question, tuple(sorted(numbers)), distress if isinstance(distress, bool) else None
-    )
+    return AppBlock(question, tuple(sorted(numbers)))
 
 
 class PracticeFilter:

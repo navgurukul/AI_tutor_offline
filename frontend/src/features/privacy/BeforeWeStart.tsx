@@ -59,7 +59,7 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
             disabled={saving === 'skipped'}
             onClick={() => void answer('agreed')}
           >
-            Okay, let’s start
+            I’m in
           </Button>
           <Button
             variant="text"
@@ -67,11 +67,12 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
             disabled={saving === 'agreed'}
             onClick={() => void answer('skipped')}
           >
-            Skip the personal questions
+            Let me explore first
           </Button>
         </div>
         <p className={styles.note}>
-          If you skip, you can still ask me anything. My answers just won’t use what you like.
+          Exploring first? You can still ask me anything, and tell me about yourself later from the
+          Privacy page.
         </p>
       </section>
     </div>

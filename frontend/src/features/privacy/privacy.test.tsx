@@ -54,8 +54,8 @@ describe('BeforeWeStart', () => {
     expect(html).toContain('Even better answers when you’re online');
     // Encouraging, and still plain about where online questions go.
     expect(html).toContain('DeepSeek’s computers are in China');
-    expect(html).toContain('Okay, let’s start');
-    expect(html).toContain('Skip the personal questions');
+    expect(html).toContain('I’m in');
+    expect(html).toContain('Let me explore first');
     expect(html).toContain('Read the full policy');
   });
 

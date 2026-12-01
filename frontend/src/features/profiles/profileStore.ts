@@ -3,7 +3,28 @@ import { createProfile, fetchProfiles, patchProfile, saveAboutMe, toUserProfile 
 import type { Profile, ProfileUpdate } from '../../api/types';
 import type { AboutMeInput, CreateProfileInput, UserProfile } from './profileTypes';
 
-const ACTIVE_PROFILE_KEY = 'ai_tutor_active_profile_id';
+export const ACTIVE_PROFILE_KEY = 'ai_tutor_active_profile_id';
+
+function readStoredProfileId(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(ACTIVE_PROFILE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredProfileId(profileId: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (profileId) {
+      localStorage.setItem(ACTIVE_PROFILE_KEY, profileId);
+    } else {
+      localStorage.removeItem(ACTIVE_PROFILE_KEY);
+    }
+  } catch {
+    // Ignore storage failures (e.g., private browsing quota or non-browser tests).
+  }
+}
 
 export interface ProfileStoreContextType {
   profiles: UserProfile[];
@@ -39,14 +60,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const list = await fetchProfiles();
       setProfiles(list);
 
-      const savedActiveId = localStorage.getItem(ACTIVE_PROFILE_KEY);
+      const savedActiveId = readStoredProfileId();
       if (savedActiveId) {
         const found = list.find((p) => p.id === savedActiveId);
         if (found) {
           setActiveProfileState(found);
         } else {
           setActiveProfileState(null);
-          localStorage.removeItem(ACTIVE_PROFILE_KEY);
+          writeStoredProfileId(null);
         }
       }
     } catch (err) {
@@ -63,11 +84,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const setActiveProfile = (profile: UserProfile | null) => {
     setActiveProfileState(profile);
-    if (profile) {
-      localStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
-    } else {
-      localStorage.removeItem(ACTIVE_PROFILE_KEY);
-    }
+    writeStoredProfileId(profile?.id ?? null);
   };
 
   const selectProfile = (profileId: string) => {

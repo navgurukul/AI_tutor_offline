@@ -116,6 +116,25 @@ def practice_question(answer: str) -> str | None:
     return question
 
 
+# How the history shows a practice question still waiting on the student's card. As the answer's
+# last line, "Tell me more about this" was read as about it, and DeepSeek solved it (3 of 3,
+# 1 Dec 2026: "11 + 12 = 23" while the card was open).
+OPEN_PRACTICE = (
+    "[On the student's practice card, not answered yet: {question} "
+    "Do not answer it, explain it or hint at it.]"
+)
+
+
+def marked_open_practice(answer: str) -> str:
+    """The answer as the history shows it while its practice question is still open: the
+    question kept, so it is not asked again, but marked as the card's, not the lesson's."""
+    question = practice_question(answer)
+    if question is None:
+        return answer
+    start = list(_PRACTICE.finditer(answer))[-1].start()
+    return f"{answer[:start].rstrip()}\n\n{OPEN_PRACTICE.format(question=question)}"
+
+
 # A practice question that asks two things ("Which element is it, and what is its mass
 # number?"): it has no one short answer, so the card could not take it. Two question marks, or a
 # second question word joined on with "and" or "also".
@@ -135,6 +154,20 @@ class AppBlock:
     excerpts_used: tuple[int, ...] = ()  # the excerpt numbers ([1], [2]) it says it used
     # Why a practice question it wrote was not kept, for the log: "two_asks".
     question_dropped: str | None = None
+
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_WORD = re.compile(r"[a-z]+")
+
+
+def same_kind(question: str, previous: str) -> bool:
+    """`question` is `previous` again with other numbers ("6 coulombs in 3 seconds", then "20
+    coulombs in 5 seconds"): most of their words, numbers aside, are the same. DeepSeek did it
+    3 of 3 times with the rule said and the earlier question in the history (1 Dec 2026). A
+    real next step ("how much charge passes?") shares a third of its words or less."""
+    words = [set(_WORD.findall(_NUMBER.sub("", text.lower()))) for text in (question, previous)]
+    union = words[0] | words[1]
+    return bool(union) and len(words[0] & words[1]) / len(union) >= 0.7
 
 
 def read_app_block(text: str) -> AppBlock | None:
@@ -178,7 +211,14 @@ class PracticeFilter:
     # Held back in case "Practice question:" or the app block starts across two chunks.
     _LOOKBEHIND = 40
 
-    def __init__(self, *, cut: bool = True, about: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self, *, cut: bool = True, about: frozenset[str] = frozenset(),
+        previous: str | None = None, repeat_offer: str | None = None,
+    ) -> None:
+        # The chat's last practice question: one that only changes its numbers is dropped, and
+        # the reply then ends with `repeat_offer` instead, when one is given.
+        self._previous = previous
+        self._repeat_offer = repeat_offer
         # Off for the turn that explains a practice question's answer: there the answer is the
         # point, and it must not be cut. The app block is still never shown.
         self._cut = cut
@@ -254,8 +294,14 @@ class PracticeFilter:
             self.dropped = self.offline = True
             self.removed = (self.removed + " " + asked).strip()
             return text
-        if not self._on_topic(asked):
+        if not self._on_topic(asked) or self._repeats(asked):
             self.dropped, self.removed = True, (self.removed + " " + asked).strip()
+            if self._repeat_offer and self._repeats(asked) and not text.rstrip().endswith("?"):
+                # The reply was written to end on the card: without it, it stops dead.
+                text = text.rstrip()
+                end = text or self._said
+                gap = "\n" * max(0, 2 - (len(end) - len(end.rstrip("\n"))))
+                return f"{text}{gap}{self._repeat_offer}"
             return text
         # Its own paragraph, as the app reads it, counting the newlines already streamed.
         text = text.rstrip()
@@ -275,7 +321,7 @@ class PracticeFilter:
             self.dropped = self.offline = True
             self.removed = cleaned.strip()
             return ""
-        if question is not None and not self._on_topic(question):
+        if question is not None and (not self._on_topic(question) or self._repeats(question)):
             # Not about what the student asked: better no question than an unrelated one.
             self.dropped, self.removed = True, cleaned.strip()
             return ""
@@ -285,6 +331,9 @@ class PracticeFilter:
         """It shares a word with what was asked, the pages' headings, or the explanation just
         given ("its state at the top" after "a state of rest or motion")."""
         return not self._about or bool(_stems(question) & (self._about | _stems(self._said)))
+
+    def _repeats(self, question: str) -> bool:
+        return self._previous is not None and same_kind(question, self._previous)
 
 
 def asked_in(question: str, answer: str) -> bool:

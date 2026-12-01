@@ -89,6 +89,29 @@ _DIFFICULTY_WRAP = re.compile(
 )
 
 
+# A request to the tutor is never a fact about the student: "What is the formula for electric
+# current?" was kept as the goal "wants the formula for electric current", and "Give me an
+# example of this from cricket" as the preference "wants examples from cricket", which then
+# pushed cricket into answers nobody asked it in (30 Nov 2026). Kept when the student also says
+# something about themselves ("I love cricket, can you use it?").
+_REQUEST = re.compile(
+    r"^\W*(?:please\s+)?(?:can|could|would|will)\s+you\b"
+    r"|^\W*(?:please\s+)?(?:give|tell|show|explain|teach|help|make|describe|define|solve|find|"
+    r"calculate|list|repeat)\b"
+    r"|^\W*(?:what|why|how|when|where|which|who|whose)\b"
+    r"|\?\W*$",
+    re.IGNORECASE,
+)
+_FIRST_PERSON = re.compile(
+    r"\b(?:i|i'm|im|i've|i'd|i'll|my|mine|myself|mujhe|mera|meri|mere|maine)\b", re.IGNORECASE
+)
+
+
+def is_request(quote: str) -> bool:
+    """A question or request to the tutor that says nothing about the student themselves."""
+    return bool(_REQUEST.search(quote.strip())) and not _FIRST_PERSON.search(quote)
+
+
 def difficulty_topic(value: str) -> str | None:
     """The topic a learned difficulty names ("finds fractions hard": "fractions"); None when it
     says what the student did ("asks for clarification about protons") instead of a topic."""
@@ -237,6 +260,8 @@ def _candidate(
     ):
         return None
     if _INSTRUCTION.search(normalized_value) or _INSTRUCTION.search(quote):
+        return None
+    if is_request(quote):
         return None
 
     score = min(1.0, max(0.0, float(confidence)))

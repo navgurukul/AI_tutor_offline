@@ -758,3 +758,28 @@ def test_the_prompt_says_only_recent_topic_difficulties() -> None:
     told = store.profile_for_prompt(profile.profile_id)
 
     assert set(told.difficulties) == {"fractions", "graphs"}
+
+
+@pytest.mark.parametrize(
+    ("message", "kind", "value"),
+    [
+        ("What is the formula for electric current?", "goal", "wants the formula for electric current"),
+        ("Give me an example of this from cricket.", "preference", "wants examples from cricket"),
+        ("Can you explain this simpler?", "preference", "wants simpler explanations"),
+        ("Tell me more about this.", "interest", "more detail"),
+    ],
+)
+def test_a_request_to_the_tutor_is_never_kept_as_a_fact(message: str, kind: str, value: str) -> None:
+    """30 Nov 2026: each of these was kept, and "wants examples from cricket" then put cricket
+    into answers that never asked for it."""
+    raw = _raw_candidate(kind=kind, key=value, value=value, quote=message, domain="other")
+    assert validate_output(raw, message, now=NOW).candidates == ()
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I love cricket", "I want to become a civil engineer", "I love cricket, can you use it?"],
+)
+def test_what_the_student_says_about_themselves_is_still_kept(message: str) -> None:
+    raw = _raw_candidate(quote=message)
+    assert len(validate_output(raw, message, now=NOW).candidates) == 1

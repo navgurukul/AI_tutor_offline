@@ -78,10 +78,16 @@ from ai_tutor.tutor.interactions import (
     is_short_reply,
 )
 from ai_tutor.tutor.closings import ClosingFilter
+from ai_tutor.tutor.labels import LabelFilter
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
 from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
-from ai_tutor.tutor.practice import AppBlock, PracticeFilter, practice_question
+from ai_tutor.tutor.practice import (
+    AppBlock,
+    PracticeFilter,
+    marked_open_practice,
+    practice_question,
+)
 from ai_tutor.tutor.prompts import (
     StudentContext,
     TemplateSet,
@@ -102,14 +108,17 @@ NOT_IN_BOOKS = (
     "I couldn’t find this in your Class {grade} books. "
     "Try asking it another way, or ask your teacher."
 )
+# How a reply ends when its practice question, only the last one with new numbers, is dropped.
+REPEAT_OFFER = "Would you like a harder question on this, or shall we go to the next idea?"
 # Before the student's request for the answer to the last answer's practice question. The
 # model is never given the student's own answer: asked to, a small model calls a wrong answer
 # right. It only explains the right one, and the student compares it with theirs.
 PRACTICE_NOTE = (
     "The student has answered the practice question at the end of your last answer, and wants "
     "to see the right answer to compare with their own. Explain the correct answer to that "
-    "practice question simply, in two or three short sentences. Do not ask a new practice "
-    "question."
+    "practice question simply, in two or three short sentences. You have not seen their "
+    "answer, so never say or hint that it was right, wrong or on the right track. Do not ask "
+    "a new practice question."
 )
 
 
@@ -550,7 +559,10 @@ class TurnService:
                         RetrievalResult((), 0)
                         if interaction == "greeting" or _nothing_to_follow(turn.question, topic)
                         else await self._knowledge.retrieve(
-                            RetrievalQuery(search, past.class_level, past.subject)
+                            RetrievalQuery(
+                                search, past.class_level,
+                                past.subject or _chat_subject(earlier),
+                            )
                         )
                     )
                 if topic is not None and not found.passages and topic.sources:
@@ -606,7 +618,9 @@ class TurnService:
                 )
                 # DeepSeek's user message is only the student's words: what the app adds goes in
                 # the system message's <app_note>, so a student cannot pass for the app. The
-                # earlier question is named there only when its history has not got it.
+                # earlier question is named there when its history has not got it, and always
+                # for the app's buttons ("Tell me more about this."): their "this" is the lesson,
+                # never the practice question on the card under it.
                 # An older set has no <app_note>, and gets them in the question as before.
                 noted = _takes_app_note(self._online_templates)
                 in_history = bool(
@@ -614,7 +628,7 @@ class TurnService:
                     and _in_history(topic, earlier, self._policy.online.context.history_turns)
                 )
                 online_notes: list[str] = []
-                if topic and not in_history and noted:
+                if topic and noted and (not in_history or turn.keep_pages):
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
@@ -626,8 +640,11 @@ class TurnService:
                 # question now and then.
                 offline_student = turn.student.offline()
                 online_question = turn.question
-                if turn.practice_answer:
-                    # The student's own answer (the stored question) is never put to the model.
+                if turn.practice_answer or replies_to == "practice":
+                    # The student's own answer (the stored question) is never put to the model,
+                    # sent from the card or typed: shown "because electrons keep hitting atoms",
+                    # DeepSeek said "You have the right idea" to an answer that was not one
+                    # (1 Dec 2026, 2 of 2).
                     local_question = (
                         f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
                     )
@@ -650,9 +667,11 @@ class TurnService:
                     elif correction := _correction(concept):
                         online_notes.append(correction)
                 online_note = "\n".join(online_notes)
+                # Not when this turn is the student's answer to it, on the card or typed.
+                practice_open = not turn.practice_answer and replies_to != "practice"
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
-                    offline_student, notes, interaction, care=care,
+                    offline_student, notes, interaction, care=care, practice_open=practice_open,
                 )
                 online: _Prompt | None = None
                 if self._policy.online is not None and self._online_templates is not None:
@@ -671,6 +690,7 @@ class TurnService:
                         interaction,
                         care=care,
                         app_note=redact(online_note).text if online_note else "",
+                        practice_open=practice_open,
                     )
                 request = replace(local.request, online=online.request if online else None)
                 used = local
@@ -694,10 +714,15 @@ class TurnService:
                 # "Great question!" and the like are dropped before the student sees or hears
                 # them (tutor/openers.py); the first word of any other answer is not held back.
                 opener = OpenerFilter(turn.question)
+                # "A real case:" before an example: the label goes, the sentence stays.
+                label = LabelFilter()
                 # The practice question at the end is held back until it is whole, so an
                 # answer given away after it is cut before the student sees or hears it.
                 practice = PracticeFilter(
-                    cut=not turn.practice_answer, about=_topic_words(turn, topic, sent)
+                    cut=not turn.practice_answer, about=_topic_words(turn, topic, sent),
+                    previous=_last_practice(earlier),
+                    # English only: the app writes it, not the model, so it cannot translate it.
+                    repeat_offer=REPEAT_OFFER if turn.student.language == "English" else None,
                 )
                 # A closing offer that repeats the previous reply's is dropped
                 # (tutor/closings.py); only an offer-like last sentence is held back.
@@ -719,7 +744,7 @@ class TurnService:
                 def rest(keep_question: bool) -> str:
                     # The practice question, held back to the end, is checked like the rest.
                     held = practice.feed(
-                        opener.feed(marker.flush()) + opener.flush()
+                        label.feed(opener.feed(marker.flush()) + opener.flush()) + label.flush()
                     ) + practice.flush(keep_question=keep_question)
                     held = closing.feed(held) + closing.flush()
                     return checked.feed(held) + checked.flush()
@@ -743,7 +768,7 @@ class TurnService:
                             if isinstance(event, TextDelta):
                                 visible = marker.feed(event.text)
                                 if text := checked.feed(
-                                    closing.feed(practice.feed(opener.feed(visible)))
+                                    closing.feed(practice.feed(label.feed(opener.feed(visible))))
                                 ):
                                     meter.token()
                                     parts.append(text)
@@ -802,6 +827,8 @@ class TurnService:
                     log_event(
                         logger, "turn.opener_dropped", removed_chars=len(opener.removed)
                     )
+                if label.removed:
+                    log_event(logger, "turn.label_dropped", removed_chars=len(label.removed))
                 if closing.removed:
                     log_event(
                         logger, "turn.repeated_offer_dropped", removed_chars=len(closing.removed)
@@ -881,7 +908,11 @@ class TurnService:
                 if self._memory is not None:
                     try:
                         self._memory.chat_ended()
-                        self._memory.on_turn_completed(turn.past, online=answered_online)
+                        # A button's words ("Give me an example of this from cricket", "My
+                        # answer: …") are the app's, not something the student said about
+                        # themselves: never read for memories.
+                        if not turn.keep_pages:
+                            self._memory.on_turn_completed(turn.past, online=answered_online)
                     except Exception as error:
                         log_event(
                             logger, "memory.hook_failed", reason=type(error).__name__,
@@ -1008,15 +1039,29 @@ class TurnService:
         *,
         care: bool = False,
         app_note: str = "",
+        practice_open: bool = False,
     ) -> _Prompt:
         turns = policy.context.history_turns
         exchanges = [
             t for t in (earlier[-turns:] if turns else ()) if t.status == "completed" and t.answer
         ]
         limit = policy.context.history_answer_max_chars
+
+        def shown(i: int, answer: str) -> str:
+            if i < len(exchanges) - 1:
+                if not limit or len(answer) <= limit:
+                    return answer
+                # Its practice question is its last line, so the cut took it: the next one was
+                # then the same kind with new numbers (1 Dec 2026: 6 C in 3 s, then 20 C in 5 s).
+                asked = practice_question(answer)
+                cut = _trimmed(answer, limit)
+                return f"{cut}\n\nPractice question: {asked}" if asked else cut
+            # The last answer: a practice question it ends with is still on the student's card
+            # unless this turn answers it, so the model must not take "this" for it.
+            return marked_open_practice(answer) if practice_open else answer
+
         history = "\n".join(
-            f"Student: {t.question}\nAssistant: "
-            f"{_trimmed(t.answer or '', limit) if limit and i < len(exchanges) - 1 else t.answer}"
+            f"Student: {t.question}\nAssistant: {shown(i, t.answer or '')}"
             for i, t in enumerate(exchanges)
         )
         excerpts = format_excerpts(passages)
@@ -1462,6 +1507,25 @@ def _redacted(past: PastTurn, redact: Redactor) -> PastTurn:
         question=redact(past.question).text,
         answer=redact(past.answer).text if past.answer else past.answer,
     )
+
+
+def _last_practice(earlier: Sequence[PastTurn]) -> str | None:
+    """The practice question the chat's last one was, if any answer in it had one."""
+    for past in reversed(earlier):
+        if past.answer and (asked := practice_question(past.answer)):
+            return asked
+    return None
+
+
+def _chat_subject(earlier: Sequence[PastTurn]) -> str | None:
+    """For a chat with no subject, the subject of the page its last answer came from: searched
+    first, so the next question keeps to it (1 Dec 2026: "What is the formula I = Q/t?" after
+    three physics answers was answered from a Class 12 Economics page). The search still takes
+    in the whole class when that subject has nothing close."""
+    for past in reversed(earlier):
+        if past.sources:
+            return past.sources[0].subject
+    return None
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

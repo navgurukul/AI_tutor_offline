@@ -397,3 +397,31 @@ def test_v2_says_a_comparison_is_the_one_example_and_a_loose_one_is_named() -> N
     assert system.count("A comparison or analogy counts as that one example") == 1
     assert system.count("say plainly that it is a loose comparison") == 1
     assert "never stretch it into steps" in system
+
+
+def test_v2_practice_question_rule_names_no_atom_to_copy() -> None:
+    """1 Dec 2026: the rule's own "don't" examples (an atom with 11 protons, its mass number)
+    came back word for word as the practice question after a proton and neutron lesson that
+    never taught the mass number (3 of 3)."""
+    rule = V2.interactions["learning_practice"]
+    assert "11 protons" not in rule and "mass number" not in rule
+    assert "using only terms your reply explained" in rule
+    assert "When the student asked how two things differ, it asks about that difference." in rule
+
+
+def test_v2_shows_a_good_and_a_bad_practice_question_for_a_difference() -> None:
+    """1 Dec 2026: after "difference between proton and neutron" DeepSeek asked for the mass
+    number, the next idea on the page, 3 of 3 even with the rule said; an example is copied."""
+    rule = V2.interactions["learning_practice"]
+    assert '- Good: "Which one also tells you the direction, speed or velocity?"' in rule
+    assert "It practises another idea, even if the page goes on to it." in rule
+
+
+def test_v2_asks_for_no_unasked_loose_comparison_nor_a_repeat_practice_question() -> None:
+    """1 Dec 2026: unasked cricket "loose comparisons", "In India," before cases with nothing
+    Indian about them, and 6 C in 3 s followed by 20 C in 5 s."""
+    system = V2.system
+    assert "A loose comparison is only for an example the student asked for" in system
+    assert '("In India, …")' not in system
+    assert 'never opened with "In India" unless it is about India' in system
+    assert "nor the same kind of question with new numbers" in V2.interactions["learning_practice"]

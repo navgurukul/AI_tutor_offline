@@ -1254,3 +1254,171 @@ async def test_a_closing_offer_that_repeats_the_last_replys_is_dropped() -> None
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.answer == streamed == "Speed is metre divided by second."
+
+
+async def test_a_button_under_an_open_practice_card_is_about_the_lesson_not_the_card() -> None:
+    """1 Dec 2026: "Tell me more about this." under an open practice card was read as about the
+    practice question, and DeepSeek solved it while the card was open (3 of 3: "11 + 12 = 23").
+    The history marks the card's question, and the app note names the lesson."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    reply = (
+        "A proton has a positive charge, and a neutron has none.\n\n"
+        "Practice question: Which one has no charge, the proton or the neutron?"
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(reply), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Tell me more about this.",
+        keep_pages=True,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system = request.online.messages[0].content
+    assert (
+        "[On the student's practice card, not answered yet: Which one has no charge, the proton "
+        "or the neutron? Do not answer it, explain it or hint at it.]"
+    ) in system
+    assert "Practice question: Which one" not in system
+    assert (
+        "<app_note>\nThis message follows up the student's earlier question: "
+        "What is the difference between proton and neutron?"
+    ) in system
+    assert "not answered yet" in request.messages[0].content  # the laptop's history too
+
+
+async def test_the_students_answer_to_the_card_still_sees_the_question_as_asked() -> None:
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    reply = (
+        "A proton has a positive charge, and a neutron has none.\n\n"
+        "Practice question: Which one has no charge, the proton or the neutron?"
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(reply), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "My answer: neutron",
+        keep_pages=True, practice_answer=True,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system = request.online.messages[0].content
+    assert "Practice question: Which one has no charge, the proton or the neutron?" in system
+    assert "not answered yet" not in system
+
+
+class _RecordingMemory:
+    def __init__(self) -> None:
+        self.read: list[str] = []
+
+    def chat_started(self) -> None: ...
+
+    def chat_ended(self) -> None: ...
+
+    def on_turn_completed(self, turn: object, *, online: bool | None) -> None:
+        self.read.append(turn.question)  # type: ignore[attr-defined]
+
+
+async def test_a_buttons_words_are_never_read_for_memories() -> None:
+    """"Give me an example of this from cricket" is the app's, not the student telling us they
+    want cricket in every answer (30 Nov 2026)."""
+    memory = _RecordingMemory()
+    tutor = Tutor()
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, tutor.sessions, TurnPolicy(), tutor.log,
+        memory=memory,  # type: ignore[arg-type]
+    )
+    await tutor.ask("I love cricket. What is inertia?")
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id,
+        "Give me an example of this from cricket.", keep_pages=True,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    assert memory.read == ["I love cricket. What is inertia?"]
+
+
+async def test_a_chat_with_no_subject_searches_its_last_answers_subject_first() -> None:
+    """1 Dec 2026: "What is the formula I = Q/t?" after physics answers came from an Economics
+    page, because a chat with no subject searched every subject."""
+    tutor = Tutor(passages=(replace(INERTIA, subject="physics"),))
+    open_chat = tutor.sessions.create(tutor.profile.profile_id, None)
+
+    turn = await tutor.start("What is electric current?", session_id=open_chat.session_id)
+    [event async for event in tutor.service.run(turn)]
+    turn = await tutor.start("What is the formula I = Q/t?", session_id=open_chat.session_id)
+    [event async for event in tutor.service.run(turn)]
+
+    assert [query.subject for query in tutor.knowledge.queries] == [None, "physics"]
+
+
+async def test_an_older_answer_cut_short_in_the_history_keeps_its_practice_question() -> None:
+    """The practice question is an answer's last line, so cutting older answers took it, and the
+    next practice question was the same kind with new numbers (1 Dec 2026)."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(
+        ONLINE_POLICY.online,
+        context=replace(ONLINE_POLICY.online.context, history_turns=3, history_answer_max_chars=100),
+        prompts=PromptSettings(template_set="deepseek-v2"),
+    )
+    reply = (
+        "Electric current is the rate of flow of charge. " * 6
+        + "\n\nPractice question: If 6 coulombs flow in 3 seconds, what is the current?"
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(reply), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    await tutor.ask("What is electric current?")
+    await tutor.ask("What is a coulomb?")
+
+    await tutor.ask("What is the formula I = Q/t?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    history = request.online.messages[0].content.split("<conversation_history>")[1]
+    first = history.split("Student: What is a coulomb?")[0]
+    assert "…" in first  # cut short
+    assert "Practice question: If 6 coulombs flow in 3 seconds, what is the current?" in first
+
+
+async def test_the_practice_answer_note_says_the_model_has_not_seen_the_answer() -> None:
+    """1 Dec 2026: "That's the right idea behind it" for a typed answer DeepSeek never saw."""
+    from ai_tutor.tutor.turns import PRACTICE_NOTE
+
+    assert "You have not seen their answer" in PRACTICE_NOTE
+    assert "never say or hint that it was right, wrong or on the right track" in PRACTICE_NOTE
+
+
+async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model() -> None:
+    """Typed under the card instead of on it, the answer reached DeepSeek, which called it right
+    ("You have the right idea") when it was not (1 Dec 2026, 2 of 2)."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    reply = (
+        "Drift velocity is the slow average speed of electrons.\n\n"
+        "Practice question: If the field is doubled, what happens to the drift velocity?"
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(reply), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
+    )
+    await tutor.ask("What is drift velocity?")
+
+    await tutor.ask("because electrons keep hitting atoms")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    system, user = (m.content for m in request.online.messages)
+    assert user == "Show me the right answer to the practice question."
+    assert "hitting atoms" not in system and "hitting atoms" not in user
+    assert "You have not seen their answer" in system
+    assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model

@@ -446,3 +446,49 @@ async def test_offline_the_hint_is_from_the_book() -> None:
 
     assert hint is not None and hint.passage is PAGE
     assert chat.local.requests == []
+
+
+FIRST = "If 6 coulombs of charge pass through a wire in 3 seconds, what is the current?"
+
+
+@pytest.mark.parametrize(
+    ("question", "repeats"),
+    [
+        ("If 20 coulombs of charge flows through a wire in 5 seconds, what is the current?", True),
+        ("If 20 coulombs of charge pass a point in 4 seconds, what is the current in amperes?", True),
+        ("If a current of 2 A flows for 5 seconds, how much charge passes?", False),
+        ("If the same current flows through a wire of double the area, what happens to the drift velocity?", False),
+    ],
+)
+def test_a_practice_question_with_only_new_numbers_is_the_same_kind(
+    question: str, repeats: bool
+) -> None:
+    from ai_tutor.tutor.practice import same_kind
+
+    assert same_kind(question, FIRST) is repeats
+
+
+def test_a_practice_question_that_only_changes_the_last_ones_numbers_is_dropped() -> None:
+    """1 Dec 2026: 6 C in 3 s, then 20 C in 5 s, 3 of 3 with the rule said in the prompt."""
+    repeat = PracticeFilter(previous=FIRST)
+    text = repeat.feed(
+        'Current is charge per second.\n<<<APP\n{"practice_question": "If 20 coulombs of '
+        'charge pass through a wire in 5 seconds, what is the current?", "excerpts_used": [1]}'
+    ) + repeat.flush()
+    assert "Practice question" not in text and repeat.dropped
+
+    step = PracticeFilter(previous=FIRST)
+    text = step.feed(
+        'Current is charge per second.\n<<<APP\n{"practice_question": "If a current of 2 A '
+        'flows for 5 seconds, how much charge passes?", "excerpts_used": [1]}'
+    ) + step.flush()
+    assert text.endswith("Practice question: If a current of 2 A flows for 5 seconds, how much charge passes?")
+
+
+def test_a_dropped_repeat_ends_the_reply_with_the_apps_offer() -> None:
+    repeat = PracticeFilter(previous=FIRST, repeat_offer="Would you like a harder question?")
+    text = repeat.feed(
+        'Current is charge per second.\n<<<APP\n{"practice_question": "If 20 coulombs of '
+        'charge pass through a wire in 5 seconds, what is the current?", "excerpts_used": [1]}'
+    ) + repeat.flush()
+    assert text == "Current is charge per second.\n\nWould you like a harder question?"

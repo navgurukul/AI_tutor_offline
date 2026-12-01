@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
@@ -66,11 +66,17 @@ export function MessageList({
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
+<<<<<<< HEAD
   const previousConversationId = useRef(conversationId);
   const previousMessageCount = useRef(messages.length);
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
+=======
+  const previousConversationId = useRef<string | null | undefined>(undefined);
+  const previousMessageCount = useRef(0);
+  const previousLayoutState = useRef(`${thinking?.steps.length ?? 0}:${Boolean(error)}`);
+>>>>>>> af99417 (fixed the refresh issue)
   const ttsFollowEnabledRef = useRef(true);
   const followingScrollUntilRef = useRef(0);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
@@ -169,21 +175,30 @@ export function MessageList({
 
   useEffect(() => () => ttsScrollAnimatorRef.current?.cancel(), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = chatContainerRef.current;
-    if (!container) return;
+    if (!container) {
+      if (conversationId === null && messages.length === 0) {
+        previousConversationId.current = undefined;
+        previousMessageCount.current = 0;
+      }
+      return;
+    }
     const conversationChanged = previousConversationId.current !== conversationId;
     const messageCountChanged = previousMessageCount.current !== messages.length;
+    const initialLoad = previousMessageCount.current === 0 && messages.length > 0 && !isGenerating;
     const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`;
     const layoutStateChanged = previousLayoutState.current !== layoutState;
-    const target = messageListScrollTarget({
-      conversationChanged,
-      messageCountChanged,
-      layoutStateChanged,
-      lastMessageRole: lastMessage?.role,
-      generating: isGenerating,
-      userScrolledAway: !autoScrollAllowedRef.current,
-    });
+    const target = initialLoad
+      ? 'bottom'
+      : messageListScrollTarget({
+          conversationChanged,
+          messageCountChanged,
+          layoutStateChanged,
+          lastMessageRole: lastMessage?.role,
+          generating: isGenerating,
+          userScrolledAway: !autoScrollAllowedRef.current,
+        });
 
     // The support card above the latest reply: kept in view from its top, title and numbers first.
     const cardAbove = lastMessage?.role === 'tutor' && lastMessage.supportCardAfter
@@ -196,7 +211,7 @@ export function MessageList({
       else container.scrollTop = container.scrollHeight;
     }
 
-    if (conversationChanged || (messageCountChanged && lastMessage?.role === 'student')) {
+    if (conversationChanged || initialLoad || (messageCountChanged && lastMessage?.role === 'student')) {
       autoScrollAllowedRef.current = true;
     }
     previousConversationId.current = conversationId;

@@ -13,6 +13,34 @@ import { speechNoticeReducer } from './speechNotice';
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
 
+export function activeChatStorageKey(profileId: string): string {
+  return `ai_tutor_active_chat_${profileId}`;
+}
+
+export function readStoredChatId(profileId: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined'
+      ? localStorage.getItem(activeChatStorageKey(profileId))
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredChatId(profileId: string, chatId: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const key = activeChatStorageKey(profileId);
+    if (chatId) {
+      localStorage.setItem(key, chatId);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage failures (e.g., private browsing quota or non-browser tests).
+  }
+}
+
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
 
@@ -109,6 +137,7 @@ export interface ChatStoreContextType {
   chats: ChatItem[];
   activeChatId: string | null;
   activeChat: ChatItem | null;
+  isRestoringChat?: boolean;
   phase: ChatPhase;
   thinking: ThinkingState | null;
   error: Problem | null;
@@ -136,6 +165,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Each chat's conversation, loaded from its history when it is first opened.
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({});
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [isRestoringChat, setIsRestoringChat] = useState(false);
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [thinking, setThinking] = useState<ThinkingState | null>(null);
   const [error, setError] = useState<Problem | null>(null);
@@ -151,6 +181,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const runningController = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
   const requestGenerationRef = useRef(0);
+  const selectionVersionRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
   // Chats in which the student has been told not to share personal details: once a chat.
   const notedChatsRef = useRef<Set<string>>(new Set());
@@ -193,7 +224,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   /** The profile's saved chats, most recently active first. */
-  const refreshSessions = async (profileId: string) => {
+  const refreshSessions = async (
+    profileId: string,
+    options: { restoreActiveChat?: boolean } = {},
+  ) => {
+    const selectionVersion = selectionVersionRef.current;
     try {
       const list: Session[] = [];
       let offset = 0;
@@ -204,12 +239,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         hasMore = page.has_more;
         offset += page.sessions.length;
       }
-      if (profileIdRef.current === profileId) setSessions(list);
+      if (profileIdRef.current !== profileId) return;
+      setSessions(list);
+
+      if (options.restoreActiveChat && selectionVersionRef.current === selectionVersion) {
+        const savedChatId = readStoredChatId(profileId);
+        if (savedChatId) {
+          const exists = list.some((s) => s.session_id === savedChatId);
+          if (exists) {
+            setActiveChatId(savedChatId);
+            await loadHistory(profileId, savedChatId);
+          } else {
+            writeStoredChatId(profileId, null);
+          }
+        }
+      }
     } catch (err) {
       if (profileIdRef.current !== profileId) return;
       // A previously selected profile may have been removed from the backend.
       if (err instanceof ApiError && err.problem.code === 'PROFILE_NOT_FOUND') setSessions([]);
       else setError(toProblem(err));
+    } finally {
+      if (options.restoreActiveChat && profileIdRef.current === profileId) {
+        setIsRestoringChat(false);
+      }
     }
   };
 
@@ -232,11 +285,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // A different profile: its own chat list, and a fresh new chat.
+  // A different profile: its own chat list, and its saved active chat (if any).
   useEffect(() => {
     runningController.current?.abort();
     runningController.current = null;
     requestGenerationRef.current += 1;
+    selectionVersionRef.current += 1;
     submittingRef.current = false;
     setSessions([]);
     setMessages({});
@@ -247,7 +301,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
     stopSpeaking();
-    if (activeProfile) void refreshSessions(activeProfile.id);
+    if (activeProfile) {
+      setIsRestoringChat(Boolean(readStoredChatId(activeProfile.id)));
+      void refreshSessions(activeProfile.id, { restoreActiveChat: true });
+    } else {
+      setIsRestoringChat(false);
+    }
   }, [activeProfile?.id]);
 
   // The model reads the start every prompt shares once, for this student's class, so the first
@@ -264,6 +323,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   const openChat = (id: string | null) => {
+    selectionVersionRef.current += 1;
+    setIsRestoringChat(false);
     stopSpeaking();
     runningController.current?.abort();
     runningController.current = null;
@@ -275,11 +336,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setError(null);
     dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
-    if (id && activeProfile && messages[id] === undefined) void loadHistory(activeProfile.id, id);
+    if (id && activeProfile) {
+      writeStoredChatId(activeProfile.id, id);
+      if (messages[id] === undefined) void loadHistory(activeProfile.id, id);
+    }
   };
 
   // Nothing is made yet: the first question makes the chat.
   const newChat = () => {
+    if (activeProfile) writeStoredChatId(activeProfile.id, null);
     openChat(null);
     setMessages((prev) => ({ ...prev, [NEW_CHAT]: [] }));
   };
@@ -558,11 +623,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             sessionId = newSessionId;
             const draft = chatKey;
             chatKey = newSessionId;
+            selectionVersionRef.current += 1;
             setMessages((prev) => {
               const { [draft]: moved = [], ...rest } = prev;
               return { ...rest, [newSessionId]: moved };
             });
             setActiveChatId(newSessionId);
+            writeStoredChatId(profileId, newSessionId);
             setRetryAllowed(true);
           }
           speech?.beginTurn(event.data.turn_id);
@@ -708,6 +775,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       } else if (err instanceof ApiError && err.problem.code === 'SESSION_NOT_FOUND') {
         // The chat is gone (a chat of an earlier run, after a restart): drop it from the list.
         setSessions((prev) => prev.filter((s) => s.session_id !== chatKey));
+        if (readStoredChatId(profileId) === chatKey) writeStoredChatId(profileId, null);
         setError(err.problem);
       } else {
         const prob = toProblem(err);
@@ -742,6 +810,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     chats,
     activeChatId,
     activeChat,
+    isRestoringChat,
     phase,
     thinking,
     error,

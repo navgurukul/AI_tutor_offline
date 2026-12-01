@@ -29,17 +29,18 @@ import MessageComposer from '../components/MessageComposer';
 import MessageList from '../components/MessageList';
 import OnlineStatus from '../components/OnlineStatus';
 import VoiceControl from '../components/VoiceControl';
-import { useChatStore } from '../chatStore';
+import { useChatStore, writeStoredChatId } from '../chatStore';
 import { useOnline } from '../useOnline';
 import styles from './ChatPage.module.css';
 
 export default function ChatPage() {
-  const { activeProfile, setActiveProfile, saveAbout, updateActive, applyProfile } =
+  const { activeProfile, isLoading, setActiveProfile, saveAbout, updateActive, applyProfile } =
     useProfileStore();
   const {
     chats,
     activeChatId,
     activeChat,
+    isRestoringChat = false,
     phase,
     thinking,
     error,
@@ -59,6 +60,7 @@ export default function ChatPage() {
   const online = useOnline(phase);
 
   const navigate = useNavigate();
+  const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [windowWidth, setWindowWidth] = useState(
     typeof window !== 'undefined' ? window.innerWidth : 1200,
@@ -142,6 +144,10 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, activeProfile?.id, activeChatId, lastAnswer?.id, fromBooks]);
 
+  if (isLoading) {
+    return <div className={styles.loading} aria-busy="true" aria-label="Loading profile" />;
+  }
+
   if (!activeProfile) {
     return <Navigate to="/profiles" replace />;
   }
@@ -149,6 +155,7 @@ export default function ChatPage() {
   const mode = windowWidth >= 1200 ? 'full' : windowWidth >= 1024 ? 'rail' : 'drawer';
 
   const handleSwitch = () => {
+    writeStoredChatId(activeProfile.id, null);
     setActiveProfile(null);
     navigate('/profiles', { state: { from: 'chat' } });
   };
@@ -187,7 +194,6 @@ export default function ChatPage() {
   const messages = activeChat?.messages ?? [];
   const isEmpty = messages.length === 0;
 
-  const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
   // The first chat asks what the student skipped as the profile was made, once; what they
@@ -367,6 +373,8 @@ export default function ChatPage() {
               void ask(text, inputMode);
             }}
           />
+        ) : isRestoringChat ? (
+          <div className={styles.loading} aria-busy="true" aria-label="Loading chat" />
         ) : (
         <>
         <MessageList

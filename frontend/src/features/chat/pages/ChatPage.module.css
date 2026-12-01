@@ -7,6 +7,12 @@
   font-family: var(--font-text);
 }
 
+.loading {
+  flex: 1;
+  min-height: 0;
+  background: var(--paper);
+}
+
 .main {
   display: flex;
   flex: 1;

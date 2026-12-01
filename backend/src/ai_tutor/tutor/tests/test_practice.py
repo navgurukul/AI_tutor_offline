@@ -269,7 +269,7 @@ def test_the_app_block_is_never_shown_and_its_question_gets_codes_heading() -> N
         assert shown == BODY + "\n\nPractice question: " + QUESTION, size
         assert "Practice question" not in streamed, size  # added only once the answer ends
         assert practice_question(shown) == QUESTION  # the app finds it as it always has
-        assert practice.block == AppBlock(QUESTION, (1, 3))
+        assert practice.block == AppBlock(QUESTION, (1, 3), excerpts_listed=True)
 
 
 def test_without_an_app_block_the_answer_is_left_as_it_is() -> None:
@@ -351,11 +351,16 @@ def test_only_valid_fields_of_the_app_block_are_kept() -> None:
         '<<<APP {"practice_question": "Name it. (Answer: mass)", '
         '"excerpts_used": [2, 0, -1, "3", true, 2, 1.5]}'
     )
-    assert block == AppBlock(None, (2,))  # no "?": not a question the card can ask
+    assert block == AppBlock(None, (2,), excerpts_listed=True)  # no "?": no question
 
     given_away = read_app_block('{"practice_question": "What is it? (Short answer: mass)"}')
     assert given_away is not None and given_away.practice_question == "What is it?"
     assert read_app_block("<<<APP nothing") is None
+    # "excerpts_used": [] says it used none; left out, it did not say (every page is then cited).
+    assert read_app_block('{"practice_question": null, "excerpts_used": []}') == AppBlock(
+        excerpts_listed=True
+    )
+    assert read_app_block('{"practice_question": null}') == AppBlock()
 
 
 @pytest.mark.parametrize(

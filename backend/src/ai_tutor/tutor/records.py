@@ -158,9 +158,20 @@ class PastTurn:
     # support card, in that language, in place of an answer), "withdrawn" (an answer taken back
     # after some of it was shown) or "refused" (the model refused). The answer is then the card's
     # text or the safe reply, never what the model wrote. "distress_card:en" or ":hi": the model
-    # wrote the support marker, and the card was shown under the answer, which is kept (its safe
+    # wrote the support marker, and the card was shown above its reply, which is kept (its safe
     # reply, if the answer was also withdrawn).
     guardrail: str | None = None
+    # The chunk ids of the pages the answer cites, which are what the student sees: the excerpts
+    # DeepSeek named in its app block (excerpts_used), () when it used none. None: all of
+    # `sources` (offline, no block, or a turn from before 1 Dec 2026). `sources` stays every page
+    # the model read, which a follow-up ("make it simpler") and a practice answer key go back to.
+    cited: tuple[str, ...] | None = None
+
+    def cited_sources(self) -> tuple[Passage, ...]:
+        """The pages the answer cites: the ones it named, or all it read when it named none."""
+        if self.cited is None:
+            return self.sources
+        return tuple(passage for passage in self.sources if passage.chunk_id in self.cited)
 
 
 PracticeOutcome = Literal["right", "shown"]  # right: proved by code; shown: the answer was shown

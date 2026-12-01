@@ -325,3 +325,34 @@ def test_a_database_from_before_the_privacy_points_gains_them_unanswered(tmp_pat
     assert answered.privacy is not None
     assert (answered.privacy.version, answered.privacy.choice) == ("2026-11-25-draft", "skipped")
     assert answered.updated_at == answered.privacy.answered_at
+
+
+def test_the_pages_an_answer_cites_are_kept_apart_from_those_it_read(tmp_path: Path) -> None:
+    path = tmp_path / "tutor.db"
+    store = SqliteTutorStore(path)
+    asha = ProfileService(store).create("Asha", 9)
+    sessions = SessionService(store)
+    session = sessions.create(asha.profile_id)
+    turns = [a_turn(session, question) for question in ("named", "none", "unsaid")]
+    for turn, cited in zip(turns, (("c2",), (), None), strict=True):
+        sessions.add_turn(turn)
+        turn.status, turn.answer, turn.cited = "completed", "Inertia is...", cited
+        sessions.finish_turn(turn)
+    store.close()
+    reopened = SqliteTutorStore(path)
+
+    stored = [
+        SessionService(reopened).turn(asha.profile_id, session.session_id, turn.turn_id)
+        for turn in turns
+    ]
+    assert [turn.cited for turn in stored] == [("c2",), (), None]
+    reopened.close()
+    # A database from before 1 Dec 2026 gains the column; its turns cite every page they read.
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE turns DROP COLUMN cited")
+    conn.commit()
+    conn.close()
+    again = SqliteTutorStore(path)
+    first = SessionService(again).turn(asha.profile_id, session.session_id, turns[0].turn_id)
+    again.close()
+    assert first.cited is None

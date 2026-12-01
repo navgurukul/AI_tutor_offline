@@ -464,3 +464,56 @@ def test_offline_there_are_no_next_questions(client: TestClient) -> None:
     assert response.json() == {"questions": []}  # the laptop's model never writes them
     missing = client.post(f"{turns_url(profile_id, session_id)}/{ID}/next")
     assert missing.status_code == 404
+
+
+def test_a_turn_shows_only_the_pages_its_answer_cites(client: TestClient) -> None:
+    """Online, DeepSeek names the excerpts it used (PastTurn.cited); the turn keeps every page
+    it read for a follow-up, and shows and builds questions to ask next from the cited ones."""
+    from ai_tutor.api.deps import get_suggestions
+    from ai_tutor.api.tests.test_turn_guardrails import AlwaysSuggests
+
+    client.app.dependency_overrides[get_suggestions] = AlwaysSuggests  # type: ignore[attr-defined]
+    sessions = client.app.state.services.sessions  # type: ignore[attr-defined]
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    turn = ask(client, profile_id, session_id, "What is inertia?", accept="application/json")
+    turn_id = turn.json()["turn_id"]
+    url = f"{turns_url(profile_id, session_id)}/{turn_id}"
+    read = sessions.turn(profile_id, session_id, turn_id)
+    assert read.sources and read.cited is None  # the laptop's answer cites every page it read
+
+    first = read.sources[0]
+    for cited, shown in ((), []), ((first.chunk_id,), [(first.book_id, first.page_start)]):
+        read.cited = cited
+        sessions.finish_turn(read)
+        got = client.get(url).json()
+        assert [(s["book_id"], s["page_start"]) for s in got["sources"]] == shown
+        assert client.post(f"{url}/next").json()["questions"] == (
+            ["What is friction?"] if shown else []
+        )
+        assert sessions.turn(profile_id, session_id, turn_id).sources == read.sources
+
+
+def test_answer_completed_carries_the_cited_pages_only_when_the_answer_named_them() -> None:
+    from ai_tutor.api.routes.v2.turns import _on_the_wire
+    from ai_tutor.llm import UsageReport
+    from ai_tutor.rag import Passage
+    from ai_tutor.tutor import AnswerFinished, TurnTimings
+
+    page = Passage(
+        "c1", "A force is a push or a pull.", "cbse-2024-g9-science", "Science", 9, "science",
+        "Force and Laws of Motion", "Force", 101, 101, "curated", 0.2,
+    )
+
+    def wire(cited: tuple[Passage, ...] | None) -> dict[str, Any]:
+        event = AnswerFinished(
+            "0" * 32, "A force is a push.", "stop", UsageReport(1, 1, None, None, None),
+            TurnTimings(1, None, 1, 1), "openai_compat:deepseek-flash", cited=cited,
+        )
+        name, data = _on_the_wire(event, None)  # type: ignore[arg-type]
+        assert name == "answer.completed"
+        return data.model_dump()
+
+    assert wire(None)["sources"] is None  # keep retrieval.completed's
+    assert wire(())["sources"] == []
+    assert [s["heading"] for s in wire((page,))["sources"]] == ["Force"]

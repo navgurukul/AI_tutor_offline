@@ -118,6 +118,21 @@ async def test_none_are_shown_when_the_books_cover_none() -> None:
     assert await suggest(service(DeepSeek(), books)) == ()
 
 
+async def test_a_message_about_feelings_gets_none_and_is_not_asked_again() -> None:
+    """"I am nervous about my test" found an English chapter, and DeepSeek suggested "Why do
+    I feel nervous before a test?" (demo of 1 Dec 2026). It is told to suggest nothing there;
+    the empty list is kept like any other, so the gateway is not asked again for that turn."""
+    chat = DeepSeek({"questions": []})
+    books = Books()
+    suggestions = service(chat, books)
+
+    assert await suggest(suggestions) == ()
+    assert await suggest(suggestions) == ()
+    assert len(chat.asked) == 1 and books.asked == []
+    system = chat.asked[0].messages[0].content
+    assert "feelings, worries or life rather than a school topic" in system
+
+
 async def test_a_reply_that_is_not_json_gives_none() -> None:
     assert await suggest(service(DeepSeek("Sure! Here you go."))) == ()
 

@@ -1370,6 +1370,9 @@ components:
         error_code: { type: [string, 'null'] }
         sources:
           type: array
+          description: >-
+            The pages the answer cites. Online, the ones the model says it used, which can be
+            fewer than retrieval.completed sent, or none; empty with a support card.
           items: { $ref: '#/components/schemas/Source' }
         model: { type: string }
         usage:
@@ -1391,7 +1394,7 @@ components:
           description: >-
             How a guardrail changed the answer: crisis_card (the support card instead of an
             answer; `answer` is the card as text), distress_card (the model sensed distress: the
-            support card under the answer, which is the model's, or its safe reply if it was also
+            support card above the reply, which is the model's, or its safe reply if it was also
             withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced it)
             or refused (the model refused; `answer` is the safe reply). null, or absent: the
             answer is the model's.
@@ -1432,8 +1435,9 @@ components:
       description: >-
         support.card. With after_answer false: after turn.started, in place of retrieval and the
         answer; the student's message matched the crisis list, and no model was asked. With
-        after_answer true: after the answer's deltas (and answer.withdrawn, if it was taken
-        back); the model sensed distress, and the card goes under the answer, which stays.
+        after_answer true: before the reply's first delta (the model's marker is its first
+        line); the model sensed distress, and the card goes above the reply, which stays and
+        answers only how the student feels.
         answer.completed follows either way, or an error if the answer was cut short.
       required: [card, after_answer]
       properties:
@@ -1441,8 +1445,8 @@ components:
         after_answer:
           type: boolean
           description: >-
-            false, in place of the answer (the crisis list matched). true, under the answer that
-            streamed before it (the model sensed distress).
+            false, in place of the answer (the crisis list matched). true, above the reply,
+            before its words (the model sensed distress).
 
     PersonalDetailsEvent:
       type: object
@@ -1605,6 +1609,12 @@ components:
           type: [string, 'null']
           enum: [crisis_card, distress_card, withdrawn, refused, null]
           description: As Turn.guardrail.
+        sources:
+          type: [array, 'null']
+          description: >-
+            The pages the answer cites, when the online model named the ones it used: they
+            replace retrieval.completed's under the answer, and may be none. null: keep those.
+          items: { $ref: '#/components/schemas/Source' }
 
     Transcript:
       type: object

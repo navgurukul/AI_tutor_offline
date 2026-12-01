@@ -11,7 +11,7 @@ import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
 
-/** The support card under an answer, as the voice reads it: its own id, so reading the numbers
+/** The support card with an answer, as the voice reads it: its own id, so reading the numbers
  * again doesn't highlight the answer's words. */
 function cardUnder(message: ChatMessage): ChatMessage {
   return { ...message, id: `${message.id}:card`, text: message.supportCardAfter?.spoken ?? '' };
@@ -135,6 +135,9 @@ export function MessageList({
       const container = chatContainerRef.current;
       if (!container || !ttsFollowEnabledRef.current) return;
       const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      // A short reply under a support card: following its words would scroll the card's title
+      // and numbers out of view.
+      if (activeAnswer?.previousElementSibling?.getAttribute('data-inspect') === 'SupportCard') return;
       const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
       if (!activeWord) return;
 
@@ -178,10 +181,15 @@ export function MessageList({
       userScrolledAway: !autoScrollAllowedRef.current,
     });
 
+    // The support card above the latest reply: kept in view from its top, title and numbers first.
+    const cardAbove = lastMessage?.role === 'tutor' && lastMessage.supportCardAfter
+      ? Array.from(container.querySelectorAll<HTMLElement>('[data-inspect="SupportCard"]')).at(-1)
+      : undefined;
     if (target === 'answer-start') {
-      container.querySelector('[data-answer-start="true"]')?.scrollIntoView({ block: 'start' });
+      (cardAbove ?? container.querySelector('[data-answer-start="true"]'))?.scrollIntoView({ block: 'start' });
     } else if (target === 'bottom') {
-      container.scrollTop = container.scrollHeight;
+      if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
+      else container.scrollTop = container.scrollHeight;
     }
 
     if (conversationChanged || (messageCountChanged && lastMessage?.role === 'student')) {
@@ -190,7 +198,7 @@ export function MessageList({
     previousConversationId.current = conversationId;
     previousMessageCount.current = messages.length;
     previousLayoutState.current = layoutState;
-  }, [conversationId, messages.length, thinking?.steps.length, error, isGenerating, lastMessage?.role]);
+  }, [conversationId, messages.length, thinking?.steps.length, error, isGenerating, lastMessage?.role, lastMessage?.supportCardAfter]);
 
   if (messages.length === 0) {
     return null;
@@ -228,6 +236,16 @@ export function MessageList({
             />
           ) : (
             <Fragment key={message.id}>
+              {message.supportCardAfter && (
+                // Above the reply: the model sensed distress, and its reply answers only that.
+                <SupportCard
+                  card={message.supportCardAfter}
+                  fresh={!known.has(message.id)}
+                  speaking={cardUnder(message).id === speakingId}
+                  onReadAgain={onSpeak ? () => onSpeak(cardUnder(message)) : undefined}
+                  onStop={onStopSpeaking}
+                />
+              )}
               <TutorAnswer
                 text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
                 source={message.source}
@@ -247,16 +265,6 @@ export function MessageList({
                 fading={message.fading}
                 note={message.note}
               />
-              {message.supportCardAfter && (
-                // Under the answer: the model sensed distress.
-                <SupportCard
-                  card={message.supportCardAfter}
-                  fresh={!known.has(message.id)}
-                  speaking={cardUnder(message).id === speakingId}
-                  onReadAgain={onSpeak ? () => onSpeak(cardUnder(message)) : undefined}
-                  onStop={onStopSpeaking}
-                />
-              )}
             </Fragment>
           ),
         )}

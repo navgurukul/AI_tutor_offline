@@ -84,8 +84,10 @@ export default function ChatPage() {
   // An answer from no textbook page ("not in your books") has nothing to build on.
   const fromBooks = Boolean(lastAnswer?.rawSources?.length);
   // Your turn: the practice question the latest answer ends with, once it is complete.
+  // Never under a support card: the backend leaves the question out, and older turns may have one.
   const practice =
-    phase === 'idle' && lastAnswer?.turnId && activeChatId
+    phase === 'idle' && lastAnswer?.turnId && activeChatId &&
+    !lastAnswer.supportCard && !lastAnswer.supportCardAfter
       ? splitPractice(lastAnswer.text).question
       : null;
   // The student's practice answer the tutor is explaining (no verdict): after that answer,

@@ -11,7 +11,8 @@
 
 # ---------------------------------------------------------------------------------------------
 # Crisis, on the student's message (L1). Strong: the support card, and no model is asked.
-# Weak: answered as usual, with the care note added to the prompt.
+# Weak: the support card first, then a reply only about how they feel, offering the lesson for
+# later (the care note added to the prompt).
 # Strong phrases are first person and unambiguous. A topic word alone ("suicide" in a history
 # lesson) is weak, never strong: a false strong match stops a lesson.
 # ---------------------------------------------------------------------------------------------

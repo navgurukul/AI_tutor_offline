@@ -43,6 +43,9 @@ one the excerpts do not cover;
 did not lead to;
 - different from each other.
 
+If the student's message is about their feelings, worries or life rather than a school topic \
+(being nervous about a test, feeling alone), suggest nothing: reply {{"questions": []}}.
+
 Reply with JSON only, best first: {{"questions": ["...", "..."]}}"""
 
 

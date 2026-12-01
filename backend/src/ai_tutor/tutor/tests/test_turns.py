@@ -1093,6 +1093,80 @@ async def test_online_the_practice_question_comes_from_the_app_block_never_shown
     assert stored.answer == finished.answer
 
 
+def cites(used: str) -> AnsweredOnline:
+    """DeepSeek's answer, with a block naming the excerpts it used ("[2]", "[]") or none."""
+    block = f'\n<<<APP\n{{"practice_question": null, "excerpts_used": {used}}}' if used else ""
+    return AnsweredOnline(
+        "Inertia is the tendency of an object to stay in its state of rest or motion." + block
+    )
+
+
+async def test_online_the_student_sees_only_the_pages_the_answer_says_it_used() -> None:
+    tutor = Tutor(chat=cites("[2]"), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+
+    events = await tutor.ask("What is inertia?")
+
+    [found] = [e for e in events if isinstance(e, SourcesFound)]
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited == (SECOND_LAW,)
+    assert "<<<APP" not in finished.answer
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    # What it read stays for a follow-up; what it cites is what the student sees.
+    assert stored.sources == (INERTIA, SECOND_LAW)
+    assert stored.cited == (SECOND_LAW.chunk_id,)
+    assert stored.cited_sources() == (SECOND_LAW,)
+    assert found.sources  # the pages found, shown while the answer is written
+
+
+async def test_an_answer_that_used_no_excerpt_cites_none_yet_a_follow_up_keeps_its_pages() -> None:
+    """"I am nervous about my test" found an English chapter it never used (1 Dec 2026)."""
+    tutor = Tutor(chat=cites("[]"), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+
+    finished = (await tutor.ask("What is inertia?"))[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited == ()
+    simpler = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Explain it more simply",
+        keep_pages=True,
+    )
+    again = [event async for event in tutor.service.run(simpler)][-1]
+
+    assert isinstance(again, AnswerFinished)
+    assert not again.answer.startswith("I couldn’t find this")
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert (stored.cited_sources(), stored.sources) == ((), (INERTIA, SECOND_LAW))
+
+
+@pytest.mark.parametrize("used", ["", "[7]"])
+async def test_an_answer_that_names_no_page_it_was_sent_cites_all_it_read(used: str) -> None:
+    """No block (DeepSeek leaves it out now and then), or only numbers it was never sent."""
+    tutor = Tutor(chat=cites(used), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+
+    finished = (await tutor.ask("What is inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited is None
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.cited is None and stored.cited_sources() == (INERTIA, SECOND_LAW)
+
+
+async def test_the_laptops_answer_cites_every_page_it_read() -> None:
+    reply = 'Inertia is the tendency to resist change.\n<<<APP\n{"excerpts_used": []}'
+    tutor = Tutor(chat=FakeChatModel(reply), passages=(INERTIA,))
+
+    finished = (await tutor.ask("What is inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited is None
+
+
 async def test_a_follow_ups_app_block_is_stripped_and_its_question_never_shown() -> None:
     tutor = Tutor(chat=AnsweredOnline(BLOCK_REPLY), passages=(INERTIA,))
     await tutor.ask("What is inertia?")

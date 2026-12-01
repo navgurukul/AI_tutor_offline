@@ -29,7 +29,7 @@ function render(answer: ChatMessage): string {
 }
 
 describe('MessageList support card', () => {
-  it('shows the card under the answer when the model sensed distress', () => {
+  it('shows the card above the reply when the model sensed distress', () => {
     const html = render({
       id: 'a',
       role: 'tutor',
@@ -40,7 +40,8 @@ describe('MessageList support card', () => {
 
     expect(html).toContain('sorry');
     expect(html).toContain('>14416<');
-    expect(html.indexOf('sorry')).toBeLessThan(html.indexOf('>14416<'));
+    // First, where it is seen: under a reply it came after (demo of 1 Dec 2026).
+    expect(html.indexOf('>14416<')).toBeLessThan(html.indexOf('sorry'));
     expect(html).toContain('Read the numbers again');
   });
 

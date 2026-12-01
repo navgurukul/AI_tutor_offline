@@ -121,7 +121,7 @@ class Turn(BaseModel):
         default=None,
         description="How a guardrail changed the answer: crisis_card (the support card instead "
         "of an answer; `answer` is the card as text), distress_card (the model sensed distress: "
-        "the support card under the answer, which is the model's, or its safe reply if it was "
+        "the support card above the reply, which is the model's, or its safe reply if it was "
         "also withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced "
         "it) or refused (the model refused; `answer` is the safe reply). null: the answer is the "
         "model's.",
@@ -172,6 +172,11 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
     timings: TurnTimings
     model: str = Field(description="The model that wrote the answer.")
     guardrail: Guardrail | None = Field(default=None, description="As Turn.guardrail.")
+    sources: list[Source] | None = Field(
+        default=None,
+        description="The pages the answer cites, when the online model named the ones it used: "
+        "they replace retrieval.completed's under the answer, and may be none. null: keep those.",
+    )
 
 
 class SupportCardEvent(BaseModel):  # support.card
@@ -179,8 +184,8 @@ class SupportCardEvent(BaseModel):  # support.card
     after_answer: bool = Field(
         default=False,
         description="false: in place of the answer (the message matched the crisis list, no "
-        "model was asked). true: under the answer that streamed before it, which stays (the "
-        "model sensed distress).",
+        "model was asked). true: with the reply, which stays (the model sensed distress): it "
+        "comes before the reply's words and is shown above them.",
     )
 
 

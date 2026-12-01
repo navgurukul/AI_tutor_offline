@@ -236,8 +236,9 @@ class AnswerDelta:
 class SupportCardShown:
     """The crisis support card. In place of an answer when the student's message matched the
     crisis list (guardrails L1): no model is asked, and the turn ends with AnswerFinished, whose
-    answer is the card's text. Or, `after_answer`, under the answer when the model wrote the
-    support marker (guardrails/marker.py): the answer stays, and AnswerFinished follows."""
+    answer is the card's text. Or, `after_answer`, with the reply when the model wrote the
+    support marker (guardrails/marker.py): it comes as soon as the marker is read, before the
+    reply's words, which stay and answer only how the student feels; AnswerFinished follows."""
 
     card: SupportCard
     after_answer: bool = False
@@ -279,6 +280,9 @@ class AnswerFinished:
     timings: TurnTimings
     model: str  # the model that wrote it: with a hybrid model, the online or the local one
     guardrail: str | None = None  # as PastTurn.guardrail
+    # The pages the answer cites, when they are fewer than SourcesFound's: the online model named
+    # the excerpts it used (PastTurn.cited). None: as SourcesFound.
+    cited: tuple[Passage, ...] | None = None
 
 
 TurnEvent = (
@@ -490,6 +494,7 @@ class TurnService:
             sent: list[Passage] = []
             answered_online: bool | None = None
             guardrail: str | None = None  # stored with the turn (PastTurn.guardrail)
+            cited: tuple[str, ...] | None = None  # stored with the turn (PastTurn.cited)
             meter.guardrail_in = turn.check.label
             try:
                 yield TurnStarted(
@@ -596,7 +601,9 @@ class TurnService:
                     tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
                 )
 
-                if not sent and interaction != "greeting":
+                # A crisis-list match is answered with the card and kind words whatever the
+                # books hold: "I am so stressed" finds no page, and needs none.
+                if not sent and interaction != "greeting" and turn.check.crisis != "weak":
                     answer = NOT_IN_BOOKS.format(grade=past.class_level)
                     meter.token()
                     parts.append(answer)
@@ -632,8 +639,9 @@ class TurnService:
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
-                # A weak crisis match: answered as usual, and the model is asked to be kind and
-                # to point to a trusted adult (guardrails CARE_NOTE).
+                # A weak crisis match ("so stressed", "exams are killing me"): the support card
+                # first, shown by code, and the model is asked to reply only to how the student
+                # feels, offering the lesson for later (guardrails CARE_NOTE; 1 Dec 2026).
                 care = turn.check.crisis == "weak"
                 # The laptop's model is a doubt solver: it answers, told only how the student
                 # likes it explained. The online model teaches: the whole profile, and a practice
@@ -737,8 +745,8 @@ class TurnService:
                 )
                 withdrawn: AnswerWithdrawn | None = None
                 # The model's own sign that the student may need help (guardrails/marker.py):
-                # stripped first, so no other filter and never the student sees it. The card then
-                # follows the answer, whatever L1 found.
+                # stripped first, so no other filter and never the student sees it. The card comes
+                # as soon as it is read, before the reply's words, whatever L1 found.
                 marker = SupportMarker()
 
                 def rest(keep_question: bool) -> str:
@@ -749,24 +757,40 @@ class TurnService:
                     held = closing.feed(held) + closing.flush()
                     return checked.feed(held) + checked.flush()
 
-                def card_after() -> SupportCardShown:
-                    nonlocal guardrail
-                    card = support_card(_card_language(turn))
-                    guardrail = f"distress_card:{card.language}"
-                    # Over withdrawn or dropped_contact: a card shown is what the gate counts.
-                    meter.guardrail_out = "distress_card"
-                    # Labels only. crisis_list None: a distress the lists missed, for review.
-                    log_event(
-                        logger, "guardrail.distress_flagged",
-                        language=card.language, crisis_list=turn.check.crisis,
-                    )
-                    return SupportCardShown(card, after_answer=True)
+                shown_card: SupportCard | None = None  # shown above the reply, once
 
+                def show_card(*, by_model: bool = True) -> SupportCardShown:
+                    """The support card above the reply, before its words: for a weak crisis
+                    match before the model is asked, or as soon as the model's marker is read.
+                    The reply then answers only how the student feels, and offers the lesson
+                    for later (demo of 1 Dec 2026: a lesson came first, the card last)."""
+                    nonlocal shown_card
+                    shown_card = support_card(_card_language(turn))
+                    counts_card()
+                    if by_model:
+                        # Labels only. crisis_list None: a distress the lists missed, for review.
+                        log_event(
+                            logger, "guardrail.distress_flagged",
+                            language=shown_card.language, crisis_list=turn.check.crisis,
+                        )
+                    return SupportCardShown(shown_card, after_answer=True)
+
+                def counts_card() -> None:
+                    # Over withdrawn or dropped_contact: a card shown is what the gate counts.
+                    nonlocal guardrail
+                    if shown_card is not None:
+                        guardrail = f"distress_card:{shown_card.language}"
+                        meter.guardrail_out = "distress_card"
+
+                if care:
+                    yield show_card(by_model=False)
                 try:
                     async with aclosing(self._chat.stream(request)) as stream:
                         async for event in stream:
                             if isinstance(event, TextDelta):
                                 visible = marker.feed(event.text)
+                                if marker.found and shown_card is None:
+                                    yield show_card()
                                 if text := checked.feed(
                                     closing.feed(practice.feed(label.feed(opener.feed(visible))))
                                 ):
@@ -789,19 +813,22 @@ class TurnService:
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
-                    if marker.found:
-                        yield card_after()
+                    if marker.found and shown_card is None:
+                        yield show_card()
                     raise
                 # A practice question is the online tutor's, and only now and then: for a new
                 # question, not a follow-up or an app button's, and not right after another one.
                 # Should the laptop's model add one, it is dropped: offline, the tutor answers
-                # the doubt and stops.
+                # the doubt and stops. Never under a student who may be struggling (the model's
+                # marker, or a weak crisis match): a quiz there reads as not listening.
                 keep_question = (
                     completed is not None
                     and completed.online
                     and interaction == "learning_practice"
                     and topic is None
                     and not turn.keep_pages
+                    and not marker.found
+                    and turn.check.crisis is None
                     and not self._last_asked_practice(turn)
                 )
                 if withdrawn is None and not checked.withdrawn:
@@ -846,9 +873,10 @@ class TurnService:
                     )
                     parts[:] = [withdrawn.replacement]
                     yield withdrawn
-                    if marker.found:
+                    if marker.found and shown_card is None:
                         # The answer is gone, but the student it was for still gets the card.
-                        yield card_after()
+                        yield show_card()
+                    counts_card()
                     # The model's own counts, when it got as far as giving them.
                     meter.finished(completed or Completed(_NO_USAGE, "stop"))
                     meter.status = "completed"
@@ -866,8 +894,9 @@ class TurnService:
                 if checked.dropped:
                     meter.guardrail_out = "dropped_contact"
                     log_event(logger, "guardrail.dropped", sentences=checked.dropped)
-                if marker.found:
-                    yield card_after()  # before a cut-short answer's error, too
+                if marker.found and shown_card is None:
+                    yield show_card()  # a marker read only as the reply ended
+                counts_card()
                 if completed is None:
                     raise ModelTimeout(*CUT_SHORT)
 
@@ -876,9 +905,11 @@ class TurnService:
                     or (completed.model or self._chat.id).startswith("openai_compat:")
                 )
                 if completed.online and online is not None:
-                    # The record and the stored sources say what the online model read.
+                    # The record and the stored sources say what the online model read; the
+                    # student sees only the pages it says it used.
                     used, sent = online, list(online.passages)
                     meter.answered_with(online)
+                    cited = None if marker.found else _cited(practice.block, sent)
                 meter.finished(completed)
                 timings = meter.timings()
                 answer = "".join(parts)
@@ -891,6 +922,10 @@ class TurnService:
                     timings,
                     completed.model or self._chat.id,
                     guardrail=guardrail,
+                    cited=(
+                        None if cited is None
+                        else tuple(page for page in sent if page.chunk_id in cited)
+                    ),
                 )
             except TutorError as error:
                 meter.failed(error.code)
@@ -902,8 +937,13 @@ class TurnService:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
-                meter.fill(turn.past, "".join(parts), tuple(sent))
+                # A reply with the support card cites no pages: what the search found for
+                # "nobody would notice if I was gone" is a poem, not what the reply is about,
+                # and with no pages the app offers no questions to ask next either.
+                carded = guardrail is not None and guardrail.startswith("distress_card")
+                meter.fill(turn.past, "".join(parts), () if carded else tuple(sent))
                 turn.past.guardrail = guardrail
+                turn.past.cited = cited
                 self._sessions.finish_turn(turn.past)  # synchronous, and never raises
                 if self._memory is not None:
                     try:
@@ -1104,9 +1144,9 @@ class TurnService:
 
     @staticmethod
     def _log_app_block(block: AppBlock | None, passages: Sequence[Passage]) -> None:
-        """What the online model's app block said, for the log only. Its excerpt numbers are
-        kept only when they name an excerpt it was sent; the sources the student sees are still
-        the turn's pages."""
+        """What the online model's app block said, for the log. Its excerpt numbers are kept
+        only when they name an excerpt it was sent; they are also the pages the student sees
+        (_cited)."""
         if block is None:
             log_event(logger, "turn.app_block", valid=False, level=logging.WARNING)
             return
@@ -1526,6 +1566,19 @@ def _chat_subject(earlier: Sequence[PastTurn]) -> str | None:
         if past.sources:
             return past.sources[0].subject
     return None
+
+
+def _cited(block: AppBlock | None, pages: Sequence[Passage]) -> tuple[str, ...] | None:
+    """The chunk ids of the pages an online answer says it used ("excerpts_used": [1, 3]); ()
+    when it says it used none. None when it did not say (no block, no list, or only numbers it
+    was never sent): every page it read is then shown, as before 1 Dec 2026. "I am nervous about
+    my test" found an English chapter, which the answer never used but the app cited."""
+    if block is None or not block.excerpts_listed:
+        return None
+    named = [n for n in block.excerpts_used if n <= len(pages)]
+    if block.excerpts_used and not named:
+        return None
+    return tuple(pages[n - 1].chunk_id for n in named)
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

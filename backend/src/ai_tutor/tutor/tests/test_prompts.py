@@ -225,6 +225,11 @@ def test_the_online_sets_ask_for_the_support_marker_exactly_as_code_strips_it(na
     )
     assert f"start your reply with a line holding only {SUPPORT_MARKER}" in system.content
     assert '"distress"' not in system.content  # the app block's old flag, which only was logged
+    # With the card, no lesson: "I am so stressed. What is inertia?" got a whole lesson, then
+    # the card (1 Dec 2026). The topic is offered for later instead.
+    assert "do not teach or answer a school question in this reply" in system.content
+    assert "offering to go through it, naming the topic, when they feel ready" in system.content
+    assert "helplines above your reply" in system.content
 
 
 def test_v2_starts_the_same_for_every_interaction_class_and_student() -> None:
@@ -332,9 +337,11 @@ def test_v2_says_each_rule_once() -> None:
     assert "Point out a common mistake only when the reviewed teaching notes name one" in system
     assert 'with no lead-in such as "Here is how it works, step by step:"' in system
     assert "not the same thing as the last practice question" in system
-    # The block only with a practice question: DeepSeek left it out of 4 in 7 other replies
-    # even when asked (30 Nov 2026), and nothing else in it changes what the student sees.
-    assert "A reply without a practice question has no block." in system
+    # Every reply asks for the block: its excerpts_used are the sources the student sees
+    # (turns._cited). DeepSeek still leaves it out of most replies without a practice question
+    # (4 in 7 on 30 Nov, 11 in 24 on 1 Dec 2026); those show every page they read, as before.
+    assert "End every reply, after the words for the student, with a new line" in system
+    assert "The app shows these pages as the reply's sources" in system
     assert "never end with the same offer or question as your previous reply" in system
     # 30 Nov 2026: "A real case:" copied as a label, a second forced example, current along a
     # cricket bat, and a Class 6 question in a Class 12 lesson.

@@ -4,8 +4,8 @@ The crisis lists (checks.py) only find the words they list, and a student can de
 in words no list has. So the online prompts ask DeepSeek to start its reply with SUPPORT_MARKER
 when the student's message shows they may be unsafe or in deep distress (the laptop's 2B model
 never wrote it, so poc-v1 doesn't ask). Code strips the marker from every model's text, wherever
-it comes, so the student never sees or hears it, and the turn ends with the support card under
-the answer.
+it comes, so the student never sees or hears it, and shows the support card as soon as it is
+read, above a reply that answers only how the student feels (no lesson then).
 
 The two checks are independent, and either one shows the card. The model can add the card, never
 hold it back: a listed phrase still gets the card with no model asked.

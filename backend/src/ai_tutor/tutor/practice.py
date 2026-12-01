@@ -154,6 +154,8 @@ class AppBlock:
     excerpts_used: tuple[int, ...] = ()  # the excerpt numbers ([1], [2]) it says it used
     # Why a practice question it wrote was not kept, for the log: "two_asks".
     question_dropped: str | None = None
+    # It gave excerpts_used as a list, so () means it used none, not that it did not say.
+    excerpts_listed: bool = False
 
 
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -195,7 +197,7 @@ def read_app_block(text: str) -> AppBlock | None:
         if isinstance(used, list)
         else set()
     )
-    return AppBlock(question, tuple(sorted(numbers)), dropped)
+    return AppBlock(question, tuple(sorted(numbers)), dropped, isinstance(used, list))
 
 
 class PracticeFilter:

@@ -47,7 +47,7 @@ function formatSource(source: Source): ChatSource {
 }
 
 /** A turn from the history as the question and answer the conversation shows. */
-function turnMessages(turn: Turn): ChatMessage[] {
+export function turnMessages(turn: Turn): ChatMessage[] {
   const at = Date.parse(turn.created_at);
   const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
   if (turn.answer) {
@@ -64,8 +64,10 @@ function turnMessages(turn: Turn): ChatMessage[] {
       supportCard: card,
       supportCardAfter: cardAfter,
       withdrawn: turn.guardrail === 'withdrawn' || turn.guardrail === 'refused' || undefined,
-      source: card ? undefined : first ? formatSource(first) : undefined,
-      rawSources: turn.sources,
+      // With a support card, no pages: what the search found is not what the reply is about,
+      // and without pages no questions to ask next are fetched.
+      source: card || cardAfter ? undefined : first ? formatSource(first) : undefined,
+      rawSources: card || cardAfter ? undefined : turn.sources,
       model: card ? undefined : turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
@@ -453,6 +455,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let turnId: string | undefined;
     let supportCard: SupportCard | undefined;
     let supportCardAfter: SupportCard | undefined;
+    // The card's script, read once the reply's words are: the card comes before them.
+    let cardSpeech: string | undefined;
     let withdrawn = false;
     let fading = false;
     let note: string | undefined;
@@ -463,8 +467,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         turnId,
         role: 'tutor',
         text: accumulatedText,
-        source: supportCard ? undefined : retrievedSource,
-        rawSources,
+        // The card under an answer arrives after the sources: from then on they are hidden.
+        source: supportCard || supportCardAfter ? undefined : retrievedSource,
+        rawSources: supportCard || supportCardAfter ? undefined : rawSources,
         model: supportCard ? undefined : answeredBy,
         supportCard,
         supportCardAfter,
@@ -526,12 +531,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           }
           speech?.beginTurn(event.data.turn_id);
         } else if (event.type === 'support.card' && event.data.after_answer) {
-          // Under the answer, which stays: the model sensed distress. Read after the answer.
+          // With the reply, which stays: the model sensed distress. It comes before the reply's
+          // words and is shown above them; the voice reads it after them, so the words it
+          // highlights are the reply's.
           supportCardAfter = event.data.card;
+          cardSpeech = ` ${event.data.card.spoken}`;
           setPhase('answering');
           setThinking(null);
           showAnswer();
-          await speech?.push(` ${event.data.card.spoken}`);
         } else if (event.type === 'support.card') {
           // In place of an answer: no model wrote it, and it is read aloud from its script.
           supportCard = event.data.card;
@@ -624,6 +631,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           // A support card keeps its spoken script as the text; the card itself is shown.
           if (!supportCard) accumulatedText = event.data.answer;
           answeredBy = event.data.model;
+          // The pages the answer cites, when the online model named the ones it used: they
+          // replace those found before it, and may be none (it was not taught from the books).
+          const cited = event.data.sources;
+          if (cited) {
+            rawSources = cited.length ? cited : undefined;
+            retrievedSource = cited[0] ? formatSource(cited[0]) : undefined;
+          }
           showAnswer();
           if (event.data.finish_reason === 'length') {
             setError({
@@ -671,7 +685,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           speech.cancel();
           if (speechRef.current === speech) stopSpeaking();
         } else {
-          void speech.finishResponse().catch(() => undefined);
+          const finishing = speech;
+          void (cardSpeech ? finishing.push(cardSpeech) : Promise.resolve())
+            .then(() => finishing.finishResponse())
+            .catch(() => undefined);
         }
       }
       if (runningController.current === controller) runningController.current = null;

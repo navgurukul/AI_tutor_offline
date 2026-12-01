@@ -48,7 +48,7 @@ from ai_tutor.api.schemas.turns import (
 )
 from ai_tutor.common.errors import TutorError
 from ai_tutor.guardrails import SupportCard as Card
-from ai_tutor.guardrails import support_card
+from ai_tutor.guardrails import check_question, support_card
 from ai_tutor.tutor.practice import asked_in
 
 logger = logging.getLogger(__name__)
@@ -256,12 +256,18 @@ async def next_questions(
     the app to show under this turn's answer. DeepSeek writes them once per turn from the
     question, the answer and its textbook pages, and only those that find a textbook page when
     searched in the student's class and subject are kept; offline, or for an answer that is not
-    done, there are none. A tap sends one as a new question."""
+    done, there are none. A tap sends one as a new question. None either where a guardrail
+    acted (a support card, a withdrawn answer) or the message matched a crisis list: a student
+    who may be struggling is not shown what to study next."""
     past = sessions.turn(profile_id, session_id, turn_id)
-    if past.status != "completed" or not past.answer or not past.sources:
+    # The pages the answer cites: none when it was not taught from the books.
+    pages = past.cited_sources()
+    if past.status != "completed" or not past.answer or not pages:
+        return NextQuestions(questions=[])
+    if past.guardrail is not None or check_question(past.question).crisis is not None:
         return NextQuestions(questions=[])
     made = await suggestions.suggest(
-        past.turn_id, past.question, past.answer, past.sources, past.class_level, past.subject
+        past.turn_id, past.question, past.answer, pages, past.class_level, past.subject
     )
     return NextQuestions(questions=list(made))
 
@@ -424,6 +430,9 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                 ),
                 model=event.model,
                 guardrail=_guardrail(event.guardrail),
+                sources=(
+                    None if event.cited is None else [_source(page) for page in event.cited]
+                ),
             )
         case _:
             assert_never(event)
@@ -458,7 +467,7 @@ def _turn(past: tutor.PastTurn) -> Turn:
         answer=past.answer,
         finish_reason=past.finish_reason,
         error_code=past.error_code,
-        sources=[_source(passage) for passage in past.sources],
+        sources=[_source(passage) for passage in past.cited_sources()],
         model=past.model,
         usage=usage,
         timings=timings,

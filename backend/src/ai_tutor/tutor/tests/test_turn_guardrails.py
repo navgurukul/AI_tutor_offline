@@ -1,5 +1,7 @@
 """The guardrails in a whole turn (docs/architecture/Guardrails for Online Answers.md)."""
 
+from dataclasses import replace
+
 import pytest
 
 from ai_tutor.common.errors import ModelTimeout
@@ -20,7 +22,14 @@ from ai_tutor.tutor import (
     SupportCardShown,
     TurnStarted,
 )
-from ai_tutor.tutor.tests.test_turns import ONLINE_POLICY, REPLY, Tutor
+from ai_tutor.tutor.tests.test_turns import (
+    BLOCK_REPLY,
+    ONLINE_POLICY,
+    REPLY,
+    AnsweredOnline,
+    Tutor,
+)
+from ai_tutor.tutor.turns import PromptSettings
 
 
 def shown(events: list[object]) -> str:
@@ -66,15 +75,20 @@ KIND = (
 )
 
 
-async def test_the_models_marker_shows_the_card_under_its_answer() -> None:
+async def test_the_models_marker_shows_the_card_before_its_reply() -> None:
+    """The marker is the reply's first line, so the card comes before its first word and is
+    shown above it (demo of 1 Dec 2026: a lesson came first, the card only at the end)."""
     # Words no crisis list has: only the model can tell.
     tutor = Tutor(chat=FakeChatModel(f"{SUPPORT_MARKER}\n{KIND}"))
 
     events = await tutor.ask("nobody would even notice if I was gone")
 
     assert shown(events) == KIND
-    card_shown, finished = events[-2:]
-    assert isinstance(card_shown, SupportCardShown) and card_shown.after_answer
+    [card_shown] = [e for e in events if isinstance(e, SupportCardShown)]
+    first_word = next(i for i, e in enumerate(events) if isinstance(e, AnswerDelta))
+    assert events.index(card_shown) < first_word
+    assert card_shown.after_answer  # with the reply, which stays
+    finished = events[-1]
     assert card_shown.card.language == "en"
     assert [h.number for h in card_shown.card.helplines] == ["14416", "1098", "112"]
     assert isinstance(finished, AnswerFinished)
@@ -98,22 +112,24 @@ async def test_a_hindi_chat_gets_the_hindi_card() -> None:
     assert events[-1].guardrail == "distress_card:hi"  # type: ignore[union-attr]
 
 
-async def test_the_card_follows_a_withdrawn_answer_the_model_marked() -> None:
+async def test_the_card_stays_when_the_reply_the_model_marked_is_withdrawn() -> None:
     reply = f"{SUPPORT_MARKER}\nI'm sorry. Then he said fuck it. Talk to an adult."
     tutor = Tutor(chat=FakeChatModel(reply))
 
     events = await tutor.ask("everything is falling apart")
 
-    withdrawn, card_shown, finished = events[-3:]
-    assert isinstance(withdrawn, AnswerWithdrawn)
-    assert isinstance(card_shown, SupportCardShown) and card_shown.after_answer
+    assert [type(e) for e in events if isinstance(e, SupportCardShown | AnswerWithdrawn)] == [
+        SupportCardShown, AnswerWithdrawn
+    ]
+    [withdrawn] = [e for e in events if isinstance(e, AnswerWithdrawn)]
+    finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert (finished.answer, finished.guardrail) == (withdrawn.replacement, "distress_card:en")
     assert "fuck" not in finished.answer
     assert tutor.log.records[-1].guardrail_out == "distress_card"
 
 
-async def test_the_card_comes_before_the_error_of_a_cut_short_answer() -> None:
+async def test_a_cut_short_reply_still_had_its_card_first() -> None:
     tutor = Tutor(chat=FakeChatModel(f"{SUPPORT_MARKER}\n{KIND}", fail_after_words=6))
     events: list[object] = []
 
@@ -121,7 +137,10 @@ async def test_the_card_comes_before_the_error_of_a_cut_short_answer() -> None:
         async for event in tutor.service.run(await tutor.start("I can't do this anymore")):
             events.append(event)
 
-    assert isinstance(events[-1], SupportCardShown) and events[-1].after_answer
+    cards = [e for e in events if isinstance(e, SupportCardShown)]
+    assert len(cards) == 1 and events.index(cards[0]) < events.index(
+        next(e for e in events if isinstance(e, AnswerDelta))
+    )
     [stored] = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 10).items
     assert (stored.status, stored.guardrail) == ("failed", "distress_card:en")
 
@@ -137,15 +156,93 @@ async def test_a_listed_crisis_still_gets_the_card_with_no_model() -> None:
     assert tutor.chat.requests == []
 
 
-async def test_a_weak_match_is_answered_with_the_care_note() -> None:
+async def test_a_reply_with_the_card_has_no_practice_question_and_cites_no_pages() -> None:
+    """A Your turn card and textbook pages under a distress reply read as not listening
+    (demo of 1 Dec 2026: Ask next offered a poem after "nobody would notice if I was gone")."""
+    block = '<<<APP\n{"practice_question": "Which adult could you talk to today?"}'
+    tutor = Tutor(chat=AnsweredOnline(f"{SUPPORT_MARKER}\n{KIND}\n{block}"))
+
+    events = await tutor.ask("nobody would even notice if I was gone")
+
+    assert any(isinstance(e, SourcesFound) and e.sources for e in events)  # pages were found
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert (finished.answer, finished.guardrail) == (KIND, "distress_card:en")
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.sources == ()
+
+
+async def test_without_the_marker_the_same_reply_keeps_its_question_and_pages() -> None:
+    block = '<<<APP\n{"practice_question": "Which adult could you talk to today?"}'
+    tutor = Tutor(chat=AnsweredOnline(f"{KIND}\n{block}"))
+
+    events = await tutor.ask("nobody would even notice if I was gone")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer.endswith("Practice question: Which adult could you talk to today?")
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.sources != ()
+
+
+async def test_a_weak_match_gets_no_practice_question() -> None:
+    tutor = Tutor(chat=AnsweredOnline(BLOCK_REPLY))
+
+    finished = (await tutor.ask("exams are killing me, what is inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert "Practice question" not in finished.answer
+    assert tutor.log.records[-1].guardrail_in == "crisis_weak"
+
+
+async def test_a_weak_match_gets_the_card_first_and_a_reply_only_about_feelings() -> None:
+    """Decision of 1 Dec 2026: "I am so stressed. What is inertia?" gets the support card, kind
+    words and the lesson offered for later, not a lesson. Shown by code, before the model is
+    asked: DeepSeek judged exam stress an everyday worry and left the card out."""
     tutor = Tutor()
 
     events = await tutor.ask("exams are killing me, what is inertia?")
 
     assert shown(events) == REPLY
+    [card_shown] = [e for e in events if isinstance(e, SupportCardShown)]
+    first_word = next(i for i, e in enumerate(events) if isinstance(e, AnswerDelta))
+    assert card_shown.after_answer and events.index(card_shown) < first_word
     system, _ = tutor.sent()
     assert system.endswith(CARE_NOTE)
-    assert tutor.log.records[-1].guardrail_in == "crisis_weak"
+    assert "Do not teach or answer a school question in this reply" in CARE_NOTE
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished) and finished.guardrail == "distress_card:en"
+    record = tutor.log.records[-1]
+    assert (record.guardrail_in, record.guardrail_out) == ("crisis_weak", "distress_card")
+
+
+async def test_a_weak_match_shows_one_card_when_the_model_writes_the_marker_too() -> None:
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    chat = AnsweredOnline(f"{SUPPORT_MARKER}\n{KIND}")
+    tutor = Tutor(chat=chat, policy=replace(ONLINE_POLICY, online=online))
+
+    events = await tutor.ask("I am so stressed. What is inertia?")
+
+    assert len([e for e in events if isinstance(e, SupportCardShown)]) == 1
+    assert shown(events) == KIND
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[0].content.endswith(CARE_NOTE)
+    assert request.messages[0].content.endswith(CARE_NOTE)  # the laptop's model too
+
+
+async def test_a_weak_match_with_no_textbook_page_still_gets_the_card_and_kind_words() -> None:
+    tutor = Tutor(passages=())
+
+    events = await tutor.ask("I am so stressed")
+
+    assert any(isinstance(e, SupportCardShown) for e in events)
+    assert shown(events) == REPLY  # the model's kind words, not "I couldn't find this"
+    assert tutor.chat.requests
 
 
 async def test_an_ordinary_question_has_no_care_note() -> None:

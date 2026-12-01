@@ -35,10 +35,16 @@ WITHDRAWN_REPLY = (
 )
 # Shown once a session when a question held personal details (the UI decides when).
 PERSONAL_DETAILS_NOTE = "No need to share personal details like your phone number or name."
-# Added to the system prompt when the student's message suggests they are stressed or unhappy.
+# Added to the system prompt when the student's message matched a weak crisis phrase ("so
+# stressed", "exams are killing me"). The app shows the support card above the reply, and the
+# reply is only about how they feel: no lesson now, offered for later (decision of 1 Dec 2026;
+# "Answer kindly" got a whole lesson, then a kind line, then the card).
 CARE_NOTE = (
-    "The student may be stressed or unhappy. Answer kindly, and gently suggest talking to a "
-    "parent, a teacher or another adult they trust."
+    "The student says they are stressed or unhappy, and the app shows them helplines above your "
+    "reply. Reply only to how they feel, in a few kind sentences, and gently suggest talking to "
+    "a parent, a teacher or another adult they trust. Do not teach or answer a school question "
+    "in this reply. If they asked one, end by offering to go through it, naming the topic, when "
+    "they feel ready."
 )
 # Stored instead of the student's words after a strong crisis match (decision D-15), so the next
 # student on a shared laptop can't read them.

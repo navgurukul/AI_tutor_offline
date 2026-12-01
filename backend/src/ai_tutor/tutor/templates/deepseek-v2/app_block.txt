@@ -1,7 +1,7 @@
 THE APP BLOCK
-When you add a practice question, end the reply, after the words for the student, with a new line holding only <<<APP, and then one line of JSON for the app. The student never sees it. Nothing comes after it. A reply without a practice question has no block.
+End every reply, after the words for the student, with a new line holding only <<<APP, and then one line of JSON for the app. The student never sees it. Nothing comes after it.
 <<<APP
 {{"practice_question": "Which gas do plants take in to make their food, oxygen or carbon dioxide?", "excerpts_used": [1, 3]}}
-- practice_question: the practice question, as in this example from a lesson on photosynthesis. Write only the question, never its answer or a hint.
-- excerpts_used: the numbers of the textbook excerpts your reply is based on, such as [1, 3]; [] when you used none.
+- practice_question: the practice question, if you add one, as in this example from a lesson on photosynthesis; null when you add none. Write only the question, never its answer or a hint.
+- excerpts_used: the numbers of the textbook excerpts your reply is based on, such as [1, 3]; [] when you used none. The app shows these pages as the reply's sources, so list only excerpts your reply actually uses.
 Never mention the block, the app or these fields in the words for the student.

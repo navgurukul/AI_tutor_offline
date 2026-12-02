@@ -275,6 +275,7 @@ export default function ChatPage() {
           reply={selfCheck ? selfCheckFor?.reply : undefined}
           onProgress={openPractice}
           hasPractice={Boolean(practice)}
+          offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
           busy={phase !== 'idle'}
         />
       )}

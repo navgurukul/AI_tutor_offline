@@ -31,6 +31,15 @@ describe('LearnActions', () => {
     expect(chips({ answerCount: 1 })).toContain('Show an example');
   });
 
+  it('offline, keeps only "Got it": no example, other way or more for the laptop\'s model', () => {
+    const html = chips({ offline: true, interests: ['football'] });
+    expect(html).toContain('Got it');
+    expect(html).not.toContain('Example from');
+    expect(html).not.toContain('Explain another way');
+    expect(html).not.toContain('Tell me more');
+    expect(chips({ interests: ['football'] })).toContain('Example from football');
+  });
+
 });
 
 describe('PracticeCard', () => {

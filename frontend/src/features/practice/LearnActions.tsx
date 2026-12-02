@@ -25,6 +25,9 @@ type Props = {
   onProgress?: () => void;
   // The answer ends with a practice question, shown as its own card: no "Got it" then.
   hasPractice?: boolean;
+  // The next answer comes from the laptop's model: no example, other way or more. Asked for
+  // one, the 2B bends facts to fit ("gravitational pole" as Earth's magnetism, 2 Dec 2026).
+  offline?: boolean;
   busy?: boolean;
 };
 
@@ -37,6 +40,7 @@ export default function LearnActions({
   reply,
   onProgress,
   hasPractice = false,
+  offline = false,
   busy = false,
 }: Props) {
   const [said, setSaid] = useState<'got_it' | 'missed' | null>(null);
@@ -83,22 +87,26 @@ export default function LearnActions({
             👍 Got it
           </Chip>
         )}
-        <Chip onClick={() => onAsk(exampleQuestion(interest), keep)} disabled={busy}>
-          💡 {interest ? `Example from ${interestLabel(interest)}` : 'Show an example'}
-        </Chip>
-        <Chip onClick={() => onAsk(ANOTHER_WAY_QUESTION, keep)} disabled={busy}>
-          🤔 Explain another way
-        </Chip>
-        <Chip onClick={() => onAsk(MORE_QUESTION, keep)} disabled={busy}>
-          ➕ Tell me more
-        </Chip>
+        {!offline && (
+          <>
+            <Chip onClick={() => onAsk(exampleQuestion(interest), keep)} disabled={busy}>
+              💡 {interest ? `Example from ${interestLabel(interest)}` : 'Show an example'}
+            </Chip>
+            <Chip onClick={() => onAsk(ANOTHER_WAY_QUESTION, keep)} disabled={busy}>
+              🤔 Explain another way
+            </Chip>
+            <Chip onClick={() => onAsk(MORE_QUESTION, keep)} disabled={busy}>
+              ➕ Tell me more
+            </Chip>
+          </>
+        )}
       </div>
 
       {said && (
         <p className={`text-sm ${styles.status}`} role="status">
           {said === 'got_it'
             ? '🌟 Great! Ask me the next thing you want to understand.'
-            : 'That’s how we learn. Try “Explain another way” to see it differently.'}
+            : 'That’s how we learn. Try “' + (offline ? 'Make It Simpler' : 'Explain another way') + '” to see it differently.'}
         </p>
       )}
       {said && onProgress && onSelfCheck && (

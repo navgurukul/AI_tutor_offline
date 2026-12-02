@@ -73,14 +73,17 @@ passages          = 4
 passage_max_chars = 900
 budget_chars      = 3000
 history_turns     = 3
+history_answer_max_chars = 600   # older answers trimmed in the history; the last one is kept whole
 
 [prompts]
 template_set = "poc-v1"
 
-# DeepSeek's own wording: longer and more detailed, which costs a model off the laptop no time.
+# DeepSeek's own wording, as in dev.toml: the tutor that teaches, built from modules
+# (templates/deepseek-v2/modules.txt) with one reply instruction per interaction. Its app block
+# gives the practice question and the pages the answer used. deepseek-v1 is kept to compare with.
 # Ollama keeps poc-v1, short enough for a 2B model on the laptop's CPU to answer quickly.
 [prompts.online]
-template_set = "deepseek-v1"
+template_set = "deepseek-v2"
 
 [logging]
 level           = "INFO"

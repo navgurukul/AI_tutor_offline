@@ -730,6 +730,17 @@ class SqliteTutorStore:
             ).fetchall()
         return tuple((row["turn_id"], row["question"]) for row in reversed(rows))
 
+    def memory_chat_questions(self, profile_id: str, turn_id: str) -> tuple[str, ...]:
+        """The questions of the turn's chat up to and including it, oldest first."""
+        with self._read() as conn:
+            rows = conn.execute(
+                "SELECT asked.question FROM turns AS current JOIN turns AS asked "
+                "ON asked.session_id = current.session_id AND asked.seq <= current.seq "
+                "WHERE current.profile_id = ? AND current.turn_id = ? ORDER BY asked.seq",
+                (profile_id, turn_id),
+            ).fetchall()
+        return tuple(row["question"] for row in rows)
+
     def memory_keys(self, profile_id: str, *, now: datetime) -> tuple[str, ...]:
         with self._read() as conn:
             rows = conn.execute(

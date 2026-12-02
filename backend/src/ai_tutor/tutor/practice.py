@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ai_tutor.common.logs import log_event
+from ai_tutor.guardrails import Redactor, computer_name, stated_names
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, TextDelta
 from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.passages import _SENTENCE_END, _stems
@@ -379,6 +380,8 @@ class PracticeService:
         self._chat = chat
         self._cached_turns = cached_turns
         self._keys: OrderedDict[str, asyncio.Task[AnswerKey | None]] = OrderedDict()
+        # Replaced, with any name the student gives, in everything sent to the online model.
+        self._computer_name = computer_name()
 
     async def prepare(
         self,
@@ -387,13 +390,15 @@ class PracticeService:
         tutor_answer: str,
         passages: Sequence[Passage],
         class_level: int,
+        asked: Sequence[str] = (),
     ) -> AnswerKey | None:
         """The turn's answer key, made once: None offline, or when the pages cannot answer it.
-        The app asks for it as the question appears, so the reply is marked at once."""
+        The app asks for it as the question appears, so the reply is marked at once. `asked`:
+        the chat's questions up to this turn, for any name the student gave in them."""
         task = self._keys.get(turn_id)
         if task is None:
             task = asyncio.ensure_future(
-                self._make_key(question, tutor_answer, passages, class_level)
+                self._make_key(question, tutor_answer, passages, class_level, asked)
             )
             self._keys[turn_id] = task
             while len(self._keys) > self._cached_turns:
@@ -416,10 +421,11 @@ class PracticeService:
         passages: Sequence[Passage],
         class_level: int,
         reply: str,
+        asked: Sequence[str] = (),
     ) -> Marking:
         """The right answer to compare with, never a verdict: the student is not told right or
         wrong, they compare and say themselves whether they had it."""
-        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level)
+        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level, asked)
         if key is None:
             return Marking(right=False, answer=None)
         log_event(logger, "practice.marked", right=False, short=key.short_answer is not None)
@@ -432,23 +438,33 @@ class PracticeService:
         tutor_answer: str,
         passages: Sequence[Passage],
         class_level: int,
+        asked: Sequence[str] = (),
     ) -> Hint | None:
         """A hint that is right and on topic: the checked answer key's, online; otherwise the
         sentence of the turn's own textbook pages closest to the question."""
-        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level)
+        key = await self.prepare(turn_id, question, tutor_answer, passages, class_level, asked)
         if key is not None and key.hint:
             return Hint(key.hint, None)
         found = book_hint(question, passages)
         return None if found is None else Hint(*found)
 
     async def _make_key(
-        self, question: str, tutor_answer: str, passages: Sequence[Passage], class_level: int
+        self,
+        question: str,
+        tutor_answer: str,
+        passages: Sequence[Passage],
+        class_level: int,
+        asked: Sequence[str],
     ) -> AnswerKey | None:
         online = getattr(self._chat, "online_model", None)
         model = await online() if online is not None else None
         if model is None:
             raise _TryAgain
-        context = _context(question, tutor_answer, passages)
+        # L1, as in the answer's own prompt: the laptop's model may have written the answer from
+        # the question as typed, and repeated a name or a link from it. Names: the laptop's, and
+        # any the student gave in this chat ("my name is Amit").
+        redact = Redactor([self._computer_name, *stated_names(*asked)])
+        context = _context(redact(question).text, redact(tutor_answer).text, passages)
         try:
             written, solved = await asyncio.gather(
                 _ask_json(model, _KEY.format(grade=class_level), context, 250),

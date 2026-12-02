@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ai_tutor.common.logs import log_event
+from ai_tutor.guardrails import Redactor, computer_name, stated_names
 from ai_tutor.llm import ChatModel
 from ai_tutor.tutor.practice import _ask_json
 from ai_tutor.tutor.profiles import ProfileService
@@ -111,6 +112,8 @@ class ProfileLearner:
     def __init__(self, chat: ChatModel, profiles: ProfileService) -> None:
         self._chat = chat
         self._profiles = profiles
+        # Replaced, with any name the student gives, in everything sent to the online model.
+        self._computer_name = computer_name()
 
     def nothing(self, profile_id: str) -> StudentProfile:
         """Nothing learned: the profile as it is."""
@@ -149,7 +152,7 @@ class ProfileLearner:
             model = await self._online()
             if model is not None:
                 try:
-                    data = await _ask_json(model, _STYLE, text[:_MESSAGE_MAX_CHARS], 20)
+                    data = await _ask_json(model, _STYLE, self._sent(text), 20)
                 except Exception:
                     data = None
                 found = data.get("style") if data else None
@@ -167,7 +170,7 @@ class ProfileLearner:
         model = await self._online() if agreed else None
         if model is not None:
             try:
-                data = await _ask_json(model, _INTERESTS, text[:_MESSAGE_MAX_CHARS], 60)
+                data = await _ask_json(model, _INTERESTS, self._sent(text), 60)
             except Exception:
                 data = None
             found = kept_interests(_strings(data, "interests"), text)
@@ -183,6 +186,14 @@ class ProfileLearner:
     async def _online(self) -> ChatModel | None:
         online = getattr(self._chat, "online_model", None)
         return await online() if online is not None else None
+
+    def _sent(self, text: str) -> str:
+        """The reply as the online model reads it: personal details replaced (L1), as in an
+        answer's own prompt. Names: the laptop's, and any the reply gives ("my name is Amit").
+        Replaced before the reply is cut to length, so a number at the cut is not missed. Code
+        reads, and saves from, the reply as written."""
+        redact = Redactor([self._computer_name, *stated_names(text)])
+        return redact(text).text[:_MESSAGE_MAX_CHARS]
 
 
 def hobbies_in(text: str) -> tuple[str, ...]:

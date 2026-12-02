@@ -4,9 +4,12 @@ from collections.abc import Callable
 
 from fastapi.testclient import TestClient
 
-from ai_tutor.api.deps import get_suggestions
+from ai_tutor.api.deps import get_practice, get_suggestions
 from ai_tutor.api.tests.test_turns import ask, new_profile, parse_events, start_session, turns_url
 from ai_tutor.guardrails import SUPPORT_MARKER
+from ai_tutor.llm.testing import FakeChatModel
+from ai_tutor.tutor.practice import PracticeService
+from ai_tutor.tutor.suggestions import SuggestionService
 
 
 def test_a_crisis_message_streams_the_support_card_in_place_of_an_answer(
@@ -164,3 +167,44 @@ def test_an_ordinary_turn_has_no_guardrail(client: TestClient) -> None:
     [turn] = client.get(turns_url(profile_id, session_id)).json()["turns"]
 
     assert (turn["guardrail"], turn["support_card"]) == (None, None)
+
+
+class Online(FakeChatModel):
+    """The online model of Ask next and the practice answer key: records what it reads."""
+
+    def __init__(self) -> None:
+        super().__init__("{}")
+
+    async def online_model(self) -> FakeChatModel:
+        return self
+
+
+def test_a_name_given_earlier_in_the_chat_never_reaches_deepseek_after_the_answer(
+    client: TestClient,
+) -> None:
+    """Ask next and the practice answer key read the turn's question and answer. An answer the
+    laptop's model wrote can call the student by a name they gave in an earlier message, which
+    is replaced (L1), as in the answer's own prompt."""
+    online = Online()
+    services = client.app.state.services  # type: ignore[attr-defined]
+    overrides = client.app.dependency_overrides  # type: ignore[attr-defined]
+    overrides[get_suggestions] = lambda: SuggestionService(online, services.turns.knowledge)
+    overrides[get_practice] = lambda: PracticeService(online)  # a new answer key each time
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    ask(client, profile_id, session_id, "My name is Amit")
+    turn = ask(client, profile_id, session_id, QUESTION, accept="application/json").json()
+    practice = "Which has more inertia, a cat or an elephant?"
+    past = services.sessions.turn(profile_id, session_id, turn["turn_id"])
+    past.answer = f"Good question, Amit! {past.answer}\n\nPractice question: {practice}"
+    services.sessions.finish_turn(past)
+    url = f"{turns_url(profile_id, session_id)}/{turn['turn_id']}"
+
+    client.post(f"{url}/next")
+    client.post(f"{url}/practice", json={"question": practice})
+    client.post(f"{url}/practice", json={"question": practice, "answer": "the elephant"})
+    client.post(f"{url}/practice/hint", json={"question": practice})
+
+    sent = [request.messages[1].content for request in online.requests]
+    assert len(sent) == 7  # Ask next, then each practice call's key, written and solved
+    assert all("Amit" not in text and "[name]" in text for text in sent)

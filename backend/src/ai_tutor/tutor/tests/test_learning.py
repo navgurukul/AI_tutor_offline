@@ -8,6 +8,7 @@ from ai_tutor.llm import ChatModel
 from ai_tutor.llm.testing import FakeChatModel
 from ai_tutor.storage.providers.sqlite.tutor import SqliteTutorStore
 from ai_tutor.tutor.learning import (
+    AboutAsked,
     ProfileLearner,
     hobbies_in,
     kept_interests,
@@ -208,6 +209,31 @@ async def test_what_a_student_who_agreed_enjoys_is_read_online_when_code_cannot(
 
     assert len(chat.asked.requests) == 1
     assert read.kind == "answer" and profile.interests == ("origami", "chess")
+
+
+@pytest.mark.parametrize(
+    ("asked", "reply", "read"),
+    [
+        ("interests", {"interests": ["origami"]}, "Mostly origami. My name is Amit, 98765 43210"),
+        ("style", {"style": "short"}, "jo bhi theek lage. My name is Amit, 98765 43210"),
+    ],
+)
+async def test_personal_details_in_a_reply_never_reach_the_online_model(
+    profiles: ProfileService, asked: AboutAsked, reply: dict[str, object], read: str
+) -> None:
+    """As in an answer's own prompt (L1): the reply goes with the number and the name it
+    gives replaced. What code reads, and what is saved, is the reply as written."""
+    asha = profiles.create("Asha", 9)
+    profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", "agreed")
+    chat = WithOnline(json.dumps(reply))
+
+    about, _ = await ProfileLearner(chat, profiles).read_about(asha.profile_id, asked, read)
+
+    [request] = chat.asked.requests
+    sent = request.messages[1].content
+    assert "Amit" not in sent and "98765" not in sent
+    assert "[name]" in sent and "[phone]" in sent
+    assert about.kind == "answer"
 
 
 async def test_a_word_or_two_is_taken_as_the_hobby(profiles: ProfileService) -> None:

@@ -63,6 +63,7 @@ class DeepSeek:
         self.solved = solved if solved is not None else {"short_answer": "Elephant"}
         self.online = online
         self.asked: list[str] = []
+        self.sent: list[str] = []  # what each request gave it to read
         self.local = FakeChatModel("the laptop's model must never be asked")
 
     async def online_model(self) -> "DeepSeek | None":
@@ -72,6 +73,7 @@ class DeepSeek:
         system = request.messages[0].content
         is_key = system.startswith("You make the answer key")
         self.asked.append("key" if is_key else "solve")
+        self.sent.append(request.messages[1].content)
         reply = self.key if is_key else self.solved
         yield TextDelta(reply if isinstance(reply, str) else json.dumps(reply))
         yield Completed(UsageReport(0, 0, None, None, None), "stop")
@@ -190,6 +192,23 @@ async def test_a_key_asked_for_while_offline_is_made_once_online() -> None:
     chat.online = True
 
     assert await service.prepare("t1", QUESTION, TUTOR, [PAGE], 9) is not None
+
+
+async def test_a_name_or_link_the_answer_repeats_never_reaches_deepseek() -> None:
+    """As in an answer's own prompt (L1). An answer the laptop's model wrote from the question
+    as typed can repeat a name the student gave earlier in the chat, or a link."""
+    chat = DeepSeek()
+    service = PracticeService(chat)  # type: ignore[arg-type]
+    tutor = f"Good question, Amit! See www.amit-notes.in later.\n\n{TUTOR}"
+    asked = ["My name is Amit", "Which has more inertia?"]
+
+    await service.prepare("t1", QUESTION, tutor, [PAGE], 9, asked)
+
+    assert chat.sent and all(
+        "Amit" not in sent and "amit-notes" not in sent and "[name]" in sent
+        and "[link]" in sent and QUESTION in sent and PAGE.text in sent
+        for sent in chat.sent
+    )
 
 
 def test_the_same_word_ignores_case_and_a_plural_but_not_spelling() -> None:

@@ -12,6 +12,7 @@ from typing import Literal
 from ai_tutor.common.ids import new_id
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.errors import ModelUnavailable
+from ai_tutor.guardrails import Redactor, computer_name, stated_names
 from ai_tutor.llm import ChatModel
 from ai_tutor.tutor.memory.extractor import MemoryExtractor
 from ai_tutor.tutor.memory.gate import should_extract
@@ -84,6 +85,8 @@ class MemoryService:
         self._active: asyncio.Task[MemoryExtractionJob | None] | None = None
         self._enqueue_tasks: set[asyncio.Task[None]] = set()
         self._wake = asyncio.Event()
+        # Replaced, with any name the student gives, in everything sent to the online model.
+        self._computer_name = computer_name()
 
     async def start(self) -> None:
         if not self._settings.enabled:
@@ -353,6 +356,15 @@ class MemoryService:
                     if not sources:
                         raise RuntimeError("sweep context unavailable")
                     student_message = "\n".join(message for _, message in sources)
+                # L1, as in an answer's own prompt: the student's messages, and the tutor's last
+                # reply that can repeat them, are sent with personal details replaced. Names: the
+                # laptop's, and any the student gave in this chat ("my name is Amit"). Quotes are
+                # still checked against what the student wrote, so a fact quoted with a
+                # placeholder in it is not kept.
+                said = stated_names(
+                    *await asyncio.to_thread(self._store.chat_questions, profile_id, turn_id)
+                )
+                redact = Redactor([self._computer_name, *said])
                 moment = datetime.now(UTC)
                 keys = await asyncio.to_thread(
                     self._store.existing_keys, profile_id, now=moment
@@ -378,7 +390,8 @@ class MemoryService:
                     domains=domains,
                 )
                 raw = await self._extractor.extract(
-                    model, student_message, last_assistant, keys, unclassified, domains
+                    model, redact(student_message).text, redact(last_assistant).text,
+                    keys, unclassified, domains,
                 )
                 log_event(
                     logger, "memory.extraction_completed",

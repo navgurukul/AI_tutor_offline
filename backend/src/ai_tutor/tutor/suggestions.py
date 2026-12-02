@@ -17,6 +17,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 
 from ai_tutor.common.logs import log_event
+from ai_tutor.guardrails import Redactor, computer_name, stated_names
 from ai_tutor.llm import ChatModel
 from ai_tutor.rag.ports import KnowledgeBase, Passage, RetrievalQuery
 from ai_tutor.tutor.passages import _stems
@@ -57,6 +58,8 @@ class SuggestionService:
         self._knowledge = knowledge
         self._cached_turns = cached_turns
         self._made: OrderedDict[str, asyncio.Task[tuple[str, ...] | None]] = OrderedDict()
+        # Replaced, with any name the student gives, in everything sent to the online model.
+        self._computer_name = computer_name()
 
     async def suggest(
         self,
@@ -66,13 +69,15 @@ class SuggestionService:
         passages: Sequence[Passage],
         class_level: int,
         subject: str | None,
+        asked: Sequence[str] = (),
     ) -> tuple[str, ...]:
         """Up to two questions to ask next; () offline or when none came back usable. A call
-        that fails, or is made offline, is tried again the next time the app asks."""
+        that fails, or is made offline, is tried again the next time the app asks. `asked`: the
+        chat's questions up to this one, for any name the student gave in them."""
         task = self._made.get(turn_id)
         if task is None:
             task = asyncio.ensure_future(
-                self._make(question, answer, passages, class_level, subject)
+                self._make(question, answer, passages, class_level, subject, asked)
             )
             self._made[turn_id] = task
             while len(self._made) > self._cached_turns:
@@ -92,6 +97,7 @@ class SuggestionService:
         passages: Sequence[Passage],
         class_level: int,
         subject: str | None,
+        asked: Sequence[str],
     ) -> tuple[str, ...] | None:
         """The questions; None when they may come next time (offline, or the call failed)."""
         online = getattr(self._chat, "online_model", None)
@@ -99,8 +105,13 @@ class SuggestionService:
         if model is None:
             return None
         system = _SUGGEST.format(grade=class_level, count=_CANDIDATES, words=_MAX_WORDS)
+        # L1, as in the answer's own prompt: the question is sent with personal details replaced,
+        # and so is the answer, which the laptop's model may have written from the question as
+        # typed. Names: the laptop's, and any the student gave in this chat ("my name is Amit").
+        redact = Redactor([self._computer_name, *stated_names(*asked)])
+        context = _context(redact(question).text, redact(answer).text, passages)
         try:
-            reply = await _ask_json(model, system, _context(question, answer, passages), 120)
+            reply = await _ask_json(model, system, context, 120)
         except Exception as error:
             log_event(
                 logger, "suggestions.failed", reason=type(error).__name__, level=logging.WARNING

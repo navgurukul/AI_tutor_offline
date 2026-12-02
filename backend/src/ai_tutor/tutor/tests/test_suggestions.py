@@ -137,6 +137,37 @@ async def test_a_reply_that_is_not_json_gives_none() -> None:
     assert await suggest(service(DeepSeek("Sure! Here you go."))) == ()
 
 
+async def test_a_phone_number_or_email_in_the_question_or_answer_never_reaches_deepseek() -> None:
+    """As in the answer's own prompt (L1). An answer the laptop's model wrote from the question
+    as typed can repeat the number."""
+    chat = DeepSeek()
+    books = Books()
+    question = f"My number is 98765 43210 and my email is asha.k@example.com. {QUESTION}"
+    answer = f"Please keep 98765 43210 to yourself. {ANSWER}"
+
+    made = await service(chat, books).suggest("t1", question, answer, [PAGE], 8, "science")
+
+    sent = chat.asked[0].messages[1].content
+    assert "98765" not in sent and "43210" not in sent and "asha.k@example.com" not in sent
+    assert "[phone]" in sent and "[email]" in sent
+    assert QUESTION in sent and ANSWER in sent and PAGE.text in sent
+    # DeepSeek's questions are still searched in the books, as written.
+    assert made == ("What are the types of force?", "What is friction?")
+    assert [q.text for q in books.asked] == NEXT["questions"]
+
+
+async def test_a_name_the_student_gave_earlier_in_the_chat_never_reaches_deepseek() -> None:
+    chat = DeepSeek()
+    asked = ["Hi, my name is Amit", QUESTION]
+
+    await service(chat).suggest(
+        "t1", QUESTION, f"Good question, Amit! {ANSWER}", [PAGE], 8, "science", asked
+    )
+
+    sent = chat.asked[0].messages[1].content
+    assert "Amit" not in sent and "[name]" in sent
+
+
 @pytest.mark.parametrize(
     ("questions", "kept"),
     [

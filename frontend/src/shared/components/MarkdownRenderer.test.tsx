@@ -113,4 +113,50 @@ describe('MarkdownRenderer component', () => {
       expect(html).not.toContain('F<span');
     }
   });
+
+  it('renders Markdown comparison tables inside tableWrapper with KaTeX cells and word tracking', () => {
+    const markdown = [
+      'Here is the difference:',
+      '',
+      '| Property | Proton | Neutron |',
+      '|---|---|---|',
+      '| Symbol | $p^+$ | $n^0$ |',
+      '| Charge | +1 (positive) | 0 (neutral) |',
+      '',
+      'Which is neutral?',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} activeWordIndex={15} />);
+
+    expect(html).toContain('tableWrapper');
+    expect(html).toContain('<table><thead><tr>');
+    expect(html).toMatch(/<th>.*Property.*<\/th>/);
+    expect(html).toMatch(/<th>.*Proton.*<\/th>/);
+    expect(html).toMatch(/<th>.*Neutron.*<\/th>/);
+    expect(html).toMatch(/<td>.*Symbol.*<\/td>/);
+    expect(html).toContain('class="katex"');
+    expect(html).not.toContain('|---|---|---|');
+    expect(html).toMatch(/class="[^"]*now[^"]*bg-purple-200[^"]*"[^>]*data-word-index="15"[^>]*>Which\s*<\/span>/);
+  });
+
+  it('renders orbital shape classification tables cleanly', () => {
+    const markdown = [
+      'Orbitals are classified by shape.',
+      '',
+      '| Orbital | Shape | Description |',
+      '|---|---|---|',
+      '| s-orbital | Spherical | Symmetrical around the nucleus |',
+      '| p-orbital | Dumbbell-shaped | Two lobes on opposite sides |',
+      '| d-orbital | Double dumbbell | Mostly four lobes |',
+      '| f-orbital | Complex | Multi-lobed shapes |',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html).toContain('tableWrapper');
+    expect(html).toContain('<table><thead><tr>');
+    expect(html).toContain('s-orbital');
+    expect(html).toContain('Dumbbell-shaped');
+    expect(html).toContain('Multi-lobed');
+  });
 });

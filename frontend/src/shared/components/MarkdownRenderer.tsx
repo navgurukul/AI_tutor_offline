@@ -13,6 +13,64 @@ interface MarkdownRendererProps {
   spokenWord?: number;
 }
 
+const TABLE_DIVIDER_RE = /^\s*\|?[\s:-]+\|[\s|:-]*$/;
+
+type ContentBlock =
+  | { kind: 'text'; text: string }
+  | { kind: 'table'; headers: string[]; rows: string[][] };
+
+function parseTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function splitTableBlocks(text: string): ContentBlock[] {
+  const lines = text.split('\n');
+  const blocks: ContentBlock[] = [];
+  let textLines: string[] = [];
+  let i = 0;
+
+  const flushText = () => {
+    if (!textLines.length) return;
+    const joined = textLines.join('\n').trim();
+    if (joined) blocks.push({ kind: 'text', text: joined });
+    textLines = [];
+  };
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+    const nextLine = lines[i + 1] ?? '';
+    if (
+      line.trim().startsWith('|') &&
+      i + 1 < lines.length &&
+      nextLine.includes('-') &&
+      TABLE_DIVIDER_RE.test(nextLine)
+    ) {
+      flushText();
+      const headers = parseTableRow(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowLine = lines[i] ?? '';
+        if (!rowLine.trim().startsWith('|')) break;
+        rows.push(parseTableRow(rowLine));
+        i += 1;
+      }
+      blocks.push({ kind: 'table', headers, rows });
+      continue;
+    }
+    textLines.push(line);
+    i += 1;
+  }
+
+  flushText();
+  return blocks;
+}
+
 /**
  * Custom chunking renderer:
  * Pre-processes the string to separate math blocks from regular text blocks before rendering,
@@ -27,100 +85,141 @@ export function renderChunkedMessage(
 
   // Format any \( ... \) and \[ ... \] delimiters into $ and $$
   const formattedText = formatLaTeXDelimiters(text);
-
-  // Split raw AI message string using math regex to isolate math blocks from text blocks
-  const parts = formattedText.split(/(\$\$[\s\S]*?\$\$|\$[\s\S]*?\$)/g);
+  const blocks = splitTableBlocks(formattedText);
   let globalWordIndex = 0;
 
-  return parts.map((part, partIndex) => {
-    if (!part) return null;
+  const renderInlineContent = (segment: string, keyPrefix: string): React.ReactNode => {
+    if (!segment) return null;
+    // Split raw AI message string using math regex to isolate math blocks from text blocks
+    const parts = segment.split(/(\$\$[\s\S]*?\$\$|\$[\s\S]*?\$)/g);
 
-    // If the part is Math (starts with $): Render it directly using lightweight ReactMarkdown (do not increment word index)
-    if (part.startsWith('$')) {
-      const isBlock = part.startsWith('$$');
-      const currentIndex = globalWordIndex++;
-      const isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
-      const isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
-      let cls = `${styles.word} word ${isBlock ? styles.blockMath : styles.inlineMath}`;
-      if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
-      else if (isPast) cls += ` ${styles.said} said`;
-      const mathSource = isBlock ? `\n\n$$\n${part.slice(2, -2)}\n$$\n\n` : part;
-      return (
-        <span
-          key={`math-${partIndex}`}
-          className={cls}
-          data-word-index={currentIndex}
-        >
-          <ReactMarkdown
-            remarkPlugins={[remarkMath]}
-            rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#cc0000', strict: false }]]}
-            components={{
-              p: 'span',
-            }}
+    return parts.map((part, partIndex) => {
+      if (!part) return null;
+
+      // If the part is Math (starts with $): Render it directly using lightweight ReactMarkdown (do not increment word index)
+      if (part.startsWith('$')) {
+        const isBlock = part.startsWith('$$');
+        const currentIndex = globalWordIndex++;
+        const isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
+        const isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
+        let cls = `${styles.word} word ${isBlock ? styles.blockMath : styles.inlineMath}`;
+        if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
+        else if (isPast) cls += ` ${styles.said} said`;
+        const mathSource = isBlock ? `\n\n$$\n${part.slice(2, -2)}\n$$\n\n` : part;
+        return (
+          <span
+            key={`${keyPrefix}-math-${partIndex}`}
+            className={cls}
+            data-word-index={currentIndex}
           >
-            {mathSource}
-          </ReactMarkdown>
+            <ReactMarkdown
+              remarkPlugins={[remarkMath]}
+              rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#cc0000', strict: false }]]}
+              components={{
+                p: 'span',
+              }}
+            >
+              {mathSource}
+            </ReactMarkdown>
+          </span>
+        );
+      }
+
+      // If the part is Regular Text:
+      // Split by paragraphs to preserve layout and paragraph breaks
+      const paragraphs = part.split(/\n{2,}/);
+
+      return (
+        <span key={`${keyPrefix}-text-${partIndex}`}>
+          {paragraphs.map((paragraph, paraIndex) => {
+            const lines = paragraph.split('\n');
+
+            return (
+              <React.Fragment key={`para-${paraIndex}`}>
+                {paraIndex > 0 && <span className={styles.paragraphBreak} />}
+                {lines.map((line, lineIndex) => {
+                  const words = line.split(/\s+/).filter(Boolean);
+
+                  return (
+                    <React.Fragment key={`line-${lineIndex}`}>
+                      {lineIndex > 0 && <br />}
+                      {words.map((word, wordIndex) => {
+                        // Markdown markers like ## or - are not spoken words
+                        const isMarker = /^(#{1,6}|-)$/.test(word);
+                        const isBold = word.includes('**');
+                        const cleanWord = word.replace(/\*\*/g, '');
+
+                        let currentIndex: number | undefined;
+                        let isCurrent = false;
+                        let isPast = false;
+
+                        if (!isMarker) {
+                          currentIndex = globalWordIndex++;
+                          isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
+                          isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
+                        }
+
+                        let cls = `${styles.word} word`;
+                        if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
+                        else if (isPast) cls += ` ${styles.said} said`;
+
+                        const wordContent = isBold ? <strong>{cleanWord}</strong> : cleanWord;
+
+                        return (
+                          <span
+                            key={currentIndex !== undefined ? currentIndex : `m-${wordIndex}`}
+                            className={cls}
+                            data-word-index={currentIndex}
+                          >
+                            {wordContent}{' '}
+                          </span>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </React.Fragment>
+            );
+          })}
         </span>
+      );
+    });
+  };
+
+  return blocks.map((block, blockIndex) => {
+    if (block.kind === 'table') {
+      return (
+        <div key={`table-${blockIndex}`} className={styles.tableWrapper}>
+          <table>
+            <thead>
+              <tr>
+                {block.headers.map((header, colIndex) => (
+                  <th key={`th-${colIndex}`}>
+                    {renderInlineContent(header, `th-${blockIndex}-${colIndex}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={`tr-${rowIndex}`}>
+                  {block.headers.map((_, colIndex) => (
+                    <td key={`td-${rowIndex}-${colIndex}`}>
+                      {renderInlineContent(row[colIndex] ?? '', `td-${blockIndex}-${rowIndex}-${colIndex}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
     }
 
-    // If the part is Regular Text:
-    // Split by paragraphs to preserve layout and paragraph breaks
-    const paragraphs = part.split(/\n{2,}/);
-
     return (
-      <span key={`text-${partIndex}`}>
-        {paragraphs.map((paragraph, paraIndex) => {
-          const lines = paragraph.split('\n');
-
-          return (
-            <React.Fragment key={`para-${paraIndex}`}>
-              {paraIndex > 0 && <span className={styles.paragraphBreak} />}
-              {lines.map((line, lineIndex) => {
-                const words = line.split(/\s+/).filter(Boolean);
-
-                return (
-                  <React.Fragment key={`line-${lineIndex}`}>
-                    {lineIndex > 0 && <br />}
-                    {words.map((word, wordIndex) => {
-                      // Markdown markers like ## or - are not spoken words
-                      const isMarker = /^(#{1,6}|-)$/.test(word);
-                      const isBold = word.includes('**');
-                      const cleanWord = word.replace(/\*\*/g, '');
-
-                      let currentIndex: number | undefined;
-                      let isCurrent = false;
-                      let isPast = false;
-
-                      if (!isMarker) {
-                        currentIndex = globalWordIndex++;
-                        isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
-                        isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
-                      }
-
-                      let cls = `${styles.word} word`;
-                      if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
-                      else if (isPast) cls += ` ${styles.said} said`;
-
-                      const wordContent = isBold ? <strong>{cleanWord}</strong> : cleanWord;
-
-                      return (
-                        <span
-                          key={currentIndex !== undefined ? currentIndex : `m-${wordIndex}`}
-                          className={cls}
-                          data-word-index={currentIndex}
-                        >
-                          {wordContent}{' '}
-                        </span>
-                      );
-                    })}
-                  </React.Fragment>
-                );
-              })}
-            </React.Fragment>
-          );
-        })}
-      </span>
+      <React.Fragment key={`block-${blockIndex}`}>
+        {renderInlineContent(block.text, `b-${blockIndex}`)}
+      </React.Fragment>
     );
   });
 }

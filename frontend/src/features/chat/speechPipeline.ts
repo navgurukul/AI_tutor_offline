@@ -3,7 +3,11 @@ import { send } from '../../api/http';
 export interface SpeechPlayer {
   unlock(): void;
   /** `onSourceStart` gets when the clip started and how long it plays for. */
-  play(audio: Blob, onSourceStart?: (timestampMs: number, durationMs: number) => void): Promise<void>;
+  play(
+    audio: Blob,
+    onSourceStart?: (timestampMs: number, durationMs: number) => void,
+    diagnostics?: AudioPlaybackDiagnostics,
+  ): Promise<void>;
   getPlaybackPositionMs?(): number;
   isPlaying?(): boolean;
   close?(): void;
@@ -11,8 +15,13 @@ export interface SpeechPlayer {
 
 /** A clip as it starts playing, with its text, so the screen can follow the voice. */
 export interface SpokenChunk {
+  responseId: string;
   turnId: string;
   chunkId: number;
+  requestId?: string;
+  playbackOrder: number;
+  audioBlobId: string;
+  audioSha256?: string;
   text: string;
   durationMs: number;
   segments?: SpeechSegment[];
@@ -27,6 +36,21 @@ export interface SpeechSegment {
 export interface SynthesizedSpeech {
   audio: Blob;
   segments?: SpeechSegment[];
+  requestId?: string;
+  audioBlobId?: string;
+  audioSha256?: string;
+  backendAudioSha256?: string | null;
+}
+
+export interface AudioPlaybackDiagnostics {
+  responseId: string;
+  turnId: string;
+  chunkId: number;
+  requestId?: string;
+  playbackOrder?: number;
+  audioBlobId: string;
+  audioSha256?: string;
+  backendAudioSha256?: string | null;
 }
 
 export type SpeechMetricName =
@@ -48,8 +72,19 @@ export interface SpeechMetric {
   value?: number;
 }
 
+export interface SpeechFailure {
+  stage: 'synthesis' | 'playback';
+  turnId: string;
+  chunkId: number;
+  error: unknown;
+}
+
 interface SpeechPipelineOptions {
   player: SpeechPlayer;
+  /** UI message ID that owns this playback response. */
+  responseId?: string;
+  /** Diagnostic-only current-response check supplied by the UI owner. */
+  isActiveResponse?: () => boolean;
   /** Audio waiting room; text uses a larger bounded staging queue. */
   queueCapacity?: number;
   /** Override the bounded text staging capacity (primarily for queue tests). */
@@ -58,6 +93,7 @@ interface SpeechPipelineOptions {
   speed?: number;
   synthesize?: (text: string, turnId: string, chunkId: number) => Promise<Blob | SynthesizedSpeech>;
   onMetric?: (metric: SpeechMetric) => void;
+  onError?: (failure: SpeechFailure) => void;
   onChunkStart?: (chunk: SpokenChunk) => void;
   onPlaybackComplete?: () => void;
 }
@@ -65,21 +101,71 @@ interface SpeechPipelineOptions {
 // Tutor responses are capped at 400 generated tokens. This bounded staging queue holds that
 // response while the two-item audio queue is paced by playback, without delaying SSE rendering.
 const DEFAULT_TEXT_QUEUE_CAPACITY = 1024;
+let nextAudioBlobId = 1;
+let nextDiagnosticRequestId = 1;
+const audioBlobIds = new WeakMap<Blob, string>();
+
+function identifyAudioBlob(audio: Blob): string {
+  const existing = audioBlobIds.get(audio);
+  if (existing) return existing;
+  const identity = `tts-audio-${nextAudioBlobId++}`;
+  audioBlobIds.set(audio, identity);
+  return identity;
+}
+
+function diagnosticLog(event: string, details: Record<string, unknown>): void {
+  if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return;
+  console.info(`[TTS-DIAGNOSTIC] ${JSON.stringify({ event, ...details })}`);
+}
+
+function playbackDiagnosticFields(
+  diagnostics: AudioPlaybackDiagnostics | undefined,
+): Record<string, unknown> {
+  if (!diagnostics) return {};
+  return {
+    response_id: diagnostics.responseId,
+    turn_id: diagnostics.turnId,
+    chunk_index: diagnostics.chunkId,
+    request_id: diagnostics.requestId,
+    playback_order: diagnostics.playbackOrder,
+    audio_blob_id: diagnostics.audioBlobId,
+    audio_sha256: diagnostics.audioSha256,
+    backend_audio_sha256: diagnostics.backendAudioSha256,
+  };
+}
+
+async function sha256Blob(audio: Blob): Promise<string | undefined> {
+  if (!import.meta.env.DEV || !globalThis.crypto?.subtle) return undefined;
+  try {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', await audio.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return undefined;
+  }
+}
 
 /** Converts progressive answer text into bounded, ordered TTS synthesis and playback. */
 export class SpeechPipeline {
   private readonly chunker = new SentenceChunker();
   private readonly textQueue: BoundedQueue<{ turnId: string; chunkId: number; text: string }>;
   private readonly audioQueue: BoundedQueue<{
+    responseId: string;
     turnId: string;
     chunkId: number;
+    requestId?: string;
+    playbackOrder: number;
+    audioBlobId: string;
+    audioSha256?: string;
+    backendAudioSha256?: string | null;
     text: string;
     audio: Blob;
     segments?: SpeechSegment[];
   }>;
   private readonly synthesize: (text: string, turnId: string, chunkId: number) => Promise<Blob | SynthesizedSpeech>;
   private readonly onMetric?: (metric: SpeechMetric) => void;
+  private readonly responseId: string;
   private nextChunkId = 1;
+  private nextPlaybackOrder = 1;
   private turnId = 'unknown';
   private sawText = false;
   private sawSpeakableChunk = false;
@@ -91,11 +177,21 @@ export class SpeechPipeline {
   private readonly drained: Promise<void>;
 
   constructor(private readonly options: SpeechPipelineOptions) {
+    this.responseId = options.responseId ?? 'unknown';
     this.textQueue = new BoundedQueue(options.textQueueCapacity ?? DEFAULT_TEXT_QUEUE_CAPACITY);
     this.audioQueue = new BoundedQueue(options.queueCapacity ?? 2);
     const speed = options.speed ?? 1;
     this.synthesize =
-      options.synthesize ?? ((text, turnId, chunkId) => synthesizeSpeech(text, turnId, chunkId, speed));
+      options.synthesize ??
+      ((text, turnId, chunkId) =>
+        synthesizeSpeech(
+          text,
+          turnId,
+          chunkId,
+          speed,
+          this.responseId,
+          () => this.isActiveResponse(),
+        ));
     this.onMetric = options.onMetric;
     this.drained = this.run();
   }
@@ -112,6 +208,11 @@ export class SpeechPipeline {
   /** Associates subsequent text and speech chunks with the turn ID from `turn.started`. */
   beginTurn(turnId: string): void {
     this.turnId = turnId.trim() || 'unknown';
+    diagnosticLog('response_turn_bound', {
+      response_id: this.responseId,
+      turn_id: this.turnId,
+      active_response_id: this.activeResponseId(),
+    });
     this.nextChunkId = 1;
     this.sawText = false;
     this.sawSpeakableChunk = false;
@@ -158,6 +259,13 @@ export class SpeechPipeline {
   /** Stops queued or in-flight playback when the turn is stopped or superseded. */
   cancel(): void {
     if (this.closed) return;
+    diagnosticLog('response_cancelled', {
+      response_id: this.responseId,
+      turn_id: this.turnId,
+      active_response_id: this.activeResponseId(),
+      text_queue_depth: this.textQueue.size,
+      audio_queue_depth: this.audioQueue.size,
+    });
     this.closed = true;
     this.resolveSettlementWaiters();
     this.textQueue.discard();
@@ -194,18 +302,51 @@ export class SpeechPipeline {
       for (;;) {
         const chunk = await this.textQueue.take();
         if (!chunk) break;
+        diagnosticLog('tts_chunk_start', {
+          response_id: this.responseId,
+          turn_id: chunk.turnId,
+          chunk_index: chunk.chunkId,
+          active_response_id: this.activeResponseId(),
+          text: chunk.text,
+        });
         this.metric('tts_start', chunk.turnId, chunk.chunkId);
         try {
           const result = await this.synthesize(chunk.text, chunk.turnId, chunk.chunkId);
           const audio = result instanceof Blob ? result : result.audio;
           const segments = result instanceof Blob ? undefined : result.segments;
+          const requestId = result instanceof Blob ? undefined : result.requestId;
+          const audioBlobId =
+            result instanceof Blob ? identifyAudioBlob(audio) : (result.audioBlobId ?? identifyAudioBlob(audio));
+          const audioSha256 = result instanceof Blob ? undefined : result.audioSha256;
+          const backendAudioSha256 = result instanceof Blob ? undefined : result.backendAudioSha256;
+          const playbackOrder = this.nextPlaybackOrder++;
           this.metric('audio_ready', chunk.turnId, chunk.chunkId);
-          await this.audioQueue.put({
+          const accepted = await this.audioQueue.put({
+            responseId: this.responseId,
             turnId: chunk.turnId,
             chunkId: chunk.chunkId,
+            requestId,
+            playbackOrder,
+            audioBlobId,
+            audioSha256,
+            backendAudioSha256,
             text: chunk.text,
             audio,
             segments,
+          });
+          diagnosticLog(accepted ? 'audio_enqueued' : 'audio_enqueue_rejected', {
+            response_id: this.responseId,
+            turn_id: chunk.turnId,
+            chunk_index: chunk.chunkId,
+            request_id: requestId,
+            playback_order: playbackOrder,
+            audio_blob_id: audioBlobId,
+            audio_sha256: audioSha256,
+            backend_audio_sha256: backendAudioSha256,
+            audio_hash_matches_backend:
+              audioSha256 && backendAudioSha256 ? audioSha256 === backendAudioSha256 : undefined,
+            active_response_id: this.activeResponseId(),
+            queue_depth: this.audioQueue.size,
           });
           this.metric(
             'audio_queue_depth',
@@ -213,9 +354,9 @@ export class SpeechPipeline {
             chunk.chunkId,
             this.audioQueue.size,
           );
-        } catch {
-          // A failed phrase is skipped without changing the tutor's text stream.
+        } catch (error) {
           this.metric('tts_error', chunk.turnId, chunk.chunkId);
+          this.reportFailure('synthesis', chunk.turnId, chunk.chunkId, error);
           this.settle(chunk.chunkId);
         }
       }
@@ -230,14 +371,60 @@ export class SpeechPipeline {
       for (;;) {
         const chunk = await this.audioQueue.take();
         if (!chunk) return;
+        const playbackDiagnostics: AudioPlaybackDiagnostics = {
+          responseId: chunk.responseId,
+          turnId: chunk.turnId,
+          chunkId: chunk.chunkId,
+          requestId: chunk.requestId,
+          playbackOrder: chunk.playbackOrder,
+          audioBlobId: chunk.audioBlobId,
+          audioSha256: chunk.audioSha256,
+          backendAudioSha256: chunk.backendAudioSha256,
+        };
+        diagnosticLog('playback_start', {
+          response_id: chunk.responseId,
+          turn_id: chunk.turnId,
+          chunk_index: chunk.chunkId,
+          request_id: chunk.requestId,
+          playback_order: chunk.playbackOrder,
+          audio_blob_id: chunk.audioBlobId,
+          audio_sha256: chunk.audioSha256,
+          backend_audio_sha256: chunk.backendAudioSha256,
+          audio_hash_matches_backend:
+            chunk.audioSha256 && chunk.backendAudioSha256
+              ? chunk.audioSha256 === chunk.backendAudioSha256
+              : undefined,
+          active_response_id: this.activeResponseId(),
+          is_active_response: this.isActiveResponse(),
+          audio_url: null,
+          player: 'AudioBufferSourceNode',
+        });
         this.metric('playback_start', chunk.turnId, chunk.chunkId);
         try {
           await this.options.player.play(chunk.audio, (at, durationMs) => {
+            diagnosticLog('audio_source_started', {
+              response_id: chunk.responseId,
+              turn_id: chunk.turnId,
+              chunk_index: chunk.chunkId,
+              request_id: chunk.requestId,
+              playback_order: chunk.playbackOrder,
+              audio_blob_id: chunk.audioBlobId,
+              audio_sha256: chunk.audioSha256,
+              active_response_id: this.activeResponseId(),
+              is_active_response: this.isActiveResponse(),
+              started_at_ms: at,
+              duration_ms: durationMs,
+            });
             this.metric('audio_source_start', chunk.turnId, chunk.chunkId, undefined, at);
             try {
               this.options.onChunkStart?.({
+                responseId: chunk.responseId,
                 turnId: chunk.turnId,
                 chunkId: chunk.chunkId,
+                requestId: chunk.requestId,
+                playbackOrder: chunk.playbackOrder,
+                audioBlobId: chunk.audioBlobId,
+                audioSha256: chunk.audioSha256,
                 text: chunk.text,
                 durationMs,
                 segments: chunk.segments,
@@ -245,10 +432,30 @@ export class SpeechPipeline {
             } catch {
               // Following the voice on screen must never affect speech.
             }
+          }, playbackDiagnostics);
+          diagnosticLog('playback_end', {
+            response_id: chunk.responseId,
+            turn_id: chunk.turnId,
+            chunk_index: chunk.chunkId,
+            request_id: chunk.requestId,
+            playback_order: chunk.playbackOrder,
+            audio_blob_id: chunk.audioBlobId,
+            active_response_id: this.activeResponseId(),
+            is_active_response: this.isActiveResponse(),
           });
-        } catch {
-          // Browser audio failures are isolated from the response and later chunks.
+        } catch (error) {
+          diagnosticLog('playback_failed', {
+            response_id: chunk.responseId,
+            turn_id: chunk.turnId,
+            chunk_index: chunk.chunkId,
+            request_id: chunk.requestId,
+            playback_order: chunk.playbackOrder,
+            audio_blob_id: chunk.audioBlobId,
+            active_response_id: this.activeResponseId(),
+            error_type: error instanceof Error ? error.name : typeof error,
+          });
           this.metric('playback_error', chunk.turnId, chunk.chunkId);
+          this.reportFailure('playback', chunk.turnId, chunk.chunkId, error);
         } finally {
           this.settle(chunk.chunkId);
         }
@@ -276,6 +483,32 @@ export class SpeechPipeline {
         this.settlementWaiters.splice(index, 1);
         waiter?.resolve();
       }
+    }
+  }
+
+  private reportFailure(
+    stage: SpeechFailure['stage'],
+    turnId: string,
+    chunkId: number,
+    error?: unknown,
+  ): void {
+    if (this.closed) return;
+    try {
+      this.options.onError?.({ stage, turnId, chunkId, error });
+    } catch {
+      // Error reporting must not interrupt later chunks.
+    }
+  }
+
+  private activeResponseId(): string | null {
+    return this.isActiveResponse() ? this.responseId : null;
+  }
+
+  private isActiveResponse(): boolean {
+    try {
+      return this.options.isActiveResponse?.() ?? true;
+    } catch {
+      return false;
     }
   }
 
@@ -416,6 +649,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
   private source: AudioBufferSourceNode | null = null;
   private disposed = false;
   private sourceStartedAtSeconds = 0;
+  private nextAudioSourceId = 1;
 
   unlock(): void {
     if (this.disposed || typeof window === 'undefined' || !window.AudioContext) return;
@@ -426,13 +660,30 @@ export class BrowserAudioPlayer implements SpeechPlayer {
   async play(
     audio: Blob,
     onSourceStart?: (timestampMs: number, durationMs: number) => void,
+    diagnostics?: AudioPlaybackDiagnostics,
   ): Promise<void> {
+    const audioSourceId = `audio-source-${this.nextAudioSourceId++}`;
+    diagnosticLog('audio_decode_start', {
+      ...playbackDiagnosticFields(diagnostics),
+      audio_source_id: audioSourceId,
+      audio_blob_id: diagnostics?.audioBlobId ?? identifyAudioBlob(audio),
+      audio_bytes: audio.size,
+      active_audio_source_id: this.source ? 'present' : null,
+    });
     this.unlock();
     if (this.disposed || !this.context) throw new Error('Web Audio is unavailable');
     const context = this.context;
     if (context.state === 'suspended') await context.resume();
     const buffer = await context.decodeAudioData(await audio.arrayBuffer());
-    if (this.disposed || this.context !== context) throw new Error('Audio playback was cancelled');
+    if (this.disposed || this.context !== context) {
+      diagnosticLog('audio_decode_discarded', {
+        ...playbackDiagnosticFields(diagnostics),
+        audio_source_id: audioSourceId,
+        audio_blob_id: diagnostics?.audioBlobId ?? identifyAudioBlob(audio),
+        reason: 'player_disposed_before_source_start',
+      });
+      throw new Error('Audio playback was cancelled');
+    }
     const source = context.createBufferSource();
     this.source = source;
     source.buffer = buffer;
@@ -440,11 +691,25 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     await new Promise<void>((resolve, reject) => {
       source.onended = () => {
         if (this.source === source) this.source = null;
+        diagnosticLog('audio_source_ended', {
+          ...playbackDiagnosticFields(diagnostics),
+          audio_source_id: audioSourceId,
+          audio_blob_id: diagnostics?.audioBlobId ?? identifyAudioBlob(audio),
+          ended_at_ms: performance.now(),
+        });
         resolve();
       };
       try {
         source.start();
         this.sourceStartedAtSeconds = context.currentTime;
+        diagnosticLog('audio_source_started_in_browser', {
+          ...playbackDiagnosticFields(diagnostics),
+          audio_source_id: audioSourceId,
+          audio_blob_id: diagnostics?.audioBlobId ?? identifyAudioBlob(audio),
+          started_at_ms: performance.now(),
+          duration_ms: (buffer.duration || 0) * 1000,
+          context_state: context.state,
+        });
         onSourceStart?.(performance.now(), (buffer.duration || 0) * 1000);
       } catch (error) {
         if (this.source === source) this.source = null;
@@ -482,7 +747,19 @@ async function synthesizeSpeech(
   turnId: string,
   chunkId: number,
   speed: number,
+  responseId: string,
+  isActiveResponse: () => boolean,
 ): Promise<SynthesizedSpeech> {
+  const requestId = globalThis.crypto?.randomUUID?.() ?? `tts-request-${Date.now()}-${nextDiagnosticRequestId++}`;
+  diagnosticLog('tts_request_sent', {
+    response_id: responseId,
+    turn_id: turnId,
+    chunk_index: chunkId,
+    request_id: requestId,
+    active_response_id: isActiveResponse() ? responseId : null,
+    endpoint: '/api/v1/speech/tts',
+    text,
+  });
   const response = await send('/api/v1/speech/tts', {
     method: 'POST',
     headers: {
@@ -490,10 +767,32 @@ async function synthesizeSpeech(
       Accept: 'audio/wav',
       'X-Turn-Id': turnId || 'unknown',
       'X-Chunk-Id': String(chunkId),
+      'X-Request-Id': requestId,
     },
     body: JSON.stringify({ text, speed }),
   });
   const audio = await response.blob();
+  const audioBlobId = identifyAudioBlob(audio);
+  const audioSha256 = await sha256Blob(audio);
+  const backendAudioSha256 = response.headers.get('X-Audio-Sha256');
+  const echoedRequestId = response.headers.get('X-Request-Id');
+  diagnosticLog('tts_response_received', {
+    response_id: responseId,
+    turn_id: turnId,
+    chunk_index: chunkId,
+    request_id: requestId,
+    echoed_request_id: echoedRequestId,
+    http_status: response.status,
+    active_response_id: isActiveResponse() ? responseId : null,
+    response_received_after_cancel: !isActiveResponse(),
+    content_type: response.headers.get('Content-Type'),
+    audio_bytes: audio.size,
+    audio_blob_id: audioBlobId,
+    audio_sha256: audioSha256,
+    backend_audio_sha256: backendAudioSha256,
+    audio_hash_matches_backend:
+      audioSha256 && backendAudioSha256 ? audioSha256 === backendAudioSha256 : undefined,
+  });
   const encodedSegments = response.headers.get('X-Speech-Segments');
   let segments: SpeechSegment[] | undefined;
   if (encodedSegments) {
@@ -503,11 +802,18 @@ async function synthesizeSpeech(
       segments = undefined;
     }
   }
-  return { audio, segments };
+  return {
+    audio,
+    segments,
+    requestId,
+    audioBlobId,
+    audioSha256,
+    backendAudioSha256,
+  };
 }
 
 function normalizeWhitespace(text: string): string {
-  return text.replace(/\s+/g, ' ');
+  return text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ');
 }
 
 function firstSpeakableBoundary(text: string, minimum: number, maximum: number): number | null {
@@ -539,6 +845,6 @@ function firstSpeakableBoundary(text: string, minimum: number, maximum: number):
     const end = match.index + 1;
     if (end >= minimum) return end;
   }
-  const space = text.lastIndexOf(' ', maximum);
+  const space = Math.max(text.lastIndexOf(' ', maximum), text.lastIndexOf('\n', maximum));
   return space >= minimum ? space : null;
 }

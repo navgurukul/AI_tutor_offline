@@ -6,7 +6,7 @@ together with the question it follows, so its excerpts stay on the topic.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from ai_tutor.tutor.passages import _stems
 
@@ -42,6 +42,17 @@ def names_no_topic(question: str) -> bool:
     return not _stems(question) - _ASKING
 
 
-def topic_question(earlier: Sequence[str]) -> int | None:
-    """The index of the latest earlier question, newest last, that is not a follow-up itself."""
-    return next((i for i in reversed(range(len(earlier))) if not is_follow_up(earlier[i])), None)
+def topic_question(
+    earlier: Sequence[str], also_more: Callable[[str], bool] | None = None
+) -> int | None:
+    """The index of the latest earlier question, newest last, that is not a follow-up itself.
+    `also_more`: what else counts as a follow-up ("Give me an example from football", with
+    football one of the student's interests), so a "Tell me more" after it is about the lesson
+    before, not about the example (2 Dec 2026)."""
+    return next(
+        (
+            i for i in reversed(range(len(earlier)))
+            if not is_follow_up(earlier[i]) and not (also_more and also_more(earlier[i]))
+        ),
+        None,
+    )

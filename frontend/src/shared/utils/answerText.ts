@@ -60,6 +60,7 @@ export function parseAnswer(text: string): Block[] {
 // follow along on screen.
 export function countAnswerWords(text: string): number {
   const visibleText = formatLaTeXDelimiters(text)
+    .replace(/(^|\n)[ \t]*```math[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*(?=\n|$)/gim, ' formula ')
     .replace(/\$\$[\s\S]*?\$\$/g, ' formula ')
     .replace(/\$[^$\n]*?\$/g, ' formula ');
   return visibleText
@@ -93,10 +94,18 @@ export function playbackSegmentIndex(
   const weighted = segments.map((segment) => {
     const visibleWeight = segment.kind === 'formula'
       ? 1
-      : segment.visible.split(/\s+/).filter(Boolean).length;
+      // Use the same rules as the renderer and chunk start calculation. Raw segment
+      // text can include Markdown syntax (heading/list/emphasis markers), which
+      // should not advance the displayed word index even though Piper omits it.
+      : countAnswerWords(segment.visible);
+    const spokenWords = segment.spoken.split(/\s+/).filter(Boolean);
+    const spokenWeight = spokenWords.reduce(
+      (sum, word) => sum + estimatedWordDuration(word),
+      0,
+    );
     return {
       ...segment,
-      spokenWeight: segment.spoken.split(/\s+/).filter(Boolean).length,
+      spokenWeight,
       visibleWeight: Math.max(1, visibleWeight),
     };
   });
@@ -123,4 +132,18 @@ export function playbackSegmentIndex(
     spokenCursor = end;
   }
   return Math.min(cursor - 1, startWord);
+}
+
+// Piper does not return word timestamps. Use a phonetic-length estimate to avoid
+// assigning the same playback time to "a" and a long spoken formula word. The
+// audio playhead still controls progress; this only distributes each clip's real
+// duration across its normalized speech.
+function estimatedWordDuration(word: string): number {
+  const letters = word.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (!letters) return 0.25;
+  const syllables = letters.match(/[aeiouy]+/g)?.length ?? 1;
+  const punctuationPause = /[.!?;:,]$/.test(word)
+    ? (/[.!?]$/.test(word) ? 0.65 : 0.3)
+    : 0;
+  return Math.max(1, syllables) + punctuationPause;
 }

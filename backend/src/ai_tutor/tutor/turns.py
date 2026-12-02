@@ -635,7 +635,10 @@ class TurnService:
                     and _in_history(topic, earlier, self._policy.online.context.history_turns)
                 )
                 online_notes: list[str] = []
-                if topic and noted and (not in_history or turn.keep_pages):
+                # Typed ones too ("Give me an example of this from music"), unless the student is
+                # answering the tutor's own question: with the lesson only in the history, DeepSeek
+                # took "this" from the question its last reply ended with (2 Dec 2026).
+                if topic and noted and (not in_history or turn.keep_pages or replies_to is None):
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
@@ -1230,7 +1233,10 @@ class TurnService:
             ).items
         except TutorError:
             return None  # searched as asked: worse excerpts, but still an answer
-        index = topic_question([past.question for past in earlier])
+        index = topic_question(
+            [past.question for past in earlier],
+            lambda asked: asks_for_more(asked, turn.student.interests),
+        )
         return None if index is None else earlier[index]
 
     def _busy(self) -> bool:

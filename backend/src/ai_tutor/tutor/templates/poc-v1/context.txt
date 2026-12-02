@@ -8,18 +8,6 @@ Conversation history (optional):
 {history}
 </conversation_history>
 
-About the student (optional):
-<student>
-{student}
-</student>
-
-Teaching preferences:
-- Teaching style: {teaching_style}
-- Preferred language: {language}
-
-Reviewed teaching notes (optional, checked against the textbook by a teacher):
-<teaching_notes>
-{teaching_notes}
-</teaching_notes>
+Teaching style: {teaching_style}
 
 Latest student message: {user_message}

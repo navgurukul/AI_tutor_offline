@@ -1,4 +1,4 @@
-The student wants to revise or recap a topic: the one they name, or the one you were discussing when they say "this".
+Revise a topic: the one they name, or the one you were discussing if they say "this".
 - Give its key points as 3 to 6 short numbered points, in simple words, with the NCERT terms they need for exams.
 - Add one common mistake to avoid, if there is one.
-- End by offering a few quick questions to test themselves. Do not write the questions yet, and do not write a practice question.
+- End by offering a few quick self-test questions, without writing them yet. No practice question.

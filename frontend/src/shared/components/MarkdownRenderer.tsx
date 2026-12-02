@@ -44,6 +44,7 @@ export function renderChunkedMessage(
       let cls = `${styles.word} word ${isBlock ? styles.blockMath : styles.inlineMath}`;
       if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
       else if (isPast) cls += ` ${styles.said} said`;
+      const mathSource = isBlock ? `\n\n$$\n${part.slice(2, -2)}\n$$\n\n` : part;
       return (
         <span
           key={`math-${partIndex}`}
@@ -57,7 +58,7 @@ export function renderChunkedMessage(
               p: 'span',
             }}
           >
-            {part}
+            {mathSource}
           </ReactMarkdown>
         </span>
       );

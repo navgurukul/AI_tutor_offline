@@ -31,7 +31,7 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
 def test_the_system_message_is_persona_then_preamble_then_excerpts() -> None:
     [(_, system), _] = messages()
 
-    assert system.index("FIRST, understand") < system.index(PREAMBLE)
+    assert system.index("FIRST, understand the student's latest message") < system.index(PREAMBLE)
     assert system.index(PREAMBLE) < system.index(EXCERPTS)
 
 
@@ -73,6 +73,26 @@ def test_the_persona_is_the_same_for_every_question() -> None:
     [(_, second), _] = messages(question="What does the ozone layer do?", excerpts="")
 
     assert first.split(PREAMBLE)[0] == second.split(PREAMBLE)[0]
+
+
+def test_the_prompt_guides_requested_math_to_latex_without_forcing_formulas() -> None:
+    [(_, system), _] = messages(question="Show the average-speed formula.")
+
+    assert "Use \\( ... \\) for short expressions embedded in prose." in system
+    assert r"Write every mathematical fraction, including values repeated from the question, as \frac{a}{b}" in system
+    assert "formatting is required" in system
+    assert "put the main equation on its own line inside \\[ ... \\]" in system
+    assert "put requested numerical substitutions/calculations in their own" in system
+    assert "never use bare a/b" in system
+    assert "Do not write equations as bold or plain Markdown text" in system
+    assert r"\text{Average Speed} = \frac{\text{Total Distance}}{\text{Total Time}}" in system
+    assert "Use LaTeX subscripts and superscripts" in system
+    assert "show calculations step by step when requested" in system
+    assert "do not force formulas into answers that do not need them." in system
+    assert (
+        "distinguish taking a fraction of the whole from taking a fraction of a current portion"
+        in system
+    )
 
 
 def test_history_and_question_are_inserted_literally() -> None:
@@ -349,7 +369,8 @@ def test_v2_says_each_rule_once() -> None:
     assert "Give one example in an answer unless the student asks for more" in system
     assert "wood barely conducts" in system
     assert "for Class 11 and 12, it uses what you just taught" in system
-    assert "say so kindly in one sentence and give the closest accurate example" in system
+    assert "give it straight away" in system
+    assert "say so kindly in one sentence" not in system
     assert "with smaller steps or a new example" not in follow_up
     assert "a new example only if one truly fits" in follow_up
 
@@ -397,13 +418,18 @@ def test_a_modular_set_missing_an_interaction_is_refused(tmp_path, monkeypatch) 
         TemplateSet.load("broken")
 
 
-def test_v2_says_a_comparison_is_the_one_example_and_a_loose_one_is_named() -> None:
+def test_v2_says_a_comparison_is_the_one_example_and_gives_it_without_a_disclaimer() -> None:
     """30 Nov 2026: a democracy-and-SI reply added a cricket example after its comparison, and
-    a football follow-up stretched goalposts into three steps about derived units."""
+    a football follow-up stretched goalposts into three steps about derived units.
+    2 Dec 2026: every kabaddi and football example for magnetism opened with "I can't give a
+    true football example…, because football has no magnetic force in it" and then explained
+    the magnet again; the comparison is now given straight away."""
     system = V2.system
     assert system.count("A comparison or analogy counts as that one example") == 1
-    assert system.count("say plainly that it is a loose comparison") == 1
-    assert "never stretch it into steps" in system
+    assert "say plainly that it is a loose comparison" not in system
+    assert "Do not say that you cannot give a true example" in system
+    assert "never claiming the idea happens there" in system
+    assert "Never stretch it into steps" in system
 
 
 def test_v2_practice_question_rule_names_no_atom_to_copy() -> None:
@@ -412,7 +438,7 @@ def test_v2_practice_question_rule_names_no_atom_to_copy() -> None:
     never taught the mass number (3 of 3)."""
     rule = V2.interactions["learning_practice"]
     assert "11 protons" not in rule and "mass number" not in rule
-    assert "using only terms your reply explained" in rule
+    assert "using only terms and facts it gave" in rule
     assert "When the student asked how two things differ, it asks about that difference." in rule
 
 
@@ -428,7 +454,43 @@ def test_v2_asks_for_no_unasked_loose_comparison_nor_a_repeat_practice_question(
     """1 Dec 2026: unasked cricket "loose comparisons", "In India," before cases with nothing
     Indian about them, and 6 C in 3 s followed by 20 C in 5 s."""
     system = V2.system
-    assert "A loose comparison is only for an example the student asked for" in system
+    assert "Never add a comparison unasked." in system
     assert '("In India, …")' not in system
     assert 'never opened with "In India" unless it is about India' in system
     assert "nor the same kind of question with new numbers" in V2.interactions["learning_practice"]
+
+
+def test_v2_follow_up_is_about_the_earlier_question_not_the_practice_one() -> None:
+    """2 Dec 2026: "Give me an example of this from music" after "What are the main features of
+    a democracy?" was taken as about the question the last reply ended with, not the features."""
+    rule = V2.interactions["follow_up"]
+    assert "is about the student's earlier question (the app note names it)" in rule
+    assert "never the practice question or the question your last reply ended with" in rule
+    assert "even after an example or another way" in rule
+
+
+def test_v2_keeps_the_fix_lines_when_the_prompt_is_shortened() -> None:
+    """2 Dec 2026: trimming the prompt back to its 30 Nov size must not drop a rule that fixed a
+    logged problem. Mayur's safety lines (a3c8ed2, d02e6b3, #28) and the teaching fixes stay
+    word for word; reword anything else to save characters."""
+    system = V2.system
+    for line in (
+        # Mayur: the model must not write helplines itself; the app shows them (a3c8ed2).
+        "The app shows helplines itself when your reply starts with <<<SUPPORT>>>.",
+        # Mayur: how the tutor presents itself (#28).
+        "You are an AI tutor, here to help students understand concepts in the best possible way.",
+        # Mayur: support first, no lesson, the topic offered for later (d02e6b3).
+        "whatever the reply type, do not teach or answer a school question in this reply",
+        "or the message is about the student's feelings, worries or life rather than a school topic",
+        "list only excerpts your reply actually uses",
+        # Bad analogies shown with why they fail (30 Nov), checked before use.
+        "Check it first.",
+        "(a weighted average is not decided by one side)",
+        # "Finds hard" also covers a skill the question needs (26 Nov).
+        "when the question touches it or a skill it needs",
+        # Real cases named, never opened with "In India" (1 Dec).
+        "(hydrogen's three isotopes, carbon-14 dating fossils)",
+        'never opened with "In India" unless it is about India',
+    ):
+        assert line in system, line
+    assert "An example from something they enjoy: as HOW YOU TEACH says." in V2.interactions["follow_up"]

@@ -91,7 +91,7 @@ def test_the_answer_streams_as_server_sent_events(client: TestClient, reply: str
 
 
 def test_emojis_survive_sse_completed_answer_and_stored_turn(client_with: Any) -> None:
-    # Not opening with "Hello!", which the tutor drops from an answer to a question.
+    # The tutor drops generic greetings at the start of an answer.
     reply = "👋 Welcome to the lesson. ⚡ Today we will learn about energy. 🚀"
     client = client_with(reply=reply)
     profile_id = new_profile(client)

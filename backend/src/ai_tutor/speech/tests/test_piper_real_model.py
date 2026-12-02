@@ -12,6 +12,24 @@ from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
 from ai_tutor.composition.speech import create_tts_service
+from ai_tutor.speech.tts import TextChunker
+
+
+NEWTON_RESPONSE = (
+    "Newton's First Law, also known as the Law of Inertia, tells us that an object will keep "
+    "doing exactly what it is already doing—staying still or moving at a steady speed—unless "
+    "something pushes or pulls on it.\n\n"
+    "The formula for this law is written as:\n\n"
+    "If no net force acts on an object, its velocity remains constant.\n\n"
+    "- Formula: `Fnet=0→v=constant`\n"
+    "- Everyday Example: A hockey puck sliding on ice will glide forever in a straight line "
+    "until it hits the wall or another puck. That's because there is very little friction to "
+    "stop it!\n"
+    "Practice Question: If you throw a ball straight up into the air, what happens to its "
+    "speed as it goes higher and higher?\n\n"
+    "This means that if all the forces acting on an object cancel each other out "
+    "(their sum is zero)&#xA0;then its velocity will not change."
+)
 
 
 @pytest.mark.skipif(
@@ -106,4 +124,16 @@ def test_real_spicor_voice_runs_through_tutor_tts_pipeline(
     with wave.open(io.BytesIO(second.content), "rb") as audio:
         assert audio.getframerate() == 22050
         assert audio.getnframes() > 0
+
+    for chunk_id, chunk in enumerate(TextChunker().consume([NEWTON_RESPONSE]), 1):
+        response = client.post(
+            "/api/v1/speech/tts",
+            json={"text": chunk, "speed": 0.85},
+            headers={"X-Turn-Id": "newton", "X-Chunk-Id": str(chunk_id)},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "audio/wav"
+        with wave.open(io.BytesIO(response.content), "rb") as audio:
+            assert audio.getframerate() == 22050
+            assert audio.getnframes() > 0
     print(f"SPICOR composition load and voice listing: {load_ms:.1f} ms")

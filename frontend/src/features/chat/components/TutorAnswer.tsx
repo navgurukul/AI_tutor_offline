@@ -1,5 +1,5 @@
 import { Cpu, ShieldCheck } from 'lucide-react';
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { answeredBy } from '../answeredBy';
@@ -24,6 +24,8 @@ type Props = {
   busy?: boolean
   // Just arrived: its paragraphs fade up one after another.
   fresh?: boolean
+  // Shown above Hear Again: the questions to ask next, on the latest answer.
+  beforeActions?: ReactNode
   // A guardrail took the model's answer back: `text` is the reply that replaced it.
   withdrawn?: boolean
   // Fading out, just before it is replaced.
@@ -44,6 +46,7 @@ export default function TutorAnswer({
   onExplainSimpler,
   busy = false,
   fresh = false,
+  beforeActions,
   withdrawn = false,
   fading = false,
   note,
@@ -87,6 +90,8 @@ export default function TutorAnswer({
           Answered by {writer}
         </p>
       )}
+
+      {beforeActions}
 
       {hasActions && (
         <div className={styles.actions}>

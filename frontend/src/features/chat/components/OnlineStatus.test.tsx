@@ -15,12 +15,13 @@ describe('OnlineStatus', () => {
     expect(html).toContain('online');
   });
 
-  it('is grey Offline while switched on but there is no internet', () => {
+  it('says Reconnecting, not Offline, while switched on but DeepSeek cannot be reached', () => {
     const html = renderToStaticMarkup(
       <OnlineStatus state={{ switchable: true, enabled: true, online: false }} onToggle={none} />,
     );
     expect(html).toContain('aria-checked="true"');
-    expect(html).toContain('>Offline<');
+    expect(html).toContain('>Reconnecting<');
+    expect(html).not.toContain('>Offline<');
     expect(html).toContain('No internet');
     expect(html).not.toContain('>Online<');
   });

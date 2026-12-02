@@ -16,6 +16,7 @@ from ai_tutor.llm.providers.openai_compat import (
     OpenAICompatSettings,
     create_chat_model,
 )
+from ai_tutor.tutor.memory.extractor import MemoryExtractor
 
 MODEL = "deepseek-flash"
 BASE_URL = "https://gateway.example/v1"
@@ -58,6 +59,14 @@ def answering(*chunks: dict[str, Any] | str) -> Handler:
     return lambda _: httpx.Response(200, content=sse(*chunks))
 
 
+async def test_memory_refusal_does_not_log_gateway_response_text(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "private student text"
+    model = model_with(lambda _: httpx.Response(429, text=secret))
+    with pytest.raises(ModelUnavailable):
+        await MemoryExtractor().extract(model, secret)
+    assert secret not in caplog.text
+
+
 async def test_it_streams_the_reply_then_reports_the_token_counts() -> None:
     model = model_with(answering(word("Inertia"), word(" is", "stop"), USAGE, "[DONE]"))
 
@@ -89,6 +98,37 @@ async def test_it_sends_the_token_the_messages_and_the_generation_settings() -> 
         {"role": "user", "content": "What is inertia?"},
     ]
     assert (payload["stream"], payload["temperature"], payload["max_tokens"]) == (True, 0.3, 400)
+
+
+async def test_no_mobile_number_email_or_aadhaar_leaves_the_laptop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Whatever built the request: here a profile note in the system message and a message the
+    # memory extractor or a suggestion would send as it is.
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, content=sse(word("", "stop"), "[DONE]"))
+
+    request = ChatRequest(
+        [
+            ChatMessage("system", "Patient tutor. Notes: likes cricket, mail riya@example.com"),
+            ChatMessage("user", "mera number nau aath saat chhe paanch chaar teen do ek shunya"),
+        ],
+        temperature=0.3,
+        max_tokens=400,
+    )
+    caplog.set_level("INFO")
+    _ = [event async for event in model_with(handler).stream(request)]
+
+    payload = json.loads(sent[0].content)
+    assert payload["messages"] == [
+        {"role": "system", "content": "Patient tutor. Notes: likes cricket, mail [email]"},
+        {"role": "user", "content": "mera number [phone]"},
+    ]
+    assert "guardrail.contact_hidden" in caplog.text
+    assert "nau aath" not in caplog.text and "riya@" not in caplog.text
 
 
 async def test_an_answer_cut_at_max_tokens_finishes_with_length() -> None:
@@ -230,6 +270,20 @@ def test_the_factory_refuses_an_unknown_thinking_value() -> None:
 
     with pytest.raises(ProfileError, match="thinking"):
         create_chat_model(settings, ProviderContext("chat_model.primary"))
+
+
+@pytest.mark.parametrize(
+    ("usage", "cached"),
+    [
+        ({"prompt_tokens": 900, "prompt_cache_hit_tokens": 640}, 640),  # DeepSeek
+        ({"prompt_tokens": 900, "prompt_tokens_details": {"cached_tokens": 512}}, 512),  # OpenAI
+        ({"prompt_tokens": 900}, None),
+    ],
+)
+def test_the_cached_prompt_tokens_are_reported(usage: dict[str, Any], cached: int | None) -> None:
+    from ai_tutor.llm.providers.openai_compat.chat import _usage
+
+    assert _usage(usage).cached_prompt_tokens == cached
 
 
 async def test_a_content_filter_finish_is_a_final_refusal() -> None:

@@ -48,21 +48,27 @@ function formatSource(source: Source): ChatSource {
 }
 
 /** A turn from the history as the question and answer the conversation shows. */
-function turnMessages(turn: Turn): ChatMessage[] {
+export function turnMessages(turn: Turn): ChatMessage[] {
   const at = Date.parse(turn.created_at);
   const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
   if (turn.answer) {
     const [first] = turn.sources;
-    const card = turn.support_card ?? undefined;
+    // In place of the answer (the crisis list matched), or under it (the model sensed distress).
+    const card = turn.guardrail === 'crisis_card' ? (turn.support_card ?? undefined) : undefined;
+    const cardAfter = turn.guardrail === 'distress_card' ? (turn.support_card ?? undefined) : undefined;
     messages.push({
       id: turn.turn_id,
+      turnId: turn.turn_id,
       role: 'tutor',
       // A support card is read aloud from its own script, the numbers digit by digit.
       text: card ? card.spoken : turn.answer,
       supportCard: card,
+      supportCardAfter: cardAfter,
       withdrawn: turn.guardrail === 'withdrawn' || turn.guardrail === 'refused' || undefined,
-      source: card ? undefined : first ? formatSource(first) : undefined,
-      rawSources: turn.sources,
+      // With a support card, no pages: what the search found is not what the reply is about,
+      // and without pages no questions to ask next are fetched.
+      source: card || cardAfter ? undefined : first ? formatSource(first) : undefined,
+      rawSources: card || cardAfter ? undefined : turn.sources,
       model: card ? undefined : turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
@@ -92,6 +98,13 @@ const SESSION_START_UNCONFIRMED: Problem = {
   hint: 'Check chat history before asking this question again.',
 };
 
+export interface AskOptions {
+  // Answered from the pages of the question it follows, not searched again (the app's buttons).
+  keepPages?: boolean;
+  // The student's answer to the last practice question: the tutor explains, with no verdict.
+  practiceAnswer?: boolean;
+}
+
 export interface ChatStoreContextType {
   chats: ChatItem[];
   activeChatId: string | null;
@@ -106,7 +119,7 @@ export interface ChatStoreContextType {
   spokenWord: number;
   openChat: (id: string | null) => void;
   newChat: () => void;
-  ask: (question: string, inputMode?: 'text' | 'voice') => Promise<void>;
+  ask: (question: string, inputMode?: 'text' | 'voice', options?: AskOptions) => Promise<void>;
   stop: () => void;
   dismissError: () => void;
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
@@ -419,7 +432,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setThinking(null);
   };
 
-  const ask = async (question: string, inputMode: 'text' | 'voice' = 'text') => {
+  const ask = async (question: string, inputMode: 'text' | 'voice' = 'text', options: AskOptions = {}) => {
     const text = question.trim();
     if (!text || !activeProfile || phase !== 'idle' || submittingRef.current) return;
     const profileId = activeProfile.id;
@@ -445,14 +458,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
     updateMessages(chatKey, (list) => [...list, studentMsg]);
 
-    const isSimpler = text.toLowerCase().includes('simpler');
+    const isSimpler = text.toLowerCase().includes('simpler') || Boolean(options.keepPages);
     setPhase('thinking');
     setThinking({
       steps: [
         {
-          label: isSimpler
-            ? 'Putting it into simpler words'
-            : `Searching your Class ${activeProfile.classNum} books`,
+          label: options.practiceAnswer
+            ? 'Looking at your answer'
+            : isSimpler
+              ? text.toLowerCase().includes('simpler')
+                ? 'Putting it into simpler words'
+                : 'Working on it from the same pages'
+              : `Searching your Class ${activeProfile.classNum} books`,
           state: 'current',
           kind: isSimpler ? 'write' : 'search',
         },
@@ -471,8 +488,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
     // The guardrails (docs/architecture/Guardrails for Online Answers.md, 5).
-    let turnId = tutorMsgId;
+    let turnId: string | undefined;
     let supportCard: SupportCard | undefined;
+    let supportCardAfter: SupportCard | undefined;
+    // The card's script, read once the reply's words are: the card comes before them.
+    let cardSpeech: string | undefined;
     let withdrawn = false;
     let fading = false;
     let note: string | undefined;
@@ -480,15 +500,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const showAnswer = () => {
       const answer: ChatMessage = {
         id: tutorMsgId,
+        turnId,
         role: 'tutor',
         text: accumulatedText,
-        source: supportCard ? undefined : retrievedSource,
-        rawSources,
+        // The card under an answer arrives after the sources: from then on they are hidden.
+        source: supportCard || supportCardAfter ? undefined : retrievedSource,
+        rawSources: supportCard || supportCardAfter ? undefined : rawSources,
         model: supportCard ? undefined : answeredBy,
         supportCard,
+        supportCardAfter,
         withdrawn: withdrawn || undefined,
         fading: fading || undefined,
         note,
+        live: true,
         at: Date.now(),
       };
       updateMessages(chatKey, (list) =>
@@ -505,6 +529,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         {
           question: text,
           input_mode: inputMode,
+          keep_pages: Boolean(options.keepPages && sessionId),
+          practice_answer: Boolean(options.practiceAnswer && sessionId),
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },
@@ -526,6 +552,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             throw new Error('The tutor returned a session that does not match this chat.');
           }
           sawTurnStarted = true;
+          turnId = event.data.turn_id;
           if (!sessionId) {
             const newSessionId = event.data.session_id;
             sessionId = newSessionId;
@@ -538,8 +565,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             setActiveChatId(newSessionId);
             setRetryAllowed(true);
           }
-          turnId = event.data.turn_id;
           speech?.beginTurn(event.data.turn_id);
+        } else if (event.type === 'support.card' && event.data.after_answer) {
+          // With the reply, which stays: the model sensed distress. It comes before the reply's
+          // words and is shown above them; the voice reads it after them, so the words it
+          // highlights are the reply's.
+          supportCardAfter = event.data.card;
+          cardSpeech = ` ${event.data.card.spoken}`;
+          setPhase('answering');
+          setThinking(null);
+          showAnswer();
         } else if (event.type === 'support.card') {
           // In place of an answer: no model wrote it, and it is read aloud from its script.
           supportCard = event.data.card;
@@ -574,7 +609,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           showAnswer();
           if (voiceSettings.voiceOn) {
             speech = startSpeech(tutorMsgId);
-            speech.beginTurn(turnId);
+            speech.beginTurn(turnId ?? tutorMsgId);
             await speech.push(event.data.replacement);
           }
         } else if (event.type === 'retrieval.completed') {
@@ -632,6 +667,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           // A support card keeps its spoken script as the text; the card itself is shown.
           if (!supportCard) accumulatedText = event.data.answer;
           answeredBy = event.data.model;
+          // The pages the answer cites, when the online model named the ones it used: they
+          // replace those found before it, and may be none (it was not taught from the books).
+          const cited = event.data.sources;
+          if (cited) {
+            rawSources = cited.length ? cited : undefined;
+            retrievedSource = cited[0] ? formatSource(cited[0]) : undefined;
+          }
           showAnswer();
           if (event.data.finish_reason === 'length') {
             setError({
@@ -679,7 +721,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           speech.cancel();
           if (speechRef.current === speech) stopSpeaking();
         } else {
-          void speech.finishResponse().catch(() => undefined);
+          const finishing = speech;
+          void (cardSpeech ? finishing.push(cardSpeech) : Promise.resolve())
+            .then(() => finishing.finishResponse())
+            .catch(() => undefined);
         }
       }
       if (runningController.current === controller) runningController.current = null;

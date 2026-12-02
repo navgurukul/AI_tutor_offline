@@ -41,6 +41,9 @@ class UsageReport:
     prefill_ms: int | None
     generation_ms: int | None
     load_ms: int | None
+    # Of prompt_tokens, those the engine read from its prompt cache (DeepSeek bills them at a
+    # lower rate); None when the engine does not say.
+    cached_prompt_tokens: int | None = None
 
 
 @dataclass(frozen=True)

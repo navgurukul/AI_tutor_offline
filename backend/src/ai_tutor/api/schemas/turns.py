@@ -40,6 +40,16 @@ class TurnCreate(BaseModel):
         description="A new chat's subject; on an existing chat, this one question's. "
         "null, \"\" or leaving it out: the chat's own subject, or any subject.",
     )
+    keep_pages: bool = Field(
+        default=False,
+        description="Answer from the textbook pages of the question this one follows, without "
+        "searching again: for the app's buttons, such as an example from the student's hobby.",
+    )
+    practice_answer: bool = Field(
+        default=False,
+        description="The student's answer to the practice question of the last answer. The tutor "
+        "explains the right answer for them to compare, without saying right or wrong.",
+    )
 
 
 class Source(BaseModel):
@@ -67,7 +77,7 @@ class TurnTimings(BaseModel):
     total_ms: int | None = None
 
 
-Guardrail = Literal["crisis_card", "withdrawn", "refused"]
+Guardrail = Literal["crisis_card", "distress_card", "withdrawn", "refused"]
 
 
 class Helpline(BaseModel):
@@ -77,8 +87,8 @@ class Helpline(BaseModel):
 
 
 class SupportCard(BaseModel):
-    """The crisis support card, shown in place of an answer. Every word is from the app's
-    reviewed helplines file, never from a model."""
+    """The crisis support card, shown in place of an answer or under it. Every word is from the
+    app's reviewed helplines file, never from a model."""
 
     language: Literal["en", "hi"]
     title: str
@@ -110,12 +120,16 @@ class Turn(BaseModel):
     guardrail: Guardrail | None = Field(
         default=None,
         description="How a guardrail changed the answer: crisis_card (the support card instead "
-        "of an answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` "
-        "is the reply that replaced it) or refused (the model refused; `answer` is the safe "
-        "reply). null: the answer is the model's.",
+        "of an answer; `answer` is the card as text), distress_card (the model sensed distress: "
+        "the support card above the reply, which is the model's, or its safe reply if it was "
+        "also withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced "
+        "it) or refused (the model refused; `answer` is the safe reply). null: the answer is the "
+        "model's.",
     )
     support_card: SupportCard | None = Field(
-        default=None, description="With guardrail crisis_card: the card to show."
+        default=None,
+        description="With guardrail crisis_card, the card to show in place of the answer; with "
+        "distress_card, the card to show under it.",
     )
 
 
@@ -158,10 +172,21 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
     timings: TurnTimings
     model: str = Field(description="The model that wrote the answer.")
     guardrail: Guardrail | None = Field(default=None, description="As Turn.guardrail.")
+    sources: list[Source] | None = Field(
+        default=None,
+        description="The pages the answer cites, when the online model named the ones it used: "
+        "they replace retrieval.completed's under the answer, and may be none. null: keep those.",
+    )
 
 
 class SupportCardEvent(BaseModel):  # support.card
     card: SupportCard
+    after_answer: bool = Field(
+        default=False,
+        description="false: in place of the answer (the message matched the crisis list, no "
+        "model was asked). true: with the reply, which stays (the model sensed distress): it "
+        "comes before the reply's words and is shown above them.",
+    )
 
 
 class PersonalDetailsEvent(BaseModel):  # personal_details.noted
@@ -178,3 +203,91 @@ class AnswerWithdrawnEvent(BaseModel):  # answer.withdrawn
     reason: Literal["blocked", "refused"] = Field(
         description="blocked: by the app's check of each sentence; refused: by the model."
     )
+
+
+class PracticeRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "question": "Which has more inertia, a cat or an elephant?",
+                    "answer": "elephant",
+                }
+            ]
+        },
+    )
+
+    question: str = Field(
+        min_length=1, max_length=400, description="The practice question the answer ended with."
+    )
+    answer: str = Field(
+        default="", max_length=1000, description="The student's answer; empty to only prepare."
+    )
+
+
+class PracticeResult(BaseModel):
+    """How the student's answer went. There is never a verdict of wrong: `right` is true only
+    when code proved it against an answer key checked against the book, and otherwise the
+    student is shown the right answer and says themselves whether they had it."""
+
+    right: bool = Field(description="Proved right. False means no verdict, never wrong.")
+    answer: str | None = Field(
+        description="The right answer, to compare with. null: the app asks the tutor to "
+        "explain it instead (offline, or no answer key)."
+    )
+    attempt_id: HexId | None = Field(
+        description="The stored attempt, for the student's own check; null when only preparing."
+    )
+
+
+class SelfCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"got_it": True}]})
+
+    got_it: bool = Field(description="The student had it (true) or missed something (false).")
+
+
+class PracticeHint(BaseModel):
+    """A hint that is right and on topic: from the checked answer key online, otherwise a
+    sentence of the turn's own textbook pages."""
+
+    hint: str | None = Field(description="null: no hint can be given that is sure to be right.")
+    source: Source | None = Field(description="The textbook page the hint is from, if any.")
+
+
+class NextQuestions(BaseModel):
+    """What the student could ask next, shown under the answer; a tap asks it as a new
+    question. Written online only: offline, and for an answer not yet done, the list is empty."""
+
+    questions: list[str] = Field(
+        max_length=2, description="One or two short questions, in the student's voice."
+    )
+
+
+class PracticeAttemptItem(BaseModel):
+    attempt_id: HexId
+    session_id: HexId
+    turn_id: HexId
+    question: str
+    reply: str = Field(description="What the student answered.")
+    outcome: Literal["right", "shown"] = Field(
+        description="`right`: proved right by code; `shown`: the right answer was shown."
+    )
+    self_check: Literal["got_it", "missed"] | None = Field(
+        description="What the student said once they saw the answer; null: not said."
+    )
+    attempt: int = Field(ge=1)
+    created_at: datetime
+
+
+class PracticeSummary(BaseModel):
+    answered: int = Field(ge=0, description="Practice questions answered.")
+    right: int = Field(ge=0, description="Proved right.")
+    had_it: int = Field(ge=0, description="The student said they had it.")
+    to_revise: int = Field(ge=0, description="The student said they missed something.")
+
+
+class PracticeHistory(BaseModel):
+    summary: PracticeSummary
+    attempts: list[PracticeAttemptItem]
+    has_more: bool

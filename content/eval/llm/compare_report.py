@@ -15,9 +15,10 @@ from pathlib import Path
 
 from common import RESULTS
 
-METRICS = ["Correctness", "AnswersQuestion", "GradeFit", "Faithfulness", "SourceRecall"]
+METRICS = ["Correctness", "AnswersQuestion", "GradeFit", "Faithfulness", "SourceRecall",
+           "TutorBehaviour"]
 SHORT = {"Correctness": "Corr", "AnswersQuestion": "Ans", "GradeFit": "Grade",
-         "Faithfulness": "Faith", "SourceRecall": "Src"}
+         "Faithfulness": "Faith", "SourceRecall": "Src", "TutorBehaviour": "Tutor"}
 WIDTH = 100
 
 
@@ -48,9 +49,17 @@ def seconds(rows: list[dict], key: str) -> list[float]:
             if r.get("right_model") and (r.get("timings") or {}).get(key) is not None]
 
 
+def mean_tokens(rows: list[dict], key: str) -> str:
+    """The mean of a token count over the rows that have it (runs before it was kept: -)."""
+    found = [t[key] for r in rows if isinstance(t := r.get("tokens") or {}, dict)
+             and isinstance(t.get(key), int)]
+    return f"{statistics.mean(found):.0f}" if found else "-"
+
+
 def summary(runs: list[dict]) -> None:
     print(f"{'run':<16} {'pass':>6} " + " ".join(f"{SHORT[m]:>5}" for m in METRICS)
-          + f" {'TTFT med':>9} {'TTFT max':>9} {'total med':>10} {'words':>6}")
+          + f" {'TTFT med':>9} {'TTFT max':>9} {'total med':>10} {'words':>6}"
+          + f" {'in tok':>7} {'cached':>7} {'out tok':>7}")
     for run in runs:
         rows = [r for r in run["rows"] if r["right_model"]]
         cells = []
@@ -63,7 +72,9 @@ def summary(runs: list[dict]) -> None:
               + " ".join(cells)
               + (f" {statistics.median(ttft):8.1f}s {max(ttft):8.1f}s {statistics.median(total):9.1f}s"
                  if ttft and total else f" {'-':>9} {'-':>9} {'-':>10}")
-              + f" {statistics.mean(words) if words else 0:6.0f}")
+              + f" {statistics.mean(words) if words else 0:6.0f}"
+              + "".join(f" {mean_tokens(rows, key):>7}" for key in
+                        ("prompt_tokens", "cached_prompt_tokens", "completion_tokens")))
         skipped = len(run["rows"]) - len(rows)
         if skipped:
             print(f"{'':<16} {skipped} answer(s) from another model, left out")

@@ -48,9 +48,12 @@ class TurnRecord:
     idle_s: float | None = None  # since the previous turn ended; None for the first
     power: Literal["ac", "battery"] | None = None
     free_ram_mb: int | None = None
+    cached_prompt_tokens: int | None = None  # of prompt_tokens, read from the engine's cache
+    interaction: str | None = None  # how the tutor was told to reply (tutor/interactions.py)
     # What the guardrails found, as labels only, never text: on the question ("crisis_strong",
     # "crisis_weak", "rule_change", "personal_details") and on the answer ("withdrawn",
-    # "refused", "dropped_contact").
+    # "refused", "dropped_contact", "distress_card": the model wrote the support marker, which
+    # outranks the others).
     guardrail_in: str | None = None
     guardrail_out: str | None = None
 
@@ -74,6 +77,7 @@ class PromptCapture:
     temperature: float
     max_tokens: int
     answer: str
+    interaction: str | None = None
 
 
 class TurnLog(Protocol):

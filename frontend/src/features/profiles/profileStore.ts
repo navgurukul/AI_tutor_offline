@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { createProfile, fetchProfiles } from './profileApi';
-import type { CreateProfileInput, UserProfile } from './profileTypes';
+import { createProfile, fetchProfiles, patchProfile, saveAboutMe, toUserProfile } from './profileApi';
+import type { Profile, ProfileUpdate } from '../../api/types';
+import type { AboutMeInput, CreateProfileInput, UserProfile } from './profileTypes';
 
 const ACTIVE_PROFILE_KEY = 'ai_tutor_active_profile_id';
 
@@ -11,6 +12,12 @@ export interface ProfileStoreContextType {
   setActiveProfile: (profile: UserProfile | null) => void;
   selectProfile: (profileId: string) => void;
   addProfile: (input: CreateProfileInput) => Promise<UserProfile>;
+  // Saves what the active student told the tutor (null: they skipped), and marks it done.
+  saveAbout: (about: AboutMeInput | null) => Promise<UserProfile | null>;
+  // Changes the active student's profile (an undo, the first chat done).
+  updateActive: (update: ProfileUpdate) => Promise<UserProfile | null>;
+  // The profile as the backend now has it, after it learned or saved something itself.
+  applyProfile: (profile: Profile) => void;
   // Puts a profile the backend changed in place of the old copy, in the list and as active.
   replaceProfile: (profile: UserProfile) => void;
   // Forgets a profile the backend deleted; if it was active, none is.
@@ -77,6 +84,28 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     return created;
   };
 
+  const saveAbout = async (about: AboutMeInput | null): Promise<UserProfile | null> => {
+    if (!activeProfile) return null;
+    const updated = await saveAboutMe(activeProfile.id, about);
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setActiveProfileState((current) => (current?.id === updated.id ? updated : current));
+    return updated;
+  };
+
+  const replace = (updated: UserProfile) => {
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setActiveProfileState((current) => (current?.id === updated.id ? updated : current));
+  };
+
+  const updateActive = async (update: ProfileUpdate): Promise<UserProfile | null> => {
+    if (!activeProfile) return null;
+    const updated = await patchProfile(activeProfile.id, update);
+    replace(updated);
+    return updated;
+  };
+
+  const applyProfile = (profile: Profile) => replace(toUserProfile(profile));
+
   const replaceProfile = (profile: UserProfile) => {
     setProfiles((prev) => prev.map((p) => (p.id === profile.id ? profile : p)));
     setActiveProfileState((active) => (active?.id === profile.id ? profile : active));
@@ -94,6 +123,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setActiveProfile,
     selectProfile,
     addProfile,
+    saveAbout,
+    updateActive,
+    applyProfile,
     replaceProfile,
     removeProfile,
     refreshProfiles,

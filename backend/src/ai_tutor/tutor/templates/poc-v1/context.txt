@@ -8,4 +8,6 @@ Conversation history (optional):
 {history}
 </conversation_history>
 
+Teaching style: {teaching_style}
+
 Latest student message: {user_message}

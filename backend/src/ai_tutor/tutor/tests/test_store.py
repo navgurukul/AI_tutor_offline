@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ai_tutor.common.errors import (
+    AttemptNotFound,
     ProfileNameTaken,
     ProfileNotFound,
     SessionNotFound,
@@ -183,6 +184,127 @@ def test_a_database_from_a_newer_backend_is_refused(tmp_path: Path) -> None:
     with pytest.raises(StorageUnavailable, match="newer"):
         SqliteTutorStore(path)
 
+def test_what_the_student_told_the_tutor_is_kept(store: SqliteTutorStore) -> None:
+    profiles = ProfileService(store)
+    asha = profiles.create("Asha", 9)
+    assert (asha.interests, asha.explain_style, asha.onboarded_at) == ((), None, None)
+
+    updated = profiles.update(
+        asha.profile_id,
+        interests=[" Cricket ", "cricket", "", "Cooking", "a", "b", "c", "d", "e", "f", "g"],
+        explain_style="steps",
+        onboarded=True,
+    )
+
+    # Tidy and deduplicate in storage; the API applies its display cap.
+    assert updated.interests == ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f", "g")
+    assert updated == profiles.get(asha.profile_id)
+    assert updated.explain_style == "steps"
+    assert updated.onboarded_at is not None
+    again = profiles.update(asha.profile_id, onboarded=False, explain_style=None)
+    assert (again.onboarded_at, again.explain_style, again.interests) == (
+        None, None, ("Cricket", "Cooking", "a", "b", "c", "d", "e", "f", "g"),
+    )
+
+
+def test_profile_edit_can_remove_values_beyond_the_api_response_cap(
+    store: SqliteTutorStore,
+) -> None:
+    profiles = ProfileService(store)
+    profile = profiles.create("Asha", 9, interests=[f"interest-{index}" for index in range(9)])
+
+    updated = profiles.update(profile.profile_id, interests=profile.interests[:8])
+
+    assert updated.interests == profile.interests[:8]
+
+
+def test_a_database_from_before_interests_gains_them_and_keeps_its_profiles(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "tutor.db"
+    old = sqlite3.connect(path)
+    from ai_tutor.storage.providers.sqlite.tutor import _MIGRATIONS
+
+    old.executescript(f"BEGIN;\n{_MIGRATIONS[0]}\nPRAGMA user_version = 1;\nCOMMIT;")
+    old.execute(
+        "INSERT INTO profiles VALUES ('p1', 'Asha', 9, 'owl', "
+        "'2026-01-01T00:00:00.000000+00:00', '2026-01-01T00:00:00.000000+00:00')"
+    )
+    old.commit()
+    old.close()
+
+    store = SqliteTutorStore(path)
+    asha = store.profile("p1")
+
+    assert (asha.name, asha.interests, asha.explain_style, asha.onboarded_at) == (
+        "Asha", (), None, None,
+    )
+    store.close()
+
+
+def test_practice_attempts_are_numbered_per_turn_and_take_the_students_own_check(
+    store: SqliteTutorStore,
+) -> None:
+    profile = ProfileService(store).create("Asha", 9)
+    sessions = SessionService(store)
+    session = sessions.create(profile.profile_id, "science")
+    turn = a_turn(session)
+    sessions.add_turn(turn)
+
+    first = sessions.add_attempt(
+        profile.profile_id, session.session_id, turn.turn_id, "Q?", "cat", "shown"
+    )
+    second = sessions.add_attempt(
+        profile.profile_id, session.session_id, turn.turn_id, "Q?", "elephant", "right"
+    )
+    checked = sessions.self_check(profile.profile_id, first.attempt_id, "missed")
+
+    assert (first.attempt, second.attempt) == (1, 2)
+    assert (checked.self_check, checked.reply, checked.outcome) == ("missed", "cat", "shown")
+    other = ProfileService(store).create("Ravi", 9)
+    with pytest.raises(AttemptNotFound):  # another student's attempt is not found
+        sessions.self_check(other.profile_id, first.attempt_id, "got_it")
+    sessions.delete(profile.profile_id, session.session_id)  # its attempts go with it
+    with pytest.raises(AttemptNotFound):
+        sessions.self_check(profile.profile_id, first.attempt_id, "got_it")
+
+
+def test_profile_personalization_preferences_and_completion_status(
+    store: SqliteTutorStore,
+) -> None:
+    profiles = ProfileService(store)
+    # 1. Create with only interests
+    asha = profiles.create("Asha", 9, interests=["space", "science"])
+    assert asha.interests == ("space", "science")
+    assert asha.hobbies == ()
+    assert asha.favourite_games == ()
+    assert asha.movie_preferences == ()
+    assert asha.preferences_status == {
+        "is_complete": False,
+        "missing_fields": ["favourite_games", "movie_preferences"],
+    }
+
+    # 2. Partial update: add movie_preferences without overwriting interests
+    updated = profiles.update(asha.profile_id, movie_preferences=["sci-fi", "animation"])
+    assert updated.interests == ("space", "science")
+    assert updated.movie_preferences == ("sci-fi", "animation")
+    assert updated.preferences_status == {
+        "is_complete": False,
+        "missing_fields": ["favourite_games"],
+    }
+
+    # 3. Add remaining fields -> is_complete becomes True
+    complete_profile = profiles.update(
+        asha.profile_id,
+        hobbies=["drawing"],
+        favourite_games=["cricket"],
+    )
+    assert complete_profile.preferences_status == {
+        "is_complete": True,
+        "missing_fields": [],
+    }
+
+
 def test_a_database_from_before_the_privacy_points_gains_them_unanswered(tmp_path: Path) -> None:
     path = tmp_path / "tutor.db"
     store = SqliteTutorStore(path)
@@ -203,3 +325,34 @@ def test_a_database_from_before_the_privacy_points_gains_them_unanswered(tmp_pat
     assert answered.privacy is not None
     assert (answered.privacy.version, answered.privacy.choice) == ("2026-11-25-draft", "skipped")
     assert answered.updated_at == answered.privacy.answered_at
+
+
+def test_the_pages_an_answer_cites_are_kept_apart_from_those_it_read(tmp_path: Path) -> None:
+    path = tmp_path / "tutor.db"
+    store = SqliteTutorStore(path)
+    asha = ProfileService(store).create("Asha", 9)
+    sessions = SessionService(store)
+    session = sessions.create(asha.profile_id)
+    turns = [a_turn(session, question) for question in ("named", "none", "unsaid")]
+    for turn, cited in zip(turns, (("c2",), (), None), strict=True):
+        sessions.add_turn(turn)
+        turn.status, turn.answer, turn.cited = "completed", "Inertia is...", cited
+        sessions.finish_turn(turn)
+    store.close()
+    reopened = SqliteTutorStore(path)
+
+    stored = [
+        SessionService(reopened).turn(asha.profile_id, session.session_id, turn.turn_id)
+        for turn in turns
+    ]
+    assert [turn.cited for turn in stored] == [("c2",), (), None]
+    reopened.close()
+    # A database from before 1 Dec 2026 gains the column; its turns cite every page they read.
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE turns DROP COLUMN cited")
+    conn.commit()
+    conn.close()
+    again = SqliteTutorStore(path)
+    first = SessionService(again).turn(asha.profile_id, session.session_id, turns[0].turn_id)
+    again.close()
+    assert first.cited is None

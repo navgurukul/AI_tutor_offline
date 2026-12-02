@@ -1,0 +1,133 @@
+{
+  "version": "student-memory-domains-v1",
+  "entries": [
+    {
+      "domain": "sports",
+      "phrases": [
+        "cricket", "क्रिकेट", "kabaddi", "कबड्डी", "kho kho", "खो खो",
+        "ipl", "football", "soccer", "फुटबॉल", "hockey", "हॉकी",
+        "badminton", "बैडमिंटन", "tennis", "basketball", "volleyball",
+        "wrestling", "kushti", "कुश्ती", "athletics", "swimming", "chess",
+        "table tennis", "gilli danda", "गिल्ली डंडा", "playing sports"
+      ]
+    },
+    {
+      "domain": "movies_tv",
+      "phrases": [
+        "bollywood", "बॉलीवुड", "hollywood", "movie", "movies", "film", "films",
+        "cinema", "web series", "tv show", "television", "anime", "cartoon",
+        "spider man", "spiderman", "marvel", "superhero", "sci fi movie",
+        "फिल्म", "फिल्में"
+      ]
+    },
+    {
+      "domain": "music",
+      "phrases": [
+        "music", "संगीत", "songs", "song", "gaana", "गाना", "singing", "गाना गाना",
+        "guitar", "tabla", "तबला", "playing an instrument", "classical music",
+        "bollywood songs"
+      ]
+    },
+    {
+      "domain": "gaming",
+      "phrases": [
+        "video games", "video game", "gaming", "minecraft", "माइनक्राफ्ट",
+        "free fire", "pubg", "bgmi", "roblox", "mobile games", "computer games",
+        "board games", "ludo", "लूडो", "carrom", "कैरम", "playing games"
+      ]
+    },
+    {
+      "domain": "books_reading",
+      "phrases": [
+        "reading", "books", "book", "novels", "novel", "stories", "story books",
+        "comics", "comic books", "किताब", "किताबें", "कहानी"
+      ]
+    },
+    {
+      "domain": "art_creative",
+      "phrases": [
+        "drawing", "चित्रकारी", "painting", "कला", "art", "craft", "origami",
+        "dance", "dancing", "नृत्य", "dancing", "photography", "acting",
+        "creative writing", "making things"
+      ]
+    },
+    {
+      "domain": "science_tech",
+      "phrases": [
+        "science", "विज्ञान", "space", "अंतरिक्ष", "astronomy", "stars", "planets",
+        "robotics", "artificial intelligence", "technology", "electronics",
+        "experiments", "physics", "chemistry", "biology"
+      ]
+    },
+    {
+      "domain": "coding_computers",
+      "phrases": [
+        "coding", "programming", "python programming", "computer science",
+        "computers", "कंप्यूटर", "web development", "making apps", "software",
+        "javascript", "html", "robot coding"
+      ]
+    },
+    {
+      "domain": "food_cooking",
+      "phrases": [
+        "cooking", "खाना बनाना", "baking", "biryani", "बिरयानी", "food",
+        "खाना", "recipes", "recipe", "street food", "चाय बनाना"
+      ]
+    },
+    {
+      "domain": "travel_places",
+      "phrases": [
+        "travel", "यात्रा", "travelling", "places to visit", "mountains", "पहाड़",
+        "beach", "museum", "भारत घूमना", "exploring places"
+      ]
+    },
+    {
+      "domain": "animals_nature",
+      "phrases": [
+        "animals", "जानवर", "dogs", "कुत्ता", "cats", "बिल्ली", "nature",
+        "प्रकृति", "plants", "पौधे", "farming", "birds", "पक्षी", "wildlife",
+        "gardening", "पर्यावरण"
+      ]
+    },
+    {
+      "domain": "fashion",
+      "phrases": [
+        "fashion", "फैशन", "clothes", "कपड़े", "designing clothes",
+        "makeup", "style trends", "jewellery"
+      ]
+    },
+    {
+      "domain": "vehicles",
+      "phrases": [
+        "cars", "कार", "motorcycles", "bikes", "बाइक", "trains", "रेल", "planes",
+        "airplanes", "vehicles", "automobiles", "spacecraft"
+      ]
+    },
+    {
+      "domain": "online_media",
+      "phrases": [
+        "youtube", "यूट्यूब", "podcasts", "podcast", "streamers", "influencers",
+        "social media", "instagram", "online videos", "content creators",
+        "twitch"
+      ]
+    },
+    {
+      "domain": "academics",
+      "phrases": [
+        "fractions", "भिन्न", "algebra", "बीजगणित", "geometry", "गणित",
+        "mathematics", "maths", "history", "इतिहास", "geography", "भूगोल",
+        "school subject", "exam preparation", "board exams", "परीक्षा",
+        "science class", "homework"
+      ]
+    },
+    {
+      "domain": "learning_preferences",
+      "phrases": [
+        "hindi", "हिंदी", "english language", "language", "भाषा",
+        "step by step", "short explanations", "simple explanation",
+        "examples please", "learn better", "explain style", "धीरे समझाना",
+        "हिंदी में", "अंग्रेज़ी में"
+      ]
+    }
+  ]
+}

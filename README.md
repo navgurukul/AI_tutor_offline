@@ -60,6 +60,38 @@ answer comes from Ollama. When DeepSeek fails or takes more than 4 s to start an
 answers that question, and DeepSeek is skipped for the next minute. `backend/logs/turns-backend.csv`
 records which model wrote each answer.
 
+### Student memory (online mode)
+
+The development profile has memory extraction enabled, while the test profile leaves it
+disabled. Completed turns answered by the online provider enqueue a profile-scoped background
+job. Extraction does not delay the answer stream, run concurrently with the chat call, or run
+for cancelled, failed, offline, or test-profile turns.
+
+The SQLite tutor database stores durable profile data in `student_memory` and extraction
+jobs in `memory_extraction_job`. Profile APIs read and edit the memory store while
+preserving the existing profile response fields:
+
+- `interests` and `hobbies` are unified interest rows and returned with the existing caps.
+- `favourite_games` and `movie_preferences` are interest rows with fixed domains.
+- `notes` are rows of kind `note`.
+- `explain_style` is one preference row updated in place.
+
+Active persistent memories appear in profile responses. Candidate, expired, deleted, event,
+and inferred rows do not. Manual profile edits never place an LLM memory value back into the
+chat prompt. Legacy profile columns remain frozen and are regenerated from memory only for
+rollback.
+
+After an answer is completed, `POST /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/learn`
+joins the turn's existing extraction job. It waits up to `memory.learn_wait_seconds` (10 seconds
+in the dev profile), but never starts a second extraction. A timeout returns the normal
+`learned: []` response and the background job continues.
+
+Relevant `[memory]` settings are `enabled`, `sweep_every_n_turns`, `max_attempts`,
+`extractor_model`, `event_ttl_days`, `inferred_ttl_days`, `learn_wait_seconds`,
+`quiet_seconds`, `max_calls_per_minute`, `max_calls_per_day`,
+`refusal_backoff_seconds`, and `job_max_age_seconds`. Memory extraction uses the
+`student-memory-domains-v1` lexicon and does not change the Supabase gateway.
+
 ```bash
 ollama pull qwen3.5:2b-q4_K_M                                    # once; Ollama must be running
 cd backend

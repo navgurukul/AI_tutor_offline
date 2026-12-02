@@ -6,9 +6,15 @@ interface ChatHistoryListProps {
   chats: { id: string; title: string }[];
   activeChatId?: string | null;
   onOpenChat?: (id: string) => void;
+  isPreferencesOpen?: boolean;
 }
 
-export function ChatHistoryList({ chats, activeChatId, onOpenChat }: ChatHistoryListProps) {
+export function ChatHistoryList({
+  chats,
+  activeChatId,
+  onOpenChat,
+  isPreferencesOpen = false,
+}: ChatHistoryListProps) {
   const [known] = useState(() => new Set(chats.map((chat) => chat.id)));
 
   if (chats.length === 0) {
@@ -21,7 +27,7 @@ export function ChatHistoryList({ chats, activeChatId, onOpenChat }: ChatHistory
         <li key={chat.id}>
           <HistoryRow
             title={chat.title}
-            active={chat.id === activeChatId}
+            active={!isPreferencesOpen && chat.id === activeChatId}
             fresh={!known.has(chat.id)}
             onClick={() => onOpenChat?.(chat.id)}
           />

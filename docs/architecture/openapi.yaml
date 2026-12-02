@@ -179,6 +179,32 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v2/profiles/{profile_id}/about:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    post:
+      tags: [profiles]
+      operationId: readAboutReply
+      summary: The student's reply to a first-chat question, read and saved
+      description: |
+        The first chat asks what the student skipped as the profile was made: what they enjoy
+        (`interests`), or how they like things explained (`style`). Code reads the reply first;
+        the online model only when code cannot, and for `interests` only if the student agreed
+        to the personal questions (`privacy.choice` `agreed`). A study question instead comes
+        back as `question`, for the app to ask the tutor; nothing readable comes back as
+        `unclear`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AboutReplyRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AboutReplyResult' }
+
   /api/v2/profiles/{profile_id}/privacy:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
@@ -410,6 +436,137 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Turn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/practice:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: answerPractice
+      summary: Your turn, the student's answer to this turn's practice question
+      description: |
+        Never says wrong. `right` is true only online, for a short answer, when code finds the
+        answer key's short answer in the reply; the key is used only if that short answer is in
+        this turn's textbook pages and DeepSeek gave it twice. Otherwise the reply gets the right
+        answer to compare with, or none (offline), and the app asks the tutor to explain. Each
+        reply is stored as an attempt. With an empty `answer` it only makes the key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PracticeRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PracticeResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/learn:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: learnFromTurn
+      summary: What the tutor learned about the student from this question
+      description: |
+        Joins the background extraction job for a completed online turn. It never starts a second
+        extraction or model request. There is no job, and `learned` is [], unless the student
+        agreed to the personal questions (`privacy.choice` `agreed`). Pending jobs wait up to
+        memory.learn_wait_seconds; timeout returns learned: [] while the job continues. Completed
+        jobs return active persistent interests and notes activated by source_turn_id. Candidate,
+        event, inferred, deleted, and expired memories are omitted.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LearnResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/practice/hint:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: practiceHint
+      summary: A hint for this turn's practice question that is right and on topic
+      description: The checked answer key's hint online, else the sentence of the turn's textbook pages closest to the question. No model writes a hint on the spot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PracticeRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PracticeHint' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/next:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: nextQuestions
+      summary: One or two questions the student could ask next, shown under this turn's answer
+      description: DeepSeek writes them once per turn from the question, the answer and its textbook pages. Offline, or for an answer that is not done, the list is empty. A tap sends one as a new question.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NextQuestions' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/practice:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    get:
+      tags: [turns]
+      operationId: listPractice
+      summary: My practice, every practice answer newest first, with totals
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PracticeHistory' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/profiles/{profile_id}/practice/{attempt_id}/self-check:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+      - name: attempt_id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/HexId' }
+    post:
+      tags: [turns]
+      operationId: selfCheckPractice
+      summary: What the student said once they saw the right answer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SelfCheck' }
+      responses:
+        '204': { description: Saved }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/speech/stt:
@@ -924,14 +1081,54 @@ components:
             stt: { type: [string, 'null'] }
             tts_voice: { type: [string, 'null'] }
 
+    PreferencesStatus:
+      type: object
+      required: [is_complete, missing_fields]
+      properties:
+        is_complete:
+          type: boolean
+          description: true if all 4 categories have at least 1 entry.
+        missing_fields:
+          type: array
+          items: { type: string }
+          description: The categories the student skipped or left empty.
+
     Profile:
       type: object
-      required: [profile_id, name, class_level, avatar, created_at, updated_at, privacy]
+      required: [profile_id, name, class_level, avatar, interests, hobbies, favourite_games, movie_preferences, preferences_status, explain_style, onboarded_at, notes, created_at, updated_at, privacy]
       properties:
         profile_id: { $ref: '#/components/schemas/HexId' }
         name: { type: string }
         class_level: { $ref: '#/components/schemas/ClassLevel' }
         avatar: { type: [string, 'null'] }
+        interests:
+          type: array
+          items: { type: string }
+          description: "Active persistent interests read from the unified student memory store, oldest first. Includes manual interests and chat-learned interests. API capped at 8."
+        hobbies:
+          type: array
+          items: { type: string }
+          description: "The student's hobbies (e.g. Drawing, Music, Dance)."
+        favourite_games:
+          type: array
+          items: { type: string }
+          description: "The student's favourite games (e.g. Cricket, Football, Kabaddi)."
+        movie_preferences:
+          type: array
+          items: { type: string }
+          description: "The student's movie preferences (e.g. Comedy, Action, Animation)."
+        preferences_status:
+          $ref: '#/components/schemas/PreferencesStatus'
+        explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
+        onboarded_at:
+          oneOf:
+            - { $ref: '#/components/schemas/Timestamp' }
+            - { type: 'null' }
+          description: When the first chat's questions were done or skipped; null, not yet.
+        notes:
+          type: array
+          items: { type: string }
+          description: "Study notes the online tutor learned from the student's words, oldest first: finds fractions hard."
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
         privacy:
@@ -961,6 +1158,11 @@ components:
         version: { type: string, minLength: 1, maxLength: 40, pattern: '^[0-9A-Za-z][0-9A-Za-z.-]*$', example: 2026-11-25-draft, description: The privacy policy version the app showed. }
         choice: { $ref: '#/components/schemas/PrivacyChoice' }
 
+    ExplainStyleOrNull:
+      type: [string, 'null']
+      enum: [short, steps, null]
+      description: 'short: quick answers; steps: step by step, with examples.'
+
     ProfileCreate:
       type: object
       additionalProperties: false
@@ -969,6 +1171,24 @@ components:
         name: { type: string, minLength: 1, maxLength: 40, description: 'Trimmed. Unique on the device, ignoring case.' }
         class: { $ref: '#/components/schemas/ClassLevel', description: The student's class. Also accepted as class_level. }
         avatar: { type: [string, 'null'], minLength: 1, maxLength: 64, description: 'An avatar key the app knows, such as owl.' }
+        interests:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+          description: Optional. With explain_style too, the profile is onboarded at once; either left out, the first chat asks it.
+        hobbies:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        favourite_games:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        movie_preferences:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
 
     ProfileUpdate:
       type: object
@@ -977,6 +1197,71 @@ components:
         name: { type: string, minLength: 1, maxLength: 40 }
         class_level: { $ref: '#/components/schemas/ClassLevel', description: Also accepted as class. }
         avatar: { type: [string, 'null'], maxLength: 64 }
+        interests:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+          description: Replaces the list. Tidied, and repeats in any case dropped.
+        hobbies:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        favourite_games:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        movie_preferences:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 30 }
+        explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
+        onboarded:
+          type: boolean
+          description: true, the first chat's questions are done (or skipped) and are not asked again; false, ask them again.
+        notes:
+          type: array
+          maxItems: 6
+          items: { type: string, minLength: 1, maxLength: 80 }
+          description: Replaces the study notes; sent with one left out to forget it.
+
+    AboutReplyRequest:
+      type: object
+      additionalProperties: false
+      required: [asked, reply]
+      properties:
+        asked: { type: string, enum: [interests, style], description: 'interests: what do you enjoy doing; style: short or step by step.' }
+        reply: { type: string, minLength: 1, maxLength: 2000 }
+
+    AboutReplyResult:
+      type: object
+      required: [kind, interests, explain_style, profile]
+      properties:
+        kind:
+          type: string
+          enum: [answer, question, unclear]
+          description: 'answer: saved (the profile has it); question: a study question for the app to ask; unclear: nothing could be read.'
+        interests:
+          type: array
+          items: { type: string }
+        explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
+        profile: { $ref: '#/components/schemas/Profile' }
+
+    LearnedItem:
+      type: object
+      required: [kind, text]
+      properties:
+        kind: { type: string, enum: [interest, note] }
+        text: { type: string }
+
+    LearnResult:
+      type: object
+      required: [learned, profile]
+      properties:
+        learned:
+          type: array
+          items: { $ref: '#/components/schemas/LearnedItem' }
+          description: Empty when no job exists, offline, timed out, or the turn added no compatible learned item.
+        profile: { $ref: '#/components/schemas/Profile' }
 
     ProfileList:
       type: object
@@ -1036,6 +1321,8 @@ components:
           enum: [voice, text]
           default: text
         subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
+        keep_pages: { type: boolean, default: false, description: "Answer from the textbook pages of the question this one follows, without searching again (the app's buttons)." }
+        practice_answer: { type: boolean, default: false, description: "The student's answer to the last practice question: the tutor explains the right answer, without saying right or wrong." }
 
     Source:
       type: object
@@ -1086,6 +1373,9 @@ components:
         error_code: { type: [string, 'null'] }
         sources:
           type: array
+          description: >-
+            The pages the answer cites. Online, the ones the model says it used, which can be
+            fewer than retrieval.completed sent, or none; empty with a support card.
           items: { $ref: '#/components/schemas/Source' }
         model: { type: string }
         usage:
@@ -1103,14 +1393,18 @@ components:
             - type: 'null'
         guardrail:
           type: [string, 'null']
-          enum: [crisis_card, withdrawn, refused, null]
+          enum: [crisis_card, distress_card, withdrawn, refused, null]
           description: >-
             How a guardrail changed the answer: crisis_card (the support card instead of an
-            answer; `answer` is the card as text), withdrawn (an answer taken back; `answer` is
-            the reply that replaced it) or refused (the model refused; `answer` is the safe
-            reply). null, or absent: the answer is the model's.
+            answer; `answer` is the card as text), distress_card (the model sensed distress: the
+            support card above the reply, which is the model's, or its safe reply if it was also
+            withdrawn), withdrawn (an answer taken back; `answer` is the reply that replaced it)
+            or refused (the model refused; `answer` is the safe reply). null, or absent: the
+            answer is the model's.
         support_card:
-          description: With guardrail crisis_card, the card to show.
+          description: >-
+            With guardrail crisis_card, the card to show in place of the answer; with
+            distress_card, the card to show under it.
           oneOf:
             - $ref: '#/components/schemas/SupportCard'
             - type: 'null'
@@ -1126,8 +1420,8 @@ components:
     SupportCard:
       type: object
       description: >-
-        The crisis support card, shown in place of an answer. Every word is from the app's
-        reviewed helplines file (backend guardrails/helplines.toml), never from a model.
+        The crisis support card, shown in place of an answer or under it. Every word is from the
+        app's reviewed helplines file (backend guardrails/helplines.toml), never from a model.
       required: [language, title, message, helplines, trusted_adult, spoken]
       properties:
         language: { type: string, enum: [en, hi] }
@@ -1142,11 +1436,20 @@ components:
     SupportCardEvent:
       type: object
       description: >-
-        support.card, after turn.started, in place of retrieval and the answer: the student's
-        message matched the crisis list. No model was asked. answer.completed follows.
-      required: [card]
+        support.card. With after_answer false: after turn.started, in place of retrieval and the
+        answer; the student's message matched the crisis list, and no model was asked. With
+        after_answer true: before the reply's first delta (the model's marker is its first
+        line); the model sensed distress, and the card goes above the reply, which stays and
+        answers only how the student feels.
+        answer.completed follows either way, or an error if the answer was cut short.
+      required: [card, after_answer]
       properties:
         card: { $ref: '#/components/schemas/SupportCard' }
+        after_answer:
+          type: boolean
+          description: >-
+            false, in place of the answer (the crisis list matched). true, above the reply,
+            before its words (the model sensed distress).
 
     PersonalDetailsEvent:
       type: object
@@ -1173,6 +1476,82 @@ components:
           type: string
           enum: [blocked, refused]
           description: blocked, by the app's check of each sentence; refused, by the model.
+
+    PracticeRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 400, description: The practice question the answer ended with. }
+        answer: { type: string, maxLength: 1000, default: '', description: The student's answer; empty to only prepare the key. }
+
+    PracticeResult:
+      type: object
+      required: [right, answer, attempt_id]
+      properties:
+        right: { type: boolean, description: 'Proved right by code. false means no verdict, never wrong.' }
+        answer: { type: [string, 'null'], description: 'The right answer to compare with; null, the app asks the tutor to explain.' }
+        attempt_id:
+          oneOf:
+            - { $ref: '#/components/schemas/HexId' }
+            - { type: 'null' }
+
+    PracticeHint:
+      type: object
+      required: [hint, source]
+      properties:
+        hint: { type: [string, 'null'] }
+        source:
+          oneOf:
+            - { $ref: '#/components/schemas/Source' }
+            - { type: 'null' }
+
+    NextQuestions:
+      type: object
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          maxItems: 2
+          items: { type: string }
+
+    PracticeAttemptItem:
+      type: object
+      required: [attempt_id, session_id, turn_id, question, reply, outcome, self_check, attempt, created_at]
+      properties:
+        attempt_id: { $ref: '#/components/schemas/HexId' }
+        session_id: { $ref: '#/components/schemas/HexId' }
+        turn_id: { $ref: '#/components/schemas/HexId' }
+        question: { type: string }
+        reply: { type: string }
+        outcome: { type: string, enum: [right, shown] }
+        self_check: { type: [string, 'null'], enum: [got_it, missed, null] }
+        attempt: { type: integer, minimum: 1 }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+
+    PracticeHistory:
+      type: object
+      required: [summary, attempts, has_more]
+      properties:
+        summary:
+          type: object
+          required: [answered, right, had_it, to_revise]
+          properties:
+            answered: { type: integer }
+            right: { type: integer }
+            had_it: { type: integer }
+            to_revise: { type: integer }
+        attempts:
+          type: array
+          items: { $ref: '#/components/schemas/PracticeAttemptItem' }
+        has_more: { type: boolean }
+
+    SelfCheck:
+      type: object
+      additionalProperties: false
+      required: [got_it]
+      properties:
+        got_it: { type: boolean }
 
     TurnList:
       type: object
@@ -1231,8 +1610,14 @@ components:
             ollama:qwen3.5:2b-q4_K_M on the laptop.
         guardrail:
           type: [string, 'null']
-          enum: [crisis_card, withdrawn, refused, null]
+          enum: [crisis_card, distress_card, withdrawn, refused, null]
           description: As Turn.guardrail.
+        sources:
+          type: [array, 'null']
+          description: >-
+            The pages the answer cites, when the online model named the ones it used: they
+            replace retrieval.completed's under the answer, and may be none. null: keep those.
+          items: { $ref: '#/components/schemas/Source' }
 
     Transcript:
       type: object

@@ -197,7 +197,10 @@ def test_a_development_build_captures_the_exact_prompt_and_answer(run: Run, tmp_
 
     [line] = (tmp_path / "prompts.jsonl").read_text(encoding="utf-8").splitlines()
     prompt = json.loads(line)
-    assert prompt["messages"][-1] == {"role": "user", "content": "What is inertia?"}
+    # The question as asked, then (on a chapter the curriculum covers) the concept's reviewed
+    # correction, said again where a small model follows best.
+    last = prompt["messages"][-1]
+    assert last["role"] == "user" and last["content"].startswith("What is inertia?")
     assert prompt["answer"] == REPLY
 
 

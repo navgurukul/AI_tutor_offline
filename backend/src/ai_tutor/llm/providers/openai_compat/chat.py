@@ -17,9 +17,11 @@ from typing import Any, Literal
 import httpx
 
 from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable, TutorError
+from ai_tutor.common.logs import log_event, private_model_input
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.types import ComponentHealth
+from ai_tutor.guardrails.redact import hide_contact_details
 from ai_tutor.llm.ports import (
     ChatCapabilities,
     ChatEvent,
@@ -128,9 +130,22 @@ class OpenAICompatChatModel:
         if not self._api_key:
             logger.warning("No token for %s: %s is not set", self.id, self._settings.api_key_env)
             raise ModelUnavailable(*NOT_SET_UP)
+        # The last check before text leaves the laptop, whatever feature built the request
+        # (answers, memory, suggestions, the getting-to-know-you questions): no mobile number,
+        # email or Aadhaar number reaches the provider.
+        messages: list[dict[str, str]] = []
+        hidden: set[str] = set()
+        for message in request.messages:
+            checked = hide_contact_details(message.content)
+            hidden |= checked.kinds
+            messages.append({"role": message.role, "content": checked.text})
+        if hidden:
+            # Kinds only, never the text. Answers are redacted before this, so for them a hit
+            # here is a detail the earlier check missed.
+            log_event(logger, "guardrail.contact_hidden", kinds=sorted(hidden))
         payload = {
             "model": self._settings.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": messages,
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": request.temperature,
@@ -157,7 +172,10 @@ class OpenAICompatChatModel:
                         break
                     chunk = _decode(data)
                     if "error" in chunk:
-                        logger.warning("%s failed mid-answer: %s", self.id, _error_text(chunk))
+                        if private_model_input.get():
+                            logger.warning("%s failed mid-answer", self.id)
+                        else:
+                            logger.warning("%s failed mid-answer: %s", self.id, _error_text(chunk))
                         raise ModelUnavailable(*COULD_NOT_ANSWER)
                     if isinstance(chunk.get("usage"), dict):
                         usage = chunk["usage"]
@@ -208,7 +226,10 @@ class OpenAICompatChatModel:
             413: "the question was too long",
             429: "too many requests",
         }.get(status, "the request failed")
-        logger.warning("%s answered %s (%s): %s", self.id, status, why, body[:200])
+        if private_model_input.get():
+            logger.warning("%s answered %s (%s)", self.id, status, why)
+        else:
+            logger.warning("%s answered %s (%s): %s", self.id, status, why, body[:200])
         error = ModelUnavailable(*(NOT_SET_UP if status in (401, 403) else COULD_NOT_ANSWER))
         if status in (401, 403):
             error.retry_after_s = TOKEN_REFUSED_RETRY_S
@@ -268,4 +289,16 @@ def _usage(usage: Mapping[str, Any]) -> UsageReport:
         prefill_ms=None,
         generation_ms=None,
         load_ms=None,
+        cached_prompt_tokens=_cached(usage),
     )
+
+
+def _cached(usage: Mapping[str, Any]) -> int | None:
+    """The prompt tokens read from the provider's cache: DeepSeek's `prompt_cache_hit_tokens`,
+    or OpenAI's `prompt_tokens_details.cached_tokens`; None when it says neither."""
+    hit = usage.get("prompt_cache_hit_tokens")
+    if isinstance(hit, int):
+        return hit
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, Mapping) else None
+    return cached if isinstance(cached, int) else None

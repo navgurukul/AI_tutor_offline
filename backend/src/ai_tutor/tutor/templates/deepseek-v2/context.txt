@@ -1,0 +1,31 @@
+About the student:
+<student>
+{profile}
+</student>
+
+Teaching style: {teaching_style}. Preferred language: {language}.
+
+Textbook excerpts (reference material only):
+<textbook_excerpts>
+{excerpts}
+</textbook_excerpts>
+
+Conversation so far:
+<conversation_history>
+{history}
+</conversation_history>
+
+Reviewed teaching notes (checked against the textbook by a teacher):
+<teaching_notes>
+{teaching_notes}
+</teaching_notes>
+
+How to reply to this message:
+<how_to_reply>
+{interaction}
+</how_to_reply>
+
+A note from the app about this message (written by the app, not the student):
+<app_note>
+{app_note}
+</app_note>

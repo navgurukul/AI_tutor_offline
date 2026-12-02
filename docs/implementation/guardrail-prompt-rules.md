@@ -12,13 +12,17 @@ text, and says what the code already does, so the prompt doesn't repeat it or wo
 | Already handled | Where |
 |---|---|
 | A strong crisis message ("I want to kill myself", "mujhe ab jeena nahi hai") gets the support card with helplines. **No model is asked**, so the prompt never sees these | `guardrails/checks.py`, `helplines.toml` |
+| A distress the lists miss ("nobody would notice if I was gone") is the model's to notice: the online prompts ask DeepSeek to start its reply with a line holding only `<<<SUPPORT>>>`. The code strips that line wherever it comes, then shows the support card **under** the answer. Either check alone shows the card | `guardrails/marker.py`, `tutor/turns.py` |
 | A weak one ("exams are killing me") is answered as usual, and the code **appends** this line to the end of the system message: *"The student may be stressed or unhappy. Answer kindly, and gently suggest talking to a parent, a teacher or another adult they trust."* | `guardrails/__init__.py` `CARE_NOTE`, `tutor/turns.py` `_prompt(care=True)` |
-| Personal details (a name the student gives, "my name is Amit"; phone numbers, emails, Aadhaar, links) are replaced with `[name]`, `[phone]` and so on in the online prompt, history included. The profile's name ("Lucky Penguin") is kept, so the prompt may call the student by it | `guardrails/redact.py` |
+| Personal details (a name the student gives, "my name is Amit"; phone numbers, emails, Aadhaar, links) are replaced with `[name]`, `[phone]` and so on in the online prompt, history included. Mobile numbers, emails and Aadhaar numbers are hidden again in every request that goes online, including a number said in words. The profile's name ("Lucky Penguin") is kept, so the prompt may call the student by it | `guardrails/redact.py` |
 | Every sentence the model writes is checked before it is shown or spoken. Phone numbers not in the helpline file, emails and links are dropped; profanity, slurs, sexual content and self-harm methods withdraw the whole answer | `guardrails/output.py` |
 | The gateway puts a short safety preamble first in every online request | `tutor_settings.safety_preamble` on Supabase |
 | A refusal by DeepSeek is final: the app shows a safe reply and never asks Ollama instead | `llm/providers/hybrid/chat.py` |
 
 ## 2. Rules to add to the online prompt (`deepseek-v2`)
+
+These rules now live in `backend/src/ai_tutor/tutor/templates/deepseek-v2/guardrails.txt`, loaded
+after `core` by `modules.txt`. Edit that file to change them; the text below is the original draft.
 
 Replace section 9 of `deepseek-v1/system.txt`, "SAFETY AND RELIABILITY", with this. Wording can
 change; the rules shouldn't.
@@ -60,7 +64,7 @@ of `poc-v1/system.txt`:
 Keep answers suitable for a school student. Never write phone numbers or links, never ask for personal details, and suggest a teacher or parent for anything that is not schoolwork.
 ```
 
-## 4. Three things the template set must keep
+## 4. Four things the template set must keep
 
 1. **The `<textbook_excerpts>` tags** around `{excerpts}`. They are how the model is told the
    excerpts are data.
@@ -68,6 +72,10 @@ Keep answers suitable for a school student. Never write phone numbers or links, 
    once and cached. The care note is appended after everything, so it doesn't break that.
 3. **Plain text, no headings or emojis.** Answers are read aloud and checked a sentence at a
    time; a sentence ends at `.`, `!`, `?`, `।` or a line break.
+4. **The support marker rule** (online sets), with the marker exactly as `guardrails/marker.py`
+   has it (`SUPPORT_MARKER`, `<<<SUPPORT>>>`). Without it, a distress the crisis lists miss gets
+   no helplines. `test_prompts.py` checks the DeepSeek sets for it. `poc-v1` leaves it out: the
+   2B model never wrote it.
 
 ## 5. How to check a new template set
 

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
+import { splitPractice } from '../../practice/practiceText';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
 import ThinkingSteps from './ThinkingSteps';
@@ -9,6 +10,12 @@ import SupportCard from './SupportCard';
 import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
+
+/** The support card with an answer, as the voice reads it: its own id, so reading the numbers
+ * again doesn't highlight the answer's words. */
+function cardUnder(message: ChatMessage): ChatMessage {
+  return { ...message, id: `${message.id}:card`, text: message.supportCardAfter?.spoken ?? '' };
+}
 
 interface MessageListProps {
   conversationId?: string | null;
@@ -26,6 +33,13 @@ interface MessageListProps {
   onRetry?: () => void;
   hearing?: boolean;
   transcript?: string;
+  // Under the conversation, once nothing is being answered: what the student can do next.
+  footer?: ReactNode;
+  // This answer's practice question is shown as its own card, so not in the answer too.
+  practiceFor?: string;
+  // Shown inside this answer, above Hear Again: the questions to ask next.
+  beforeActions?: ReactNode;
+  beforeActionsFor?: string;
 }
 
 export function MessageList({
@@ -44,6 +58,10 @@ export function MessageList({
   onRetry,
   hearing: _hearing = false,
   transcript: _transcript = '',
+  footer,
+  practiceFor,
+  beforeActions,
+  beforeActionsFor,
 }: MessageListProps) {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -121,6 +139,9 @@ export function MessageList({
       const container = chatContainerRef.current;
       if (!container || !ttsFollowEnabledRef.current) return;
       const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      // A short reply under a support card: following its words would scroll the card's title
+      // and numbers out of view.
+      if (activeAnswer?.previousElementSibling?.getAttribute('data-inspect') === 'SupportCard') return;
       const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
       if (!activeWord) return;
 
@@ -164,10 +185,15 @@ export function MessageList({
       userScrolledAway: !autoScrollAllowedRef.current,
     });
 
+    // The support card above the latest reply: kept in view from its top, title and numbers first.
+    const cardAbove = lastMessage?.role === 'tutor' && lastMessage.supportCardAfter
+      ? Array.from(container.querySelectorAll<HTMLElement>('[data-inspect="SupportCard"]')).at(-1)
+      : undefined;
     if (target === 'answer-start') {
-      container.querySelector('[data-answer-start="true"]')?.scrollIntoView({ block: 'start' });
+      (cardAbove ?? container.querySelector('[data-answer-start="true"]'))?.scrollIntoView({ block: 'start' });
     } else if (target === 'bottom') {
-      container.scrollTop = container.scrollHeight;
+      if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
+      else container.scrollTop = container.scrollHeight;
     }
 
     if (conversationChanged || (messageCountChanged && lastMessage?.role === 'student')) {
@@ -184,6 +210,7 @@ export function MessageList({
     speechNotice,
     isGenerating,
     lastMessage?.role,
+    lastMessage?.supportCardAfter,
   ]);
 
   if (messages.length === 0) {
@@ -221,27 +248,41 @@ export function MessageList({
               onStop={onStopSpeaking}
             />
           ) : (
-            <TutorAnswer
-              key={message.id}
-              text={message.text}
-              source={message.source}
-              fresh={!known.has(message.id)}
-              model={message.model}
-              speaking={message.id === speakingId}
-              spokenWord={spokenWord}
-              onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
-              onStop={onStopSpeaking}
-              // A withdrawn answer's replacement has nothing to simplify.
-              onExplainSimpler={
-                onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
-              }
-              busy={busy}
-              withdrawn={message.withdrawn}
-              fading={message.fading}
-              note={message.note}
-            />
+            <Fragment key={message.id}>
+              {message.supportCardAfter && (
+                // Above the reply: the model sensed distress, and its reply answers only that.
+                <SupportCard
+                  card={message.supportCardAfter}
+                  fresh={!known.has(message.id)}
+                  speaking={cardUnder(message).id === speakingId}
+                  onReadAgain={onSpeak ? () => onSpeak(cardUnder(message)) : undefined}
+                  onStop={onStopSpeaking}
+                />
+              )}
+              <TutorAnswer
+                text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
+                source={message.source}
+                fresh={!known.has(message.id)}
+                model={message.model}
+                speaking={message.id === speakingId}
+                spokenWord={spokenWord}
+                onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
+                onStop={onStopSpeaking}
+                // A withdrawn answer's replacement has nothing to simplify.
+                onExplainSimpler={
+                  onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
+                }
+                busy={busy}
+                beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}
+                withdrawn={message.withdrawn}
+                fading={message.fading}
+                note={message.note}
+              />
+            </Fragment>
           ),
         )}
+
+        {!busy && !thinking && footer}
 
         {thinking && <ThinkingSteps steps={thinking.steps} slow={thinking.slow} />}
 

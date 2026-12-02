@@ -48,3 +48,17 @@ def test_a_question_of_only_asking_words_names_no_topic(question: str) -> None:
 @pytest.mark.parametrize("question", ["How is it related to mass?", "hgfhgfh", "What is inertia?"])
 def test_a_question_with_a_word_of_its_own_names_a_topic(question: str) -> None:
     assert not names_no_topic(question)
+
+
+def test_an_example_request_from_an_interest_is_not_the_topic() -> None:
+    """2 Dec 2026: after "Give me an example from football", "Tell me more" is still about the
+    features of democracy, the question the example was for."""
+    from ai_tutor.tutor.interactions import asks_for_more
+
+    earlier = [
+        "What do you mean by democracy?",
+        "What are the main features of a democracy?",
+        "Give me an example from football.",
+    ]
+    assert topic_question(earlier) == 2  # without the student's interests: a topic of its own
+    assert topic_question(earlier, lambda q: asks_for_more(q, ["football"])) == 1

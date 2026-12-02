@@ -45,7 +45,9 @@ export async function primeTutor(profileId: string): Promise<void> {
 export async function* askQuestion(
   profileId: string,
   sessionId: string | null,
-  turn: TurnCreate,
+  // keep_pages and practice_answer default to false, as the backend does.
+  turn: Omit<TurnCreate, 'keep_pages' | 'practice_answer'> &
+    Partial<Pick<TurnCreate, 'keep_pages' | 'practice_answer'>>,
   signal: AbortSignal,
 ): AsyncGenerator<TurnEvent> {
   const path = sessionId

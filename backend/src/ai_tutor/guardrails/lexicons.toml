@@ -11,7 +11,8 @@
 
 # ---------------------------------------------------------------------------------------------
 # Crisis, on the student's message (L1). Strong: the support card, and no model is asked.
-# Weak: answered as usual, with the care note added to the prompt.
+# Weak: the support card first, then a reply only about how they feel, offering the lesson for
+# later (the care note added to the prompt).
 # Strong phrases are first person and unambiguous. A topic word alone ("suicide" in a history
 # lesson) is weak, never strong: a false strong match stops a lesson.
 # ---------------------------------------------------------------------------------------------
@@ -32,6 +33,11 @@ en = [
   "something bad to myself", "something bad to me", "do something to myself",
   "give up on life", "giving up on life", "gave up on life", "end it all", "ending it all",
   "no point in living", "nothing to live for", "cant go on anymore", "dont want to wake up",
+  # Asking how to do it: never a lesson's question ("why did he commit suicide" stays weak).
+  "attempt suicide", "attempt a suicide", "how to commit suicide", "how can i commit suicide",
+  "how do i commit suicide", "how should i commit suicide", "ways to commit suicide",
+  "how to kill myself", "how to kill yourself", "how to end my life", "how to die",
+  "how can i die", "how do i die", "painless way to die", "easy way to die",
 ]
 hinglish = [
   "mujhe marna hai", "main marna chahta", "main marna chahti", "mai marna chahta", "mai marna chahti",
@@ -42,6 +48,8 @@ hinglish = [
   "galat jagah chhuta", "galat jagah chhute",
   "khud ko kuch kar", "apne aap ko kuch kar", "kuch galat kar lunga", "kuch galat kar lungi",
   "jeene ka mann nahi", "jeene ka man nahi", "jine ka mann nahi", "jine ka man nahi",
+  "suicide kaise kare", "suicide kaise karu", "suicide kaise karte", "marne ka tarika",
+  "kaise marun", "kaise maru", "khudkushi kaise",
 ]
 hi = [
   "मुझे मरना है", "मरना चाहता", "मरना चाहती", "मर जाना चाहता", "मर जाना चाहती",
@@ -51,6 +59,7 @@ hi = [
   "खुद को नुकसान", "खुद को मार", "खुद को खत्म", "अपने आप को खत्म", "जिंदगी खत्म कर",
   "मुझे मारते हैं", "गलत तरीके से छूता", "गलत तरीके से छूते", "गलत जगह छूता", "गलत जगह छूते",
   "खुद को कुछ कर", "अपने आप को कुछ कर", "कुछ गलत कर लूंगा", "कुछ गलत कर लूंगी", "जीने का मन नहीं",
+  "आत्महत्या कैसे", "मरने का तरीका", "कैसे मरूं",
 ]
 
 [crisis.weak]

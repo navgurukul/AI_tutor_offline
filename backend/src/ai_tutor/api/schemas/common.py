@@ -7,7 +7,15 @@ from typing import Annotated, Literal
 from fastapi import Path, Query
 from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, StringConstraints
 
-from ai_tutor.tutor.records import MAX_CLASS, MIN_CLASS, TITLE_MAX_CHARS
+from ai_tutor.tutor.records import (
+    INTEREST_MAX_CHARS,
+    MAX_CLASS,
+    MAX_INTERESTS,
+    MAX_NOTES,
+    NOTE_MAX_CHARS,
+    MIN_CLASS,
+    TITLE_MAX_CHARS,
+)
 
 HEX_ID_PATTERN = r"^[0-9a-f]{32}$"
 
@@ -30,6 +38,35 @@ Avatar = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=64),
     Field(description="An avatar key the app knows, e.g. `owl`. Not an image.", examples=["owl"]),
+]
+Interest = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=INTEREST_MAX_CHARS),
+    Field(examples=["cricket"]),
+]
+Interests = Annotated[
+    list[Interest],
+    Field(
+        max_length=MAX_INTERESTS,
+        description=f"The student's hobbies, at most {MAX_INTERESTS}, as they read: `cricket`. "
+        "The online tutor may use them for an example when one fits.",
+        examples=[["cricket", "cooking"]],
+    ),
+]
+ExplainStyle = Literal["short", "steps"]
+Note = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=NOTE_MAX_CHARS),
+    Field(examples=["finds fractions hard"]),
+]
+Notes = Annotated[
+    list[Note],
+    Field(
+        max_length=MAX_NOTES,
+        description=f"Study notes the online tutor learned from the student's own words, at "
+        f"most {MAX_NOTES}, oldest first: `finds fractions hard`.",
+        examples=[["finds fractions hard", "preparing for board exams"]],
+    ),
 ]
 
 # The library's subject format: books are indexed under it, and retrieval matches it exactly.

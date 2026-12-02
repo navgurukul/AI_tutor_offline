@@ -1,5 +1,19 @@
 profile = "dev"
 
+[memory]
+enabled = true
+sweep_every_n_turns = 5
+max_attempts = 2
+extractor_model = "deepseek-flash"
+event_ttl_days = 7
+inferred_ttl_days = 30
+learn_wait_seconds = 10.0
+quiet_seconds = 3.0
+max_calls_per_minute = 2
+max_calls_per_day = 40
+refusal_backoff_seconds = 300.0
+job_max_age_seconds = 600.0
+
 [speech_to_text]
 provider = "sherpa"
 # NeMo Canary-180M-Flash, decoded again while the student speaks for live text.
@@ -71,14 +85,17 @@ passages          = 4
 passage_max_chars = 900
 budget_chars      = 3000
 history_turns     = 3
+history_answer_max_chars = 600   # older answers trimmed in the history; the last one is kept whole
 
 [prompts]
 template_set = "poc-v1"
 
-# DeepSeek's own wording: longer and more detailed, which costs a model off the laptop no time.
+# DeepSeek's own wording: the tutor that teaches, built from modules (templates/deepseek-v2/
+# modules.txt) with one reply instruction per interaction (tutor/interactions.py). deepseek-v1,
+# the single-file prompt before it, is kept to compare with: set it here to go back.
 # Ollama keeps poc-v1, short enough for a 2B model on the laptop's CPU to answer quickly.
 [prompts.online]
-template_set = "deepseek-v1"
+template_set = "deepseek-v2"
 
 [logging]
 level           = "INFO"

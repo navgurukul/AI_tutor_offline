@@ -8,7 +8,7 @@ import itertools
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import Literal, assert_never
+from typing import assert_never, get_args
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -16,15 +16,26 @@ from pydantic import BaseModel
 
 from ai_tutor import tutor
 from ai_tutor.api import errors, sse
-from ai_tutor.api.deps import Sessions, Turns
+from ai_tutor.api.deps import AllServices, Learner, Practice, Sessions, Suggestions, Turns
+from ai_tutor.api.routes.v2.profiles import _profile
 from ai_tutor.api.schemas.common import HexIdPath, Limit, Offset
+from ai_tutor.api.schemas.profiles import LearnedItem, LearnResult
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     AnswerDeltaEvent,
     AnswerWithdrawnEvent,
+    Guardrail,
     Helpline,
+    NextQuestions,
     PersonalDetailsEvent,
+    PracticeAttemptItem,
+    PracticeHint,
+    PracticeHistory,
+    PracticeRequest,
+    PracticeResult,
+    PracticeSummary,
     RetrievalCompletedEvent,
+    SelfCheck,
     Source,
     SupportCard,
     SupportCardEvent,
@@ -37,7 +48,8 @@ from ai_tutor.api.schemas.turns import (
 )
 from ai_tutor.common.errors import TutorError
 from ai_tutor.guardrails import SupportCard as Card
-from ai_tutor.guardrails import support_card
+from ai_tutor.guardrails import check_question, support_card
+from ai_tutor.tutor.practice import asked_in
 
 logger = logging.getLogger(__name__)
 
@@ -119,9 +131,197 @@ async def list_turns(
 
 @router.get("/sessions/{session_id}/turns/{turn_id}", operation_id="getTurn")
 async def get_turn(
-    profile_id: HexIdPath, session_id: HexIdPath, turn_id: HexIdPath, sessions: Sessions
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    sessions: Sessions,
 ) -> Turn:
     return _turn(sessions.turn(profile_id, session_id, turn_id))
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{turn_id}/practice",
+    operation_id="answerPractice",
+    responses={404: {"description": "PROFILE_NOT_FOUND, SESSION_NOT_FOUND or TURN_NOT_FOUND"}},
+)
+async def answer_practice(
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    body: PracticeRequest,
+    sessions: Sessions,
+    practice: Practice,
+) -> PracticeResult:
+    """Your turn: the student's answer to the practice question this turn's answer ended with.
+
+    Never says wrong. `right` is true only online, for a short answer, when code finds the
+    answer key's short answer in the reply; the key is used only if that short answer is in this
+    turn's textbook pages and DeepSeek gave it twice. Otherwise the reply gets the right answer
+    to compare with, or none (offline), and the app asks the tutor to explain. Each reply is
+    stored as an attempt. With an empty `answer` it only makes the key, as the question appears.
+    """
+    past = sessions.turn(profile_id, session_id, turn_id)
+    asked = past.status == "completed" and past.answer and asked_in(body.question, past.answer)
+    if not asked or not past.answer:
+        return PracticeResult(right=False, answer=None, attempt_id=None)
+    if not body.answer.strip():
+        await practice.prepare(
+            past.turn_id, body.question, past.answer, past.sources, past.class_level
+        )
+        return PracticeResult(right=False, answer=None, attempt_id=None)
+    marking = await practice.mark(
+        past.turn_id, body.question, past.answer, past.sources, past.class_level, body.answer
+    )
+    attempt = sessions.add_attempt(
+        profile_id, session_id, turn_id, body.question, body.answer.strip(),
+        "right" if marking.right else "shown", past.concept_id,
+    )
+    return PracticeResult(
+        right=marking.right, answer=marking.answer, attempt_id=attempt.attempt_id
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{turn_id}/learn",
+    operation_id="learnFromTurn",
+    responses={404: {"description": "PROFILE_NOT_FOUND, SESSION_NOT_FOUND or TURN_NOT_FOUND"}},
+)
+async def learn_from_turn(
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    sessions: Sessions,
+    learner: Learner,
+    services: AllServices,
+) -> LearnResult:
+    """What the tutor learned about the student from this question, added to the profile for
+    the next ones: hobbies and study notes the student mentioned ("I love football"). Online
+    only, only for a student who agreed to the personal questions, and only from an answered
+    question in the student's own words; nothing private is kept. The app sends it as an answer
+    ends, and shows what was learned with an undo."""
+    past = sessions.turn(profile_id, session_id, turn_id)
+    interests: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    if past.status == "completed" and services.memory is not None:
+        interests, notes = await services.memory.join(profile_id, turn_id)
+    profile = learner.nothing(profile_id)
+    return LearnResult(
+        learned=[LearnedItem(kind="interest", text=i) for i in interests]
+        + [LearnedItem(kind="note", text=n) for n in notes],
+        profile=_profile(profile),
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{turn_id}/practice/hint",
+    operation_id="practiceHint",
+    responses={404: {"description": "PROFILE_NOT_FOUND, SESSION_NOT_FOUND or TURN_NOT_FOUND"}},
+)
+async def practice_hint(
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    body: PracticeRequest,
+    sessions: Sessions,
+    practice: Practice,
+) -> PracticeHint:
+    """A hint for this turn's practice question that is right and on topic: the checked answer
+    key's online, else the sentence of the turn's textbook pages closest to the question. No
+    model writes a hint on the spot."""
+    past = sessions.turn(profile_id, session_id, turn_id)
+    if past.status != "completed" or not past.answer or not asked_in(body.question, past.answer):
+        return PracticeHint(hint=None, source=None)
+    hint = await practice.hint(
+        past.turn_id, body.question, past.answer, past.sources, past.class_level
+    )
+    if hint is None:
+        return PracticeHint(hint=None, source=None)
+    return PracticeHint(
+        hint=hint.text, source=_source(hint.passage) if hint.passage else None
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{turn_id}/next",
+    operation_id="nextQuestions",
+    responses={404: {"description": "PROFILE_NOT_FOUND, SESSION_NOT_FOUND or TURN_NOT_FOUND"}},
+)
+async def next_questions(
+    profile_id: HexIdPath,
+    session_id: HexIdPath,
+    turn_id: HexIdPath,
+    sessions: Sessions,
+    suggestions: Suggestions,
+) -> NextQuestions:
+    """One or two questions the student could ask next ("What are the types of force?"), for
+    the app to show under this turn's answer. DeepSeek writes them once per turn from the
+    question, the answer and its textbook pages, and only those that find a textbook page when
+    searched in the student's class and subject are kept; offline, or for an answer that is not
+    done, there are none. A tap sends one as a new question. None either where a guardrail
+    acted (a support card, a withdrawn answer) or the message matched a crisis list: a student
+    who may be struggling is not shown what to study next."""
+    past = sessions.turn(profile_id, session_id, turn_id)
+    # The pages the answer cites: none when it was not taught from the books.
+    pages = past.cited_sources()
+    if past.status != "completed" or not past.answer or not pages:
+        return NextQuestions(questions=[])
+    if past.guardrail is not None or check_question(past.question).crisis is not None:
+        return NextQuestions(questions=[])
+    made = await suggestions.suggest(
+        past.turn_id, past.question, past.answer, pages, past.class_level, past.subject
+    )
+    return NextQuestions(questions=list(made))
+
+
+@router.get("/practice", operation_id="listPractice")
+async def list_practice(
+    profile_id: HexIdPath, sessions: Sessions, limit: Limit = 50, offset: Offset = 0
+) -> PracticeHistory:
+    """My practice: every practice answer, newest first, and how they went overall."""
+    page = sessions.attempts(profile_id, limit, offset)
+    every = sessions.attempts(profile_id, 10_000, 0).items
+    # One question answered several times counts once, by its last attempt.
+    last: dict[str, tutor.PracticeAttempt] = {}
+    for attempt in every:
+        last.setdefault(attempt.turn_id, attempt)
+    finals = list(last.values())
+    summary = PracticeSummary(
+        answered=len(finals),
+        right=sum(1 for a in finals if a.outcome == "right"),
+        had_it=sum(1 for a in finals if a.outcome != "right" and a.self_check == "got_it"),
+        to_revise=sum(1 for a in finals if a.self_check == "missed"),
+    )
+    return PracticeHistory(
+        summary=summary,
+        attempts=[
+            PracticeAttemptItem(
+                attempt_id=a.attempt_id,
+                session_id=a.session_id,
+                turn_id=a.turn_id,
+                question=a.question,
+                reply=a.reply,
+                outcome=a.outcome,
+                self_check=a.self_check,
+                attempt=a.attempt,
+                created_at=a.created_at,
+            )
+            for a in page.items
+        ],
+        has_more=page.has_more,
+    )
+
+
+@router.post(
+    "/practice/{attempt_id}/self-check",
+    status_code=204,
+    operation_id="selfCheckPractice",
+    responses={404: {"description": "PROFILE_NOT_FOUND or ATTEMPT_NOT_FOUND"}},
+)
+async def self_check_practice(
+    profile_id: HexIdPath, attempt_id: HexIdPath, body: SelfCheck, sessions: Sessions
+) -> None:
+    """What the student said once they saw the right answer: they had it, or missed something."""
+    sessions.self_check(profile_id, attempt_id, "got_it" if body.got_it else "missed")
 
 
 async def _ask(
@@ -132,7 +332,15 @@ async def _ask(
     body: TurnCreate,
 ) -> Response:
     # Raises before anything streams, so these failures are plain HTTP errors (03 §3).
-    turn = await turns.start(profile_id, session_id, body.question, body.input_mode, body.subject)
+    turn = await turns.start(
+        profile_id,
+        session_id,
+        body.question,
+        body.input_mode,
+        body.subject,
+        keep_pages=body.keep_pages,
+        practice_answer=body.practice_answer,
+    )
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))
     return StreamingResponse(_answer_stream(turns, turn), media_type="text/event-stream")
@@ -194,7 +402,9 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
         case tutor.AnswerDelta():
             return "answer.delta", AnswerDeltaEvent(text=event.text)
         case tutor.SupportCardShown():
-            return "support.card", SupportCardEvent(card=_card(event.card))
+            return "support.card", SupportCardEvent(
+                card=_card(event.card), after_answer=event.after_answer
+            )
         case tutor.PersonalDetailsNoted():
             return "personal_details.noted", PersonalDetailsEvent(
                 note=event.note,
@@ -221,6 +431,9 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                 ),
                 model=event.model,
                 guardrail=_guardrail(event.guardrail),
+                sources=(
+                    None if event.cited is None else [_source(page) for page in event.cited]
+                ),
             )
         case _:
             assert_never(event)
@@ -255,7 +468,7 @@ def _turn(past: tutor.PastTurn) -> Turn:
         answer=past.answer,
         finish_reason=past.finish_reason,
         error_code=past.error_code,
-        sources=[_source(passage) for passage in past.sources],
+        sources=[_source(passage) for passage in past.cited_sources()],
         model=past.model,
         usage=usage,
         timings=timings,
@@ -266,17 +479,18 @@ def _turn(past: tutor.PastTurn) -> Turn:
     )
 
 
-def _guardrail(stored: str | None) -> Literal["crisis_card", "withdrawn", "refused"] | None:
+def _guardrail(stored: str | None) -> Guardrail | None:
     """PastTurn.guardrail on the wire: "crisis_card:hi" is crisis_card."""
     if stored is None:
         return None
     kind = stored.split(":", 1)[0]
-    return kind if kind in ("crisis_card", "withdrawn", "refused") else None  # type: ignore[return-value]
+    return kind if kind in get_args(Guardrail) else None  # type: ignore[return-value]
 
 
 def _stored_card(stored: str | None) -> SupportCard | None:
-    """The card a crisis turn showed, in its language, from today's helplines file."""
-    if stored is None or not stored.startswith("crisis_card"):
+    """The card a turn showed, in place of its answer or under it, in its language, from
+    today's helplines file."""
+    if stored is None or stored.split(":", 1)[0] not in ("crisis_card", "distress_card"):
         return None
     language = "hi" if stored.endswith(":hi") else "en"
     return _card(support_card(language))

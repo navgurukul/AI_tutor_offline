@@ -169,7 +169,7 @@ async def test_the_model_reads_the_excerpts_and_the_question() -> None:
 
     system, user = tutor.sent()
     assert system.startswith(
-        "You are a friendly, patient AI teacher for a Class 9 CBSE student. "
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
         "Subject: Science."
     )
     assert "[1] Science, Class 9 - First Law of Motion - p. 116" in system
@@ -488,7 +488,7 @@ async def test_without_a_subject_the_prompt_names_none_and_retrieval_is_not_narr
 
     system, _ = tutor.sent()
     assert system.startswith(
-        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
     )
     assert "Subject:" not in system
     assert tutor.knowledge.queries[-1].subject is None
@@ -698,7 +698,7 @@ async def test_the_online_prompt_has_its_own_templates_passages_history_and_limi
     assert "[2]" not in local_system
     assert local_system.count("Student: ") == 1
     assert online_system.startswith(
-        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
     )
     assert "[2] Science, Class 9 - Second Law of Motion - p. 118" in online_system
     assert online_system.count("Student: ") == 2
@@ -745,7 +745,7 @@ async def test_deepseek_reads_its_own_template_set_and_ollama_keeps_the_short_on
     request = tutor.chat.requests[-1]
     assert request.online is not None
     assert request.messages[0].content.startswith(
-        "You are a friendly, patient AI teacher for a Class 9 CBSE student."
+        "You are a friendly, patient, conversational teacher for a Class 9 student."
     )
     online_system = request.online.messages[0].content
     assert online_system.startswith("You are a friendly, patient and knowledgeable AI teacher")
@@ -800,7 +800,7 @@ async def test_opening_the_tutor_primes_the_class_without_a_subject() -> None:
     await tutor.service.prime(tutor.profile.profile_id)  # still fresh: not sent again
 
     (prefix,) = tutor.chat.primed
-    assert prefix.startswith("You are a friendly, patient AI teacher for a Class 9")
+    assert prefix.startswith("You are a friendly, patient, conversational teacher for a Class 9")
     assert "Subject:" not in prefix
 
 
@@ -1305,7 +1305,9 @@ async def test_a_question_on_a_covered_chapter_is_taught_from_its_reviewed_notes
     events = await tutor.ask("Why does the ball move when I kick it, if it pushes back?")
 
     system, user = tutor.sent()
-    assert "<teaching_notes>" in system and "never cancel" in system
+    # The offline prompt is dev's (2 Dec 2026): no <teaching_notes> block; the reviewed
+    # correction still reaches the model after the question.
+    assert "<teaching_notes>" not in system
     assert "Remember:" in user  # the reviewed correction, said again after the question
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)

@@ -23,8 +23,8 @@ def test_the_persona_names_the_class_subject_and_language() -> None:
     [(_, system), _] = messages()
 
     assert system.startswith(
-        "You are a friendly, patient AI teacher for a Class 9 CBSE student. "
-        "Subject: Science. Clear the student's doubt"
+        "You are a friendly, patient, conversational teacher for a Class 9 student. "
+        "Subject: Science. Use simple English"
     )
 
 
@@ -151,24 +151,31 @@ def test_deepseek_without_a_subject_drops_only_the_subject_sentence() -> None:
 
 
 def test_what_the_student_told_the_tutor_reaches_both_models_after_the_excerpts() -> None:
+    """DeepSeek reads the whole profile; the offline prompt is dev's (2 Dec 2026) and reads only
+    the teaching style, for its step-by-step rule."""
     from ai_tutor.tutor.prompts import student_context
 
     told = student_context(("cricket", "cooking"), "steps", "en-IN")
-    online = TemplateSet.load("deepseek-v1")
 
-    for templates in (online, POC):
-        [(_, system), _] = [
-            (m.role, m.content)
-            for m in build_messages(
-                templates, grade=9, subject="science", question="Q", excerpts=EXCERPTS,
-                student=told,
-            )
-        ]
-        assert "Interests: cricket, cooking." in system
-        assert "Teaching style: Step by step" in system
-        assert "Preferred language: English" in system
-        # After the excerpts, so the start the engine is primed with is the same for everyone.
-        assert system.index(EXCERPTS) < system.index("<student>") < system.index("Latest")
+    def system_of(templates: TemplateSet) -> str:
+        built = build_messages(
+            templates, grade=9, subject="science", question="Q", excerpts=EXCERPTS,
+            student=told,
+        )
+        return built[0].content
+
+    online = system_of(TemplateSet.load("deepseek-v1"))
+    assert "Interests: cricket, cooking." in online
+    assert "Teaching style: Step by step" in online
+    assert "Preferred language: English" in online
+    # After the excerpts, so the start the engine is primed with is the same for everyone.
+    assert online.index(EXCERPTS) < online.index("<student>") < online.index("Latest")
+
+    offline = system_of(POC)
+    assert "Teaching style: Step by step" in offline
+    assert "Interests:" not in offline
+    assert offline.index(EXCERPTS) < offline.index("Teaching style:") < offline.index("Latest")
+    assert 'When the teaching style is "Step by step", explain in 3 to 5 small numbered steps' in offline
 
 
 def test_a_student_who_told_nothing_adds_nothing() -> None:
@@ -191,14 +198,15 @@ def test_every_template_set_names_only_fields_a_turn_fills() -> None:
         broken.check()
 
 
-def test_both_prompts_tell_the_model_never_to_mark_a_practice_answer() -> None:
-    for name in ("deepseek-v1", "poc-v1"):
-        system = TemplateSet.load(name).system
-
-        assert "do not say whether" in system.lower()
-    # Online the tutor teaches and asks; offline it answers the doubt and stops.
-    assert 'starting with "Practice question:"' in TemplateSet.load("deepseek-v1").system
-    assert "Do not ask the student a practice question" in TemplateSet.load("poc-v1").system
+def test_the_online_prompt_never_marks_a_practice_answer() -> None:
+    """Online the app checks practice answers itself. The offline prompt is dev's (2 Dec 2026):
+    it ends with a short practice question and evaluates the student's attempt."""
+    online = TemplateSet.load("deepseek-v1").system
+    assert "do not say whether" in online.lower()
+    assert 'starting with "Practice question:"' in online
+    offline = TemplateSet.load("poc-v1").system
+    assert "normally end with one short practice question" in offline
+    assert "evaluate their attempt" in offline
 
 
 V2 = TemplateSet.load("deepseek-v2")

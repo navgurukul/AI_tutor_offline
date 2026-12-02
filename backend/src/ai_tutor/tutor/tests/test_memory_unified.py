@@ -26,7 +26,7 @@ from ai_tutor.tutor.memory.extractor import MemoryExtractor
 from ai_tutor.tutor.memory.service import MemoryService, MemorySettings
 from ai_tutor.tutor.memory.store import MemoryStore
 from ai_tutor.tutor.profiles import ProfileService
-from ai_tutor.tutor.records import PastTurn, now
+from ai_tutor.tutor.records import PastTurn, StudentProfile, now
 from ai_tutor.tutor.sessions import SessionService
 from ai_tutor.llm import ChatModel
 from ai_tutor.llm.testing import FakeChatModel
@@ -53,6 +53,13 @@ def _completed_turn(
     turn.completed_at = NOW
     SessionService(store).finish_turn(turn)
     return turn
+
+
+def _agreed_profile(store: SqliteTutorStore) -> StudentProfile:
+    """A student who agreed to the personal questions: only theirs are learned about."""
+    profiles = ProfileService(store)
+    profile = profiles.create("Asha", 9)
+    return profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
 
 
 def _pending_job(store: SqliteTutorStore, profile_id: str, turn_id: str) -> None:
@@ -146,7 +153,7 @@ def test_worker_reclassifies_unclassified_memory_in_a_following_job(
                 "domain_classifications": [{"memory_id": memory_id, "domain": "gaming"}],
             })
 
-    profile = ProfileService(store).create("Asha", 9)
+    profile = _agreed_profile(store)
     session = SessionService(store).create(profile.profile_id)
     source_turn = _completed_turn(store, profile.profile_id, session.session_id, "I love Minecraft")
     _pending_job(store, profile.profile_id, source_turn.turn_id)
@@ -196,7 +203,7 @@ def test_exhausted_pending_job_is_failed_without_an_extra_model_call(
             )
             raise AssertionError("an exhausted job must not call the extractor")
 
-    profile = ProfileService(store).create("Asha", 9)
+    profile = _agreed_profile(store)
     session = SessionService(store).create(profile.profile_id)
     turn = _completed_turn(store, profile.profile_id, session.session_id, "I love cricket")
     _pending_job(store, profile.profile_id, turn.turn_id)
@@ -235,7 +242,7 @@ def test_call_budget_defers_third_request_and_daily_budget_survives_restart(
             _ = unclassified, domain_catalog
             return '{"candidates":[],"domain_classifications":[]}'
 
-    profile = ProfileService(store).create("Asha", 9)
+    profile = _agreed_profile(store)
     session = SessionService(store).create(profile.profile_id)
     turns = [
         _completed_turn(store, profile.profile_id, session.session_id, f"Question {i}")

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AboutReplyResult } from '../../api/types';
 import { InterestChoices, StyleChoices } from './AboutChoices';
-import FirstChat from './FirstChat';
+import FirstChat, { firstChatAsks } from './FirstChat';
 import { FIRST_QUESTIONS } from './firstQuestions';
 import GetToKnowYou from './GetToKnowYou';
 import LearnedLine, { learnedText } from './LearnedLine';
@@ -38,6 +38,26 @@ describe('FirstChat', () => {
     const html = firstChat(['style']);
     expect(html).toContain('do you like my answers short and quick, or step by step?');
     expect(html).not.toContain('free time');
+  });
+
+  it('never asks a student who skipped the personal questions what they enjoy', () => {
+    const skipped = {
+      interests: [],
+      hobbies: [],
+      favouriteGames: [],
+      moviePreferences: [],
+      explainStyle: null,
+      privacy: { version: '2026-11-25-draft', choice: 'skipped' as const, answeredAt: 0 },
+    };
+    expect(firstChatAsks(skipped)).toEqual(['style']);
+    const html = firstChat(firstChatAsks(skipped));
+    expect(html).toContain('Hi Asha! Before we start, do you like my answers short and quick');
+    expect(html).not.toContain('free time');
+    // With the style picked as the profile was made, there is nothing to ask.
+    expect(firstChatAsks({ ...skipped, explainStyle: 'short' })).toEqual([]);
+    // Having said "I'm in", they are asked both.
+    const agreed = { ...skipped, privacy: { ...skipped.privacy, choice: 'agreed' as const } };
+    expect(firstChatAsks(agreed)).toEqual(['interests', 'style']);
   });
 
   it('has starter questions for every class, from its books', () => {

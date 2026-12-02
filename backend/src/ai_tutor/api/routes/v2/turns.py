@@ -196,8 +196,9 @@ async def learn_from_turn(
 ) -> LearnResult:
     """What the tutor learned about the student from this question, added to the profile for
     the next ones: hobbies and study notes the student mentioned ("I love football"). Online
-    only, and only from an answered question in the student's own words; nothing private is
-    kept. The app sends it as an answer ends, and shows what was learned with an undo."""
+    only, only for a student who agreed to the personal questions, and only from an answered
+    question in the student's own words; nothing private is kept. The app sends it as an answer
+    ends, and shows what was learned with an undo."""
     past = sessions.turn(profile_id, session_id, turn_id)
     interests: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()

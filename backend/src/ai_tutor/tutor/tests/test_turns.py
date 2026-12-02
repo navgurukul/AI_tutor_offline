@@ -36,6 +36,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
+from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, now
 from ai_tutor.tutor.turns import AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
@@ -111,6 +112,13 @@ class Tutor:
             self.session.session_id if session_id == "" else session_id,
             question,
             subject=subject,
+        )
+
+    def privacy(self, choice: PrivacyChoice) -> None:
+        """The student's answer to the privacy points: "I'm in" (agreed) or "Let me explore
+        first" (skipped). The profile starts with none."""
+        self.store.set_privacy(
+            self.profile.profile_id, PrivacyAnswer("2026-11-25-draft", choice, now())
         )
 
     def turn_count(self) -> int:
@@ -882,6 +890,7 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
         passages=(INERTIA,),
         policy=replace(ONLINE_POLICY, online=online),
     )
+    tutor.privacy("agreed")
     ProfileService(tutor.store).update(
         tutor.profile.profile_id, interests=["cricket"], explain_style="short"
     )
@@ -899,6 +908,69 @@ async def test_only_deepseek_reads_the_students_interests_and_both_their_style()
     assert "Teaching style: Short and quick" in request.messages[0].content
     assert "cricket" not in request.messages[1].content
     assert request.online.messages[1].content == "What is inertia?"  # its profile: system
+
+
+def _personal_tutor(template_set: str, choice: PrivacyChoice | None) -> Tutor:
+    """A student who likes cricket, wants short answers and finds fractions hard, with their
+    answer to the privacy points (None: not answered yet). The reviewed notes for inertia have
+    an example for cricket."""
+    from ai_tutor.curriculum import Curriculum
+
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set=template_set))
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, tutor.sessions, replace(ONLINE_POLICY, online=online),
+        tutor.log, curriculum=Curriculum.load(),
+    )
+    if choice is not None:
+        tutor.privacy(choice)
+    ProfileService(tutor.store).update(
+        tutor.profile.profile_id, interests=["cricket"], explain_style="short",
+        notes=["finds fractions hard"],
+    )
+    return tutor
+
+
+@pytest.mark.parametrize("template_set", ["deepseek-v1", "deepseek-v2"])
+@pytest.mark.parametrize("choice", ["skipped", None])
+async def test_a_student_who_skipped_the_personal_questions_gives_deepseek_only_their_style(
+    template_set: str, choice: PrivacyChoice | None
+) -> None:
+    """"Let me explore first" skips the personal questions, and no answer yet counts the same:
+    what the student enjoys and their study notes stay on the laptop (privacy policy, "For an
+    online answer"), and DeepSeek is not told what they have not shared, so it never asks. How
+    they like things explained is not personal, and still goes."""
+    tutor = _personal_tutor(template_set, choice)
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system = request.online.messages[0].content
+    assert "Teaching style: Short and quick" in online_system
+    assert "Interests:" not in online_system
+    assert "finds fractions hard" not in online_system
+    assert "Not shared yet:" not in online_system and "Missing preferences:" not in online_system
+    # The reviewed notes' everyday example, not the one for cricket, which would name it.
+    assert "heavy roller" not in online_system and "empty box" in online_system
+    online_user = request.online.messages[1].content
+    assert "cricket" not in online_user and "fractions" not in online_user
+
+
+async def test_a_student_who_agreed_to_the_personal_questions_still_gets_them_used() -> None:
+    tutor = _personal_tutor("deepseek-v2", "agreed")
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system = request.online.messages[0].content
+    assert "Interests: cricket." in online_system
+    assert "What the student has told you: finds fractions hard." in online_system
+    assert "Not shared yet: favourite games, movie preferences." in online_system
+    assert "Teaching style: Short and quick." in online_system
+    assert "heavy roller" in online_system
 
 
 async def test_deepseek_is_told_the_earlier_question_of_a_follow_up() -> None:
@@ -941,6 +1013,7 @@ async def test_the_newest_interests_come_first_across_games_and_movies() -> None
     tutor = Tutor(
         chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
     )
+    tutor.privacy("agreed")
     for memory_id, value, domain, day in (
         ("m-old", "cricket", "sports", "2026-11-01"),
         ("m-mid", "cooking", "food_cooking", "2026-11-10"),
@@ -977,6 +1050,7 @@ async def test_chat_learned_memory_reaches_the_online_prompt_only() -> None:
     tutor = Tutor(
         chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
     )
+    tutor.privacy("agreed")
     tutor.store._conn.execute(
         "INSERT INTO student_memory (memory_id, profile_id, kind, norm_key, value, "
         "persistence, status, confidence, domain, domain_source, evidence_count, "

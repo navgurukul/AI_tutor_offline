@@ -13,7 +13,7 @@ import type { LearnedItem } from '../../../api/types';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
-import FirstChat, { type AboutAsked } from '../../practice/FirstChat';
+import FirstChat, { firstChatAsks } from '../../practice/FirstChat';
 import GetToKnowYou from '../../practice/GetToKnowYou';
 import LearnedLine from '../../practice/LearnedLine';
 import AskNext from '../../practice/AskNext';
@@ -188,18 +188,10 @@ export default function ChatPage() {
   const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
-  // The first chat asks what the student skipped as the profile was made, once.
+  // The first chat asks what the student skipped as the profile was made, once; what they
+  // enjoy only if they agreed to the personal questions.
   const firstChat = !activeProfile.onboarded && !editingAbout;
-  const toAsk: AboutAsked[] = [
-    // Any of hobbies, interests, games or movies counts: what they enjoy was asked.
-    ...(activeProfile.interests.length ||
-    activeProfile.hobbies.length ||
-    activeProfile.favouriteGames.length ||
-    activeProfile.moviePreferences.length
-      ? []
-      : (['interests'] as const)),
-    ...(activeProfile.explainStyle ? [] : (['style'] as const)),
-  ];
+  const toAsk = firstChatAsks(activeProfile);
   const gettingToKnow = firstChat || editingAbout;
   const undoLearned = async (items: LearnedItem[]) => {
     const said = (kind: LearnedItem['kind'], text: string) =>

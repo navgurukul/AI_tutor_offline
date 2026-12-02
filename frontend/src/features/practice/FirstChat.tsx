@@ -7,12 +7,33 @@ import type { Animal } from '../../shared/utils/animals';
 import MessageComposer from '../chat/components/MessageComposer';
 import MessageStudent from '../chat/components/MessageStudent';
 import conversation from '../chat/components/Conversation.module.css';
-import type { ClassNum, ExplainStyle } from '../profiles/profileTypes';
+import type { ClassNum, ExplainStyle, UserProfile } from '../profiles/profileTypes';
 import { firstQuestions } from './firstQuestions';
 import { interestLabel } from './learnText';
 import styles from './Practice.module.css';
 
 export type AboutAsked = 'interests' | 'style';
+
+type AskedOf = Pick<
+  UserProfile,
+  'interests' | 'hobbies' | 'favouriteGames' | 'moviePreferences' | 'explainStyle' | 'privacy'
+>;
+
+/** What the first chat asks: what the student skipped as the profile was made. What they enjoy
+ * only if they agreed to the personal questions on the privacy points ("Let me explore first"
+ * skips them). How they like answers is not one of them, so it is asked either way. */
+export function firstChatAsks(profile: AskedOf): AboutAsked[] {
+  // Any of hobbies, interests, games or movies counts: what they enjoy was asked.
+  const enjoys =
+    profile.interests.length ||
+    profile.hobbies.length ||
+    profile.favouriteGames.length ||
+    profile.moviePreferences.length;
+  return [
+    ...(enjoys || profile.privacy?.choice !== 'agreed' ? [] : (['interests'] as const)),
+    ...(profile.explainStyle ? [] : (['style'] as const)),
+  ];
+}
 
 type Props = {
   name: string;
@@ -94,9 +115,18 @@ export default function FirstChat({
     }
   };
 
-  // Nothing to ask (both were given as the profile was made, before onboarding was saved).
+  // Nothing to ask: both were given as the profile was made, or only what they enjoy is
+  // missing and the student skipped the personal questions. Onboarding is saved and the chat
+  // opens; should saving fail, the student is told they are all set and can ask, rather than
+  // left on an empty screen.
   useEffect(() => {
-    if (ask.length === 0) void finish();
+    if (ask.length > 0) return;
+    setBusy(true);
+    onDone().catch(() => {
+      setLines([line('tutor', `Hi ${name}! ${READY}`)]);
+      setReady(true);
+      setBusy(false);
+    });
     // Once, as it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

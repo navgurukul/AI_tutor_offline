@@ -115,7 +115,9 @@ async def read_about_reply(
 ) -> AboutReplyResult:
     """The student's reply to a question the first chat asked (what they enjoy, or how they
     like things explained), read and saved. Code reads it first; the online model only when
-    code cannot. A study question instead comes back as `question`, for the app to ask."""
+    code cannot, and for what they enjoy only if the student agreed to the personal questions
+    (`privacy.choice` `agreed`). A study question instead comes back as `question`, for the app
+    to ask."""
     read, profile = await learner.read_about(profile_id, body.asked, body.reply)
     return AboutReplyResult(
         kind=read.kind,

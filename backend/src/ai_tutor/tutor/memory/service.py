@@ -134,7 +134,7 @@ class MemoryService:
             persisted = await asyncio.to_thread(
                 self._store.turn_completed, turn.profile_id, turn.session_id, turn.turn_id
             )
-            if not persisted:
+            if not persisted or not await self._agreed(turn.profile_id):
                 return
             await asyncio.to_thread(
                 self.enqueue_on_turn_completed,
@@ -280,6 +280,18 @@ class MemoryService:
             or not self._settings.enabled
         ):
             return job
+        if not await self._agreed(profile_id):
+            # Skipped on the Privacy page since the job was made: nothing more is learned.
+            await asyncio.to_thread(
+                self._store.fail,
+                profile_id, turn_id, attempts=job.attempts, status="skipped",
+                prompt_version=PROMPT_VERSION,
+            )
+            log_event(
+                logger, "memory.job_skipped", job_id=job.job_id, status="skipped",
+                reason="not_agreed", prompt_version=PROMPT_VERSION,
+            )
+            return await asyncio.to_thread(self._store.job, profile_id, turn_id)
         started = time.perf_counter()
         if job.attempts >= self._settings.max_attempts:
             await asyncio.to_thread(
@@ -445,6 +457,12 @@ class MemoryService:
                     return await asyncio.to_thread(self._store.job, profile_id, turn_id)
                 await asyncio.sleep(self._settings.retry_delay_s)
         return await asyncio.to_thread(self._store.job, profile_id, turn_id)
+
+    async def _agreed(self, profile_id: str) -> bool:
+        """Only a student who agreed to the personal questions has their words read online to
+        learn about them (privacy policy, "For an online answer"). Asked as a job is made and
+        again as it runs: the student may skip them in between."""
+        return await asyncio.to_thread(self._store.agreed, profile_id)
 
     async def _online_model(self) -> ChatModel | None:
         online_model = getattr(self._chat, "online_model", None)

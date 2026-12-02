@@ -33,6 +33,10 @@ class MemoryStore:
     def turn_completed(self, profile_id: str, session_id: str, turn_id: str) -> bool:
         return self._store.memory_turn_completed(profile_id, session_id, turn_id)
 
+    def agreed(self, profile_id: str) -> bool:
+        """The student agreed to the personal questions (StudentProfile.agreed_to_personal)."""
+        return self._store.profile(profile_id).agreed_to_personal
+
     def pending_jobs(self, limit: int = 20) -> list[MemoryExtractionJob]:
         return self._store.pending_memory_jobs(limit)
 

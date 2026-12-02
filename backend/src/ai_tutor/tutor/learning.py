@@ -126,7 +126,7 @@ class ProfileLearner:
     ) -> tuple[AboutReply, StudentProfile]:
         """Reads the reply to a first-chat question, and saves what it answered."""
         profile = self._profiles.get(profile_id)
-        read = await self._read(asked, reply)
+        read = await self._read(asked, reply, agreed=profile.agreed_to_personal)
         if read.kind == "answer" and read.interests:
             profile = self._profiles.learn(profile_id, interests=read.interests)
         if read.kind == "answer" and read.explain_style:
@@ -134,10 +134,12 @@ class ProfileLearner:
         log_event(logger, "profile.about_read", asked=asked, kind=read.kind)
         return read, profile
 
-    async def _read(self, asked: AboutAsked, reply: str) -> AboutReply:
+    async def _read(self, asked: AboutAsked, reply: str, *, agreed: bool) -> AboutReply:
         text = " ".join(reply.split())
         if not text or _NOTHING.match(text):
             return AboutReply("unclear")
+        # How they like answers is not a personal question: the style goes with every online
+        # answer anyway, so a reply code cannot read is asked online whatever the student chose.
         if asked == "style":
             style = style_in(text)
             if style is not None:
@@ -160,7 +162,9 @@ class ProfileLearner:
             return AboutReply("answer", interests=hobbies)
         if looks_like_question(text):
             return AboutReply("question")
-        model = await self._online()
+        # What they enjoy is read online only if they agreed to the personal questions; code
+        # still reads it here, and it stays on the laptop.
+        model = await self._online() if agreed else None
         if model is not None:
             try:
                 data = await _ask_json(model, _INTERESTS, text[:_MESSAGE_MAX_CHARS], 60)

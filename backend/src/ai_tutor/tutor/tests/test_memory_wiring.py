@@ -73,6 +73,8 @@ def attach(
         extractor=extractor,
     )
     tutor.service._memory = memory
+    # Only a student who agreed to the personal questions is learned about.
+    tutor.privacy("agreed")
     return memory
 
 
@@ -272,6 +274,45 @@ async def test_failed_or_cancelled_turns_and_offline_answers_do_not_enqueue() ->
         await asyncio.sleep(0.1)
         assert tutor.store.memory_job(tutor.profile.profile_id, failed.turn_id) is None
         assert extractor.calls == 0
+    finally:
+        await memory.aclose()
+        tutor.store.close()
+
+
+async def test_nothing_is_learned_about_a_student_who_skipped_the_personal_questions() -> None:
+    tutor = Tutor(OnlineChat())
+    extractor = ControlledExtractor()
+    memory = attach(tutor, extractor)
+    tutor.privacy("skipped")
+    await memory.start()
+    try:
+        turn = await tutor.start("I love cricket")
+        _ = [event async for event in tutor.service.run(turn)]
+        await asyncio.sleep(0.1)
+        assert tutor.store.memory_job(tutor.profile.profile_id, turn.turn_id) is None
+        assert await memory.join(tutor.profile.profile_id, turn.turn_id) == ((), ())
+        assert extractor.calls == 0
+        assert tutor.store.profile(tutor.profile.profile_id).interests == ()
+    finally:
+        await memory.aclose()
+        tutor.store.close()
+
+
+async def test_a_job_made_before_the_student_skipped_the_personal_questions_never_runs() -> None:
+    tutor = Tutor(OnlineChat())
+    extractor = ControlledExtractor()
+    memory = attach(tutor, extractor)  # not started: the job waits for the worker
+    try:
+        turn = await tutor.start("I love cricket")
+        _ = [event async for event in tutor.service.run(turn)]
+        await wait_for_job(tutor, turn.turn_id)
+
+        tutor.privacy("skipped")  # on the Privacy page, before the job ran
+        job = await memory.process_job(tutor.profile.profile_id, turn.turn_id)
+
+        assert job is not None and job.status == "skipped"
+        assert extractor.calls == 0
+        assert tutor.store.profile(tutor.profile.profile_id).interests == ()
     finally:
         await memory.aclose()
         tutor.store.close()

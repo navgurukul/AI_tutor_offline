@@ -287,6 +287,7 @@ async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_syst
     from ai_tutor.tutor import ProfileService
 
     tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=V2_POLICY)
+    tutor.privacy("agreed")
     ProfileService(tutor.store).update(
         tutor.profile.profile_id, interests=["cricket"], explain_style="steps"
     )

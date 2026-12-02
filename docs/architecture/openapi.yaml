@@ -189,8 +189,10 @@ paths:
       description: |
         The first chat asks what the student skipped as the profile was made: what they enjoy
         (`interests`), or how they like things explained (`style`). Code reads the reply first;
-        the online model only when code cannot. A study question instead comes back as
-        `question`, for the app to ask the tutor; nothing readable comes back as `unclear`.
+        the online model only when code cannot, and for `interests` only if the student agreed
+        to the personal questions (`privacy.choice` `agreed`). A study question instead comes
+        back as `question`, for the app to ask the tutor; nothing readable comes back as
+        `unclear`.
       requestBody:
         required: true
         content:
@@ -475,10 +477,11 @@ paths:
       summary: What the tutor learned about the student from this question
       description: |
         Joins the background extraction job for a completed online turn. It never starts a second
-        extraction or model request. Pending jobs wait up to memory.learn_wait_seconds; timeout
-        returns learned: [] while the job continues. Completed jobs return active persistent
-        interests and notes activated by source_turn_id. Candidate, event, inferred, deleted, and
-        expired memories are omitted.
+        extraction or model request. There is no job, and `learned` is [], unless the student
+        agreed to the personal questions (`privacy.choice` `agreed`). Pending jobs wait up to
+        memory.learn_wait_seconds; timeout returns learned: [] while the job continues. Completed
+        jobs return active persistent interests and notes activated by source_turn_id. Candidate,
+        event, inferred, deleted, and expired memories are omitted.
       responses:
         '200':
           description: OK

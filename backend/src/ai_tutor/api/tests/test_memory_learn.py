@@ -6,10 +6,20 @@ import time
 from fastapi.testclient import TestClient
 
 from ai_tutor.api.main import create_app
-from ai_tutor.api.tests.test_turns import ask, new_profile, start_session, turns_url
+from ai_tutor.api.tests.test_turns import PROFILES, ask, new_profile, start_session, turns_url
 from ai_tutor.common.profile import Profile
 from ai_tutor.rag.testing import FakeKnowledgeBase
 from ai_tutor.tutor.tests.test_turns import INERTIA
+
+
+def agreed_profile(client: TestClient) -> str:
+    """A student who said "I'm in" to the personal questions: only theirs are learned about."""
+    profile_id = new_profile(client)
+    agreed = client.put(
+        f"{PROFILES}/{profile_id}/privacy", json={"version": "2026-11-25-draft", "choice": "agreed"}
+    )
+    assert agreed.status_code == 200
+    return profile_id
 
 
 def test_learn_joins_background_job_without_an_extra_model_request() -> None:
@@ -25,7 +35,7 @@ def test_learn_joins_background_job_without_an_extra_model_request() -> None:
     })
     with TestClient(create_app(profile)) as client:
         client.app.state.services.turns._knowledge = FakeKnowledgeBase((INERTIA,))
-        profile_id = new_profile(client)
+        profile_id = agreed_profile(client)
         session_id = start_session(client, profile_id)
         response = ask(client, profile_id, session_id, "I love cricket", accept="application/json")
         assert response.status_code == 200
@@ -80,7 +90,7 @@ def test_learn_timeout_keeps_the_existing_response_shape_and_job_running() -> No
     with TestClient(create_app(profile)) as client:
         services = client.app.state.services
         services.turns._knowledge = FakeKnowledgeBase((INERTIA,))
-        profile_id = new_profile(client)
+        profile_id = agreed_profile(client)
         session_id = start_session(client, profile_id)
         response = ask(client, profile_id, session_id, "I love cricket", accept="application/json")
         turn_id = response.json()["turn_id"]

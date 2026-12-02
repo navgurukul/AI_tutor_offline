@@ -39,8 +39,8 @@ const prompts = [
   'Do you like answers short and quick, or step by step?',
 ];
 // Step 4 is the privacy points: agreeing goes on to the personal questions; skipping them leaves
-// out the hobby step (the first chat asks it then, like anything else left out). The last two (what they enjoy, how
-// to explain) can be skipped too: the first chat asks them then.
+// out the hobby step, and the first chat does not ask it either. The last two (what they enjoy,
+// how to explain) can be skipped too: the first chat asks them then (FirstChat firstChatAsks).
 const PRIVACY_STEP = 4;
 const ENJOY_STEP = 5;
 const STYLE_STEP = 6;
@@ -226,7 +226,7 @@ export default function CreateProfilePage() {
         explainStyle: style,
       });
       // The privacy answer, so "Before we start" is not shown again before the first chat.
-      // What was not picked here (hobbies, style) the first chat asks.
+      // What was not picked here the first chat asks: the style, and the hobbies if they agreed.
       replaceProfile(
         toUserProfile(
           await answerPrivacy(created.id, { version: POLICY_VERSION, choice: privacy ?? 'agreed' }),

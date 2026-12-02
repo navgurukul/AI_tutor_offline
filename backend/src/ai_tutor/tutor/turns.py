@@ -417,10 +417,13 @@ class TurnService:
             input_mode=input_mode,
             new_session=existing is None,
         )
-        turn = AcceptedTurn(
-            turn_id, session, question, seq, past.created_at, received, accept_ms, past,
-            new_session=existing is None,
-            student=student_context(
+        # What the student enjoys, what the tutor learned about them and what they have not
+        # shared yet reach the prompt only if they agreed to the personal questions (privacy
+        # policy, "For an online answer"): otherwise DeepSeek is neither told their hobbies nor
+        # asked to find out more, and the reviewed notes give their everyday example, not one
+        # for a hobby. How they like things explained is not personal, and goes either way.
+        student = (
+            student_context(
                 profile.interests,
                 profile.explain_style,
                 session.language,
@@ -432,7 +435,14 @@ class TurnService:
                 strengths=profile.strengths,
                 difficulties=profile.difficulties,
                 recent_interests=profile.recent_interests,
-            ),
+            )
+            if profile.agreed_to_personal
+            else student_context((), profile.explain_style, session.language)
+        )
+        turn = AcceptedTurn(
+            turn_id, session, question, seq, past.created_at, received, accept_ms, past,
+            new_session=existing is None,
+            student=student,
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,
             check=check,

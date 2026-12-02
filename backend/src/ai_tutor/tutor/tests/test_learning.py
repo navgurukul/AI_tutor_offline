@@ -15,7 +15,7 @@ from ai_tutor.tutor.learning import (
     style_in,
 )
 from ai_tutor.tutor.profiles import ProfileService
-from ai_tutor.tutor.records import MAX_NOTES
+from ai_tutor.tutor.records import MAX_NOTES, PrivacyChoice
 
 
 class WithOnline(FakeChatModel):
@@ -175,6 +175,39 @@ async def test_no_answer_is_unclear_and_saves_nothing(
     read, profile = await learner(profiles, None).read_about(asha.profile_id, "interests", reply)
 
     assert read.kind == "unclear" and profile.interests == ()
+
+
+@pytest.mark.parametrize("choice", ["skipped", None])
+async def test_what_a_student_who_skipped_the_personal_questions_enjoys_is_never_read_online(
+    profiles: ProfileService, choice: PrivacyChoice | None
+) -> None:
+    """Only code reads it, on the laptop: a reply code cannot read is unclear."""
+    asha = profiles.create("Asha", 9)
+    if choice is not None:
+        profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", choice)
+    chat = WithOnline(json.dumps({"interests": ["origami", "chess"]}))
+
+    read, profile = await ProfileLearner(chat, profiles).read_about(
+        asha.profile_id, "interests", "Mostly origami and chess on weekends"
+    )
+
+    assert chat.asked.requests == []
+    assert read.kind == "unclear" and profile.interests == ()
+
+
+async def test_what_a_student_who_agreed_enjoys_is_read_online_when_code_cannot(
+    profiles: ProfileService,
+) -> None:
+    asha = profiles.create("Asha", 9)
+    profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", "agreed")
+    chat = WithOnline(json.dumps({"interests": ["origami", "chess"]}))
+
+    read, profile = await ProfileLearner(chat, profiles).read_about(
+        asha.profile_id, "interests", "Mostly origami and chess on weekends"
+    )
+
+    assert len(chat.asked.requests) == 1
+    assert read.kind == "answer" and profile.interests == ("origami", "chess")
 
 
 async def test_a_word_or_two_is_taken_as_the_hobby(profiles: ProfileService) -> None:

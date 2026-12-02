@@ -97,6 +97,14 @@ class StudentProfile:
     privacy: PrivacyAnswer | None = None  # None: the privacy points not answered yet
 
     @property
+    def agreed_to_personal(self) -> bool:
+        """The student said "I'm in" to the personal questions. Only then is what they enjoy,
+        what the tutor learned about them and what they have not shared yet sent online, or their
+        words read online to learn more (privacy policy, "For an online answer"). Skipped, or not
+        answered yet, none of it is."""
+        return self.privacy is not None and self.privacy.choice == "agreed"
+
+    @property
     def preferences_status(self) -> dict[str, Any]:
         """Check which preference categories are filled vs. skipped."""
         missing = []

@@ -656,6 +656,8 @@ def test_memory_service_worker_completes_atomically_or_fails_without_memories(
         profiles = ProfileService(store)
         sessions = SessionService(store)
         profile = profiles.create("Asha", 9)
+        # Only a student who agreed to the personal questions is learned about.
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
         session = sessions.create(profile.profile_id)
         turn = _turn(
             sessions, session.session_id, profile.profile_id, "I love cricket",

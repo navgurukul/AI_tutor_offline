@@ -112,6 +112,60 @@ class TtsService:
             raise SpeechUnavailable("voice listing failed") from exc
 
 
+_TABLE_DIVIDER_LINE_RE = re.compile(
+    r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$",
+    re.MULTILINE,
+)
+_TABLE_DIVIDER_INLINE_RE = re.compile(r"\|(?:\s*:?-{2,}:?\s*\|)+")
+_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)")
+
+
+def _clean_markdown_tables(text: str) -> str:
+    """Strip Markdown table pipes and divider rows, turning cell/row breaks into natural pauses."""
+    if "|" not in text:
+        return text
+
+    # Preserve math spans (e.g. $|q_1 q_2|$) so absolute-value bars are not treated as table pipes.
+    math_spans: list[str] = []
+
+    def _mask_math(match: re.Match[str]) -> str:
+        token = f"\x00MATH{len(math_spans)}\x00"
+        math_spans.append(match.group(0))
+        return token
+
+    masked = _MATH_SPAN_RE.sub(_mask_math, text)
+    if "|" not in masked:
+        return text
+
+    masked = _TABLE_DIVIDER_LINE_RE.sub("", masked)
+    masked = _TABLE_DIVIDER_INLINE_RE.sub(" ", masked)
+
+    cleaned_lines: list[str] = []
+    for raw_line in masked.splitlines():
+        if "|" not in raw_line:
+            cleaned_lines.append(raw_line)
+            continue
+
+        # Handle space-collapsed table rows ("| A | B | | C | D |") as well as single rows.
+        line = re.sub(
+            r"([.?!,:;])?\s*\|\s+\|\s*",
+            lambda m: f"{m.group(1) or '.'} ",
+            raw_line,
+        )
+        had_trailing_pipe = bool(re.search(r"\|\s*$", line))
+        line = re.sub(r"^\s*\|\s*|\s*\|\s*$", "", line)
+        line = re.sub(r"\s*\|\s*", ", ", line).strip()
+        line = re.sub(r"\s+,", ",", line)
+        if line and had_trailing_pipe and line[-1] not in ".?!,:;":
+            line += "."
+        cleaned_lines.append(line)
+
+    unmasked = "\n".join(cleaned_lines)
+    for index, span in enumerate(math_spans):
+        unmasked = unmasked.replace(f"\x00MATH{index}\x00", span)
+    return unmasked
+
+
 def normalize_speech_text(text: str) -> str:
     """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
     text = html.unescape(text)
@@ -145,6 +199,7 @@ def normalize_speech_text(text: str) -> str:
     text = re.sub(r"```[^\n]*\n?", "", text)
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = _clean_markdown_tables(text)
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)

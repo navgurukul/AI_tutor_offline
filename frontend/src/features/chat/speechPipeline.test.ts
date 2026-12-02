@@ -129,6 +129,23 @@ describe('SentenceChunker', () => {
       'The answer is ten.',
     ]);
   });
+
+  it('strips Markdown table dividers and turns rows into pause-separated speech chunks', () => {
+    const chunker = new SentenceChunker();
+    const chunks = [
+      ...chunker.feed('Here is the difference:\n\n| Property | Proton'),
+      ...chunker.feed(' | Neutron |\n|---|---|---|\n| Symbol | $p^+$ | $n^0$ |\n'),
+      ...chunker.feed('\nWhich is neutral?'),
+      ...chunker.flush(),
+    ];
+
+    const joined = chunks.join(' ');
+    expect(joined).not.toContain('|');
+    expect(joined).not.toContain('---');
+    expect(joined).toContain('Property, Proton, Neutron.');
+    expect(joined).toContain('Symbol, $p^+$, $n^0$.');
+    expect(joined).toContain('Which is neutral?');
+  });
 });
 
 describe('BoundedQueue', () => {

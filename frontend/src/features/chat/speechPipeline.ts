@@ -534,13 +534,35 @@ export class SentenceChunker {
   static readonly MIN_CHUNK_CHARS = 16;
   static readonly MAX_CHUNK_CHARS = 180;
   private pending = '';
+  private rawTail = '';
 
   feed(fragment: string): string[] {
-    this.pending = normalizeWhitespace(this.pending + fragment);
+    if (!fragment) return [];
+    const combined = this.rawTail + fragment;
+    if (hasNonMathPipe(combined)) {
+      const lastNewline = combined.lastIndexOf('\n');
+      if (lastNewline >= 0) {
+        const completeLines = combined.slice(0, lastNewline + 1);
+        this.rawTail = combined.slice(lastNewline + 1);
+        this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(completeLines));
+      } else if (combined.length >= SentenceChunker.MAX_CHUNK_CHARS) {
+        this.rawTail = '';
+        this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(combined));
+      } else {
+        this.rawTail = combined;
+      }
+    } else {
+      this.rawTail = '';
+      this.pending = normalizeWhitespace(this.pending + combined);
+    }
     return this.drain(false);
   }
 
   flush(): string[] {
+    if (this.rawTail) {
+      this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(this.rawTail));
+      this.rawTail = '';
+    }
     return this.drain(true);
   }
 
@@ -814,6 +836,50 @@ async function synthesizeSpeech(
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ');
+}
+
+const TABLE_DIVIDER_LINE_RE =
+  /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
+const TABLE_DIVIDER_INLINE_RE = /\|(?:\s*:?-{2,}:?\s*\|)+/g;
+const MATH_SPAN_RE = /(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g;
+
+function hasNonMathPipe(text: string): boolean {
+  return text.includes('|') && text.replace(MATH_SPAN_RE, '').includes('|');
+}
+
+function cleanTableChunkText(text: string): string {
+  if (!text.includes('|')) return text;
+  const mathSpans: string[] = [];
+  const masked = text.replace(MATH_SPAN_RE, (match) => {
+    const token = `\u0000MATH${mathSpans.length}\u0000`;
+    mathSpans.push(match);
+    return token;
+  });
+  if (!masked.includes('|')) return text;
+
+  const cleaned = masked
+    .split('\n')
+    .filter((line) => !TABLE_DIVIDER_LINE_RE.test(line))
+    .map((rawLine) => {
+      if (!rawLine.includes('|')) return rawLine;
+      let line = rawLine.replace(TABLE_DIVIDER_INLINE_RE, ' ');
+      line = line.replace(/([.?!,:;])?\s*\|\s+\|\s*/g, (_, punct: string | undefined) => `${punct ?? '.'} `);
+      const hadTrailingPipe = /\|\s*$/.test(line);
+      line = line.replace(/^\s*\|\s*|\s*\|\s*$/g, '');
+      line = line.replace(/\s*\|\s*/g, ', ').replace(/\s+,/g, ',').trim();
+      if (line && hadTrailingPipe && !/[.?!,:;]$/.test(line)) {
+        line += '.';
+      }
+      return line;
+    })
+    .filter((line) => line !== '')
+    .join(' ');
+
+  let restored = cleaned;
+  for (let i = 0; i < mathSpans.length; i += 1) {
+    restored = restored.replace(`\u0000MATH${i}\u0000`, mathSpans[i] ?? '');
+  }
+  return restored ? `${restored} ` : '';
 }
 
 function firstSpeakableBoundary(text: string, minimum: number, maximum: number): number | null {

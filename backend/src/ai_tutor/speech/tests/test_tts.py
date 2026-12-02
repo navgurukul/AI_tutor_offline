@@ -915,6 +915,36 @@ def test_normalizer_speaks_contextual_measurements_in_plain_prose() -> None:
     )
 
 
+def test_normalizer_strips_markdown_table_pipes_and_dividers_with_natural_pauses() -> None:
+    source = (
+        "Here is how a proton and a neutron differ.\n\n"
+        "| Property | Proton | Neutron |\n"
+        "|---|---|---|\n"
+        "| Symbol | p+ | n0 |\n"
+        "| Electric charge | +1 (positive) | 0 (neutral) |\n\n"
+        "Which particle has no charge?"
+    )
+
+    cleaned = normalize_speech_text(source)
+
+    assert "|" not in cleaned
+    assert "---" not in cleaned
+    assert (
+        cleaned
+        == "Here is how a proton and a neutron differ. "
+        "Property, Proton, Neutron. "
+        "Symbol, p+, n0. "
+        "Electric charge, +1 (positive), 0 (neutral). "
+        "Which particle has no charge?"
+    )
+
+
+def test_normalizer_handles_collapsed_table_chunks_and_rejects_divider_only_text() -> None:
+    collapsed = "| Property | Proton | Neutron | | --- | --- | --- | | Symbol | p+ | n0 |"
+    assert normalize_speech_text(collapsed) == "Property, Proton, Neutron. Symbol, p+, n0."
+    assert normalize_speech_text("|---|---|---|") == ""
+
+
 def test_physics_response_reaches_synthesis_chunks_for_spicor() -> None:
     voice_id = "en_IN-spicor"
     source = (

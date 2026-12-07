@@ -2,12 +2,17 @@
 export class AnswerReveal {
   private pending: string[] = [];
   private frame: number | null = null;
+  private lastRevealAt: number | null = null;
   private waiters: Array<() => void> = [];
 
   constructor(
     private readonly show: (text: string) => void,
     private readonly signal: AbortSignal,
+    private readonly intervalMs = 0,
   ) {
+    if (!Number.isFinite(intervalMs) || intervalMs < 0) {
+      throw new RangeError('Reveal interval must be a non-negative number of milliseconds');
+    }
     signal.addEventListener('abort', this.clear);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
@@ -30,6 +35,7 @@ export class AnswerReveal {
   clear = (): void => {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
+    this.lastRevealAt = null;
     this.pending = [];
     this.settle();
   };
@@ -40,10 +46,17 @@ export class AnswerReveal {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
-  private revealNext = (): void => {
+  private revealNext = (timestamp: number): void => {
     this.frame = null;
+    if (this.lastRevealAt !== null && timestamp - this.lastRevealAt < this.intervalMs) {
+      this.frame = requestAnimationFrame(this.revealNext);
+      return;
+    }
     const text = this.pending.shift();
-    if (text !== undefined) this.show(text);
+    if (text !== undefined) {
+      this.lastRevealAt = timestamp;
+      this.show(text);
+    }
     if (this.pending.length) this.frame = requestAnimationFrame(this.revealNext);
     else this.settle();
   };
@@ -55,6 +68,7 @@ export class AnswerReveal {
   private showPending(): void {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
+    this.lastRevealAt = null;
     const text = this.pending.join('');
     this.pending = [];
     if (text) this.show(text);

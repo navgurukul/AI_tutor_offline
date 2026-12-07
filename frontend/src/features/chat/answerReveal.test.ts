@@ -6,10 +6,10 @@ let nextFrame: number;
 let visibility: DocumentVisibilityState;
 let documentEvents: EventTarget;
 
-function frame() {
+function frame(timestamp = 0) {
   const callbacks = [...frames.values()];
   frames.clear();
-  for (const callback of callbacks) callback(0);
+  for (const callback of callbacks) callback(timestamp);
 }
 
 beforeEach(() => {
@@ -52,10 +52,33 @@ describe('answer reveal', () => {
     reveal.dispose();
   });
 
+  it('respects the configured interval without delaying the first or an already-due word', () => {
+    const shown: string[] = [];
+    const reveal = new AnswerReveal((text) => shown.push(text), new AbortController().signal, 50);
+    reveal.push('One');
+    reveal.push(' two');
+    frame(10);
+    expect(shown).toEqual(['One']);
+    frame(59);
+    expect(shown).toEqual(['One']);
+    frame(60);
+    expect(shown).toEqual(['One', ' two']);
+
+    reveal.push(' three');
+    frame(200);
+    expect(shown).toEqual(['One', ' two', ' three']);
+
+    reveal.clear();
+    reveal.push(' replacement');
+    frame(201);
+    expect(shown).toEqual(['One', ' two', ' three', ' replacement']);
+    reveal.dispose();
+  });
+
   it('discards pending text on withdrawal or cancellation and resolves waiters', async () => {
     const shown: string[] = [];
     const controller = new AbortController();
-    const reveal = new AnswerReveal((text) => shown.push(text), controller.signal);
+    const reveal = new AnswerReveal((text) => shown.push(text), controller.signal, 50);
     reveal.push('First');
     reveal.push(' unsafe');
     frame();
@@ -75,7 +98,7 @@ describe('answer reveal', () => {
 
   it('does not stall completion when the page becomes hidden', async () => {
     const shown: string[] = [];
-    const reveal = new AnswerReveal((text) => shown.push(text), new AbortController().signal);
+    const reveal = new AnswerReveal((text) => shown.push(text), new AbortController().signal, 50);
     reveal.push('One');
     reveal.push(' two');
     const done = reveal.finish();
@@ -85,5 +108,12 @@ describe('answer reveal', () => {
     expect(shown).toEqual(['One two']);
     expect(frames.size).toBe(0);
     reveal.dispose();
+  });
+
+  it('rejects invalid intervals', () => {
+    const signal = new AbortController().signal;
+    for (const interval of [-1, NaN, Infinity]) {
+      expect(() => new AnswerReveal(() => {}, signal, interval)).toThrow(RangeError);
+    }
   });
 });

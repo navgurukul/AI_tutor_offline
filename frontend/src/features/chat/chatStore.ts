@@ -15,6 +15,9 @@ import { AnswerReveal } from './answerReveal';
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
 
+// Minimum milliseconds between word chunks; 0 reveals one chunk per animation frame.
+const WORD_REVEAL_INTERVAL_MS = 0;
+
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
 
@@ -528,7 +531,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       displayedText += text;
       // Commit before the next frame so React cannot batch the whole burst into one paint.
       flushSync(showAnswer);
-    }, controller.signal);
+    }, controller.signal, WORD_REVEAL_INTERVAL_MS);
 
     try {
       const stream = askQuestion(

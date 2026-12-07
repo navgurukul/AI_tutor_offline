@@ -73,6 +73,32 @@ describe('question endpoints', () => {
       expect.anything(),
     );
   });
+
+  it('yields each text delta before the stream ends, without changing its whitespace', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(value) { controller = value; },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })));
+    const stream = askQuestion(
+      PROFILE, SESSION, { question: 'q', input_mode: 'text' }, new AbortController().signal,
+    );
+    const encoder = new TextEncoder();
+    const send = (text: string) => controller.enqueue(encoder.encode(
+      `event: answer.delta\ndata: ${JSON.stringify({ text })}\n\n`,
+    ));
+
+    send('First,');
+    expect((await stream.next()).value).toEqual({ type: 'answer.delta', data: { text: 'First,' } });
+    send('\n  second.');
+    expect((await stream.next()).value).toEqual({
+      type: 'answer.delta', data: { text: '\n  second.' },
+    });
+    controller.close();
+    expect((await stream.next()).done).toBe(true);
+  });
 });
 
 describe('guardrail events', () => {

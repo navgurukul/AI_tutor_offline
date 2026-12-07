@@ -1,11 +1,14 @@
 import json
-from collections.abc import Callable
-from typing import Any
+from collections.abc import AsyncIterator, Callable
+from typing import Any, cast
+from unittest.mock import Mock
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from ai_tutor import tutor
+from ai_tutor.api.routes.v2.turns import _answer_stream
 from ai_tutor.rag import RetrievalQuery, RetrievalResult
 from ai_tutor.rag.providers.sample.knowledge_base import SampleKnowledgeBase
 
@@ -103,6 +106,55 @@ def test_emojis_survive_sse_completed_answer_and_stored_turn(client_with: Any) -
     stored = client.get(f"{turns_url(profile_id, session_id)}/{events[0][2]['turn_id']}").json()
 
     assert streamed == completed == stored["answer"] == reply
+
+
+def test_validated_answer_streams_in_whitespace_preserving_word_chunks(client_with: Any) -> None:
+    reply = "Inertia,  **motion**\tand force.\n\n- गति stays the same!  Next, try it."
+    client = client_with(reply=reply)
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    events = parse_events(ask(client, profile_id, session_id, "What is inertia?").text)
+    chunks = [data["text"] for _, name, data in events if name == "answer.delta"]
+    stored = client.get(f"{turns_url(profile_id, session_id)}/{events[0][2]['turn_id']}").json()
+
+    assert len(chunks) > 3
+    assert all(len(chunk.split()) <= 1 for chunk in chunks)
+    assert "".join(chunks) == events[-1][2]["answer"] == stored["answer"] == reply
+
+
+@pytest.mark.parametrize("text", ["  alpha,\t beta.\r\n  ", "\n\t  ", ""])
+async def test_delta_framing_keeps_every_character(text: str) -> None:
+    async def events() -> AsyncIterator[tutor.AnswerDelta]:
+        yield tutor.AnswerDelta(text)
+
+    turns = Mock(spec=tutor.TurnService)
+    turns.run.return_value = events()
+    stream = _answer_stream(turns, cast(tutor.AcceptedTurn, None))
+    frames = [frame async for frame in stream]
+    chunks = [data["text"] for _, _, data in parse_events(b"".join(frames).decode())]
+
+    assert "".join(chunks) == text
+
+
+async def test_closing_mid_delta_closes_turn_stream() -> None:
+    closed = False
+
+    async def events() -> AsyncIterator[tutor.AnswerDelta]:
+        nonlocal closed
+        try:
+            yield tutor.AnswerDelta("First second third.")
+        finally:
+            closed = True
+
+    turns = Mock(spec=tutor.TurnService)
+    turns.run.return_value = events()
+    stream = _answer_stream(turns, cast(tutor.AcceptedTurn, None))
+
+    first = await anext(stream)
+    assert parse_events(first.decode())[0][2]["text"] == "First"
+    await stream.aclose()
+    assert closed
 
 
 def test_a_question_without_a_session_starts_one(client: TestClient) -> None:

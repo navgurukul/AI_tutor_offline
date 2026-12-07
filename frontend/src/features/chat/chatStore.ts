@@ -661,8 +661,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
           accumulatedText += event.data.text;
-          await speech?.push(event.data.text);
           showAnswer();
+          await speech?.push(event.data.text);
         } else if (event.type === 'answer.completed') {
           // A support card keeps its spoken script as the text; the card itself is shown.
           if (!supportCard) accumulatedText = event.data.answer;

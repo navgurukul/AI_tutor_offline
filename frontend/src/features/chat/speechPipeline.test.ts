@@ -89,6 +89,15 @@ describe('SentenceChunker', () => {
     expect(chunker.flush()).toEqual([]);
   });
 
+  it('keeps speech sentences intact when deltas arrive word by word', () => {
+    const chunker = new SentenceChunker();
+    const fragments = ['A', ' wire', ' makes', ' a', ' magnetic', ' field.', ' A', ' compass',
+      ' needle', ' turns', ' near', ' it.'];
+
+    expect([...fragments.flatMap((fragment) => chunker.feed(fragment)), ...chunker.flush()])
+      .toEqual([sentence1, sentence2]);
+  });
+
   it('flushes a final partial sentence without losing its words', () => {
     const chunker = new SentenceChunker();
     expect(chunker.feed('This final phrase is not yet complete')).toEqual([]);

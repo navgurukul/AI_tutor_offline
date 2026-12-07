@@ -159,6 +159,21 @@ def test_a_refused_answer_is_withdrawn_on_the_wire(
     assert (turn["guardrail"], turn["answer"]) == ("refused", withdrawn["replacement"])
 
 
+def test_dropped_contact_never_reaches_word_stream(client_with: Callable[..., TestClient]) -> None:
+    client = client_with(
+        reply="Inertia resists change. Call 98765 43210 for help. Mass measures it."
+    )
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    events = parse_events(ask(client, profile_id, session_id, QUESTION).text)
+    chunks = [data["text"] for _, name, data in events if name == "answer.delta"]
+    assert len(chunks) > 2
+    assert "".join(chunks) == events[-1][2]["answer"] == (
+        "Inertia resists change. Mass measures it."
+    )
+
+
 def test_an_ordinary_turn_has_no_guardrail(client: TestClient) -> None:
     profile_id = new_profile(client)
     session_id = start_session(client, profile_id)

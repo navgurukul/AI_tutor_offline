@@ -51,7 +51,7 @@ This plan recommends:
 | A student's message | Stored, then sent as typed with its passages and the last 3 exchanges | Checked first. A crisis gets a support card and no model. Personal details are replaced before anything leaves the laptop |
 | What the tutor answers | Textbook questions. When the books have nothing close, a fixed "not in your books" reply, and no model is asked (D-7) | Also study skills, exam preparation, careers and motivation, online only |
 | DeepSeek refuses | Its empty answer counts as a failure, and Ollama answers the same question | A safe reply. Ollama is not asked |
-| An answer | Shown and spoken as it streams | Released one sentence at a time, after a check. A sentence that fails withdraws the whole answer |
+| An answer | Shown and spoken as it streams | Checked one sentence at a time, then streamed in smaller text pieces. A sentence that fails withdraws the whole answer |
 | The gateway | Checks the token and limits, then forwards the laptop's messages unchanged | Also checks the request's shape, adds a safety preamble, switches on DeepSeek's own review, and has kill switches |
 
 What could go wrong, in the student's terms:

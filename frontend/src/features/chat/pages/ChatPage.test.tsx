@@ -53,6 +53,7 @@ function mockChatStore(overrides: Partial<chatStoreModule.ChatStoreContextType> 
     voiceSettings: { voiceOn: false, speed: 'normal' },
     speakingId: null,
     spokenWord: -1,
+    speechNotice: null,
     openChat: vi.fn(),
     newChat: vi.fn(),
     ask: vi.fn(),
@@ -369,6 +370,6 @@ describe('ChatPage profile hydration guard', () => {
     // Latest turn's practice card is mounted in expanded form
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Is candle burning a fast reaction?');
-    expect(html).toContain('Type your answer');
+    expect(html).toContain('Type or say your answer');
   });
 });

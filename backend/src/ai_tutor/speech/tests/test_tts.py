@@ -934,7 +934,7 @@ def test_normalizer_strips_markdown_table_pipes_and_dividers_with_natural_pauses
         == "Here is how a proton and a neutron differ. "
         "Property, Proton, Neutron. "
         "Symbol, p+, n0. "
-        "Electric charge, +1 (positive), 0 (neutral). "
+        "Electric charge, one (positive), zero (neutral). "
         "Which particle has no charge?"
     )
 

@@ -934,13 +934,13 @@ def _personal_tutor(template_set: str, choice: PrivacyChoice | None) -> Tutor:
 
 @pytest.mark.parametrize("template_set", ["deepseek-v1", "deepseek-v2"])
 @pytest.mark.parametrize("choice", ["skipped", None])
-async def test_a_student_who_skipped_the_personal_questions_gives_deepseek_only_their_style(
+async def test_a_student_who_skipped_the_personal_questions_gives_deepseek_nothing_of_theirs(
     template_set: str, choice: PrivacyChoice | None
 ) -> None:
     """"Let me explore first" skips the personal questions, and no answer yet counts the same:
-    what the student enjoys and their study notes stay on the laptop (privacy policy, "For an
-    online answer"), and DeepSeek is not told what they have not shared, so it never asks. How
-    they like things explained is not personal, and still goes."""
+    what the student enjoys, how they like things explained and their study notes stay on the
+    laptop (privacy policy, "For an online answer"), and DeepSeek is not told what they have not
+    shared, so it never asks. The laptop's own model still explains in their style (#32)."""
     tutor = _personal_tutor(template_set, choice)
 
     await tutor.ask("What is inertia?")
@@ -948,7 +948,8 @@ async def test_a_student_who_skipped_the_personal_questions_gives_deepseek_only_
     request = tutor.chat.requests[-1]
     assert request.online is not None
     online_system = request.online.messages[0].content
-    assert "Teaching style: Short and quick" in online_system
+    assert "Teaching style: not chosen" in online_system
+    assert "Teaching style: Short and quick" in request.messages[0].content
     assert "Interests:" not in online_system
     assert "finds fractions hard" not in online_system
     assert "Not shared yet:" not in online_system and "Missing preferences:" not in online_system
@@ -956,6 +957,25 @@ async def test_a_student_who_skipped_the_personal_questions_gives_deepseek_only_
     assert "heavy roller" not in online_system and "empty box" in online_system
     online_user = request.online.messages[1].content
     assert "cricket" not in online_user and "fractions" not in online_user
+
+
+@pytest.mark.parametrize(("choice", "told"), [("skipped", False), ("agreed", True)])
+async def test_without_an_online_prompt_the_laptops_leaves_a_skipped_students_style_out(
+    choice: PrivacyChoice, told: bool
+) -> None:
+    """With no [*.online] sections a hybrid model sends the laptop's own prompt online
+    (TurnPolicy.online None), so that prompt holds a style only if it may go there (#32)."""
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    tutor.privacy(choice)
+    ProfileService(tutor.store).update(tutor.profile.profile_id, explain_style="short")
+
+    await tutor.ask("What is inertia?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is None
+    system, user = tutor.sent()
+    assert ("Teaching style: Short and quick" in system) is told
+    assert ("2 or 3 short sentences" in user) is told
 
 
 async def test_a_student_who_agreed_to_the_personal_questions_still_gets_them_used() -> None:
@@ -1281,6 +1301,7 @@ async def test_a_follow_ups_app_block_is_stripped_and_its_question_never_shown()
 
 async def test_the_laptop_hears_the_style_again_after_the_question_deepseek_does_not() -> None:
     tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,), policy=ONLINE_POLICY)
+    tutor.privacy("agreed")  # else DeepSeek is not told the style (#32)
     ProfileService(tutor.store).update(
         tutor.profile.profile_id, interests=["kabaddi"], explain_style="short"
     )

@@ -146,12 +146,32 @@ async def test_a_style_reply_is_read_and_saved(profiles: ProfileService) -> None
 
 async def test_a_style_code_cannot_read_is_asked_online(profiles: ProfileService) -> None:
     asha = profiles.create("Asha", 9)
+    profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", "agreed")
 
     read, profile = await learner(profiles, {"style": "short"}).read_about(
         asha.profile_id, "style", "jo bhi theek lage, thoda sa"
     )
 
     assert (read.kind, profile.explain_style) == ("answer", "short")
+
+
+@pytest.mark.parametrize("choice", ["skipped", None])
+async def test_how_a_student_who_skipped_likes_things_explained_is_never_read_online(
+    profiles: ProfileService, choice: PrivacyChoice | None
+) -> None:
+    """The first chat no longer asks them (#32); should the reply come anyway, only code reads
+    it, on the laptop."""
+    asha = profiles.create("Asha", 9)
+    if choice is not None:
+        profiles.answer_privacy(asha.profile_id, "2026-11-25-draft", choice)
+    chat = WithOnline(json.dumps({"style": "short"}))
+
+    read, profile = await ProfileLearner(chat, profiles).read_about(
+        asha.profile_id, "style", "jo bhi theek lage, thoda sa"
+    )
+
+    assert chat.asked.requests == []
+    assert read.kind == "unclear" and profile.explain_style is None
 
 
 async def test_a_study_question_instead_of_an_answer_is_said_to_be_one(

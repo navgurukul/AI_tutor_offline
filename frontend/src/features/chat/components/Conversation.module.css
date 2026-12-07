@@ -427,6 +427,7 @@
   align-items: center;
   gap: var(--space-xs);
   z-index: 2;
+  transition: opacity var(--motion);
 }
 
 .dockControls .micBlock {
@@ -453,6 +454,20 @@
 
 .dockBody :focus-visible {
   outline-color: var(--white);
+}
+
+/* The Your turn card is waiting for an answer: the dock steps back so the card leads. It still
+   works, and hover or keyboard focus shows it as normal. */
+.dockBody.quiet .dockControls,
+.dock.quiet .voice {
+  opacity: 0.4;
+}
+
+.dockBody.quiet:hover .dockControls,
+.dockBody.quiet:focus-within .dockControls,
+.dock.quiet:hover .voice,
+.dock.quiet:focus-within .voice {
+  opacity: 1;
 }
 
 .dockBodyLeaving {
@@ -490,6 +505,7 @@
   gap: var(--space-s);
   width: 100%;
   max-width: var(--column-max);
+  transition: opacity var(--motion);
 }
 
 .typeBox {

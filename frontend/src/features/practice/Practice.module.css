@@ -45,6 +45,21 @@
   border-radius: var(--radius-l);
   background: var(--white);
   animation: rise 320ms var(--ease-ui, ease-out) both;
+  transition: border-color var(--motion), box-shadow var(--motion), background-color var(--motion);
+}
+
+/* Your turn, waiting for an answer: the card leads, with a purple edge, a purple wash and a soft
+   glow, while the dock below steps back. */
+.waiting {
+  border-color: var(--purple);
+  background: var(--purple-wash);
+  box-shadow: 0 0 0 var(--space-xs) var(--purple-tint), var(--elevation-3);
+}
+
+/* The mic beside the answer: filled with the tint, a step deeper than the card's wash, so it
+   stands out on it. Listening it stays purple deep, and busy it stays grey. */
+.answerBox .cardMic:not([aria-pressed='true'], [aria-disabled='true']) {
+  background: var(--purple-tint);
 }
 
 .cardTitle {
@@ -57,7 +72,16 @@
   gap: var(--space-m);
 }
 
+/* The answer and the mic beside it, to say it instead. */
+.answerBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
 .answerField {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   min-height: var(--size-64);
   padding: var(--space-m);

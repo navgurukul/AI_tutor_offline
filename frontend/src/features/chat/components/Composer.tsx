@@ -15,6 +15,8 @@ type Props = {
   listening?: boolean;
   hint?: string;
   busy?: boolean;
+  // Another mic on the page is listening: only this box's mic waits; Send still works.
+  micBusy?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   boxRef?: Ref<HTMLFormElement>;
 };
@@ -32,6 +34,7 @@ export default function Composer({
   listening = false,
   hint = '',
   busy = false,
+  micBusy = false,
   inputRef,
   boxRef,
 }: Props) {
@@ -98,7 +101,7 @@ export default function Composer({
           <MicButton
             size="inline"
             listening={listening}
-            busy={busy}
+            busy={busy || micBusy}
             onClick={(e) => {
               e?.stopPropagation();
               onMic(e);

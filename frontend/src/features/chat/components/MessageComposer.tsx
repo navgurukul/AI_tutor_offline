@@ -18,6 +18,9 @@ interface MessageComposerProps {
   onStopSpeaking?: () => void;
   // On an empty chat: the last chat, to go back to it.
   lastChat?: { title: string; onOpen: () => void };
+  // The Your turn card is waiting for an answer: the dock steps back (faded) so the card leads.
+  // It still works, and hover or focus shows it as normal.
+  quiet?: boolean;
 }
 
 export function MessageComposer({
@@ -28,6 +31,7 @@ export function MessageComposer({
   isSpeaking = false,
   onStopSpeaking,
   lastChat,
+  quiet = false,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -51,6 +55,9 @@ export function MessageComposer({
     setDraft(next);
   });
   const listening = transcriber.status !== 'idle';
+  // The Your turn card's mic is listening: this one waits until it is done.
+  const micBusy = busy || transcriber.micElsewhere;
+  const stepBack = quiet && !listening;
 
   const focusFieldEnd = () => {
     setTimeout(() => {
@@ -111,7 +118,7 @@ export function MessageComposer({
   const handleStartMic = (e?: React.SyntheticEvent) => {
     e?.stopPropagation();
     e?.preventDefault();
-    if (busy || transcriber.status !== 'idle') return;
+    if (micBusy || transcriber.status !== 'idle') return;
 
     // Immediately stop/cancel any active or pending TTS speech so mic doesn't pick up speaker output
     onStopSpeaking?.();
@@ -160,7 +167,7 @@ export function MessageComposer({
         ? 'Listening. Tap the tick when you are done.'
         : transcriber.status === 'stopping'
           ? 'Finishing what you said…'
-          : busy
+          : micBusy
             ? ''
             : transcriber.error || 'Tap to speak';
 
@@ -212,7 +219,7 @@ export function MessageComposer({
                 <MicButton
                   size="body"
                   listening={listening}
-                  busy={busy}
+                  busy={micBusy}
                   onClick={listening ? handleStopMic : handleStartMic}
                 />
                 {listening && (
@@ -345,7 +352,11 @@ export function MessageComposer({
           </div>
         )}
         <div
-          className={[styles.dockBody, isExitingDock && styles.dockBodyLeaving]
+          className={[
+            styles.dockBody,
+            isExitingDock && styles.dockBodyLeaving,
+            stepBack && !isExitingDock && styles.quiet,
+          ]
             .filter(Boolean)
             .join(' ')}
         >
@@ -373,7 +384,7 @@ export function MessageComposer({
                 <MicButton
                   size="dock"
                   listening={listening}
-                  busy={busy}
+                  busy={micBusy}
                   onClick={listening ? handleStopMic : handleStartMic}
                 />
                 {listening && (
@@ -416,7 +427,7 @@ export function MessageComposer({
   // State 2: Green composer box with small mascot sliding in and peeking over top-left corner.
   // Space below the green container is completely empty.
   return (
-    <div className={styles.dock}>
+    <div className={[styles.dock, stepBack && styles.quiet].filter(Boolean).join(' ')}>
       <div className={styles.voice}>
         <div className={styles.typeBox}>
           <div className={styles.perchMascot}>
@@ -442,6 +453,7 @@ export function MessageComposer({
             listening={listening}
             hint={listening ? 'Listening. Tap the tick when you are done.' : ''}
             busy={busy}
+            micBusy={transcriber.micElsewhere}
             inputRef={fieldRef}
           />
         </div>

@@ -69,6 +69,7 @@ def _turn(
     question: str,
     *,
     answer: str | None = None,
+    model: str = "fake:scripted",
 ) -> PastTurn:
     session = sessions.get(profile_id, session_id)
     turn = PastTurn(
@@ -80,7 +81,7 @@ def _turn(
         input_mode="text",
         subject=session.subject,
         class_level=session.class_level,
-        model="fake:scripted",
+        model=model,
         created_at=NOW,
     )
     sessions.add_turn(turn)
@@ -695,6 +696,58 @@ def test_memory_service_worker_completes_atomically_or_fails_without_memories(
         failed = await failing_service.process_job(profile.profile_id, failed_turn.turn_id)
         assert failed is not None and failed.status == "failed" and failed.attempts == 2
         assert len(store.profile_memories(profile.profile_id, now=NOW)) == 1
+
+    asyncio.run(run())
+
+
+def test_personal_details_never_reach_the_extractors_model(store: SqliteTutorStore) -> None:
+    """As in an answer's own prompt (L1): the sweep's messages, and the tutor's last reply that
+    can repeat them, go with phone numbers, emails and names replaced. Names: any the student
+    gave in this chat."""
+
+    class OnlineFake(FakeChatModel):
+        async def online_model(self) -> FakeChatModel:
+            return self
+
+    async def run() -> None:
+        profiles = ProfileService(store)
+        sessions = SessionService(store)
+        profile = profiles.create("Asha", 9)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
+        session = sessions.create(profile.profile_id)
+        online = "openai_compat:test"  # the sweep reads only turns answered online
+        _turn(
+            sessions, session.session_id, profile.profile_id,
+            "My name is Amit and my number is 98765 43210",
+            answer="Nice to meet you, Amit. Keep 98765 43210 to yourself.", model=online,
+        )
+        turn = _turn(
+            sessions, session.session_id, profile.profile_id,
+            "Amit loves cricket, mail amit.k@example.com",
+            answer="Cricket has a lot of physics in it.", model=online,
+        )
+        model = OnlineFake(json.dumps({"candidates": []}))
+        service = MemoryService(
+            MemoryStore(store), model,
+            settings=MemorySettings(
+                enabled=True, sweep_every_n_turns=2, quiet_seconds=0, retry_delay_s=0
+            ),
+        )
+        assert service.enqueue_on_turn_completed(
+            profile.profile_id, turn.turn_id, turn.question,
+            turn_seq=turn.seq, status="completed", mode="online",
+        ) is not None
+
+        job = await service.process_job(profile.profile_id, turn.turn_id)
+
+        assert job is not None and job.status == "done"
+        sent = model.requests[0].messages[1].content
+        for detail in ("Amit", "98765", "amit.k@example.com"):
+            assert detail not in sent
+        # The sweep's messages, this turn's and the one before, and the tutor's last reply.
+        assert "My name is [name] and my number is [phone]" in sent
+        assert "[name] loves cricket, mail [email]" in sent
+        assert "Nice to meet you, [name]. Keep [phone] to yourself." in sent
 
     asyncio.run(run())
 

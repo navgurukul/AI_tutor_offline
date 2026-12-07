@@ -164,13 +164,15 @@ async def answer_practice(
     asked = past.status == "completed" and past.answer and asked_in(body.question, past.answer)
     if not asked or not past.answer:
         return PracticeResult(right=False, answer=None, attempt_id=None)
+    chat = _chat_questions(sessions, past)
     if not body.answer.strip():
         await practice.prepare(
-            past.turn_id, body.question, past.answer, past.sources, past.class_level
+            past.turn_id, body.question, past.answer, past.sources, past.class_level, chat
         )
         return PracticeResult(right=False, answer=None, attempt_id=None)
     marking = await practice.mark(
-        past.turn_id, body.question, past.answer, past.sources, past.class_level, body.answer
+        past.turn_id, body.question, past.answer, past.sources, past.class_level, body.answer,
+        chat,
     )
     attempt = sessions.add_attempt(
         profile_id, session_id, turn_id, body.question, body.answer.strip(),
@@ -232,7 +234,8 @@ async def practice_hint(
     if past.status != "completed" or not past.answer or not asked_in(body.question, past.answer):
         return PracticeHint(hint=None, source=None)
     hint = await practice.hint(
-        past.turn_id, body.question, past.answer, past.sources, past.class_level
+        past.turn_id, body.question, past.answer, past.sources, past.class_level,
+        _chat_questions(sessions, past),
     )
     if hint is None:
         return PracticeHint(hint=None, source=None)
@@ -268,7 +271,8 @@ async def next_questions(
     if past.guardrail is not None or check_question(past.question).crisis is not None:
         return NextQuestions(questions=[])
     made = await suggestions.suggest(
-        past.turn_id, past.question, past.answer, pages, past.class_level, past.subject
+        past.turn_id, past.question, past.answer, pages, past.class_level, past.subject,
+        _chat_questions(sessions, past),
     )
     return NextQuestions(questions=list(made))
 
@@ -344,6 +348,13 @@ async def _ask(
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))
     return StreamingResponse(_answer_stream(turns, turn), media_type="text/event-stream")
+
+
+def _chat_questions(sessions: tutor.SessionService, past: tutor.PastTurn) -> list[str]:
+    """The chat's questions up to and including this turn's, oldest first: a name the student
+    gave in one ("my name is Amit") is replaced in what DeepSeek reads about the turn."""
+    chat = sessions.turns(past.profile_id, past.session_id, limit=past.seq).items
+    return [turn.question for turn in chat]
 
 
 def _wants_json(accept: str) -> bool:

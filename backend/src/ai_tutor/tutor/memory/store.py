@@ -48,6 +48,9 @@ class MemoryStore:
     ) -> tuple[tuple[str, str], ...]:
         return self._store.memory_sweep_context(profile_id, turn_id, limit=limit)
 
+    def chat_questions(self, profile_id: str, turn_id: str) -> tuple[str, ...]:
+        return self._store.memory_chat_questions(profile_id, turn_id)
+
     def unclassified_memories(
         self, profile_id: str, *, limit: int = 10, now: datetime
     ) -> tuple[tuple[str, str], ...]:

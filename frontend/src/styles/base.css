@@ -179,6 +179,17 @@ svg {
   color: var(--purple-deep) !important;
   border-radius: var(--radius-s, 4px);
 }
+
+/* Text selection matches the live TTS soft theme purple */
+::selection {
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
+
+::-moz-selection {
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
 .katex .mfrac .frac-line {
   margin-top: 2px !important;
   margin-bottom: 1px !important;

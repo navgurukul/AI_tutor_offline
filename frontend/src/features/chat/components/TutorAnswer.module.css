@@ -231,6 +231,20 @@
   transform: scale(0.92, 0.86);
 }
 
+/* Citation + model attribution on one horizontal row, wrapping cleanly on narrow screens. */
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  max-width: 100%;
+}
+
+.metaDivider {
+  color: var(--gray-400);
+  user-select: none;
+}
+
 /* Developers only: which model wrote the answer. */
 .answeredBy {
   display: flex;

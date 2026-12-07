@@ -40,7 +40,8 @@ describe('FirstChat', () => {
     expect(html).not.toContain('free time');
   });
 
-  it('never asks a student who skipped the personal questions what they enjoy', () => {
+  it('never asks a student who skipped the personal questions what they enjoy or how to explain', () => {
+    // Skipping means not telling the tutor either (privacy policy, "Your choices"; #32).
     const skipped = {
       interests: [],
       hobbies: [],
@@ -49,15 +50,14 @@ describe('FirstChat', () => {
       explainStyle: null,
       privacy: { version: '2026-11-25-draft', choice: 'skipped' as const, answeredAt: 0 },
     };
-    expect(firstChatAsks(skipped)).toEqual(['style']);
-    const html = firstChat(firstChatAsks(skipped));
-    expect(html).toContain('Hi Asha! Before we start, do you like my answers short and quick');
-    expect(html).not.toContain('free time');
-    // With the style picked as the profile was made, there is nothing to ask.
-    expect(firstChatAsks({ ...skipped, explainStyle: 'short' })).toEqual([]);
-    // Having said "I'm in", they are asked both.
+    expect(firstChatAsks(skipped)).toEqual([]);
+    // Not answered yet counts the same.
+    expect(firstChatAsks({ ...skipped, privacy: null })).toEqual([]);
+    // Having said "I'm in", they are asked both, and only what is missing.
     const agreed = { ...skipped, privacy: { ...skipped.privacy, choice: 'agreed' as const } };
     expect(firstChatAsks(agreed)).toEqual(['interests', 'style']);
+    expect(firstChatAsks({ ...agreed, explainStyle: 'short' })).toEqual(['interests']);
+    expect(firstChatAsks({ ...agreed, hobbies: ['chess'] })).toEqual(['style']);
   });
 
   it('has starter questions for every class, from its books', () => {

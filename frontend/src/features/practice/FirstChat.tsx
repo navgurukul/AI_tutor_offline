@@ -19,10 +19,12 @@ type AskedOf = Pick<
   'interests' | 'hobbies' | 'favouriteGames' | 'moviePreferences' | 'explainStyle' | 'privacy'
 >;
 
-/** What the first chat asks: what the student skipped as the profile was made. What they enjoy
- * only if they agreed to the personal questions on the privacy points ("Let me explore first"
- * skips them). How they like answers is not one of them, so it is asked either way. */
+/** What the first chat asks: what the student skipped as the profile was made, and only if they
+ * agreed to the personal questions on the privacy points. Skipping them means not telling the
+ * tutor what they enjoy or how they like things explained (privacy policy, "Your choices"), so
+ * a student who skipped is asked neither (#32). */
 export function firstChatAsks(profile: AskedOf): AboutAsked[] {
+  if (profile.privacy?.choice !== 'agreed') return [];
   // Any of hobbies, interests, games or movies counts: what they enjoy was asked.
   const enjoys =
     profile.interests.length ||
@@ -30,7 +32,7 @@ export function firstChatAsks(profile: AskedOf): AboutAsked[] {
     profile.favouriteGames.length ||
     profile.moviePreferences.length;
   return [
-    ...(enjoys || profile.privacy?.choice !== 'agreed' ? [] : (['interests'] as const)),
+    ...(enjoys ? [] : (['interests'] as const)),
     ...(profile.explainStyle ? [] : (['style'] as const)),
   ];
 }
@@ -115,10 +117,9 @@ export default function FirstChat({
     }
   };
 
-  // Nothing to ask: both were given as the profile was made, or only what they enjoy is
-  // missing and the student skipped the personal questions. Onboarding is saved and the chat
-  // opens; should saving fail, the student is told they are all set and can ask, rather than
-  // left on an empty screen.
+  // Nothing to ask: both were given as the profile was made, or the student skipped the
+  // personal questions. Onboarding is saved and the chat opens; should saving fail, the student
+  // is told they are all set and can ask, rather than left on an empty screen.
   useEffect(() => {
     if (ask.length > 0) return;
     setBusy(true);

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { PracticeHint, PracticeResult } from '../../api/types';
 import Button from '../../shared/components/Button';
 import { Chip } from '../../shared/components/Chip';
+import MicButton from '../chat/components/MicButton';
+import { useTranscriber } from '../voice/useTranscriber';
 import { placeIn } from './learnText';
 import styles from './Practice.module.css';
 
@@ -16,6 +18,10 @@ type Props = {
   onHint: () => Promise<PracticeHint>;
   // Opens My practice.
   onProgress?: () => void;
+  // Stops an answer being read aloud before the mic listens.
+  onStopSpeaking?: () => void;
+  // Whether the card is waiting for an answer: meanwhile the dock below steps back.
+  onWaiting?: (waiting: boolean) => void;
   busy?: boolean;
 };
 
@@ -36,11 +42,65 @@ export default function PracticeCard({
   onSelfCheck,
   onHint,
   onProgress,
+  onStopSpeaking,
+  onWaiting,
   busy = false,
 }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: 'answering' });
   const [reply, setReply] = useState('');
   const [hint, setHint] = useState<{ text: string; place: string } | 'none' | 'loading' | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const mic = useRef<HTMLButtonElement>(null);
+
+  // The answer can be said: what is heard goes into the box after any words already there, and
+  // the student checks it before Submit answer, since science words are sometimes misheard.
+  const replyBeforeMic = useRef('');
+  const transcriber = useTranscriber((heard) => {
+    const before = replyBeforeMic.current;
+    setReply(before ? `${before} ${heard.trim()}` : heard.trim());
+  });
+  const listening = transcriber.status !== 'idle';
+  const micBusy = busy || transcriber.micElsewhere;
+
+  const toggleMic = () => {
+    if (transcriber.status === 'starting' || transcriber.status === 'listening') {
+      transcriber.stop();
+      return;
+    }
+    if (listening || micBusy) return;
+    onStopSpeaking?.();
+    replyBeforeMic.current = reply.trim();
+    void transcriber.start();
+  };
+
+  // Once the mic stops, the box has the focus, so the student can fix a word and press Enter.
+  const wasListening = useRef(false);
+  useEffect(() => {
+    const box = field.current;
+    if (wasListening.current && !listening && box?.value.trim()) {
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+    }
+    wasListening.current = listening;
+  }, [listening]);
+
+  const waiting = stage.kind === 'answering';
+  useEffect(() => {
+    onWaiting?.(waiting);
+    return () => onWaiting?.(false);
+  }, [onWaiting, waiting]);
+
+  // The card takes the focus from where the question was asked: the answer box after a typed
+  // question (focus is still in the empty box it was sent from), the mic after a spoken one
+  // (nothing has focus once it is sent). Focus anywhere else, or in a box with words in it, stays.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement && !active.value.trim()) {
+      field.current?.focus({ preventScroll: true });
+    } else if (!active || active === document.body) {
+      mic.current?.focus({ preventScroll: true });
+    }
+  }, []);
 
   const showHint = async () => {
     setHint('loading');
@@ -54,16 +114,17 @@ export default function PracticeCard({
   const card = useRef<HTMLDivElement>(null);
   const fieldId = useId();
 
+  // Also as the mic's line comes and goes, so the buttons under it stay in view.
   useEffect(() => {
     card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, [stage.kind]);
+  }, [stage.kind, transcriber.status, transcriber.error]);
 
   if (stage.kind === 'skipped') return null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const text = reply.trim();
-    if (!text || busy) return;
+    if (!text || busy || listening) return;
     setStage({ kind: 'checking', reply: text });
     try {
       const result = await onAnswer(text);
@@ -85,8 +146,23 @@ export default function PracticeCard({
     </p>
   );
 
+  const micLine =
+    transcriber.status === 'starting'
+      ? 'Getting the mic ready…'
+      : transcriber.status === 'listening'
+        ? 'Listening. Tap the tick when you are done.'
+        : transcriber.status === 'stopping'
+          ? 'Finishing what you said…'
+          : transcriber.error;
+
   return (
-    <div className={styles.card} ref={card} role="group" aria-label="Your turn" data-inspect="PracticeCard">
+    <div
+      className={[styles.card, waiting && styles.waiting].filter(Boolean).join(' ')}
+      ref={card}
+      role="group"
+      aria-label="Your turn"
+      data-inspect="PracticeCard"
+    >
       <p className={`label ${styles.cardTitle}`}>🎯 Your turn</p>
       <p className="text weight-medium">{question}</p>
 
@@ -95,29 +171,53 @@ export default function PracticeCard({
           <label htmlFor={fieldId} className="visually-hidden">
             Your answer
           </label>
-          <textarea
-            id={fieldId}
-            className={styles.answerField}
-            value={reply}
-            rows={2}
-            maxLength={1000}
-            placeholder="Type your answer"
-            onChange={(event) => setReply(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                void submit(event);
-              }
-            }}
-          />
+          <div className={styles.answerBox}>
+            <textarea
+              id={fieldId}
+              ref={field}
+              className={styles.answerField}
+              value={reply}
+              rows={2}
+              maxLength={1000}
+              placeholder="Type or say your answer"
+              readOnly={listening}
+              onChange={(event) => setReply(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void submit(event);
+                }
+              }}
+            />
+            <MicButton
+              ref={mic}
+              size="inline"
+              className={styles.cardMic}
+              listening={listening}
+              busy={micBusy}
+              aria-label={listening ? 'Stop listening' : 'Say your answer'}
+              onClick={toggleMic}
+            />
+          </div>
+          {micLine && (
+            <p className={`text-sm ${styles.status}`} role="status">
+              {micLine}
+            </p>
+          )}
           <div className={styles.row}>
-            <Button type="submit" disabled={!reply.trim() || busy}>
+            <Button type="submit" disabled={!reply.trim() || busy || listening}>
               Submit answer
             </Button>
             <Chip onClick={() => void showHint()} disabled={busy || hint !== null}>
               💡 Hint
             </Chip>
-            <Button variant="text" onClick={() => setStage({ kind: 'skipped' })}>
+            <Button
+              variant="text"
+              onClick={() => {
+                transcriber.cancel();
+                setStage({ kind: 'skipped' });
+              }}
+            >
               Skip
             </Button>
           </div>

@@ -60,6 +60,20 @@ describe('PracticeCard', () => {
     expect(html).toContain('Skip');
     expect(html.toLowerCase()).not.toContain('wrong');
   });
+
+  it('lets the student say the answer, with a mic beside the box', () => {
+    const html = renderToStaticMarkup(
+      <PracticeCard
+        question="Which particle has no charge, the electron or the neutron?"
+        onAnswer={() => Promise.resolve({ right: false, answer: null, attempt_id: null })}
+        onExplain={none}
+        onSelfCheck={none}
+        onHint={() => Promise.resolve({ hint: null, source: null })}
+      />,
+    );
+    expect(html).toContain('aria-label="Say your answer"');
+    expect(html).toContain('placeholder="Type or say your answer"');
+  });
 });
 
 describe('WelcomeBack', () => {

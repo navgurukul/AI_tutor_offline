@@ -11,12 +11,12 @@ import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
 import { speechNoticeReducer } from './speechNotice';
 import { AnswerReveal } from './answerReveal';
+import { useOnline } from './useOnline';
 
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
 
-// Minimum milliseconds between word chunks; 0 reveals one chunk per animation frame.
-const WORD_REVEAL_INTERVAL_MS = 0;
+const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
@@ -122,6 +122,7 @@ export interface ChatStoreContextType {
   voiceSettings: VoiceSettings;
   speakingId: string | null;
   spokenWord: number;
+  online: ReturnType<typeof useOnline>;
   openChat: (id: string | null) => void;
   newChat: () => void;
   ask: (question: string, inputMode?: 'text' | 'voice', options?: AskOptions) => Promise<void>;
@@ -152,17 +153,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [spokenWord, setSpokenWord] = useState<number>(-1);
+  const online = useOnline(phase);
 
   const runningController = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
   const requestGenerationRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
+  const revealRef = useRef<AnswerReveal | null>(null);
   // Chats in which the student has been told not to share personal details: once a chat.
   const notedChatsRef = useRef<Set<string>>(new Set());
   const tickerRef = useRef<number | null>(null);
   // Answers from a profile that is no longer active are dropped.
   const profileIdRef = useRef<string | null>(null);
   profileIdRef.current = activeProfile?.id ?? null;
+
+  useEffect(() => {
+    revealRef.current?.setIntervalMs(online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
+  }, [online.state?.online]);
 
   // A chat whose first question never got an answer started has nothing to show.
   const chats = sessions
@@ -531,7 +538,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       displayedText += text;
       // Commit before the next frame so React cannot batch the whole burst into one paint.
       flushSync(showAnswer);
-    }, controller.signal, WORD_REVEAL_INTERVAL_MS);
+    }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
+    revealRef.current = reveal;
 
     try {
       const stream = askQuestion(
@@ -735,6 +743,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       clearTimeout(slowTimer);
       await reveal.finish();
       reveal.dispose();
+      if (revealRef.current === reveal) revealRef.current = null;
       // Speech is optional and drains independently after the response UI becomes idle.
       if (speech) {
         if (controller.signal.aborted) {
@@ -770,6 +779,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceSettings,
     speakingId,
     spokenWord,
+    online,
     openChat,
     newChat,
     ask,

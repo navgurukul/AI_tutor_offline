@@ -75,6 +75,24 @@ describe('answer reveal', () => {
     reveal.dispose();
   });
 
+  it('updates the interval for an answer already in progress', () => {
+    const shown: string[] = [];
+    const reveal = new AnswerReveal((text) => shown.push(text), new AbortController().signal, 80);
+    for (const text of ['One', ' two', ' three']) reveal.push(text);
+    frame(0);
+    frame(16);
+    expect(shown).toEqual(['One']);
+    reveal.setIntervalMs(0);
+    frame(32);
+    expect(shown).toEqual(['One', ' two']);
+    reveal.setIntervalMs(80);
+    frame(96);
+    expect(shown).toEqual(['One', ' two']);
+    frame(112);
+    expect(shown).toEqual(['One', ' two', ' three']);
+    reveal.dispose();
+  });
+
   it('discards pending text on withdrawal or cancellation and resolves waiters', async () => {
     const shown: string[] = [];
     const controller = new AbortController();
@@ -115,5 +133,8 @@ describe('answer reveal', () => {
     for (const interval of [-1, NaN, Infinity]) {
       expect(() => new AnswerReveal(() => {}, signal, interval)).toThrow(RangeError);
     }
+    const reveal = new AnswerReveal(() => {}, signal);
+    expect(() => reveal.setIntervalMs(-1)).toThrow(RangeError);
+    reveal.dispose();
   });
 });

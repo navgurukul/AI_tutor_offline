@@ -8,13 +8,18 @@ export class AnswerReveal {
   constructor(
     private readonly show: (text: string) => void,
     private readonly signal: AbortSignal,
-    private readonly intervalMs = 0,
+    private intervalMs = 0,
   ) {
+    this.setIntervalMs(intervalMs);
+    signal.addEventListener('abort', this.clear);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  setIntervalMs(intervalMs: number): void {
     if (!Number.isFinite(intervalMs) || intervalMs < 0) {
       throw new RangeError('Reveal interval must be a non-negative number of milliseconds');
     }
-    signal.addEventListener('abort', this.clear);
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.intervalMs = intervalMs;
   }
 
   push(text: string): void {

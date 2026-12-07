@@ -42,6 +42,14 @@ describe('OnlineStatus', () => {
     expect(html).toContain('Offline');
   });
 
+  it('shows Online without a switch for a standalone online model', () => {
+    const html = renderToStaticMarkup(
+      <OnlineStatus state={{ switchable: false, enabled: false, online: true }} onToggle={none} />,
+    );
+    expect(html).not.toContain('role="switch"');
+    expect(html).toContain('Online');
+  });
+
   it('shows nothing before the first check', () => {
     expect(renderToStaticMarkup(<OnlineStatus state={null} onToggle={none} />)).toBe('');
   });

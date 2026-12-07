@@ -5,7 +5,13 @@ const SESSION = '5f0c2a9d1b7e4c3a8f6d2e1b0a9c8d7e';
 const TURN = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ANSWER = 'Inertia keeps an object moving until an outside force changes its motion.';
 
-test('a burst of validated word events appears across multiple browser frames', async ({ page }) => {
+for (const mode of [
+  { label: 'Online', switchable: true, enabled: true, online: true },
+  { label: 'Offline', switchable: true, enabled: false, online: false },
+  { label: 'Reconnecting', switchable: true, enabled: true, online: false },
+  { label: 'Online', switchable: false, enabled: false, online: true },
+]) {
+test(`word reveal follows ${mode.label} mode (switchable: ${mode.switchable})`, async ({ page }) => {
   const profile = {
     profile_id: PROFILE, name: 'Asha', avatar: null, class_level: 9,
     created_at: '2026-01-01T00:00:00Z', onboarded_at: '2026-01-01T00:00:00Z',
@@ -15,12 +21,12 @@ test('a burst of validated word events appears across multiple browser frames', 
   };
   await page.addInitScript((profileId) => {
     localStorage.setItem('ai_tutor_active_profile_id', profileId);
-    const samples: string[] = [];
-    (window as unknown as { answerSamples: string[] }).answerSamples = samples;
-    const sample = () => {
+    const samples: Array<{ text: string; time: number }> = [];
+    (window as unknown as { answerSamples: typeof samples }).answerSamples = samples;
+    const sample = (time: number) => {
       const words = document.querySelectorAll('[data-inspect="TutorAnswer"] [data-word-index]');
       const text = Array.from(words, (word) => word.textContent?.trim() ?? '').join(' ');
-      if (text && samples.at(-1) !== text) samples.push(text);
+      if (text && samples.at(-1)?.text !== text) samples.push({ text, time });
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -30,6 +36,10 @@ test('a burst of validated word events appears across multiple browser frames', 
     const url = new URL(route.request().url());
     if (url.pathname === '/api/v2/profiles') {
       await route.fulfill({ json: { profiles: [profile], has_more: false } });
+    } else if (url.pathname === '/api/v2/online') {
+      await route.fulfill({ json: {
+        switchable: mode.switchable, enabled: mode.enabled, online: mode.online,
+      } });
     } else if (url.pathname.endsWith('/sessions') && route.request().method() === 'GET') {
       await route.fulfill({ json: { sessions: [], has_more: false } });
     } else if (url.pathname.endsWith('/turns') && route.request().method() === 'POST') {
@@ -54,12 +64,19 @@ test('a burst of validated word events appears across multiple browser frames', 
   await page.route('**/health', (route) => route.fulfill({ status: 200 }));
   await page.goto('/#/profiles');
   await page.getByRole('button', { name: 'Asha, Class 9' }).click();
+  await expect(page.locator('[data-inspect="OnlineStatus"]')).toHaveText(mode.label);
   await page.getByRole('button', { name: 'Type Your Question' }).click();
   await page.getByRole('textbox', { name: 'Your question' }).fill('What is inertia?');
   await page.getByRole('textbox', { name: 'Your question' }).press('Enter');
 
   await expect(page.getByRole('article', { name: "Tutor's answer" })).toContainText(ANSWER);
-  const samples = await page.evaluate(() => (window as unknown as { answerSamples: string[] }).answerSamples);
+  const samples = await page.evaluate(() =>
+    (window as unknown as { answerSamples: Array<{ text: string; time: number }> }).answerSamples,
+  );
   expect(samples.length).toBeGreaterThan(2);
-  expect(samples.some((text) => text.length < ANSWER.length && ANSWER.startsWith(text))).toBe(true);
+  expect(samples.some(({ text }) => text.length < ANSWER.length && ANSWER.startsWith(text))).toBe(true);
+  const gaps = samples.slice(1).map((sample, index) => sample.time - samples[index]!.time);
+  if (mode.online) expect(Math.min(...gaps)).toBeLessThan(80);
+  else expect((samples.at(-1)!.time - samples[0]!.time) / gaps.length).toBeGreaterThanOrEqual(70);
 });
+}

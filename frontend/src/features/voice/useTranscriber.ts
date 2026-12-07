@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { cancelSpeech } from '../../shared/utils/ttsHelper';
 import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
+import { claimMic, micHeldByOther, releaseMic, subscribeMic } from './oneMic';
 import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
 import { openWebSpeechCapture, WEB_SPEECH_FAILED, WebSpeechUnavailable } from './webSpeechCapture';
 
@@ -83,9 +84,24 @@ export function useTranscriber(onTranscript: (text: string) => void) {
   const isStopping = useRef(false);
   const stopTimeoutRef = useRef<number | null>(null);
 
+  // Another mic on the page (the Your turn card's, or the dock's) is listening: this one waits.
+  const me = useRef({});
+  const micElsewhere = useSyncExternalStore(
+    subscribeMic,
+    () => micHeldByOther(me.current),
+    () => false,
+  );
+  // Every way a dictation ends comes back here, and gives the mic back.
+  const toIdle = useCallback(() => {
+    releaseMic(me.current);
+    setStatus('idle');
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
+    const self = me.current;
     return () => {
+      releaseMic(self);
       mounted.current = false;
       generation.current += 1;
       startupAbort.current?.abort();
@@ -111,8 +127,8 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     isStopping.current = false;
     capture.current?.close();
     capture.current = null;
-    setStatus('idle');
-  }, []);
+    toIdle();
+  }, [toIdle]);
 
   const stop = useCallback(() => {
     userRequestedStop.current = true;
@@ -121,7 +137,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
       startupAbort.current?.abort();
       startupAbort.current = null;
       accumulatedTranscript.current = '';
-      setStatus('idle');
+      toIdle();
       return;
     }
     if (status === 'listening') {
@@ -138,7 +154,7 @@ export function useTranscriber(onTranscript: (text: string) => void) {
         }
       }, 5000);
     }
-  }, [finishSession, status]);
+  }, [finishSession, status, toIdle]);
 
   // Drops the capture without waiting for its final transcript, which would otherwise land late.
   const cancel = useCallback(() => {
@@ -154,11 +170,12 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     accumulatedTranscript.current = '';
     capture.current?.close();
     capture.current = null;
-    setStatus('idle');
-  }, []);
+    toIdle();
+  }, [toIdle]);
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;
+    if (!claimMic(me.current)) return;
     cancelSpeech();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
       window.speechSynthesis.cancel();
@@ -256,9 +273,9 @@ export function useTranscriber(onTranscript: (text: string) => void) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
         setError(cause instanceof Error ? cause.message : 'Could not start microphone capture.');
       }
-      setStatus('idle');
+      toIdle();
     }
-  }, [finishSession, status]);
+  }, [finishSession, status, toIdle]);
 
-  return { status, error, start, stop, cancel };
+  return { status, error, start, stop, cancel, micElsewhere };
 }

@@ -95,6 +95,8 @@ export default function ChatPage() {
   >(null);
   // My practice, opened from the sidebar or after a practice answer.
   const [showPractice, setShowPractice] = useState(false);
+  // The Your turn card is waiting for an answer: the dock steps back so the card leads.
+  const [practiceWaiting, setPracticeWaiting] = useState(false);
   const answerCount = shown.filter((message) => message.role === 'tutor').length;
 
   // The answer key is made as the question appears, so the student's answer is marked at once.
@@ -230,6 +232,8 @@ export default function ChatPage() {
           key={`practice:${lastAnswer.id}`}
           question={practice}
           busy={phase !== 'idle'}
+          onStopSpeaking={stopSpeaking}
+          onWaiting={setPracticeWaiting}
           onAnswer={(reply) =>
             answerPractice(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice, reply)
           }
@@ -403,6 +407,7 @@ export default function ChatPage() {
           profileName={activeProfile.name}
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
+          quiet={practiceWaiting}
           lastChat={
             lastChat ? { title: lastChat.title, onOpen: () => openChat(lastChat.id) } : undefined
           }

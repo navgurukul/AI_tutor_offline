@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { PracticeHint, PracticeResult } from '../../api/types';
 import Button from '../../shared/components/Button';
@@ -22,6 +23,8 @@ type Props = {
   onStopSpeaking?: () => void;
   // Whether the card is waiting for an answer: meanwhile the dock below steps back.
   onWaiting?: (waiting: boolean) => void;
+  // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
+  isActiveTurn?: boolean;
   busy?: boolean;
 };
 
@@ -44,9 +47,11 @@ export default function PracticeCard({
   onProgress,
   onStopSpeaking,
   onWaiting,
+  isActiveTurn = true,
   busy = false,
 }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: 'answering' });
+  const [isExpanded, setIsExpanded] = useState(isActiveTurn);
   const [reply, setReply] = useState('');
   const [hint, setHint] = useState<{ text: string; place: string } | 'none' | 'loading' | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -84,7 +89,7 @@ export default function PracticeCard({
     wasListening.current = listening;
   }, [listening]);
 
-  const waiting = stage.kind === 'answering';
+  const waiting = isActiveTurn && isExpanded && stage.kind === 'answering';
   useEffect(() => {
     onWaiting?.(waiting);
     return () => onWaiting?.(false);
@@ -94,13 +99,14 @@ export default function PracticeCard({
   // question (focus is still in the empty box it was sent from), the mic after a spoken one
   // (nothing has focus once it is sent). Focus anywhere else, or in a box with words in it, stays.
   useEffect(() => {
+    if (!isActiveTurn) return;
     const active = document.activeElement;
     if (active instanceof HTMLTextAreaElement && !active.value.trim()) {
       field.current?.focus({ preventScroll: true });
     } else if (!active || active === document.body) {
       mic.current?.focus({ preventScroll: true });
     }
-  }, []);
+  }, [isActiveTurn]);
 
   const showHint = async () => {
     setHint('loading');
@@ -113,13 +119,69 @@ export default function PracticeCard({
   };
   const card = useRef<HTMLDivElement>(null);
   const fieldId = useId();
+  const prevActiveTurnRef = useRef(isActiveTurn);
+  const prevStageKindRef = useRef(stage.kind);
+  const prevMicRef = useRef(`${transcriber.status}:${transcriber.error ?? ''}`);
 
-  // Also as the mic's line comes and goes, so the buttons under it stay in view.
   useEffect(() => {
-    card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, [stage.kind, transcriber.status, transcriber.error]);
+    if (prevActiveTurnRef.current && !isActiveTurn) {
+      transcriber.cancel();
+      setIsExpanded(false);
+    } else if (!prevActiveTurnRef.current && isActiveTurn) {
+      setIsExpanded(true);
+    }
+    prevActiveTurnRef.current = isActiveTurn;
+  }, [isActiveTurn, transcriber]);
 
-  if (stage.kind === 'skipped') return null;
+  // Scroll when submitting/checking an answer or as the mic's line comes and goes while expanded.
+  useEffect(() => {
+    const prevStage = prevStageKindRef.current;
+    prevStageKindRef.current = stage.kind;
+    const micKey = `${transcriber.status}:${transcriber.error ?? ''}`;
+    const prevMic = prevMicRef.current;
+    prevMicRef.current = micKey;
+
+    const stageUpdated =
+      prevStage !== stage.kind &&
+      (stage.kind === 'checking' ||
+        stage.kind === 'compare' ||
+        stage.kind === 'checked' ||
+        stage.kind === 'explaining');
+    const micUpdated = isExpanded && prevMic !== micKey;
+
+    if (stageUpdated || micUpdated) {
+      card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [stage.kind, transcriber.status, transcriber.error, isExpanded]);
+
+  const statusLabel =
+    stage.kind === 'skipped'
+      ? 'Skipped'
+      : stage.kind === 'compare' || stage.kind === 'checked' || stage.kind === 'explaining'
+        ? 'Answered'
+        : null;
+
+  if (!isExpanded) {
+    return (
+      <button
+        type="button"
+        className={styles.collapsedCard}
+        aria-expanded={false}
+        onClick={() => {
+          if (stage.kind === 'skipped') setStage({ kind: 'answering' });
+          setIsExpanded(true);
+        }}
+        data-inspect="PracticeCard"
+      >
+        <span className={`label ${styles.cardTitle} ${styles.collapsedLabel}`}>🎯 Your turn</span>
+        <span className={`text-sm ${styles.collapsedPreview}`}>{question}</span>
+        {statusLabel && <span className={`caption ${styles.statusBadge}`}>{statusLabel}</span>}
+        <span className={styles.expandIcon} aria-hidden="true">
+          <ChevronDown />
+        </span>
+      </button>
+    );
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -163,7 +225,25 @@ export default function PracticeCard({
       aria-label="Your turn"
       data-inspect="PracticeCard"
     >
-      <p className={`label ${styles.cardTitle}`}>🎯 Your turn</p>
+      <div className={styles.cardHeader}>
+        <p className={`label ${styles.cardTitle}`}>🎯 Your turn</p>
+        <div className={styles.cardHeaderActions}>
+          {statusLabel && <span className={`caption ${styles.statusBadge}`}>{statusLabel}</span>}
+          <button
+            type="button"
+            className={styles.collapseBtn}
+            aria-expanded={true}
+            aria-label="Collapse Your turn"
+            onClick={() => {
+              transcriber.cancel();
+              setIsExpanded(false);
+            }}
+          >
+            <span>Collapse</span>
+            <ChevronUp aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       <p className="text weight-medium">{question}</p>
 
       {stage.kind === 'answering' && (
@@ -216,6 +296,7 @@ export default function PracticeCard({
               onClick={() => {
                 transcriber.cancel();
                 setStage({ kind: 'skipped' });
+                setIsExpanded(false);
               }}
             >
               Skip

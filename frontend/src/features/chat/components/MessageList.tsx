@@ -35,9 +35,9 @@ interface MessageListProps {
   transcript?: string;
   // Under the conversation, once nothing is being answered: what the student can do next.
   footer?: ReactNode;
-  // This answer's practice question is shown as its own card, so not in the answer too.
-  practiceFor?: string;
-  // Shown inside this answer, above Hear Again: the questions to ask next.
+  // Renders the persistent Your Turn card for a tutor turn with a practice question.
+  renderPractice?: (message: ChatMessage, question: string, isActiveTurn: boolean) => ReactNode;
+  // Shown inside this answer, above Make It Simpler: the quick-action chips.
   beforeActions?: ReactNode;
   beforeActionsFor?: string;
 }
@@ -59,24 +59,18 @@ export function MessageList({
   hearing: _hearing = false,
   transcript: _transcript = '',
   footer,
-  practiceFor,
+  renderPractice,
   beforeActions,
   beforeActionsFor,
 }: MessageListProps) {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
-<<<<<<< HEAD
-  const previousConversationId = useRef(conversationId);
-  const previousMessageCount = useRef(messages.length);
+  const previousConversationId = useRef<string | null | undefined>(undefined);
+  const previousMessageCount = useRef(0);
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
-=======
-  const previousConversationId = useRef<string | null | undefined>(undefined);
-  const previousMessageCount = useRef(0);
-  const previousLayoutState = useRef(`${thinking?.steps.length ?? 0}:${Boolean(error)}`);
->>>>>>> af99417 (fixed the refresh issue)
   const ttsFollowEnabledRef = useRef(true);
   const followingScrollUntilRef = useRef(0);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
@@ -242,8 +236,16 @@ export function MessageList({
       onPointerDown={suspendTtsForManualScroll}
     >
       <div className={styles.column} role="log" aria-label="Conversation">
-        {messages.map((message) =>
-          message.role === 'student' ? (
+        {messages.map((message, index) => {
+          const isLastMessage = index === messages.length - 1;
+          const isStreamingThis = busy && isLastMessage;
+          const split =
+            message.role === 'tutor' && message.turnId && !isStreamingThis
+              ? splitPractice(message.text)
+              : null;
+          const practiceQuestion = split?.question ?? null;
+
+          return message.role === 'student' ? (
             <MessageStudent
               key={message.id}
               small={message.small}
@@ -275,7 +277,7 @@ export function MessageList({
                 />
               )}
               <TutorAnswer
-                text={message.id === practiceFor ? splitPractice(message.text).body : message.text}
+                text={practiceQuestion && split ? split.body : message.text}
                 source={message.source}
                 fresh={!known.has(message.id)}
                 model={message.model}
@@ -293,9 +295,10 @@ export function MessageList({
                 fading={message.fading}
                 note={message.note}
               />
+              {practiceQuestion && renderPractice?.(message, practiceQuestion, isLastMessage)}
             </Fragment>
-          ),
-        )}
+          );
+        })}
 
         {!busy && !thinking && footer}
 

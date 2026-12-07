@@ -16,7 +16,7 @@ import { useStageFit } from '../../../shared/hooks/useStageFit';
 import { PersonalizationChoices, StyleChoices } from '../../practice/AboutChoices';
 import { answerPrivacy } from '../../../api/endpoints/privacy';
 import PrivacyPoints from '../../privacy/PrivacyPoints';
-import { POLICY_VERSION } from '../../privacy/policy';
+import { PERSONAL_QUESTIONS, POLICY_VERSION } from '../../privacy/policy';
 import { toUserProfile } from '../profileApi';
 import { useProfileStore } from '../profileStore';
 import { classNums, type ClassNum, type ExplainStyle } from '../profileTypes';
@@ -373,29 +373,13 @@ export default function CreateProfilePage() {
             <div className={styles.privacyScroll}>
               <PrivacyPoints />
             </div>
-            <div className={styles.privacyChoices} role="group" aria-label="Personal questions">
-              <Button
-                variant={privacy === 'agreed' ? 'primary' : 'ghost'}
-                aria-pressed={privacy === 'agreed'}
-                onClick={() => {
-                  setPrivacy('agreed');
-                  cheer(900);
-                }}
-              >
-                Okay, ask me
-              </Button>
-              <Button
-                variant={privacy === 'skipped' ? 'primary' : 'ghost'}
-                aria-pressed={privacy === 'skipped'}
-                onClick={() => setPrivacy('skipped')}
-              >
-                Skip the personal questions
-              </Button>
-            </div>
-            <p className={`caption ${styles.helper} ${styles.privacyNote}`}>
-              If you skip, you can still ask me anything. My answers just won&rsquo;t use what you
-              like.
-            </p>
+            <PrivacyChoices
+              value={privacy}
+              onPick={(choice) => {
+                setPrivacy(choice);
+                if (choice === 'agreed') cheer(900);
+              }}
+            />
           </div>
         )}
 
@@ -488,5 +472,37 @@ export default function CreateProfilePage() {
         </SpeechBubble>
       )}
     </main>
+  );
+}
+
+/** Step 4's choice, picked and then confirmed with Next. In the words "Before we start" uses
+ * (PERSONAL_QUESTIONS), so the two screens cannot drift apart again (#49). */
+export function PrivacyChoices({
+  value,
+  onPick,
+}: {
+  value: PrivacyChoice | null;
+  onPick: (choice: PrivacyChoice) => void;
+}) {
+  return (
+    <>
+      <div className={styles.privacyChoices} role="group" aria-label="Personal questions">
+        <Button
+          variant={value === 'agreed' ? 'primary' : 'ghost'}
+          aria-pressed={value === 'agreed'}
+          onClick={() => onPick('agreed')}
+        >
+          {PERSONAL_QUESTIONS.agree}
+        </Button>
+        <Button
+          variant={value === 'skipped' ? 'primary' : 'ghost'}
+          aria-pressed={value === 'skipped'}
+          onClick={() => onPick('skipped')}
+        >
+          {PERSONAL_QUESTIONS.skip}
+        </Button>
+      </div>
+      <p className={`caption ${styles.helper} ${styles.privacyNote}`}>{PERSONAL_QUESTIONS.note}</p>
+    </>
   );
 }

@@ -262,22 +262,10 @@ export default function ChatPage() {
           onProgress={openPractice}
         />
       )}
-      {lastAnswer && fromBooks && (
-        <LearnActions
-          key={`actions:${lastAnswer.id}`}
-          interests={[
-            ...activeProfile.interests,
-            ...activeProfile.favouriteGames,
-            ...activeProfile.hobbies,
-            ...activeProfile.moviePreferences,
-          ]}
-          answerCount={answerCount - 1}
-          onAsk={askNext}
-          onSelfCheck={selfCheck}
-          reply={selfCheck ? selfCheckFor?.reply : undefined}
-          onProgress={openPractice}
-          hasPractice={Boolean(practice)}
-          offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
+      {lastAnswer && next[lastAnswer.id] && (
+        <AskNext
+          questions={next[lastAnswer.id] ?? []}
+          onAsk={(question) => askNext(question)}
           busy={phase !== 'idle'}
         />
       )}
@@ -400,10 +388,22 @@ export default function ChatPage() {
           practiceFor={practice ? lastAnswer?.id : undefined}
           beforeActionsFor={lastAnswer?.id}
           beforeActions={
-            lastAnswer && next[lastAnswer.id] ? (
-              <AskNext
-                questions={next[lastAnswer.id] ?? []}
-                onAsk={(question) => askNext(question)}
+            lastAnswer && fromBooks ? (
+              <LearnActions
+                key={`actions:${lastAnswer.id}`}
+                interests={[
+                  ...activeProfile.interests,
+                  ...activeProfile.favouriteGames,
+                  ...activeProfile.hobbies,
+                  ...activeProfile.moviePreferences,
+                ]}
+                answerCount={answerCount - 1}
+                onAsk={askNext}
+                onSelfCheck={selfCheck}
+                reply={selfCheck ? selfCheckFor?.reply : undefined}
+                onProgress={openPractice}
+                hasPractice={Boolean(practice)}
+                offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
               />
             ) : undefined

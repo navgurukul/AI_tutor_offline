@@ -82,13 +82,21 @@ export default function TutorAnswer({
         />
       </div>
 
-      {source && <SourceLine label={source.label} detail={source.detail} />}
-
-      {writer && (
-        <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy" title={model}>
-          <Cpu aria-hidden="true" />
-          Answered by {writer}
-        </p>
+      {(source || writer) && (
+        <div className={styles.metaRow}>
+          {source && <SourceLine label={source.label} detail={source.detail} />}
+          {source && writer && (
+            <span className={styles.metaDivider} aria-hidden="true">
+              ·
+            </span>
+          )}
+          {writer && (
+            <p className={`caption ${styles.answeredBy}`} data-inspect="AnsweredBy" title={model}>
+              <Cpu aria-hidden="true" />
+              Answered by {writer}
+            </p>
+          )}
+        </div>
       )}
 
       {beforeActions}

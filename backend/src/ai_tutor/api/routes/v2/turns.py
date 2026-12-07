@@ -6,6 +6,7 @@ is accepted, so a refused first question leaves no empty chat behind.
 
 import itertools
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import assert_never, get_args
@@ -372,6 +373,12 @@ async def _answer_stream(
         # which closes the model's stream and lets the next question in.
         async with aclosing(turns.run(turn)) as events:
             async for event in events:
+                if isinstance(event, tutor.AnswerDelta) and event.text:
+                    for chunk in re.finditer(r"\s*\S+|\s+", event.text):
+                        yield sse.event(
+                            next(event_ids), "answer.delta", AnswerDeltaEvent(text=chunk.group())
+                        )
+                    continue
                 name, data = _on_the_wire(event, turn)
                 yield sse.event(next(event_ids), name, data)
     except TutorError as error:

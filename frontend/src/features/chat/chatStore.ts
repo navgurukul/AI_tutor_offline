@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
@@ -9,9 +10,13 @@ import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answe
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
 import type { ChatItem, ChatMessage, ChatPhase, ChatSource, ThinkingState, VoiceSettings } from './chatTypes';
 import { speechNoticeReducer } from './speechNotice';
+import { AnswerReveal } from './answerReveal';
+import { useOnline } from './useOnline';
 
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
+
+const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
@@ -117,6 +122,7 @@ export interface ChatStoreContextType {
   voiceSettings: VoiceSettings;
   speakingId: string | null;
   spokenWord: number;
+  online: ReturnType<typeof useOnline>;
   openChat: (id: string | null) => void;
   newChat: () => void;
   ask: (question: string, inputMode?: 'text' | 'voice', options?: AskOptions) => Promise<void>;
@@ -147,17 +153,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [spokenWord, setSpokenWord] = useState<number>(-1);
+  const online = useOnline(phase);
 
   const runningController = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
   const requestGenerationRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
+  const revealRef = useRef<AnswerReveal | null>(null);
   // Chats in which the student has been told not to share personal details: once a chat.
   const notedChatsRef = useRef<Set<string>>(new Set());
   const tickerRef = useRef<number | null>(null);
   // Answers from a profile that is no longer active are dropped.
   const profileIdRef = useRef<string | null>(null);
   profileIdRef.current = activeProfile?.id ?? null;
+
+  useEffect(() => {
+    revealRef.current?.setIntervalMs(online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
+  }, [online.state?.online]);
 
   // A chat whose first question never got an answer started has nothing to show.
   const chats = sessions
@@ -483,7 +495,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const tutorMsgId = generateId();
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
     let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
-    let accumulatedText = '';
+    let displayedText = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
@@ -502,7 +514,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         id: tutorMsgId,
         turnId,
         role: 'tutor',
-        text: accumulatedText,
+        text: displayedText,
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
@@ -522,6 +534,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       );
     };
 
+    const reveal = new AnswerReveal((text) => {
+      displayedText += text;
+      // Commit before the next frame so React cannot batch the whole burst into one paint.
+      flushSync(showAnswer);
+    }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
+    revealRef.current = reveal;
+
     try {
       const stream = askQuestion(
         profileId,
@@ -538,6 +557,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       );
       for await (const event of stream) {
         if (
+          controller.signal.aborted ||
           profileIdRef.current !== profileId ||
           requestGenerationRef.current !== requestGeneration
         ) {
@@ -578,7 +598,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'support.card') {
           // In place of an answer: no model wrote it, and it is read aloud from its script.
           supportCard = event.data.card;
-          accumulatedText = event.data.card.spoken;
+          displayedText = event.data.card.spoken;
           setPhase('answering');
           setThinking(null);
           showAnswer();
@@ -591,23 +611,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.withdrawn') {
           // Take back everything shown and stop speaking at once; then the replacement takes
           // the answer's place, read aloud when the voice is on.
+          reveal.clear();
           if (speech) {
             speech.cancel();
             if (speechRef.current === speech) stopSpeaking();
             speech = null;
           }
           setThinking(null);
-          if (accumulatedText && !prefersReducedMotion()) {
+          if (displayedText && !prefersReducedMotion()) {
             fading = true;
             showAnswer();
             await new Promise((resolve) => setTimeout(resolve, WITHDRAW_FADE_MS));
           }
+          if (
+            profileIdRef.current !== profileId ||
+            requestGenerationRef.current !== requestGeneration
+          ) break;
           fading = false;
           withdrawn = true;
-          accumulatedText = event.data.replacement;
+          displayedText = event.data.replacement;
           setPhase('answering');
           showAnswer();
-          if (voiceSettings.voiceOn) {
+          if (voiceSettings.voiceOn && !controller.signal.aborted) {
             speech = startSpeech(tutorMsgId);
             speech.beginTurn(turnId ?? tutorMsgId);
             await speech.push(event.data.replacement);
@@ -660,12 +685,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setPhase('answering');
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
-          accumulatedText += event.data.text;
+          reveal.push(event.data.text);
           await speech?.push(event.data.text);
-          showAnswer();
         } else if (event.type === 'answer.completed') {
+          await reveal.finish();
+          if (controller.signal.aborted) break;
           // A support card keeps its spoken script as the text; the card itself is shown.
-          if (!supportCard) accumulatedText = event.data.answer;
+          if (!supportCard) displayedText = event.data.answer;
           answeredBy = event.data.model;
           // The pages the answer cites, when the online model named the ones it used: they
           // replace those found before it, and may be none (it was not taught from the books).
@@ -715,6 +741,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       clearTimeout(slowTimer);
+      await reveal.finish();
+      reveal.dispose();
+      if (revealRef.current === reveal) revealRef.current = null;
       // Speech is optional and drains independently after the response UI becomes idle.
       if (speech) {
         if (controller.signal.aborted) {
@@ -750,6 +779,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceSettings,
     speakingId,
     spokenWord,
+    online,
     openChat,
     newChat,
     ask,

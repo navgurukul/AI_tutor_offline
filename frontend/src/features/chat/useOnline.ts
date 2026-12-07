@@ -8,7 +8,7 @@ export type OnlineState = {
   switchable: boolean
   // The switch is on.
   enabled: boolean
-  // The next answer comes from the online model: switched on, a network, and the backend ready.
+  // The online model is enabled when switchable, with a network and the backend ready.
   online: boolean
 }
 
@@ -68,7 +68,7 @@ export function useOnline(refresh: unknown): {
   const state = status && {
     switchable: status.switchable,
     enabled: status.enabled,
-    online: status.enabled && status.online && networkUp,
+    online: (!status.switchable || status.enabled) && status.online && networkUp,
   };
   return { state, setEnabled };
 }

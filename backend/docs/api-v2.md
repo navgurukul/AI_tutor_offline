@@ -213,7 +213,7 @@ data: {"turn_id":"…","answer":"Inertia is …","finish_reason":"stop","usage":
 | --- | --- |
 | `turn.started` | `turn_id`; `session_id`; `profile_id`; `seq`, the question's position in the chat (1, 2, 3…); `subject`, where null means any; `class_level`; `new_session`, true when this question created the chat, in which case save the `session_id`; `model`; `created_at` |
 | `retrieval.completed` | `sources`, a list of Source objects; `context_chars`; `retrieval_ms`; `follow_up`, which is always false for now |
-| `answer.delta` | `text`. Append it to the answer on screen. |
+| `answer.delta` | `text`. Append it exactly as received; validated text is sent in word-sized pieces, including its original whitespace. |
 | `answer.completed` | `turn_id`; `answer`, the full text, which should replace whatever was built from the deltas; `finish_reason`, either `stop` or `length` (the answer was cut at the length limit); `usage`; `timings` |
 | `error` | A Problem object; see [Errors](#errors). The stream ends after it. |
 

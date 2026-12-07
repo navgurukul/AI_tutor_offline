@@ -40,9 +40,14 @@ export default function OnlineStatus({ state, onToggle }: Props) {
 
   if (!state.switchable) {
     return (
-      <div className={className} role="status" title={look.hint} data-inspect="OnlineStatus">
+      <div
+        className={className}
+        role="status"
+        title={state.online ? 'Answers come from the online model' : look.hint}
+        data-inspect="OnlineStatus"
+      >
         {dot}
-        Offline
+        {look.label}
       </div>
     );
   }

@@ -130,13 +130,69 @@ describe('ChatPage layout and practice card', () => {
     );
 
     const metaIdx = html.indexOf('AnsweredBy');
-    const learnIdx = html.indexOf('LearnActions');
     const hearIdx = html.indexOf('Hear Again');
+    const simplerIdx = html.indexOf('Make It Simpler');
+    const learnIdx = html.indexOf('LearnActions');
     const yourTurnIdx = html.indexOf('Your turn');
 
     expect(metaIdx).toBeGreaterThan(-1);
-    expect(learnIdx).toBeGreaterThan(metaIdx);
-    expect(hearIdx).toBeGreaterThan(learnIdx);
-    expect(yourTurnIdx).toBeGreaterThan(hearIdx);
+    expect(hearIdx).toBeGreaterThan(metaIdx);
+    expect(simplerIdx).toBeGreaterThan(hearIdx);
+    expect(learnIdx).toBeGreaterThan(simplerIdx);
+    expect(yourTurnIdx).toBeGreaterThan(learnIdx);
+  });
+
+  it('keeps earlier YOUR TURN cards mounted and collapsed while keeping the latest turn expanded', () => {
+    const multiTurnChat = {
+      id: 'session-multi',
+      profileId: 'profile-1',
+      title: 'Reactions',
+      titled: true,
+      messages: [
+        { id: 'm1', role: 'student' as const, text: 'What is combustion?', at: 1000 },
+        {
+          id: 'm2',
+          turnId: 'turn-1',
+          role: 'tutor' as const,
+          text: 'Combustion is burning.\n\nPractice question: Does combustion need oxygen?',
+          at: 1001,
+        },
+        { id: 'm3', role: 'student' as const, text: 'Give an example.', at: 1002 },
+        {
+          id: 'm4',
+          turnId: 'turn-2',
+          role: 'tutor' as const,
+          text: 'Lighting a candle.\n\nPractice question: Is candle burning a fast reaction?',
+          at: 1003,
+        },
+      ],
+      createdAt: 1000,
+      updatedAt: 1003,
+    };
+
+    mockChatStore({
+      chats: [multiTurnChat],
+      activeChatId: 'session-multi',
+      activeChat: multiTurnChat,
+    });
+    mockProfileStore({
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+
+    // Earlier turn's practice card is mounted in collapsed form
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Does combustion need oxygen?');
+    // Latest turn's practice card is mounted in expanded form
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('Is candle burning a fast reaction?');
+    expect(html).toContain('Type your answer');
   });
 });

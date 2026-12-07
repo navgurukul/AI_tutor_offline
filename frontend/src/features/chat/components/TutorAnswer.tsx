@@ -99,8 +99,6 @@ export default function TutorAnswer({
         </div>
       )}
 
-      {beforeActions}
-
       {hasActions && (
         <div className={styles.actions}>
           {onHearAgain && (
@@ -142,6 +140,8 @@ export default function TutorAnswer({
           )}
         </div>
       )}
+
+      {beforeActions}
     </article>
   )
 }

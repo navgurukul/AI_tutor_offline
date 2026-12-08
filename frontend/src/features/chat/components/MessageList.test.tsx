@@ -83,6 +83,28 @@ describe('MessageList support card', () => {
     expect(html).toContain('Inertia');
     expect(html).not.toContain('14416');
   });
+
+  it('renders textbook source and Answered by side-by-side inside metaRow', () => {
+    const html = render({
+      id: 'a',
+      role: 'tutor',
+      text: 'Inertia resists change.',
+      source: {
+        label: 'NCERT · Class 9 Science · Ch 9 · p. 116',
+        detail: 'Science, Chapter 9 · p. 116',
+      },
+      model: 'openai_compat:deepseek-chat',
+      at: 1,
+    });
+
+    const metaStart = html.indexOf('metaRow');
+    expect(metaStart).toBeGreaterThan(-1);
+    expect(html).toContain('NCERT · Class 9 Science · Ch 9 · p. 116');
+    expect(html).toContain('Answered by DeepSeek');
+    expect(html).toContain('metaDivider');
+    expect(html.indexOf('SourceLine')).toBeGreaterThan(metaStart);
+    expect(html.indexOf('AnsweredBy')).toBeGreaterThan(html.indexOf('SourceLine'));
+  });
 });
 
 describe('MessageList status notices', () => {

@@ -225,50 +225,10 @@ export default function ChatPage() {
           onUndo={() => undoLearned(learnedHere)}
         />
       )}
-      {practice && lastAnswer?.turnId && activeChatId && (
-        <PracticeCard
-          // Each footer part has its own key: siblings sharing one are told apart by nothing,
-          // and React then adds a copy on every re-render (the card repeated, 20 Nov 2026).
-          key={`practice:${lastAnswer.id}`}
-          question={practice}
-          busy={phase !== 'idle'}
-          onStopSpeaking={stopSpeaking}
-          onWaiting={setPracticeWaiting}
-          onAnswer={(reply) =>
-            answerPractice(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice, reply)
-          }
-          onExplain={(reply, attemptId) => {
-            // Shown in the chat as the student's answer, and stored; the backend never puts it
-            // to the model (asked to, a small model calls a wrong answer right). The tutor only
-            // explains the right answer, and the student compares.
-            setSelfCheckFor({ attemptId, at: answerCount + 1, reply });
-            void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true });
-          }}
-          onSelfCheck={(attemptId, gotIt) => {
-            selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
-          }}
-          onHint={() =>
-            practiceHint(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice)
-          }
-          onProgress={openPractice}
-        />
-      )}
-      {lastAnswer && fromBooks && (
-        <LearnActions
-          key={`actions:${lastAnswer.id}`}
-          interests={[
-            ...activeProfile.interests,
-            ...activeProfile.favouriteGames,
-            ...activeProfile.hobbies,
-            ...activeProfile.moviePreferences,
-          ]}
-          answerCount={answerCount - 1}
-          onAsk={askNext}
-          onSelfCheck={selfCheck}
-          reply={selfCheck ? selfCheckFor?.reply : undefined}
-          onProgress={openPractice}
-          hasPractice={Boolean(practice)}
-          offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
+      {lastAnswer && next[lastAnswer.id] && (
+        <AskNext
+          questions={next[lastAnswer.id] ?? []}
+          onAsk={(question) => askNext(question)}
           busy={phase !== 'idle'}
         />
       )}
@@ -386,13 +346,53 @@ export default function ChatPage() {
             }
           } : undefined}
           footer={footer}
-          practiceFor={practice ? lastAnswer?.id : undefined}
+          renderPractice={(message, question, isActiveTurn) =>
+            activeChatId && message.turnId ? (
+              <PracticeCard
+                key={`practice:${message.id}`}
+                question={question}
+                isActiveTurn={isActiveTurn}
+                busy={phase !== 'idle'}
+                onStopSpeaking={stopSpeaking}
+                onWaiting={isActiveTurn ? setPracticeWaiting : undefined}
+                onAnswer={(reply) =>
+                  answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
+                }
+                onExplain={(reply, attemptId) => {
+                  // Shown in the chat as the student's answer, and stored; the backend never puts it
+                  // to the model (asked to, a small model calls a wrong answer right). The tutor only
+                  // explains the right answer, and the student compares.
+                  setSelfCheckFor({ attemptId, at: answerCount + 1, reply });
+                  void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true });
+                }}
+                onSelfCheck={(attemptId, gotIt) => {
+                  selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
+                }}
+                onHint={() =>
+                  practiceHint(activeProfile.id, activeChatId, message.turnId ?? '', question)
+                }
+                onProgress={openPractice}
+              />
+            ) : null
+          }
           beforeActionsFor={lastAnswer?.id}
           beforeActions={
-            lastAnswer && next[lastAnswer.id] ? (
-              <AskNext
-                questions={next[lastAnswer.id] ?? []}
-                onAsk={(question) => askNext(question)}
+            lastAnswer && fromBooks ? (
+              <LearnActions
+                key={`actions:${lastAnswer.id}`}
+                interests={[
+                  ...activeProfile.interests,
+                  ...activeProfile.favouriteGames,
+                  ...activeProfile.hobbies,
+                  ...activeProfile.moviePreferences,
+                ]}
+                answerCount={answerCount - 1}
+                onAsk={askNext}
+                onSelfCheck={selfCheck}
+                reply={selfCheck ? selfCheckFor?.reply : undefined}
+                onProgress={openPractice}
+                hasPractice={Boolean(practice)}
+                offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
               />
             ) : undefined

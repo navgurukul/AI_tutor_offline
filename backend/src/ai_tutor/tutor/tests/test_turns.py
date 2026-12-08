@@ -37,7 +37,7 @@ from ai_tutor.tutor import (
     TurnStarted,
 )
 from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, now
-from ai_tutor.tutor.turns import AcceptedTurn, PromptSettings
+from ai_tutor.tutor.turns import AcceptedTurn, PRACTICE_NOTE, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
 INERTIA = Passage(
@@ -1146,8 +1146,9 @@ async def test_a_practice_answer_is_explained_without_a_verdict_from_the_same_pa
     events = [event async for event in tutor.service.run(turn)]
 
     assert isinstance(events[1], SourcesFound) and events[1].sources
-    _, user = tutor.sent()
-    assert "Explain the correct answer to that practice question" in user
+    system, user = tutor.sent()
+    assert user == "Show me the answer to the practice question."
+    assert PRACTICE_NOTE in system
 
 
 async def test_an_answer_given_away_after_the_practice_question_never_reaches_the_student() -> None:
@@ -1322,19 +1323,78 @@ async def test_the_laptop_hears_the_style_again_after_the_question_deepseek_does
     assert stored[-1].question == "What is inertia?"  # the reminder is not stored
 
 
-async def test_the_students_practice_reply_is_never_put_to_the_model() -> None:
-    tutor = Tutor(passages=(INERTIA,))
+@pytest.mark.parametrize("template_set", ["poc-v1", "deepseek-v2"])
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_practice_answer_reaches_both_models_with_app_note_in_system(
+    template_set: str, explicit: bool
+) -> None:
+    assert ONLINE_POLICY.online is not None
+    policy = replace(
+        ONLINE_POLICY,
+        prompts=PromptSettings(template_set=template_set),
+        online=replace(
+            ONLINE_POLICY.online, prompts=PromptSettings(template_set=template_set)
+        ),
+    )
+    reply = (
+        "Inertia resists a change in motion.\n\n"
+        "Practice question: What resists a change in motion?"
+    )
+    tutor = Tutor(chat=AnsweredOnline(reply), policy=policy)
     await tutor.ask("What is inertia?")
+    student_answer = "because electrons keep hitting atoms"
 
     turn = await tutor.service.start(
-        tutor.profile.profile_id, tutor.session.session_id, "My answer: the cat",
+        tutor.profile.profile_id, tutor.session.session_id, student_answer,
+        keep_pages=explicit, practice_answer=explicit,
+    )
+    [event async for event in tutor.service.run(turn)]
+
+    assert tutor.log.records[-1].interaction == "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    for prompt in (request, request.online):
+        system, user = prompt.messages
+        assert system.role == "system" and user.role == "user"
+        assert user.content == student_answer
+        assert PRACTICE_NOTE in system.content
+        assert PRACTICE_NOTE not in user.content
+        if template_set == "deepseek-v2":
+            assert f"<app_note>\n{PRACTICE_NOTE}\n</app_note>" in system.content
+
+
+@pytest.mark.parametrize("template_set", ["poc-v1", "deepseek-v2"])
+async def test_practice_answer_is_redacted_only_in_online_prompt(template_set: str) -> None:
+    assert ONLINE_POLICY.online is not None
+    policy = replace(
+        ONLINE_POLICY,
+        online=replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set=template_set)),
+    )
+    tutor = Tutor(chat=AnsweredOnline(REPLY), policy=policy)
+    await tutor.ask("What is inertia? Mail me at old@example.com")
+    student_answer = "my answer is inertia, mail me at riya.s@example.com"
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, student_answer,
         keep_pages=True, practice_answer=True,
     )
     [event async for event in tutor.service.run(turn)]
 
-    system, user = tutor.sent()
-    assert "the cat" not in user and "the cat" not in system.split("<conversation_history>")[0]
-    assert "Show me the right answer to the practice question." in user
+    request = tutor.chat.requests[-1]
+    assert request.messages[1].content == student_answer
+    assert request.online is not None
+    system, user = request.online.messages
+    assert user.content == "my answer is inertia, mail me at [email]"
+    assert "riya.s@example.com" not in system.content
+    assert "old@example.com" not in system.content
+    assert "[email]" in system.content
+    assert PRACTICE_NOTE in system.content and PRACTICE_NOTE not in user.content
+
+
+def test_practice_note_forbids_verdicts_and_more_practice() -> None:
+    assert "Explain the correct answer" in PRACTICE_NOTE
+    assert "Do not evaluate, praise or criticize" in PRACTICE_NOTE
+    assert "say or hint whether it is correct or incorrect" in PRACTICE_NOTE
+    assert "Do not ask another practice question" in PRACTICE_NOTE
 
 
 async def test_deepseek_gets_what_the_app_adds_in_its_app_note_never_in_the_message() -> None:
@@ -1375,9 +1435,9 @@ async def test_deepseek_gets_what_the_app_adds_in_its_app_note_never_in_the_mess
     request = tutor.chat.requests[-1]
     assert request.online is not None
     system, user = (m.content for m in request.online.messages)
-    assert user == "Show me the right answer to the practice question."
+    assert user == "the cat"
     assert "<app_note>\nThe student has answered the practice question" in system
-    assert "the cat" not in system and "the cat" not in user
+    assert PRACTICE_NOTE in system
 
 
 async def test_a_question_on_a_covered_chapter_is_taught_from_its_reviewed_notes() -> None:
@@ -1586,36 +1646,3 @@ async def test_an_older_answer_cut_short_in_the_history_keeps_its_practice_quest
     first = history.split("Student: What is a coulomb?")[0]
     assert "…" in first  # cut short
     assert "Practice question: If 6 coulombs flow in 3 seconds, what is the current?" in first
-
-
-async def test_the_practice_answer_note_says_the_model_has_not_seen_the_answer() -> None:
-    """1 Dec 2026: "That's the right idea behind it" for a typed answer DeepSeek never saw."""
-    from ai_tutor.tutor.turns import PRACTICE_NOTE
-
-    assert "You have not seen their answer" in PRACTICE_NOTE
-    assert "never say or hint that it was right, wrong or on the right track" in PRACTICE_NOTE
-
-
-async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model() -> None:
-    """Typed under the card instead of on it, the answer reached DeepSeek, which called it right
-    ("You have the right idea") when it was not (1 Dec 2026, 2 of 2)."""
-    assert ONLINE_POLICY.online is not None
-    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
-    reply = (
-        "Drift velocity is the slow average speed of electrons.\n\n"
-        "Practice question: If the field is doubled, what happens to the drift velocity?"
-    )
-    tutor = Tutor(
-        chat=AnsweredOnline(reply), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online)
-    )
-    await tutor.ask("What is drift velocity?")
-
-    await tutor.ask("because electrons keep hitting atoms")
-
-    request = tutor.chat.requests[-1]
-    assert request.online is not None
-    system, user = (m.content for m in request.online.messages)
-    assert user == "Show me the right answer to the practice question."
-    assert "hitting atoms" not in system and "hitting atoms" not in user
-    assert "You have not seen their answer" in system
-    assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model

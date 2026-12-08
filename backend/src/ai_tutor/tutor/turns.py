@@ -110,15 +110,13 @@ NOT_IN_BOOKS = (
 )
 # How a reply ends when its practice question, only the last one with new numbers, is dropped.
 REPEAT_OFFER = "Would you like a harder question on this, or shall we go to the next idea?"
-# Before the student's request for the answer to the last answer's practice question. The
-# model is never given the student's own answer: asked to, a small model calls a wrong answer
-# right. It only explains the right one, and the student compares it with theirs.
+# The student compares their response with the explanation without receiving a verdict.
 PRACTICE_NOTE = (
     "The student has answered the practice question at the end of your last answer, and wants "
     "to see the right answer to compare with their own. Explain the correct answer to that "
-    "practice question simply, in two or three short sentences. You have not seen their "
-    "answer, so never say or hint that it was right, wrong or on the right track. Do not ask "
-    "a new practice question."
+    "practice question simply, in two or three short sentences. Do not evaluate, praise or "
+    "criticize the student's response, or say or hint whether it is correct or incorrect. "
+    "Do not ask another practice question."
 )
 
 
@@ -665,19 +663,11 @@ class TurnService:
                 # question now and then.
                 offline_student = turn.student.offline()
                 online_question = turn.question
+                local_note = ""
                 if turn.practice_answer or replies_to == "practice":
-                    # The student's own answer (the stored question) is never put to the model,
-                    # sent from the card or typed: shown "because electrons keep hitting atoms",
-                    # DeepSeek said "You have the right idea" to an answer that was not one
-                    # (1 Dec 2026, 2 of 2).
-                    local_question = (
-                        f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
-                    )
-                    if noted:
-                        online_question = "Show me the right answer to the practice question."
-                        online_notes = [PRACTICE_NOTE]
-                    else:
-                        online_question = local_question
+                    local_question = turn.question
+                    local_note = PRACTICE_NOTE
+                    online_notes = [PRACTICE_NOTE]
                 else:
                     styled = interaction in STYLED
                     # The laptop's small model follows best what it reads last, so its reminders
@@ -696,7 +686,8 @@ class TurnService:
                 practice_open = not turn.practice_answer and replies_to != "practice"
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
-                    offline_student, notes, interaction, care=care, practice_open=practice_open,
+                    offline_student, notes, interaction, care=care, app_note=local_note,
+                    practice_open=practice_open,
                 )
                 online: _Prompt | None = None
                 if self._policy.online is not None and self._online_templates is not None:

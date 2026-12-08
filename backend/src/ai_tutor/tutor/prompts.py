@@ -208,7 +208,7 @@ def build_messages(
     how to reply (tutor/interactions.py); a set without interactions ignores it. `app_note` is
     what the app itself tells the model about this message (the question a follow-up is about,
     the reviewed correction), kept out of the student's message so that message is only the
-    student's; a set whose context does not name {app_note} ignores it."""
+    student's. A set without {app_note} receives it separately in the system message."""
     told = student or StudentContext()
     values = {
         "excerpts": excerpts,
@@ -231,6 +231,8 @@ def build_messages(
         )
     context = layout.format(**values)
     system = f"{_persona(templates, grade, subject)}\n\n{context}"
+    if app_note and "{app_note}" not in templates.context:
+        system += f"\n\nA note from the app about this message (not from the student):\n{app_note}"
     return [ChatMessage("system", system), ChatMessage("user", question)]
 
 

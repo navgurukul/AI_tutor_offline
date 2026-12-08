@@ -53,6 +53,8 @@ function mockChatStore(overrides: Partial<chatStoreModule.ChatStoreContextType> 
     voiceSettings: { voiceOn: false, speed: 'normal' },
     speakingId: null,
     spokenWord: -1,
+    speechNotice: null,
+    online: { state: null, setEnabled: vi.fn() },
     openChat: vi.fn(),
     newChat: vi.fn(),
     ask: vi.fn(),

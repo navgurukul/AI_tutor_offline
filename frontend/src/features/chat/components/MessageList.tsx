@@ -66,17 +66,11 @@ export function MessageList({
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
-<<<<<<< HEAD
-  const previousConversationId = useRef(conversationId);
-  const previousMessageCount = useRef(messages.length);
+  const previousConversationId = useRef<string | null | undefined>(undefined);
+  const previousMessageCount = useRef(0);
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
-=======
-  const previousConversationId = useRef<string | null | undefined>(undefined);
-  const previousMessageCount = useRef(0);
-  const previousLayoutState = useRef(`${thinking?.steps.length ?? 0}:${Boolean(error)}`);
->>>>>>> af99417 (fixed the refresh issue)
   const ttsFollowEnabledRef = useRef(true);
   const followingScrollUntilRef = useRef(0);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);

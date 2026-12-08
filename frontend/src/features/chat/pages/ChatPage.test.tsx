@@ -56,6 +56,7 @@ function mockProfileStore(overrides: Partial<profileStoreModule.ProfileStoreCont
   vi.spyOn(profileStoreModule, 'useProfileStore').mockReturnValue({
     profiles: [],
     activeProfile: null,
+    isLoading: false,
     setActiveProfile: vi.fn(),
     selectProfile: vi.fn(),
     addProfile: vi.fn(),
@@ -193,6 +194,6 @@ describe('ChatPage layout and practice card', () => {
     // Latest turn's practice card is mounted in expanded form
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Is candle burning a fast reaction?');
-    expect(html).toContain('Type your answer');
+    expect(html).toContain('Type or say your answer');
   });
 });

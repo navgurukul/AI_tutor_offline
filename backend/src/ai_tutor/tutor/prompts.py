@@ -177,9 +177,18 @@ class StudentContext:
     reminder: str = ""
     interests: tuple[str, ...] = ()  # as the student chose them, for the reviewed examples
     offline_reminder: str = ""  # the laptop's: the style only
+    # The laptop's teaching style ("": teaching_style). Not the same when DeepSeek is not told
+    # it: a student who skipped the personal questions (student_context's style_online).
+    offline_style: str = ""
 
     def offline(self) -> "StudentContext":
-        return replace(self, student="", facts="", reminder=self.offline_reminder)
+        return replace(
+            self,
+            student="",
+            facts="",
+            teaching_style=self.offline_style or self.teaching_style,
+            reminder=self.offline_reminder,
+        )
 
 
 def build_messages(
@@ -278,11 +287,15 @@ def student_context(
     strengths: Sequence[str] = (),
     difficulties: Sequence[str] = (),
     recent_interests: Sequence[str] = (),
+    *,
+    style_online: bool = True,
 ) -> StudentContext:
     """What the student told the tutor about themselves, for the prompt. `recent_interests`:
     every interest, game and movie, newest first, so the reminder names the latest few; without
-    it, the lists in the order given."""
+    it, the lists in the order given. `style_online` False: how they like things explained is
+    for the laptop's model only, and DeepSeek reads "not chosen"."""
     name = _LANGUAGES.get(language.split("-")[0].lower(), "English")
+    style = _STYLES.get(explain_style or "", "not chosen")
     all_prefs = list(recent_interests) or [
         *interests, *favourite_games, *hobbies, *movie_preferences
     ]
@@ -307,10 +320,11 @@ def student_context(
             difficulties=difficulties,
             missing_fields=missing_fields,
         ),
-        teaching_style=_STYLES.get(explain_style or "", "not chosen"),
+        teaching_style=style if style_online else "not chosen",
         language=name,
         interests=tuple(all_prefs),
         offline_reminder=_REMINDERS.get(explain_style or "", ""),
+        offline_style=style,
     )
 
 

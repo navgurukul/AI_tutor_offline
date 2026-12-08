@@ -141,15 +141,16 @@ class ProfileLearner:
         text = " ".join(reply.split())
         if not text or _NOTHING.match(text):
             return AboutReply("unclear")
-        # How they like answers is not a personal question: the style goes with every online
-        # answer anyway, so a reply code cannot read is asked online whatever the student chose.
+        # Either reply is read online only if they agreed to the personal questions (privacy
+        # policy, "For an online answer"); code still reads it here, and it stays on the laptop.
+        # The first chat asks a student who skipped neither, but the API takes both.
         if asked == "style":
             style = style_in(text)
             if style is not None:
                 return AboutReply("answer", explain_style=style)
             if looks_like_question(text):
                 return AboutReply("question")
-            model = await self._online()
+            model = await self._online() if agreed else None
             if model is not None:
                 try:
                     data = await _ask_json(model, _STYLE, self._sent(text), 20)
@@ -165,8 +166,6 @@ class ProfileLearner:
             return AboutReply("answer", interests=hobbies)
         if looks_like_question(text):
             return AboutReply("question")
-        # What they enjoy is read online only if they agreed to the personal questions; code
-        # still reads it here, and it stays on the laptop.
         model = await self._online() if agreed else None
         if model is not None:
             try:

@@ -188,9 +188,10 @@ paths:
       summary: The student's reply to a first-chat question, read and saved
       description: |
         The first chat asks what the student skipped as the profile was made: what they enjoy
-        (`interests`), or how they like things explained (`style`). Code reads the reply first;
-        the online model only when code cannot, and for `interests` only if the student agreed
-        to the personal questions (`privacy.choice` `agreed`). A study question instead comes
+        (`interests`), or how they like things explained (`style`), only if the student agreed
+        to the personal questions (`privacy.choice` `agreed`). Code reads the reply first; the
+        online model only when code cannot, and for either only if the student agreed: a reply
+        code cannot read is otherwise `unclear`. A study question instead comes
         back as `question`, for the app to ask the tutor; nothing readable comes back as
         `unclear`.
       requestBody:

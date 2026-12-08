@@ -38,15 +38,15 @@ const prompts = [
   'What do you enjoy doing? Pick as many as you like, or skip.',
   'Do you like answers short and quick, or step by step?',
 ];
-// Step 4 is the privacy points: agreeing goes on to the personal questions; skipping them leaves
-// out the hobby step, and the first chat does not ask it either. The last two (what they enjoy,
-// how to explain) can be skipped too: the first chat asks them then (FirstChat firstChatAsks).
+// Step 4 is the privacy points: agreeing goes on to the personal questions (what they enjoy, how
+// to explain), each of which can be skipped too: the first chat asks them then (FirstChat
+// firstChatAsks). Skipping the personal questions makes step 4 the last, and the first chat
+// asks neither (privacy policy, "Your choices"; #32).
 const PRIVACY_STEP = 4;
 const ENJOY_STEP = 5;
 const STYLE_STEP = 6;
 const STEPS = titles.length;
 type PrivacyChoice = 'agreed' | 'skipped';
-const pips = Array.from({ length: STEPS }, (_, i) => i + 1);
 
 export default function CreateProfilePage() {
   const { profiles, addProfile, replaceProfile } = useProfileStore();
@@ -69,6 +69,8 @@ export default function CreateProfilePage() {
   const [style, setStyle] = useState<ExplainStyle | null>(null);
   const [privacy, setPrivacy] = useState<PrivacyChoice | null>(null);
   const [saving, setSaving] = useState(false);
+  const lastStep = privacy === 'skipped' ? PRIVACY_STEP : STEPS;
+  const pips = Array.from({ length: lastStep }, (_, i) => i + 1);
 
   const hasPreferences =
     interests.length > 0 ||
@@ -193,8 +195,7 @@ export default function CreateProfilePage() {
       }, 250);
     } else {
       if (step === 3) setBooks(0);
-      // Skipped the personal questions: back past the step that asks them.
-      setStep(step === STYLE_STEP && privacy === 'skipped' ? PRIVACY_STEP : step - 1);
+      setStep(step - 1);
     }
   }
 
@@ -202,8 +203,8 @@ export default function CreateProfilePage() {
     event.preventDefault();
     if (!canGoOn || saving || isLeaving) return;
 
-    if (step < STEPS) {
-      setStep(step === PRIVACY_STEP && privacy === 'skipped' ? STYLE_STEP : step + 1);
+    if (step < lastStep) {
+      setStep(step + 1);
       return;
     }
 
@@ -213,6 +214,7 @@ export default function CreateProfilePage() {
     cancel('bubble');
     setBubble(null);
     setIsLeaving(true);
+    // Picked before going back and skipping the personal questions: not kept.
     const skipped = privacy === 'skipped';
     try {
       const created = await addProfile({
@@ -223,10 +225,10 @@ export default function CreateProfilePage() {
         hobbies: skipped ? [] : hobbies,
         favouriteGames: skipped ? [] : favouriteGames,
         moviePreferences: skipped ? [] : moviePreferences,
-        explainStyle: style,
+        explainStyle: skipped ? null : style,
       });
       // The privacy answer, so "Before we start" is not shown again before the first chat.
-      // What was not picked here the first chat asks: the style, and the hobbies if they agreed.
+      // What was not picked here the first chat asks, if they agreed.
       replaceProfile(
         toUserProfile(
           await answerPrivacy(created.id, { version: POLICY_VERSION, choice: privacy ?? 'agreed' }),
@@ -267,7 +269,7 @@ export default function CreateProfilePage() {
           ))}
         </div>
         <p className="visually-hidden" id={stepId}>
-          Step {step} of {STEPS}
+          Step {step} of {lastStep}
         </p>
       </div>
 
@@ -454,7 +456,7 @@ export default function CreateProfilePage() {
         className={[styles.next, canGoOn && !saving && styles.nextOn].filter(Boolean).join(' ')}
         disabled={!canGoOn || saving}
       >
-        {step === STEPS
+        {step === lastStep
           ? 'Start Learning'
           : step === ENJOY_STEP
             ? (hasPreferences ? 'Continue' : 'Skip')

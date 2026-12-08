@@ -187,8 +187,8 @@ export default function ChatPage() {
   const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
-  // The first chat asks what the student skipped as the profile was made, once; what they
-  // enjoy only if they agreed to the personal questions.
+  // The first chat asks what the student skipped as the profile was made, once, and only if
+  // they agreed to the personal questions: a student who did not is asked neither (#32).
   const firstChat = !activeProfile.onboarded && !editingAbout;
   const toAsk = firstChatAsks(activeProfile);
   const gettingToKnow = firstChat || editingAbout;

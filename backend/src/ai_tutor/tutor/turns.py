@@ -417,11 +417,15 @@ class TurnService:
             input_mode=input_mode,
             new_session=existing is None,
         )
-        # What the student enjoys, what the tutor learned about them and what they have not
-        # shared yet reach the prompt only if they agreed to the personal questions (privacy
-        # policy, "For an online answer"): otherwise DeepSeek is neither told their hobbies nor
-        # asked to find out more, and the reviewed notes give their everyday example, not one
-        # for a hobby. How they like things explained is not personal, and goes either way.
+        # What the student enjoys, how they like things explained, what the tutor learned about
+        # them and what they have not shared yet reach DeepSeek only if they agreed to the
+        # personal questions (privacy policy, "For an online answer"): otherwise it is neither
+        # told their hobbies nor asked to find out more, and the reviewed notes give their
+        # everyday example, not one for a hobby. A style saved anyway (in About me, before
+        # switching to skip on the Privacy page, or on a profile made before #32) stays on the
+        # laptop, for its own model, but only when the online model has a prompt of its own:
+        # without [*.online] sections a hybrid model sends the laptop's prompt online as it is.
+        laptop_style = profile.explain_style if self._policy.online is not None else None
         student = (
             student_context(
                 profile.interests,
@@ -437,7 +441,7 @@ class TurnService:
                 recent_interests=profile.recent_interests,
             )
             if profile.agreed_to_personal
-            else student_context((), profile.explain_style, session.language)
+            else student_context((), laptop_style, session.language, style_online=False)
         )
         turn = AcceptedTurn(
             turn_id, session, question, seq, past.created_at, received, accept_ms, past,

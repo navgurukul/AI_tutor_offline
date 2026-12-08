@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { PrivacyChoices } from '../profiles/pages/CreateProfilePage';
 import { ProfileProvider } from '../profiles/profileStore';
 import type { UserProfile } from '../profiles/profileTypes';
 import BeforeWeStart from './BeforeWeStart';
@@ -57,6 +58,23 @@ describe('BeforeWeStart', () => {
     expect(html).toContain('I’m in');
     expect(html).toContain('Let me explore first');
     expect(html).toContain('Read the full policy');
+  });
+
+  it('offers the same choice, in the same words, as a profile is made (#49)', () => {
+    // Every new student sees the profile's step 4; "Before we start" only older profiles.
+    const step = renderToStaticMarkup(<PrivacyChoices value={null} onPick={() => {}} />);
+    const gate = render(ASHA);
+
+    for (const words of [
+      'I’m in',
+      'Let me explore first',
+      'Exploring first? You can still ask me anything, and tell me about yourself later',
+    ]) {
+      expect(step).toContain(words);
+      expect(gate).toContain(words);
+    }
+    expect(step).not.toContain('Skip the personal questions');
+    expect(step).not.toContain('Okay, ask me');
   });
 
   it('says the promise changed when an older version was answered', () => {

@@ -31,6 +31,14 @@ export const POLICY_POINTS: { title: string; body: string }[] = [
   },
 ];
 
+/** The choice under the points, in the same words wherever they are shown: as a profile is made
+ * (CreateProfilePage's PrivacyChoices) and on "Before we start" (BeforeWeStart). */
+export const PERSONAL_QUESTIONS = {
+  agree: 'I’m in',
+  skip: 'Let me explore first',
+  note: 'Exploring first? You can still ask me anything, and tell me about yourself later from the Privacy page.',
+} as const;
+
 /** True when this answer is missing or for an older policy: the points are shown again. */
 export function needsPrivacyAnswer(privacy: { version: string } | null | undefined): boolean {
   return privacy?.version !== POLICY_VERSION;

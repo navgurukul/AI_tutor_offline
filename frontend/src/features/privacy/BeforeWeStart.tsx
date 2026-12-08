@@ -5,7 +5,7 @@ import { toUserProfile } from '../profiles/profileApi';
 import { useProfileStore } from '../profiles/profileStore';
 import type { UserProfile } from '../profiles/profileTypes';
 import PrivacyPoints from './PrivacyPoints';
-import { POLICY_VERSION } from './policy';
+import { PERSONAL_QUESTIONS, POLICY_VERSION } from './policy';
 import styles from './Privacy.module.css';
 
 type Choice = 'agreed' | 'skipped';
@@ -59,7 +59,7 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
             disabled={saving === 'skipped'}
             onClick={() => void answer('agreed')}
           >
-            I’m in
+            {PERSONAL_QUESTIONS.agree}
           </Button>
           <Button
             variant="text"
@@ -67,13 +67,10 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
             disabled={saving === 'agreed'}
             onClick={() => void answer('skipped')}
           >
-            Let me explore first
+            {PERSONAL_QUESTIONS.skip}
           </Button>
         </div>
-        <p className={styles.note}>
-          Exploring first? You can still ask me anything, and tell me about yourself later from the
-          Privacy page.
-        </p>
+        <p className={styles.note}>{PERSONAL_QUESTIONS.note}</p>
       </section>
     </div>
   );

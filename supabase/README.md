@@ -138,6 +138,56 @@ order by day desc, event;
 DeepSeek has default checks of its own, so it can happen with `safety_check_level` off, and more
 often with it on.
 
+## Online prompt
+
+The fixed text of the online (DeepSeek) prompt lives in `tutor_prompt_versions`, so its wording
+can change without a new installer. Laptops fetch the live version from `tutor-prompt` when the
+backend starts and every 6 hours (15 minutes after a failure), in the background, so no question
+waits for it (`backend/src/ai_tutor/tutor/remote_prompts.py`).
+
+**What is stored:** every file of the online template set
+(`backend/src/ai_tutor/tutor/templates/deepseek-v2/`). That is the order of the parts
+(`modules.txt`), the parts (`core`, `guardrails`, `teaching`, `app_block`, `class`), the six reply
+types (`interactions/*.txt`) and the per-question layout (`context.txt`). What fills it for each
+question (class, excerpts, conversation, the student's profile) stays on the laptop. The offline
+(Ollama) prompt is never here: without internet there is nothing to fetch. `safety_preamble` in
+`tutor_settings` stays as it is, put first by `tutor-llm` whatever the laptop sends.
+
+**Which prompt an online answer uses:** the fetched version once it passes every check, else the
+last one that did (kept in the laptop's data folder as `prompts/deepseek-v2.json`), else the set
+bundled in the app, as before. A laptop refuses a version, and keeps what it has, when:
+- its `sha256` does not match its text, for example after the row was edited by hand;
+- it is for another contract or template set;
+- it names a `{field}` the app does not fill, or has a brace that breaks a prompt;
+- it lacks a reply type, or a marker the app reads from replies (`<<<APP`, `<<<SUPPORT>>>`).
+`template_set` in the laptop's turn log shows the version used, such as `deepseek-v2@v3`.
+
+**Contract.** `PROMPT_CONTRACT` in `remote_prompts.py` (now 1) is what the app can fill and read.
+A wording change keeps the contract and reaches every laptop. A change that needs new app code
+(a new field, reply type or marker) is published under the next contract, which only laptops
+with that app get. Older laptops keep the newest version of their own contract.
+
+### Switching versions and going back
+
+Until the publishing tools arrive, in the SQL Editor:
+
+```sql
+-- Which version is live, and what exists
+select * from tutor_prompt_active;
+select template_set, version, contract, sha256, notes, created_at
+  from tutor_prompt_versions order by template_set, version;
+
+-- Make another stored version live, such as going back to 1
+update tutor_prompt_active set version = 1
+  where template_set = 'deepseek-v2' and contract = 1;
+
+-- Back to the prompt bundled in each laptop's app
+delete from tutor_prompt_active where template_set = 'deepseek-v2' and contract = 1;
+```
+
+`tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
+urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.
+
 ## Usage
 
 ```sql

@@ -118,3 +118,52 @@ async def test_without_online_sections_there_is_no_online_policy() -> None:
         assert services.turns._policy.online is None
     finally:
         await services.aclose()
+
+
+# The online prompt is fetched only from NavGurukul's gateway, with this laptop's token, for a
+# modular set; anything else keeps the bundled set (tutor/remote_prompts.py).
+def _gateway_profile(base_url: str) -> Profile:
+    return Profile("t", {"chat_model": {
+        "provider": "hybrid",
+        "primary": {
+            "provider": "openai_compat", "base_url": base_url, "api_key_env": "TEST_GATEWAY_TOKEN",
+        },
+        "fallback": {"provider": "fake"},
+    }})
+
+
+@pytest.mark.parametrize(
+    ("base_url", "token", "template_set", "fetches"),
+    [
+        ("https://x.supabase.co/functions/v1/tutor-llm", "tok", "deepseek-v2", True),
+        ("https://x.supabase.co/functions/v1/tutor-llm", None, "deepseek-v2", False),
+        ("https://api.deepseek.com", "tok", "deepseek-v2", False),
+        ("https://x.supabase.co/functions/v1/tutor-llm", "tok", "deepseek-v1", False),
+    ],
+)
+async def test_the_online_prompt_is_fetched_only_from_the_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    base_url: str,
+    token: str | None,
+    template_set: str,
+    fetches: bool,
+) -> None:
+    from ai_tutor.composition.build import _online_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    if token is None:
+        monkeypatch.delenv("TEST_GATEWAY_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("TEST_GATEWAY_TOKEN", token)
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    policy = TurnPolicy(online=TurnPolicy(prompts=PromptSettings(template_set)))
+
+    prompts = _online_prompts(_gateway_profile(base_url), policy, None)
+
+    assert (prompts is not None) is fetches
+    if prompts is not None:
+        assert prompts._url == "https://x.supabase.co/functions/v1/tutor-prompt"
+        assert prompts._cache == tmp_path / "prompts" / "deepseek-v2.json"
+        await prompts.aclose()
+    assert _online_prompts(_gateway_profile(base_url), TurnPolicy(), None) is None

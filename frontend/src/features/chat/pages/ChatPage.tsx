@@ -53,6 +53,7 @@ export default function ChatPage() {
     speak,
     stopSpeaking,
     setVoiceSettings,
+    setPracticeAttempt,
   } = useChatStore();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -75,7 +76,8 @@ export default function ChatPage() {
   const [next, setNext] = useState<Record<string, string[]>>({});
   const nextAsked = useRef(new Set<string>());
 
-  const shown = activeChat?.messages ?? [];
+  const messages = activeChat?.messages ?? [];
+  const shown = messages.filter((message) => !message.practiceTurnId);
   const lastMessage = shown.at(-1);
   const lastAnswer = lastMessage?.role === 'tutor' ? lastMessage : undefined;
   // An answer from no textbook page ("not in your books") has nothing to build on.
@@ -87,11 +89,6 @@ export default function ChatPage() {
     !lastAnswer.supportCard && !lastAnswer.supportCardAfter
       ? splitPractice(lastAnswer.text).question
       : null;
-  // The student's practice answer the tutor is explaining (no verdict): after that answer,
-  // the student says whether they had it. `at` is the number of answers it appears at.
-  const [selfCheckFor, setSelfCheckFor] = useState<
-    { attemptId: string | null; at: number; reply: string } | null
-  >(null);
   // My practice, opened from the sidebar or after a practice answer.
   const [showPractice, setShowPractice] = useState(false);
   // The Your turn card is waiting for an answer: the dock steps back so the card leads.
@@ -185,8 +182,7 @@ export default function ChatPage() {
     onDismissNudge: () => void updateActive({ onboarded: true }).catch(() => {}),
   };
 
-  const messages = activeChat?.messages ?? [];
-  const isEmpty = messages.length === 0;
+  const isEmpty = shown.length === 0;
 
   const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
@@ -204,14 +200,6 @@ export default function ChatPage() {
   const lastAt = lastMessage?.at ?? 0;
   const welcomeBack =
     activeChat && activeChatId && lastAt > 0 && Date.now() - lastAt > WELCOME_BACK_AFTER_MS;
-  const selfCheck =
-    selfCheckFor && selfCheckFor.at === answerCount
-      ? (gotIt: boolean) => {
-          if (selfCheckFor.attemptId) {
-            selfCheckPractice(activeProfile.id, selfCheckFor.attemptId, gotIt).catch(() => {});
-          }
-        }
-      : undefined;
   const openPractice = () => setShowPractice(true);
   const learnedHere = lastAnswer ? learned[lastAnswer.id] : undefined;
   const footer = (
@@ -318,15 +306,18 @@ export default function ChatPage() {
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
-              void ask(last.text);
+              void (last.practiceTurnId
+                ? ask(last.text, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: last.practiceTurnId })
+                : ask(last.text));
             }
           } : undefined}
           footer={footer}
-          renderPractice={(message, question, isActiveTurn) =>
+          renderPractice={(message, question, isActiveTurn, explanation) =>
             activeChatId && message.turnId ? (
               <PracticeCard
                 key={`practice:${message.id}`}
                 question={question}
+                explanation={explanation}
                 isActiveTurn={isActiveTurn}
                 busy={phase !== 'idle'}
                 onStopSpeaking={stopSpeaking}
@@ -335,13 +326,11 @@ export default function ChatPage() {
                   answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
                 }
                 onExplain={(reply, attemptId) => {
-                  // Shown in the chat as the student's answer, and stored; the backend never puts it
-                  // to the model (asked to, a small model calls a wrong answer right). The tutor only
-                  // explains the right answer, and the student compares.
-                  setSelfCheckFor({ attemptId, at: answerCount + 1, reply });
-                  void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true });
+                  if (attemptId && message.turnId) setPracticeAttempt?.(message.turnId, { attemptId, selfCheck: null });
+                  void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: message.turnId });
                 }}
                 onSelfCheck={(attemptId, gotIt) => {
+                  if (message.turnId) setPracticeAttempt?.(message.turnId, { attemptId, selfCheck: gotIt ? 'got_it' : 'missed' });
                   selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
                 }}
                 onHint={() =>
@@ -364,8 +353,6 @@ export default function ChatPage() {
                 ]}
                 answerCount={answerCount - 1}
                 onAsk={askNext}
-                onSelfCheck={selfCheck}
-                reply={selfCheck ? selfCheckFor?.reply : undefined}
                 onProgress={openPractice}
                 hasPractice={Boolean(practice)}
                 offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}

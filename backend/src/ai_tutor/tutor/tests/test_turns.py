@@ -1619,3 +1619,35 @@ async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model
     assert "hitting atoms" not in system and "hitting atoms" not in user
     assert "You have not seen their answer" in system
     assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model
+
+
+async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question_and_pages() -> None:
+    """Answering an earlier PracticeCard uses that turn's question and pages (and handles missing questions)."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, context=replace(ONLINE_POLICY.online.context, history_turns=3), prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(chat=AnsweredOnline("Inertia resists change.\n\nPractice question: What happens to an object at rest when no force acts on it?"), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await tutor.ask("What is the second law?")
+
+    turn = await tutor.service.start(tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest", keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id)
+    events = [e async for e in tutor.service.run(turn)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    req = tutor.chat.requests[-1]
+    assert req.online is not None
+    sys_msg, user_msg = (m.content for m in req.online.messages)
+    assert "What happens to an object at rest when no force acts on it?" in sys_msg and "What happens to an object at rest when no force acts on it?" in req.messages[1].content
+    assert "What is the SI unit of force?" not in sys_msg.split("<conversation_history>")[0]
+    assert "it stays at rest" not in sys_msg and "it stays at rest" not in user_msg and "it stays at rest" not in req.messages[1].content
+    assert "You have not seen their answer" in sys_msg
+
+    plain = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    plain_first = [e for e in await plain.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    plain.knowledge.passages = (SECOND_LAW,)
+    plain.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await plain.ask("What is the second law?")
+    plain_turn = await plain.service.start(plain.profile.profile_id, plain.session.session_id, "My answer: mass", keep_pages=True, practice_answer=True, practice_turn_id=plain_first.turn_id)
+    plain_events = [e async for e in plain.service.run(plain_turn)]
+    assert [p.chunk_id for p in next(e for e in plain_events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    assert "Explain the correct answer to that practice question" in plain.sent()[1]

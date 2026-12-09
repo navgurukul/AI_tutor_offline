@@ -24,6 +24,8 @@ filled into {interaction}, after the excerpts, where it is not cached. Its conte
 each paragraph whose field is empty, so an empty section costs no tokens.
 """
 
+import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -56,36 +58,11 @@ class TemplateSet:
     @classmethod
     def load(cls, name: str) -> "TemplateSet":
         folder = TEMPLATES / name
-
-        def read(part: str) -> str:
-            return (folder / f"{part}.txt").read_text(encoding="utf-8").rstrip("\n")
-
         try:
-            modules = folder / "modules.txt"
-            if modules.is_file():
-                listed = [
-                    line.strip()
-                    for line in modules.read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.lstrip().startswith("#")
-                ]
-                interactions = {
-                    path.stem: path.read_text(encoding="utf-8").strip()
-                    for path in sorted((folder / "interactions").glob("*.txt"))
-                }
-                templates = cls(
-                    name,
-                    "\n\n".join(
-                        reply_types(interactions) if module == _INTERACTIONS_MODULE
-                        else read(module)
-                        for module in listed
-                    ),
-                    read("context"),
-                    interactions,
-                    drops_empty=True,
-                    interactions_in_system=_INTERACTIONS_MODULE in listed,
-                )
+            if (folder / "modules.txt").is_file():
+                templates = cls.from_parts(name, PromptParts.read(name))
             else:
-                templates = cls(name, read("system"), read("context"))
+                templates = cls(name, _read_part(folder, "system"), _read_part(folder, "context"))
         except OSError as error:
             raise ProfileError(
                 f"prompts.template_set: no template set named {name!r}, or a file it lists "
@@ -93,6 +70,23 @@ class TemplateSet:
             ) from error
         templates.check()
         return templates
+
+    @classmethod
+    def from_parts(cls, name: str, parts: "PromptParts") -> "TemplateSet":
+        """A modular set from its parts, read from its folder or from the gateway's database.
+        Not checked: the caller calls check()."""
+        return cls(
+            name,
+            "\n\n".join(
+                reply_types(parts.interactions) if module == _INTERACTIONS_MODULE
+                else parts.parts[module]
+                for module in parts.modules
+            ),
+            parts.context,
+            dict(parts.interactions),
+            drops_empty=True,
+            interactions_in_system=_INTERACTIONS_MODULE in parts.modules,
+        )
 
     def check(self) -> None:
         """Refuses, at startup, a template naming a field no turn fills: otherwise every
@@ -123,6 +117,86 @@ class TemplateSet:
 
 
 _INTERACTIONS_MODULE = "@interactions"
+
+
+def _read_part(folder: Path, part: str) -> str:
+    return (folder / f"{part}.txt").read_text(encoding="utf-8").rstrip("\n")
+
+
+@dataclass(frozen=True)
+class PromptParts:
+    """A modular template set's fixed text, as its folder holds it: what the online prompt's
+    database row holds (tutor_prompt_versions, supabase/migrations/*_tutor_prompts.sql)."""
+
+    modules: tuple[str, ...]  # the system message's parts in order; "@interactions" included
+    parts: Mapping[str, str]  # each module but "@interactions" -> its text
+    context: str
+    interactions: Mapping[str, str]  # reply type -> its instructions
+
+    @classmethod
+    def read(cls, name: str) -> "PromptParts":
+        """From templates/<name>/, which has a modules.txt. Raises OSError for a missing file."""
+        folder = TEMPLATES / name
+        listed = tuple(
+            line.strip()
+            for line in (folder / "modules.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+        return cls(
+            modules=listed,
+            parts={
+                module: _read_part(folder, module)
+                for module in listed if module != _INTERACTIONS_MODULE
+            },
+            context=_read_part(folder, "context"),
+            interactions={
+                path.stem: path.read_text(encoding="utf-8").strip()
+                for path in sorted((folder / "interactions").glob("*.txt"))
+            },
+        )
+
+    def as_json(self) -> dict[str, object]:
+        return {
+            "modules": list(self.modules),
+            "parts": dict(self.parts),
+            "context": self.context,
+            "interactions": dict(self.interactions),
+        }
+
+    def sha256(self) -> str:
+        """The same for the same text however its JSON was ordered: the seed script stores it,
+        and the laptop checks what it fetched against it."""
+        canonical = json.dumps(
+            self.as_json(), sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def from_json(cls, value: object) -> "PromptParts":
+        """Raises ValueError unless `value` has as_json()'s shape, every module listed has a
+        part, and every text is a string."""
+        if not isinstance(value, Mapping):
+            raise ValueError("expected an object")  # noqa: TRY004 - one error for any bad shape
+        modules, parts = value.get("modules"), value.get("parts")
+        context, interactions = value.get("context"), value.get("interactions")
+        if not (
+            isinstance(modules, list) and modules
+            and all(isinstance(m, str) and m for m in modules)
+        ):
+            raise ValueError("modules: expected a list of names")
+        for label, texts in (("parts", parts), ("interactions", interactions)):
+            if not (
+                isinstance(texts, Mapping)
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in texts.items())
+            ):
+                raise ValueError(f"{label}: expected names and their texts")
+        if not isinstance(context, str) or not context:
+            raise ValueError("context: expected text")
+        assert isinstance(parts, Mapping) and isinstance(interactions, Mapping)
+        missing = [m for m in modules if m != _INTERACTIONS_MODULE and m not in parts]
+        if missing:
+            raise ValueError(f"parts: no text for {', '.join(missing)}")
+        return cls(tuple(modules), dict(parts), context, dict(interactions))
 
 
 def reply_types(interactions: Mapping[str, str]) -> str:

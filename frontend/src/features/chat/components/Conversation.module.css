@@ -561,7 +561,7 @@
 
 /* Modal scrim while listening: blurs the background above the docked mascot */
 .scrim {
-  position: fixed;
+  position: absolute;
   inset: 0 0 calc(410px * var(--mascot-scale, 0.7));
   z-index: 20;
   display: flex;

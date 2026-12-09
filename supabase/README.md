@@ -170,9 +170,43 @@ A wording change keeps the contract and reaches every laptop. A change that need
 (a new field, reply type or marker) is published under the next contract, which only laptops
 with that app get. Older laptops keep the newest version of their own contract.
 
+### Publishing a version
+
+Version 1 is the text bundled in the app (`templates/deepseek-v2/`). Change the text in Git first,
+so the repository and this table hold the same words, run the evals, then publish it with the
+service role key (Dashboard > Project Settings > API keys), kept in your shell only:
+
+```bash
+export SUPABASE_URL=https://<project-ref>.supabase.co
+export SUPABASE_SERVICE_ROLE_KEY=...
+cd backend
+
+uv run python -m ai_tutor.tools.publish_prompt status       # versions, and which one is live
+uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "Shorter teaching rules"
+uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # make it live
+```
+
+`publish` adds the folder's text as the next version number, and adds nothing when the newest
+version already holds the same text. `publish ... --activate` adds it and makes it live in one
+step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+
+Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
+
+```bash
+uv run python -m ai_tutor.tools.prompt_to_sql deepseek-v2 --version 2 --activate \
+    --notes "Shorter teaching rules" > /tmp/prompt-v2.sql
+```
+
+It is safe to run twice. Using a version number that already holds other text stops with an
+error.
+
+A version is never edited (a trigger refuses it; only `notes` may change). To change the
+wording, add the next version.
+
 ### Switching versions and going back
 
-Until the publishing tools arrive, in the SQL Editor:
+`publish_prompt activate deepseek-v2 1` goes back to version 1, and `publish_prompt off
+deepseek-v2` sends laptops back to the prompt bundled in their app. The same in SQL:
 
 ```sql
 -- Which version is live, and what exists

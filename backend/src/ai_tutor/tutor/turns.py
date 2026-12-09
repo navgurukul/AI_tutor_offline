@@ -96,6 +96,7 @@ from ai_tutor.tutor.prompts import (
     system_prefix,
 )
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
+from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
 
 logger = logging.getLogger(__name__)
@@ -308,6 +309,7 @@ class TurnService:
         turn_log: TurnLog | None = None,
         curriculum: Curriculum | None = None,
         memory: MemoryService | None = None,
+        online_prompts: OnlinePrompts | None = None,
     ) -> None:
         self._chat = chat
         self._curriculum = curriculum or Curriculum()
@@ -320,6 +322,9 @@ class TurnService:
         self._online_templates = (
             TemplateSet.load(policy.online.prompts.template_set) if policy.online else None
         )
+        # The online set fetched from the gateway when there is one (remote_prompts.py); the
+        # bundled one above otherwise, and whenever the fetched one is missing or refused.
+        self._online_prompts = online_prompts if self._online_templates is not None else None
         self._gate = asyncio.Lock()
         self._claimed: str | None = None  # the turn start() accepted and run() has not begun
         self._claimed_at = math.inf  # when start() accepted it; inf while start() still checks
@@ -643,7 +648,12 @@ class TurnService:
                 # for the app's buttons ("Tell me more about this."): their "this" is the lesson,
                 # never the practice question on the card under it.
                 # An older set has no <app_note>, and gets them in the question as before.
-                noted = _takes_app_note(self._online_templates)
+                # Read once, so the whole turn uses one version if a new one arrives meanwhile.
+                online_templates = (
+                    self._online_prompts.current() if self._online_prompts is not None
+                    else self._online_templates
+                )
+                noted = _takes_app_note(online_templates)
                 in_history = bool(
                     topic and self._policy.online is not None
                     and _in_history(topic, earlier, self._policy.online.context.history_turns)
@@ -699,13 +709,13 @@ class TurnService:
                     offline_student, notes, interaction, care=care, practice_open=practice_open,
                 )
                 online: _Prompt | None = None
-                if self._policy.online is not None and self._online_templates is not None:
+                if self._policy.online is not None and online_templates is not None:
                     # Both are built before the model is chosen: a few milliseconds, and the
                     # local model never waits for its own prompt when the online one fails.
                     # The online one leaves the laptop, so its question and history are redacted.
                     online = self._prompt(
                         self._policy.online,
-                        self._online_templates,
+                        online_templates,
                         past,
                         redact(online_question).text,
                         self._passages(self._policy.online, found, search, {}),

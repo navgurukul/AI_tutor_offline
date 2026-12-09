@@ -57,6 +57,7 @@ export function MessageComposer({
   const listening = transcriber.status !== 'idle';
   // The Your turn card's mic is listening: this one waits until it is done.
   const micBusy = busy || transcriber.micElsewhere;
+  // The card has its own mic for the answer, so this one is for a new question: it sinks and says so.
   const stepBack = quiet && !listening;
 
   const focusFieldEnd = () => {
@@ -169,7 +170,7 @@ export function MessageComposer({
           ? 'Finishing what you said…'
           : micBusy
             ? ''
-            : transcriber.error || 'Tap to speak';
+            : transcriber.error || (stepBack ? 'Ask something new' : 'Tap to speak');
 
   if (isEmpty) {
     return (
@@ -190,14 +191,16 @@ export function MessageComposer({
               </p>
             )}
           </div>
-          {listening && draft.trim() && (
-            <div className={`lead weight-medium ${styles.heard}`}>
-              <div className={styles.heardWords}>
-                <p>{draft}</p>
-              </div>
-            </div>
-          )}
         </div>
+
+        {/* What is heard, above the mascot: as every later question is shown. */}
+        {listening && draft.trim() && (
+          <div className={`${styles.scrim} ${styles.scrimEmpty}`}>
+            <div className={styles.heardCard}>
+              <p>{draft}</p>
+            </div>
+          </div>
+        )}
 
         {/* Mascot at bottom */}
         <div className={styles.mascotStage}>

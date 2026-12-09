@@ -1,45 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AboutReplyResult } from '../../api/types';
 import { InterestChoices, StyleChoices } from './AboutChoices';
-import FirstChat, { firstChatAsks } from './FirstChat';
+import { asksForPreferences } from '../chat/components/PreferencesNudge';
 import { FIRST_QUESTIONS } from './firstQuestions';
 import GetToKnowYou from './GetToKnowYou';
 import LearnedLine, { learnedText } from './LearnedLine';
 
 const none = () => undefined;
 const done = () => Promise.resolve();
-const read = () => Promise.resolve({} as AboutReplyResult);
 
-const firstChat = (ask: ('interests' | 'style')[]) =>
-  renderToStaticMarkup(
-    <FirstChat
-      name="Asha"
-      ask={ask}
-      classNum={8}
-      voiceOn={false}
-      onRead={read}
-      onDone={done}
-      onQuestion={done}
-    />,
-  );
-
-describe('FirstChat', () => {
-  it('asks what the student skipped as a plain question, with no options to tap', () => {
-    const html = firstChat(['interests', 'style']);
-    expect(html).toContain('Hi Asha! Before we start, what do you enjoy doing in your free time?');
-    // No hobby chips: the student types or speaks the answer.
-    expect(html).not.toContain('Football');
-    expect(html).not.toContain('What you enjoy');
-    expect(html).toContain('Skip for now');
-  });
-
-  it('asks only the style when the hobbies were given', () => {
-    const html = firstChat(['style']);
-    expect(html).toContain('do you like my answers short and quick, or step by step?');
-    expect(html).not.toContain('free time');
-  });
-
+describe('Preferences nudge', () => {
   it('never asks a student who skipped the personal questions what they enjoy or how to explain', () => {
     // Skipping means not telling the tutor either (privacy policy, "Your choices"; #32).
     const skipped = {
@@ -50,14 +20,14 @@ describe('FirstChat', () => {
       explainStyle: null,
       privacy: { version: '2026-11-25-draft', choice: 'skipped' as const, answeredAt: 0 },
     };
-    expect(firstChatAsks(skipped)).toEqual([]);
+    expect(asksForPreferences(skipped)).toBe(false);
     // Not answered yet counts the same.
-    expect(firstChatAsks({ ...skipped, privacy: null })).toEqual([]);
-    // Having said "I'm in", they are asked both, and only what is missing.
+    expect(asksForPreferences({ ...skipped, privacy: null })).toBe(false);
+    // Having said "I'm in" and picked nothing, they are asked; anything picked is enough.
     const agreed = { ...skipped, privacy: { ...skipped.privacy, choice: 'agreed' as const } };
-    expect(firstChatAsks(agreed)).toEqual(['interests', 'style']);
-    expect(firstChatAsks({ ...agreed, explainStyle: 'short' })).toEqual(['interests']);
-    expect(firstChatAsks({ ...agreed, hobbies: ['chess'] })).toEqual(['style']);
+    expect(asksForPreferences(agreed)).toBe(true);
+    expect(asksForPreferences({ ...agreed, explainStyle: 'short' })).toBe(false);
+    expect(asksForPreferences({ ...agreed, hobbies: ['chess'] })).toBe(false);
   });
 
   it('has starter questions for every class, from its books', () => {
@@ -138,14 +108,12 @@ describe('About me', () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>.*Cricket/);
     expect(html).toMatch(/aria-pressed="true"[^>]*>.*Sci-Fi/);
 
-    // Placeholders
-    expect(html).toContain('placeholder="Like astronomy or nature"');
-    expect(html).toContain('placeholder="Like origami or singing"');
-    expect(html).toContain('placeholder="Like chess or basketball"');
-    expect(html).toContain('placeholder="Like adventure or mystery"');
+    // Their own, one tap away in every group
+    expect(html.match(/Add Your Own/g)).toHaveLength(4);
 
-    // How do you like things explained?
-    expect(html).toContain('How do you like things explained?');
+    // How Should I Explain? Headed like the groups, and first
+    expect(html).toContain('How Should I Explain?');
+    expect(html.indexOf('How Should I Explain?')).toBeLessThan(html.indexOf('Interests'));
     expect(html).toMatch(/aria-pressed="true"[^>]*>🪜 Step by step/);
 
     // Save and Cancel buttons

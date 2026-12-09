@@ -110,9 +110,9 @@ The AI Tutor is made for students under 18. So:
 
 - **Skip the personal questions.** You can use the tutor without telling it what you enjoy or
   how you like things explained. Your answers are then not personalised.
-- **About me.** See, change or remove what the tutor remembers about you.
+- **My Preferences.** See, change or remove what the tutor remembers about you.
 - **Delete chats.** Delete any chat from your chat list.
-- **Delete your profile.** On the Privacy page. This deletes your profile, your chats and
+- **Delete your profile.** On the Account & Privacy page. This deletes your profile, your chats and
   everything the tutor remembers about you from this laptop. It cannot be undone.
 - **Ask us.** You can ask NavGurukul what it holds, ask for corrections or deletion, name
   someone to act for you, or complain, by writing to the address below. We reply within 7

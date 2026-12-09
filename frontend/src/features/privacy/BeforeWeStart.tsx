@@ -1,25 +1,23 @@
 import { useState } from 'react';
 import { answerPrivacy } from '../../api/endpoints/privacy';
-import Button from '../../shared/components/Button';
 import { toUserProfile } from '../profiles/profileApi';
 import { useProfileStore } from '../profiles/profileStore';
 import type { UserProfile } from '../profiles/profileTypes';
+import PrivacyChoices, { type PrivacyChoice } from './PrivacyChoices';
 import PrivacyPoints from './PrivacyPoints';
-import { PERSONAL_QUESTIONS, POLICY_VERSION } from './policy';
+import { POLICY_VERSION } from './policy';
 import styles from './Privacy.module.css';
-
-type Choice = 'agreed' | 'skipped';
 
 // "Before we start": the privacy points, shown before a profile's first chat and again whenever
 // the policy version changes. The student agrees to the personal questions or skips them; either
 // way they go on to the tutor, and the answer is saved on the profile with the version and date.
 export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
   const { replaceProfile } = useProfileStore();
-  const [saving, setSaving] = useState<Choice | null>(null);
+  const [saving, setSaving] = useState<PrivacyChoice | null>(null);
   const [failed, setFailed] = useState(false);
   const changed = profile.privacy !== null;
 
-  const answer = async (choice: Choice) => {
+  const answer = async (choice: PrivacyChoice) => {
     setSaving(choice);
     setFailed(false);
     try {
@@ -33,10 +31,10 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
 
   return (
     <div className={styles.page}>
-      <section className={styles.column} aria-labelledby="before-we-start">
+      <section className={`${styles.column} ${styles.wide}`} aria-labelledby="before-we-start">
         <header className={styles.header}>
           <h1 id="before-we-start" className={styles.title}>
-            {changed ? 'Our privacy promise has changed' : 'Before we start'}
+            {changed ? 'Our Privacy Promise Has Changed' : 'Before We Start'}
           </h1>
           <p className={styles.lead}>
             {changed
@@ -53,24 +51,7 @@ export default function BeforeWeStart({ profile }: { profile: UserProfile }) {
           </p>
         )}
 
-        <div className={styles.actions}>
-          <Button
-            busy={saving === 'agreed'}
-            disabled={saving === 'skipped'}
-            onClick={() => void answer('agreed')}
-          >
-            {PERSONAL_QUESTIONS.agree}
-          </Button>
-          <Button
-            variant="text"
-            busy={saving === 'skipped'}
-            disabled={saving === 'agreed'}
-            onClick={() => void answer('skipped')}
-          >
-            {PERSONAL_QUESTIONS.skip}
-          </Button>
-        </div>
-        <p className={styles.note}>{PERSONAL_QUESTIONS.note}</p>
+        <PrivacyChoices busy={saving} onPick={(choice) => void answer(choice)} />
       </section>
     </div>
   );

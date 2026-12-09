@@ -16,7 +16,8 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 |---|---|
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, and the `tutor_usage_last_30_days` view |
+| `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set and contract (`tutor_prompt_active`), 304 when the laptop already has it, `{"version": null}` when none is live |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -40,6 +41,7 @@ supabase db push                                    # creates the tables
 supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
 supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
 supabase functions deploy tutor-llm
+supabase functions deploy tutor-prompt
 ```
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
@@ -52,13 +54,14 @@ The same, without the CLI:
 1. **Tables.** SQL Editor → New query → paste all of
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
    `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
-   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`).
+   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`, then
+   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
-   for `tutor-llm` with `functions/tutor-llm/index.ts`. The names must be exactly these: they
-   are the laptops' URLs.
-4. **JWT verification off, for both functions.** Open each function → Details → turn off
+   for `tutor-llm` with `functions/tutor-llm/index.ts`, and for `tutor-prompt` with
+   `functions/tutor-prompt/index.ts`. The names must be exactly these: they are the laptops' URLs.
+4. **JWT verification off, for all three functions.** Open each function → Details → turn off
    "Enforce JWT verification" (or "Verify JWT") → save. Laptops send their own token, not a
    Supabase JWT, so with it on every request is refused with 401.
 

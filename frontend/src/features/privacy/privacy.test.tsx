@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { PrivacyChoices } from '../profiles/pages/CreateProfilePage';
 import { ProfileProvider } from '../profiles/profileStore';
 import type { UserProfile } from '../profiles/profileTypes';
 import BeforeWeStart from './BeforeWeStart';
+import PrivacyChoices from './PrivacyChoices';
 import { needsPrivacyAnswer, POLICY_TEXT, POLICY_VERSION } from './policy';
 
 const ASHA: UserProfile = {
@@ -51,24 +51,26 @@ describe('BeforeWeStart', () => {
   it('shows the points and both choices before the first chat', () => {
     const html = render(ASHA);
 
-    expect(html).toContain('Before we start');
+    expect(html).toContain('Before We Start');
     expect(html).toContain('Even better answers when you’re online');
     // Encouraging, and still plain about where online questions go.
     expect(html).toContain('DeepSeek’s computers are in China');
-    expect(html).toContain('I’m in');
-    expect(html).toContain('Let me explore first');
-    expect(html).toContain('Read the full policy');
+    expect(html).toContain('What would you like to do?');
+    expect(html).toContain('I’m In');
+    expect(html).toContain('Let Me Explore First');
+    expect(html).toContain('Read Full Policy');
   });
 
   it('offers the same choice, in the same words, as a profile is made (#49)', () => {
     // Every new student sees the profile's step 4; "Before we start" only older profiles.
-    const step = renderToStaticMarkup(<PrivacyChoices value={null} onPick={() => {}} />);
+    const step = renderToStaticMarkup(<PrivacyChoices onPick={() => {}} />);
     const gate = render(ASHA);
 
     for (const words of [
-      'I’m in',
-      'Let me explore first',
-      'Exploring first? You can still ask me anything, and tell me about yourself later',
+      'What would you like to do?',
+      'I’m In',
+      'Let Me Explore First',
+      'Exploring first? You can ask me anything, and tell me about yourself later from Account &amp; Privacy.',
     ]) {
       expect(step).toContain(words);
       expect(gate).toContain(words);
@@ -83,6 +85,6 @@ describe('BeforeWeStart', () => {
       privacy: { version: 'older', choice: 'agreed', answeredAt: 0 },
     });
 
-    expect(html).toContain('Our privacy promise has changed');
+    expect(html).toContain('Our Privacy Promise Has Changed');
   });
 });

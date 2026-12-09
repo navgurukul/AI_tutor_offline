@@ -1,9 +1,9 @@
-import { ArrowRight, BookOpen, WifiOff } from 'lucide-react';
+import { ArrowRight, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../../../shared/components/Button';
 import Mascot from '../../../shared/components/Mascot';
-import { APP_NAME } from '../../../shared/utils/config';
+import { APP_ICON, APP_NAME } from '../../../shared/utils/config';
 import WelcomeShelf from '../components/WelcomeShelf';
 import { useProfileStore } from '../profileStore';
 import styles from './WelcomePage.module.css';
@@ -56,7 +56,7 @@ export default function WelcomePage() {
 
   const brand = (
     <p className={`title ${styles.brand}`}>
-      <BookOpen aria-hidden="true" />
+      <img src={APP_ICON} alt="" />
       {APP_NAME}
     </p>
   );

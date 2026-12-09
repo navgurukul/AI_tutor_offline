@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: AI Tutor API
+  title: MITRA API
   version: 1.0.0-draft
-  summary: Local API between the AI Tutor window and the tutor-api backend.
+  summary: Local API between the MITRA window and the tutor-api backend.
   description: |
     Every endpoint is served on the loopback interface only, by the same process that serves the UI.
     Design-first contract: the FastAPI app must match this file (see docs/architecture/03-api-design.md §7).

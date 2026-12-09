@@ -1,4 +1,4 @@
-"""Starts the AI Tutor on a student's laptop: its models, then Ollama, then tutor-api, then the
+"""Starts MITRA on a student's laptop: its models, then Ollama, then tutor-api, then the
 app window.
 
 Interim launcher for test builds, until AITutor.exe (12) replaces it. It runs on the bundled
@@ -11,7 +11,7 @@ standard library. What it keeps from 12:
 - Closing the app window stops everything and gives the memory back (8 GB laptops).
 
 The installer carries no models. The first start downloads them (aitutor_models.py) and shows
-how far it got in the app window itself, on a "Getting the AI Tutor ready" page that this
+how far it got in the app window itself, on a "Getting MITRA ready" page that this
 launcher serves until tutor-api takes over the address (aitutor_setup.py), or in a small window
 without Chrome or Edge. An interrupted download carries on where it stopped at the next start.
 `--download-models` does the same with no window, for a script, or for Setup to run in the
@@ -83,6 +83,9 @@ SETTINGS = read_config("launcher.json")
 # UI shows, so a tester can say which build they used.
 BUILD_ID = str(read_config("build.json").get("commit", ""))
 NAME = SETTINGS.get("name", "AITutor")
+# What students see. NAME stays: it names the install, data and mutex, which upgrades keep.
+APP_NAME = "MITRA"
+APP_TITLE = "MITRA: My Interactive Tutor, Runs Anywhere"
 DATA = Path(
     os.environ.get("AITUTOR_DATA_DIR") or SETTINGS.get("data_dir") or local_app_data() / NAME
 )
@@ -319,7 +322,7 @@ def set_up_online_in_background() -> threading.Thread:
     """Registers this laptop if it is not yet (enroll) and checks its token (check_token), off
     the start: without internet a DNS lookup alone can hang for 10-15 s, beyond any timeout,
     and the splash must not wait for it. Online answers are optional, so nothing that goes wrong
-    here stops the AI Tutor: Ollama answers until it works."""
+    here stops MITRA: Ollama answers until it works."""
     def set_up() -> None:
         try:
             enroll()
@@ -459,7 +462,7 @@ def show_error(message: str) -> None:
     if WINDOWS:
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, text, "AI Tutor", 0x10)  # MB_ICONERROR
+        ctypes.windll.user32.MessageBoxW(None, text, APP_TITLE, 0x10)  # MB_ICONERROR
     else:
         print(text, file=sys.stderr)
 
@@ -655,16 +658,16 @@ def control_window() -> bool:
         root = tk.Tk()
     except tk.TclError:
         return False
-    root.title("AI Tutor")
+    root.title(APP_TITLE)
     root.resizable(False, False)
     frame = tk.Frame(root, padx=24, pady=18)
     frame.pack(fill="both", expand=True)
-    tk.Label(frame, text="AI Tutor is running", font=("Helvetica", 15, "bold")).pack(anchor="w")
+    tk.Label(frame, text=f"{APP_NAME} is running", font=("Helvetica", 15, "bold")).pack(anchor="w")
     tk.Label(frame, text="It opened in your browser. Close this window to stop it.").pack(
         anchor="w", pady=(4, 12))
     buttons = tk.Frame(frame)
     buttons.pack(anchor="e")
-    tk.Button(buttons, text="Open AI Tutor", command=lambda: webbrowser.open(APP_URL)).pack(
+    tk.Button(buttons, text=f"Open {APP_NAME}", command=lambda: webbrowser.open(APP_URL)).pack(
         side="left", padx=(0, 8))
     tk.Button(buttons, text="Stop", command=root.destroy).pack(side="left")
     root.protocol("WM_DELETE_WINDOW", root.destroy)
@@ -702,7 +705,7 @@ class Stack:
 
     def spawn(self, args: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen[bytes]:
         if self.stopping.is_set():  # a child started now would miss the closed job object
-            raise LaunchError("The AI Tutor is closing.")
+            raise LaunchError(f"{APP_NAME} is closing.")
         output = child_log(log_name)
         process = subprocess.Popen(
             args,
@@ -735,13 +738,13 @@ class Stack:
             "backend.stdio.log",
         )
         self.running["backend"] = process
-        wait_until_ready(f"{APP_URL}health", BACKEND_READY_S, process, "The AI Tutor")
+        wait_until_ready(f"{APP_URL}health", BACKEND_READY_S, process, APP_NAME)
 
     def start(self, status: Callable[[str], None]) -> None:
         for port in (OLLAMA_PORT, API_PORT):
             if port_in_use(port):
                 raise LaunchError(
-                    f"Another program is using port {port}. If another AI Tutor is open, close "
+                    f"Another program is using port {port}. If another {APP_NAME} is open, close "
                     "it; otherwise restart the laptop. Then try again."
                 )
         status("Starting the tutor model…")
@@ -889,7 +892,7 @@ class Quiet:
 
 
 class Window(Quiet):
-    """The small window shown while the AI Tutor gets ready. Just starting, it is a borderless
+    """The small window shown while MITRA gets ready. Just starting, it is a borderless
     box with a moving bar. When there is something to download it is an ordinary window, which
     the student can move aside or close: the bar shows how much has arrived, and Cancel, or
     closing it, keeps that for the next start. Its methods are called from the work thread and
@@ -903,7 +906,7 @@ class Window(Quiet):
         self.answer: list[bool] = []
         self.answered = threading.Event()
         self.since: tuple[float, int] | None = None
-        root.title("AI Tutor")
+        root.title(APP_TITLE)
         if downloading:
             root.protocol("WM_DELETE_WINDOW", self.cancel)
             with contextlib.suppress(tk.TclError):  # Windows only
@@ -914,7 +917,7 @@ class Window(Quiet):
         frame = tk.Frame(root, bg="white", padx=28, pady=22, highlightbackground="#d0d7de",
                          highlightthickness=0 if downloading else 1)
         frame.pack(fill="both", expand=True)
-        tk.Label(frame, text="AI Tutor", bg="white", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        tk.Label(frame, text=APP_NAME, bg="white", font=("Segoe UI", 16, "bold")).pack(anchor="w")
         self.message = tk.StringVar(value="Starting…")
         tk.Label(frame, textvariable=self.message, bg="white", font=("Segoe UI", 10),
                  wraplength=self.WIDTH, justify="left").pack(anchor="w", pady=(6, 12))
@@ -964,7 +967,7 @@ class Window(Quiet):
         detail = self.describe(report, now)
 
         def change() -> None:
-            self.message.set("Getting the AI Tutor ready. The first start downloads what it "
+            self.message.set(f"Getting {APP_NAME} ready. The first start downloads what it "
                              "needs, once; after that it works without internet.")
             self.bar.stop()
             self.bar.configure(mode="determinate",
@@ -1151,7 +1154,7 @@ def get_ready_in_window(stack: Stack, browser: Path, state: setup.SetupState,
     def work() -> None:
         try:
             get_models(page)
-            page.status("Starting the AI Tutor…")
+            page.status(f"Starting {APP_NAME}…")
             server.stop()  # tutor-api takes the address; the page waits for its /health
             stack.start(page.status)
         except BaseException as error:  # noqa: BLE001 (raised again on the main thread)
@@ -1219,7 +1222,7 @@ def run(no_browser: bool) -> int:
         return 1
     except Exception as error:
         log.exception("launcher failed")
-        show_error(f"The AI Tutor could not start ({type(error).__name__}).")
+        show_error(f"{APP_NAME} could not start ({type(error).__name__}).")
         return 1
     finally:
         stack.stop()
@@ -1319,7 +1322,7 @@ def check_ollama(with_chat_model: bool) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Starts the AI Tutor.")
+    parser = argparse.ArgumentParser(description=f"Starts {APP_NAME}.")
     parser.add_argument("--check", action="store_true", help="verify the install and exit")
     parser.add_argument("--models", action="store_true",
                         help="with --check, also verify that the downloaded models are in place")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts AI Tutor on macOS, Windows or Linux: Ollama (if it isn't running), the backend, and the
+# Starts MITRA on macOS, Windows or Linux: Ollama (if it isn't running), the backend, and the
 # app. Run ./scripts/setup.sh once first. Ctrl+C stops everything this script started.
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 set -euo pipefail
@@ -39,7 +39,7 @@ started=()
 stop_all() {
   trap - EXIT INT TERM
   if ((${#started[@]})); then
-    printf '\nStopping AI Tutor...\n'
+    printf '\nStopping MITRA...\n'
     for pid in "${started[@]}"; do
       if [[ "$os" == "Windows" ]]; then
         # Git Bash's kill doesn't reach the Windows programs a process started (Python under
@@ -127,7 +127,7 @@ fi
 cd "$frontend"
 if [[ "$os" != "Linux" && -n "$(find_chrome)" ]]; then
   # A Chrome app window with no browser bars, as students will see it.
-  echo "    AI Tutor opens in its own window  (Ctrl+C here to stop)"
+  echo "    MITRA opens in its own window  (Ctrl+C here to stop)"
   pnpm dev:borderless
   exit 0
 fi
@@ -136,5 +136,5 @@ pnpm dev &
 started+=($!)
 wait_for "$app" 30 "The app" "this window"
 open_url "$app"
-echo "    AI Tutor is at $app  (Ctrl+C to stop)"
+echo "    MITRA is at $app  (Ctrl+C to stop)"
 wait

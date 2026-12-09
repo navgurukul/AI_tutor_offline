@@ -322,33 +322,11 @@
   }
 }
 
-/* What the mic has heard, on the lilac of the message it will become. As
-   wide as its words, never stretched. */
-.heard {
-  max-width: 100%;
-  padding: var(--space-l) var(--space-2xl);
-  border-radius: var(--radius-l);
-  background: var(--purple-tint);
-  color: var(--ink);
-  text-align: center;
-  overflow-wrap: anywhere;
-  animation: popUp 300ms var(--spring-pop) both;
-}
-
 @keyframes popUp {
   from {
     opacity: 0;
     transform: translateY(10px) scale(0.96);
   }
-}
-
-/* Two lines at most. Once a long transcript fills both, the newest words
-   stay in view and the oldest slide out above. */
-.heardWords {
-  display: flex;
-  flex-direction: column-reverse;
-  max-height: calc(var(--lead-size, 20px) * var(--lead-line, 28px) * 2);
-  overflow: hidden;
 }
 
 .micBlock {
@@ -376,14 +354,22 @@
 
 /* Messages. Positioned so hidden screen reader text stays inside the
    scroller instead of stretching the page, and a scroll that reaches either
-   end stops here rather than moving the page. */
+   end stops here rather than moving the page. Messages fade out at its top and bottom edges, over
+   the mascot below, rather than being cut off; the padding keeps an end message clear of a fade. */
 .scroller {
   position: relative;
   flex: 1;
   min-height: 0;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-8);
   overflow-y: auto;
   overscroll-behavior: contain;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--space-4),
+    #000 calc(100% - var(--space-8)),
+    transparent
+  );
 }
 
 .column {
@@ -415,6 +401,7 @@
   pointer-events: none;
   overflow: visible;
   z-index: 1;
+  transition: transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
 .dockControls {
@@ -427,7 +414,7 @@
   align-items: center;
   gap: var(--space-xs);
   z-index: 2;
-  transition: opacity var(--motion);
+  transition: opacity var(--motion), transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
 .dockControls .micBlock {
@@ -456,11 +443,30 @@
   outline-color: var(--white);
 }
 
-/* The Your turn card is waiting for an answer: the dock steps back so the card leads. It still
-   works, and hover or keyboard focus shows it as normal. */
+/* The Your turn card is waiting for an answer: the dock steps back so the card and its own mic
+   lead. The mascot sinks part way and its mic fades, captioned "Ask something new"; it still
+   works, and hover or keyboard focus brings it back up as normal. */
+.dockBody.quiet .dockMascot {
+  transform: translateX(-50%) translateY(calc(60px * var(--mascot-scale, 0.7)));
+}
+
+.dockBody.quiet .dockControls {
+  transform: translateY(calc(60px * var(--mascot-scale, 0.7)));
+}
+
 .dockBody.quiet .dockControls,
 .dock.quiet .voice {
   opacity: 0.4;
+}
+
+.dockBody.quiet:hover .dockMascot,
+.dockBody.quiet:focus-within .dockMascot {
+  transform: translateX(-50%);
+}
+
+.dockBody.quiet:hover .dockControls,
+.dockBody.quiet:focus-within .dockControls {
+  transform: none;
 }
 
 .dockBody.quiet:hover .dockControls,
@@ -570,6 +576,11 @@
   animation: appear var(--t-fade, 160ms) var(--ease-ui) both;
 }
 
+/* The same, over an empty chat: its mascot stands taller than the docked one. */
+.scrimEmpty {
+  inset: 0 0 calc(425px * var(--mascot-scale, 1));
+}
+
 .heardCard {
   width: fit-content;
   max-width: var(--column-max);
@@ -603,4 +614,11 @@
   max-width: 100%;
   margin-top: var(--space-s);
   color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockMascot,
+  .dockControls {
+    transition: opacity var(--motion);
+  }
 }

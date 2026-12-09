@@ -1,5 +1,14 @@
 import { ArrowLeft, ArrowRight, Dices } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../../../shared/components/Button';
 import { ClassChip } from '../../../shared/components/Chip';
@@ -13,10 +22,11 @@ import Mascot, { type MascotMood } from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { useTimeline } from '../../../shared/hooks/useTimeline';
 import { useStageFit } from '../../../shared/hooks/useStageFit';
-import { PersonalizationChoices, StyleChoices } from '../../practice/AboutChoices';
+import { ExplainGroup, PersonalizationChoices } from '../../practice/AboutChoices';
 import { answerPrivacy } from '../../../api/endpoints/privacy';
+import PrivacyChoices, { type PrivacyChoice } from '../../privacy/PrivacyChoices';
 import PrivacyPoints from '../../privacy/PrivacyPoints';
-import { PERSONAL_QUESTIONS, POLICY_VERSION } from '../../privacy/policy';
+import { POLICY_VERSION } from '../../privacy/policy';
 import { toUserProfile } from '../profileApi';
 import { useProfileStore } from '../profileStore';
 import { classNums, type ClassNum, type ExplainStyle } from '../profileTypes';
@@ -27,26 +37,75 @@ const titles = [
   'Pick a Name',
   'Pick Your Class',
   'Before We Start',
-  'What Do You Enjoy?',
-  'How Should I Explain?',
+  'Tell Me About You',
 ];
 const prompts = [
   'Choose your avatar.',
   'Pick a name. This is what I will call you.',
   'Pick your class.',
   'Before we start, here is what happens to what you tell me.',
-  'What do you enjoy doing? Pick as many as you like, or skip.',
-  'Do you like answers short and quick, or step by step?',
+  'How should I explain, and what do you enjoy? Pick any, or skip.',
 ];
-// Step 4 is the privacy points: agreeing goes on to the personal questions (what they enjoy, how
-// to explain), each of which can be skipped too: the first chat asks them then (FirstChat
-// firstChatAsks). Skipping the personal questions makes step 4 the last, and the first chat
-// asks neither (privacy policy, "Your choices"; #32).
+// Step 4 is the privacy points, answered with one tap: agreeing goes on to the personal questions
+// (how to explain, what they enjoy) on one screen, which can be skipped too: the mascot then asks
+// for them over My Preferences in the chat (PreferencesNudge). Exploring first makes the profile
+// there and then, and nothing asks for them (privacy policy, "Your choices"; #32).
 const PRIVACY_STEP = 4;
-const ENJOY_STEP = 5;
-const STYLE_STEP = 6;
+const ABOUT_STEP = 5;
 const STEPS = titles.length;
-type PrivacyChoice = 'agreed' | 'skipped';
+// Space kept between a step's last line and the top of the seated avatar, when the mascot sinks.
+const SINK_GAP = 24;
+// At its lowest the mascot still shows its eyes and smile: the face ends about this far down its
+// height (viewBox 428 tall, face to y 190, a little room under it).
+const FACE_BOTTOM = 205 / 428;
+
+/**
+ * How far the mascot sinks so it clears the step's content, and the space the step keeps free under
+ * it (floor) so it never runs behind the mascot at its lowest. No sink when the content ends well
+ * above the seated avatar, more on a short screen or a big zoom, down to where only the avatar and
+ * the mascot's face show; past that the step scrolls. Measured from layout, not from the moving
+ * mascot, on each step and whenever the content or the window changes.
+ */
+function useMascotSink(
+  step: number | null,
+  content: RefObject<HTMLElement | null>,
+  stage: RefObject<HTMLElement | null>,
+  head: RefObject<HTMLElement | null>,
+): { sink: number; floor: number } {
+  const [sink, setSink] = useState(0);
+  const [floor, setFloor] = useState(0);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (step === null || !el) {
+      setSink(0);
+      return;
+    }
+    const measure = () => {
+      const box = stage.current;
+      if (!box) return;
+      // Layout positions: offsetTop and offsetHeight leave the stage's transform out.
+      const stageTop = window.innerHeight - box.offsetHeight;
+      const top = stageTop + (head.current?.offsetTop ?? 0);
+      const lowest = box.offsetHeight * (1 - FACE_BOTTOM);
+      // Where the avatar's top is with the mascot at its lowest, and the room left under it.
+      setFloor(Math.round(window.innerHeight - (top + lowest) + SINK_GAP));
+      const need = el.getBoundingClientRect().bottom + SINK_GAP - top;
+      setSink(Math.round(Math.min(Math.max(need, 0), lowest)));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    // Again once the step has faded in, as it rises into place.
+    el.addEventListener('animationend', measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      watch.disconnect();
+      el.removeEventListener('animationend', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [step, content, stage, head]);
+  return { sink, floor };
+}
 
 export default function CreateProfilePage() {
   const { profiles, addProfile, replaceProfile } = useProfileStore();
@@ -72,12 +131,6 @@ export default function CreateProfilePage() {
   const lastStep = privacy === 'skipped' ? PRIVACY_STEP : STEPS;
   const pips = Array.from({ length: lastStep }, (_, i) => i + 1);
 
-  const hasPreferences =
-    interests.length > 0 ||
-    hobbies.length > 0 ||
-    favouriteGames.length > 0 ||
-    moviePreferences.length > 0;
-
   const [rolling, setRolling] = useState(false);
   const [dice, setDice] = useState(0);
   const [books, setBooks] = useState(0);
@@ -86,9 +139,22 @@ export default function CreateProfilePage() {
   const [mascotMood, setMascotMood] = useState<MascotMood>('idle');
   const [bubble, setBubble] = useState<{ text: string; n: number; targetId?: string } | null>(null);
   const options = useRef(new Map<string, HTMLElement>());
+  const stepBox = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const seated = useRef<HTMLDivElement>(null);
+  const sinks = step === PRIVACY_STEP || step === ABOUT_STEP;
+  const { sink, floor } = useMascotSink(sinks ? step : null, stepBox, stage, seated);
 
   const acts = useRef(0);
   const nextAct = (kind: AvatarAct['kind']): AvatarAct => ({ kind, n: ++acts.current });
+
+  // Something picked on "Tell me about you": Start Learning keeps it; with nothing, only Skip.
+  const picked =
+    style !== null ||
+    interests.length > 0 ||
+    hobbies.length > 0 ||
+    favouriteGames.length > 0 ||
+    moviePreferences.length > 0;
 
   const taken = profiles.map((p) => p.name);
   const nameTaken = taken.some((other) => sameName(other, name));
@@ -99,9 +165,7 @@ export default function CreateProfilePage() {
         ? cleanName(name) !== '' && !nameTaken && !rolling
         : step === 3
           ? classNum !== undefined
-          : step === PRIVACY_STEP
-            ? privacy !== null
-            : true; // optional steps
+          : step === ABOUT_STEP && picked; // the privacy step goes on from its own two buttons
 
   const animal = animalId ? animalOf(animalId) : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -199,40 +263,55 @@ export default function CreateProfilePage() {
     }
   }
 
-  async function next(event: FormEvent) {
+  function next(event: FormEvent) {
     event.preventDefault();
     if (!canGoOn || saving || isLeaving) return;
-
-    if (step < lastStep) {
-      setStep(step + 1);
-      return;
+    if (step + 1 === PRIVACY_STEP) {
+      // Its mascot sinks: a bubble left from the class step would sit over the points.
+      cancel('bubble');
+      setBubble(null);
     }
+    if (step < PRIVACY_STEP) setStep(step + 1);
+    else if (step === ABOUT_STEP) void finish('agreed', true);
+  }
 
+  // One tap on "Before we start": I'm in goes on to the personal questions; exploring first
+  // makes the profile now.
+  function answer(choice: PrivacyChoice) {
+    if (saving || isLeaving) return;
+    setPrivacy(choice);
+    if (choice === 'agreed') {
+      cheer(900);
+      setStep(ABOUT_STEP);
+    } else {
+      void finish('skipped', false);
+    }
+  }
+
+  // Makes the profile and goes to the chat. What was picked on "Tell me about you" is kept only
+  // when they go on with it, not when they skip it or explore first.
+  async function finish(choice: PrivacyChoice, keep: boolean) {
     if (!animalId || !classNum) return;
 
     setSaving(true);
     cancel('bubble');
     setBubble(null);
     setIsLeaving(true);
-    // Picked before going back and skipping the personal questions: not kept.
-    const skipped = privacy === 'skipped';
     try {
       const created = await addProfile({
         name: cleanName(name),
         animalId,
         classNum,
-        interests: skipped ? [] : interests,
-        hobbies: skipped ? [] : hobbies,
-        favouriteGames: skipped ? [] : favouriteGames,
-        moviePreferences: skipped ? [] : moviePreferences,
-        explainStyle: skipped ? null : style,
+        interests: keep ? interests : [],
+        hobbies: keep ? hobbies : [],
+        favouriteGames: keep ? favouriteGames : [],
+        moviePreferences: keep ? moviePreferences : [],
+        explainStyle: keep ? style : null,
       });
       // The privacy answer, so "Before we start" is not shown again before the first chat.
       // What was not picked here the first chat asks, if they agreed.
       replaceProfile(
-        toUserProfile(
-          await answerPrivacy(created.id, { version: POLICY_VERSION, choice: privacy ?? 'agreed' }),
-        ),
+        toUserProfile(await answerPrivacy(created.id, { version: POLICY_VERSION, choice })),
       );
       window.setTimeout(() => {
         navigate('/chat', { state: { arrive: 'onboarding' } });
@@ -243,10 +322,22 @@ export default function CreateProfilePage() {
     }
   }
 
+  // Next, under the step's choice (40px below it), not on the mascot.
+  const nextButton = (
+    <button
+      type="submit"
+      className={[styles.next, canGoOn && !saving && styles.nextOn].filter(Boolean).join(' ')}
+      disabled={!canGoOn || saving}
+    >
+      Next
+      <ArrowRight aria-hidden="true" />
+    </button>
+  );
+
   return (
     <main
       className={[styles.onboarding, isLeaving && styles.leaving].filter(Boolean).join(' ')}
-      style={{ '--stage-fit': fit } as CSSProperties}
+      style={{ '--stage-fit': fit, '--sink-floor': `${floor}px` } as CSSProperties}
       data-inspect="Onboarding"
     >
       <button
@@ -290,36 +381,38 @@ export default function CreateProfilePage() {
         {step === PRIVACY_STEP && (
           <p className={styles.intro}>Here is what happens to what you tell me</p>
         )}
-        {step === ENJOY_STEP && (
-          <p className={styles.intro}>I use it for examples. You can skip this</p>
+        {step === ABOUT_STEP && (
+          <p className={styles.intro}>I use it for examples. Pick any, or skip</p>
         )}
-        {step === STYLE_STEP && <p className={styles.intro}>You can skip this too</p>}
       </header>
 
       <form id="create-profile-form" className={styles.form} onSubmit={next}>
         {step === 1 && (
-          <div className={styles.animals} role="group" aria-label="Avatars">
-            {animals.map((option, index) => {
-              const picked = option.id === animalId;
-              return (
-                <AvatarOption
-                  key={option.id}
-                  ref={(el: HTMLButtonElement | null) => {
-                    if (el) options.current.set(option.id, el);
-                    else options.current.delete(option.id);
-                  }}
-                  className={styles.option}
-                  style={{ '--index': index } as CSSProperties}
-                  animal={option}
-                  selected={picked}
-                  mood={picked ? gridMood : 'idle'}
-                  act={picked ? gridAct : undefined}
-                  gaze={{ ampX: 4, ampY: 3.5, reach: 220, active: true }}
-                  tabIndex={0}
-                  onClick={() => pickAnimal(option.id)}
-                />
-              );
-            })}
+          <div className={styles.stepColumn} key="avatar">
+            <div className={styles.animals} role="group" aria-label="Avatars">
+              {animals.map((option, index) => {
+                const picked = option.id === animalId;
+                return (
+                  <AvatarOption
+                    key={option.id}
+                    ref={(el: HTMLButtonElement | null) => {
+                      if (el) options.current.set(option.id, el);
+                      else options.current.delete(option.id);
+                    }}
+                    className={styles.option}
+                    style={{ '--index': index } as CSSProperties}
+                    animal={option}
+                    selected={picked}
+                    mood={picked ? gridMood : 'idle'}
+                    act={picked ? gridAct : undefined}
+                    gaze={{ ampX: 4, ampY: 3.5, reach: 220, active: true }}
+                    tabIndex={0}
+                    onClick={() => pickAnimal(option.id)}
+                  />
+                );
+              })}
+            </div>
+            {nextButton}
           </div>
         )}
 
@@ -350,6 +443,7 @@ export default function CreateProfilePage() {
                 Surprise Me
               </Button>
             </div>
+            {nextButton}
           </div>
         )}
 
@@ -366,58 +460,77 @@ export default function CreateProfilePage() {
               ))}
             </div>
             <p className={`caption ${styles.helper}`}>Your teacher can change this later</p>
+            {nextButton}
           </div>
         )}
 
         {step === PRIVACY_STEP && (
-          <div className={styles.privacyStep} key="privacy">
-            {/* Only the points scroll: the choice stays in view above the mascot. */}
+          <div className={styles.privacyStep} key="privacy" ref={stepBox}>
+            {/* Only the points scroll, on a short screen: the choice always shows. */}
             <div className={styles.privacyScroll}>
-              <PrivacyPoints />
+              <PrivacyPoints centered />
             </div>
-            <PrivacyChoices
-              value={privacy}
-              onPick={(choice) => {
-                setPrivacy(choice);
-                if (choice === 'agreed') cheer(900);
-              }}
-            />
+            <PrivacyChoices busy={saving ? privacy : null} onPick={answer} />
           </div>
         )}
 
-        {step === ENJOY_STEP && (
-          <div className={styles.preferencesStep} key="preferences">
-            <PersonalizationChoices
-              interests={interests}
-              hobbies={hobbies}
-              favouriteGames={favouriteGames}
-              moviePreferences={moviePreferences}
-              onChangeInterests={setInterests}
-              onChangeHobbies={setHobbies}
-              onChangeFavouriteGames={setFavouriteGames}
-              onChangeMoviePreferences={setMoviePreferences}
-            />
-          </div>
-        )}
-
-        {step === STYLE_STEP && (
-          <div className={styles.aboutStep} key="style">
-            <StyleChoices
-              value={style}
-              onPick={(picked) => {
-                setStyle(picked === style ? null : picked);
-                if (picked !== style) cheer(900);
-              }}
-            />
-            <p className={`caption ${styles.helper}`}>You can change these later in About me</p>
+        {step === ABOUT_STEP && (
+          <div className={styles.aboutStep} key="about" ref={stepBox}>
+            {/* Only this scrolls, and only on a short screen, fading out above the buttons. */}
+            <div className={styles.aboutScroll}>
+              <ExplainGroup
+                value={style}
+                onPick={(picked) => {
+                  setStyle(picked === style ? null : picked);
+                  if (picked !== style) cheer(900);
+                }}
+              />
+              <PersonalizationChoices
+                interests={interests}
+                hobbies={hobbies}
+                favouriteGames={favouriteGames}
+                moviePreferences={moviePreferences}
+                onChangeInterests={setInterests}
+                onChangeHobbies={setHobbies}
+                onChangeFavouriteGames={setFavouriteGames}
+                onChangeMoviePreferences={setMoviePreferences}
+                className={styles.aboutGroups}
+              />
+              <p className={`caption ${styles.helper}`}>You can change these later in My Preferences</p>
+            </div>
+            <div className={styles.aboutActions}>
+              <Button
+                variant="text"
+                disabled={saving}
+                onClick={() => void finish('agreed', false)}
+              >
+                Skip
+              </Button>
+              <Button type="submit" busy={saving} disabled={!picked}>
+                Start Learning
+                <ArrowRight aria-hidden="true" />
+              </Button>
+            </div>
           </div>
         )}
       </form>
 
       {/* Mascot & Seated Avatar Stage at bottom */}
-      <div className={styles.mascotStage}>
+      {/* On "Before we start" and "Tell me about you" the mascot sinks just enough to clear what
+          is there (useMascotSink); on the avatar step it sits a little lower too. */}
+      <div
+        ref={stage}
+        className={[
+          styles.mascotStage,
+          step === 1 && styles.mascotDown,
+          sinks && styles.mascotSunk,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={sinks ? ({ '--mascot-sink': `${sink}px` } as CSSProperties) : undefined}
+      >
         {animal && step > 1 && (
-          <div className={styles.seatedHead} key={step}>
+          <div className={styles.seatedHead} key={step} ref={seated}>
             <Figure animal={animal} badge={false} />
           </div>
         )}
@@ -432,21 +545,6 @@ export default function CreateProfilePage() {
           <ClassBooks classNum={classNum} shown={step === 3 && books > 0} bump={books} />
         )}
       </div>
-
-      {/* Next / Start Learning on the mascot's body */}
-      <button
-        type="submit"
-        form="create-profile-form"
-        className={[styles.next, canGoOn && !saving && styles.nextOn].filter(Boolean).join(' ')}
-        disabled={!canGoOn || saving}
-      >
-        {step === lastStep
-          ? 'Start Learning'
-          : step === ENJOY_STEP
-            ? (hasPreferences ? 'Continue' : 'Skip')
-            : 'Next'}
-        <ArrowRight aria-hidden="true" />
-      </button>
 
       {bubble && (
         <SpeechBubble
@@ -474,37 +572,5 @@ export default function CreateProfilePage() {
         </SpeechBubble>
       )}
     </main>
-  );
-}
-
-/** Step 4's choice, picked and then confirmed with Next. In the words "Before we start" uses
- * (PERSONAL_QUESTIONS), so the two screens cannot drift apart again (#49). */
-export function PrivacyChoices({
-  value,
-  onPick,
-}: {
-  value: PrivacyChoice | null;
-  onPick: (choice: PrivacyChoice) => void;
-}) {
-  return (
-    <>
-      <div className={styles.privacyChoices} role="group" aria-label="Personal questions">
-        <Button
-          variant={value === 'agreed' ? 'primary' : 'ghost'}
-          aria-pressed={value === 'agreed'}
-          onClick={() => onPick('agreed')}
-        >
-          {PERSONAL_QUESTIONS.agree}
-        </Button>
-        <Button
-          variant={value === 'skipped' ? 'primary' : 'ghost'}
-          aria-pressed={value === 'skipped'}
-          onClick={() => onPick('skipped')}
-        >
-          {PERSONAL_QUESTIONS.skip}
-        </Button>
-      </div>
-      <p className={`caption ${styles.helper} ${styles.privacyNote}`}>{PERSONAL_QUESTIONS.note}</p>
-    </>
   );
 }

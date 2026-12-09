@@ -57,7 +57,7 @@ describe('ChatHistoryList', () => {
 });
 
 describe('ChatSidebar', () => {
-  it('highlights the active chat and does not highlight What I enjoy when preferences view is closed', () => {
+  it('highlights the active chat and does not highlight My Preferences when preferences view is closed', () => {
     const html = renderToStaticMarkup(
       <ChatSidebar
         profile={mockProfile}
@@ -69,11 +69,11 @@ describe('ChatSidebar', () => {
     );
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('What is inertia?');
-    expect(html).toContain('What I enjoy');
-    expect(html).not.toContain('aboutMeActive');
+    expect(html).toContain('My Preferences');
+    expect(html).not.toContain('footerLinkActive');
   });
 
-  it('removes highlight from active chat and highlights What I enjoy pill when isPreferencesOpen is true', () => {
+  it('removes highlight from active chat and highlights My Preferences pill when isPreferencesOpen is true', () => {
     const html = renderToStaticMarkup(
       <ChatSidebar
         profile={mockProfile}
@@ -85,8 +85,8 @@ describe('ChatSidebar', () => {
     );
     // Active chat highlight removed
     expect(html).not.toContain('aria-current="page"');
-    // What I enjoy has active class
-    expect(html).toContain('What I enjoy');
-    expect(html).toContain('aboutMeActive');
+    // My Preferences has active class
+    expect(html).toContain('My Preferences');
+    expect(html).toContain('footerLinkActive');
   });
 });

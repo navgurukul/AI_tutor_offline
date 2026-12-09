@@ -9,6 +9,49 @@
   background: var(--white);
 }
 
+/* Voice On, hovered: the sound waves pulse out from the speaker, one after the other. */
+.voice:not(.voiceOff):hover svg path:nth-child(2) {
+  animation: wave 900ms var(--ease-ui) infinite;
+}
+
+.voice:not(.voiceOff):hover svg path:nth-child(3) {
+  animation: wave 900ms var(--ease-ui) 150ms infinite;
+}
+
+/* Voice Off, hovered: the cross gives a small wiggle. */
+.voiceOff:hover svg path:nth-child(n + 2) {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shake 360ms var(--ease-ui);
+}
+
+@keyframes wave {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes shake {
+  25% {
+    transform: rotate(-8deg);
+  }
+  75% {
+    transform: rotate(8deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speeds,
+  .voice:hover svg,
+  .voice:hover svg path {
+    animation: none;
+  }
+}
+
 .speeds {
   display: flex;
   gap: var(--space-1);
@@ -17,6 +60,32 @@
   border: var(--border-1) solid var(--gray-300);
   border-radius: var(--radius-pill);
   background: var(--white);
+  animation: speedsIn 220ms var(--ease-ui) both;
+}
+
+@keyframes speedsIn {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+/* What the two choices are about: the speed of the voice. */
+.speedLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  color: var(--gray-700);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  font-weight: var(--weight-bold);
+}
+
+.speedLabel svg {
+  width: var(--icon-16, 16px);
+  height: var(--icon-16, 16px);
 }
 
 .speed {
@@ -28,7 +97,7 @@
   font-family: var(--font-text);
   font-size: var(--text-sm-size);
   line-height: var(--text-sm-line);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-regular, 400);
   transition: transform var(--motion), opacity var(--motion);
 }
 
@@ -46,4 +115,5 @@
 .selected:active {
   background: var(--lilac);
   color: var(--purple-dark);
+  font-weight: var(--weight-bold);
 }

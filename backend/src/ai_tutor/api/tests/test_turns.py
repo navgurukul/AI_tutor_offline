@@ -569,3 +569,24 @@ def test_answer_completed_carries_the_cited_pages_only_when_the_answer_named_the
     assert wire(None)["sources"] is None  # keep retrieval.completed's
     assert wire(())["sources"] == []
     assert [s["heading"] for s in wire((page,))["sources"]] == ["Force"]
+
+
+def test_make_it_simpler_on_an_earlier_turn_uses_its_sources(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    first = ask(client, profile_id, session_id, "What is inertia?", accept="application/json").json()
+    second = ask(client, profile_id, session_id, "What is friction?", accept="application/json").json()
+    assert second["turn_id"] != first["turn_id"]
+
+    simpler = client.post(
+        turns_url(profile_id, session_id),
+        json={
+            "question": "Can you explain this simpler?",
+            "input_mode": "text",
+            "keep_pages": True,
+            "simplify_turn_id": first["turn_id"],
+        },
+        headers={"Accept": "application/json"},
+    )
+    assert simpler.status_code == 200
+    assert simpler.json()["sources"] == first["sources"]

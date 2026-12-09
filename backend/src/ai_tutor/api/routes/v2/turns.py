@@ -345,6 +345,7 @@ async def _ask(
         body.subject,
         keep_pages=body.keep_pages,
         practice_answer=body.practice_answer,
+        simplify_turn_id=body.simplify_turn_id,
     )
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))

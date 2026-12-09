@@ -1324,6 +1324,12 @@ components:
         subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
         keep_pages: { type: boolean, default: false, description: "Answer from the textbook pages of the question this one follows, without searching again (the app's buttons)." }
         practice_answer: { type: boolean, default: false, description: "The student's answer to the last practice question: the tutor explains the right answer, without saying right or wrong." }
+        simplify_turn_id:
+          anyOf:
+            - { $ref: '#/components/schemas/HexId' }
+            - { type: 'null' }
+          default: null
+          description: "Turn id of the assistant answer the student asked to make simpler. Reuses that turn's pages and simplifies that specific answer."
 
     Source:
       type: object

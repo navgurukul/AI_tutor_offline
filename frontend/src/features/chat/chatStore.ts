@@ -108,6 +108,8 @@ export interface AskOptions {
   keepPages?: boolean;
   // The student's answer to the last practice question: the tutor explains, with no verdict.
   practiceAnswer?: boolean;
+  // Turn id of the assistant answer when clicking "Make It Simpler".
+  simplifyTurnId?: string;
 }
 
 export interface ChatStoreContextType {
@@ -462,6 +464,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let chatKey = activeChatId ?? NEW_CHAT;
     let sessionId = activeChatId;
     let sawTurnStarted = false;
+    const practiceAnswer = Boolean(options.practiceAnswer && sessionId);
+    const simplifyTurnId = !practiceAnswer && sessionId ? options.simplifyTurnId : undefined;
     const studentMsg: ChatMessage = {
       id: generateId(),
       role: 'student',
@@ -549,7 +553,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           question: text,
           input_mode: inputMode,
           keep_pages: Boolean(options.keepPages && sessionId),
-          practice_answer: Boolean(options.practiceAnswer && sessionId),
+          practice_answer: practiceAnswer,
+          ...(simplifyTurnId ? { simplify_turn_id: simplifyTurnId } : {}),
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },

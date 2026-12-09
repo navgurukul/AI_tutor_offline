@@ -3,16 +3,31 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { PracticeHint, PracticeResult } from '../../api/types';
 import Button from '../../shared/components/Button';
 import { Chip } from '../../shared/components/Chip';
+import MarkdownRenderer from '../../shared/components/MarkdownRenderer';
+import type { ChatSource } from '../chat/chatTypes';
 import MicButton from '../chat/components/MicButton';
+import SourceLine from '../chat/components/SourceLine';
 import { useTranscriber } from '../voice/useTranscriber';
 import { placeIn } from './learnText';
 import styles from './Practice.module.css';
+
+export interface PracticeExplanation {
+  reply?: string;
+  text: string;
+  source?: ChatSource;
+  model?: string;
+  streaming: boolean;
+  speaking?: boolean;
+  spokenWord?: number;
+  attemptId?: string | null;
+  selfCheck?: 'got_it' | 'missed' | null;
+}
 
 type Props = {
   question: string;
   // Marks the reply. Rejects when the backend cannot be reached: the tutor explains instead.
   onAnswer: (reply: string) => Promise<PracticeResult>;
-  // No answer to compare with (offline, or no checked key): the tutor explains it in a turn.
+  // No answer to compare with (offline, or no checked key): the tutor explains inline inside the card.
   onExplain: (reply: string, attemptId: string | null) => void;
   onSelfCheck: (attemptId: string, gotIt: boolean) => void;
   // A hint that is right: the checked answer key's, or a sentence of the book.
@@ -23,6 +38,8 @@ type Props = {
   onStopSpeaking?: () => void;
   // Whether the card is waiting for an answer: meanwhile the dock below steps back.
   onWaiting?: (waiting: boolean) => void;
+  // Inline explanation & self-check state linked to this turn (live or loaded from history).
+  explanation?: PracticeExplanation;
   // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
   isActiveTurn?: boolean;
   busy?: boolean;
@@ -47,6 +64,7 @@ export default function PracticeCard({
   onProgress,
   onStopSpeaking,
   onWaiting,
+  explanation,
   isActiveTurn = true,
   busy = false,
 }: Props) {
@@ -54,6 +72,8 @@ export default function PracticeCard({
   const [isExpanded, setIsExpanded] = useState(isActiveTurn);
   const [reply, setReply] = useState('');
   const [hint, setHint] = useState<{ text: string; place: string } | 'none' | 'loading' | null>(null);
+  const [inlineAttemptId, setInlineAttemptId] = useState<string | null>(null);
+  const [inlineSelfCheck, setInlineSelfCheck] = useState<'got_it' | 'missed' | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const mic = useRef<HTMLButtonElement>(null);
 
@@ -89,7 +109,8 @@ export default function PracticeCard({
     wasListening.current = listening;
   }, [listening]);
 
-  const waiting = isActiveTurn && isExpanded && stage.kind === 'answering';
+  const hasExplanation = Boolean(explanation);
+  const waiting = isActiveTurn && isExpanded && stage.kind === 'answering' && !hasExplanation;
   useEffect(() => {
     onWaiting?.(waiting);
     return () => onWaiting?.(false);
@@ -99,14 +120,14 @@ export default function PracticeCard({
   // question (focus is still in the empty box it was sent from), the mic after a spoken one
   // (nothing has focus once it is sent). Focus anywhere else, or in a box with words in it, stays.
   useEffect(() => {
-    if (!isActiveTurn) return;
+    if (!isActiveTurn || hasExplanation || stage.kind !== 'answering') return;
     const active = document.activeElement;
     if (active instanceof HTMLTextAreaElement && !active.value.trim()) {
       field.current?.focus({ preventScroll: true });
     } else if (!active || active === document.body) {
       mic.current?.focus({ preventScroll: true });
     }
-  }, [isActiveTurn]);
+  }, [isActiveTurn, hasExplanation, stage.kind]);
 
   const showHint = async () => {
     setHint('loading');
@@ -157,9 +178,19 @@ export default function PracticeCard({
   const statusLabel =
     stage.kind === 'skipped'
       ? 'Skipped'
-      : stage.kind === 'compare' || stage.kind === 'checked' || stage.kind === 'explaining'
+      : stage.kind === 'compare' || stage.kind === 'checked' || stage.kind === 'explaining' || hasExplanation
         ? 'Answered'
         : null;
+
+  const resolvedAttemptId = inlineAttemptId ?? explanation?.attemptId ?? null;
+  const resolvedSelfCheck = inlineSelfCheck ?? explanation?.selfCheck ?? null;
+  const submittedReply =
+    stage.kind === 'checking' ||
+    stage.kind === 'compare' ||
+    stage.kind === 'checked' ||
+    stage.kind === 'explaining'
+      ? stage.reply
+      : (explanation?.reply ?? '');
 
   if (!isExpanded) {
     return (
@@ -193,10 +224,14 @@ export default function PracticeCard({
       if (result.answer) {
         setStage({ kind: 'compare', reply: text, answer: result.answer, attemptId: result.attempt_id });
       } else {
+        setInlineAttemptId(result.attempt_id);
+        setInlineSelfCheck(null);
         setStage({ kind: 'explaining', reply: text });
         onExplain(text, result.attempt_id);
       }
     } catch {
+      setInlineAttemptId(null);
+      setInlineSelfCheck(null);
       setStage({ kind: 'explaining', reply: text });
       onExplain(text, null);
     }
@@ -246,7 +281,7 @@ export default function PracticeCard({
       </div>
       <p className="text weight-medium">{question}</p>
 
-      {stage.kind === 'answering' && (
+      {stage.kind === 'answering' && !hasExplanation && (
         <form className={styles.answerForm} onSubmit={(event) => void submit(event)}>
           <label htmlFor={fieldId} className="visually-hidden">
             Your answer
@@ -305,17 +340,17 @@ export default function PracticeCard({
         </form>
       )}
 
-      {stage.kind === 'answering' && hint === 'loading' && (
+      {stage.kind === 'answering' && !hasExplanation && hint === 'loading' && (
         <p className={`text-sm ${styles.status}`} role="status">
           Finding a hint…
         </p>
       )}
-      {stage.kind === 'answering' && hint === 'none' && (
+      {stage.kind === 'answering' && !hasExplanation && hint === 'none' && (
         <p className={`text-sm ${styles.status}`} role="status">
           No hint for this one. Try your best answer: you will see the right one after.
         </p>
       )}
-      {stage.kind === 'answering' && hint && typeof hint === 'object' && (
+      {stage.kind === 'answering' && !hasExplanation && hint && typeof hint === 'object' && (
         <p className={`text-sm ${styles.hintLine}`} role="status">
           <span className={styles.yoursLabel}>💡 Hint:</span> {hint.text}
           {hint.place && <span className={styles.place}> (from your book: {hint.place})</span>}
@@ -377,13 +412,71 @@ export default function PracticeCard({
         </>
       )}
 
-      {stage.kind === 'explaining' && (
+      {(stage.kind === 'explaining' || hasExplanation) && (
         <>
-          {yours(stage.reply)}
-          <p className={`text-sm ${styles.status}`} role="status">
-            Your answer is saved. The tutor is writing the right answer below: compare it
-            with yours.
-          </p>
+          {submittedReply && yours(submittedReply)}
+          {!explanation?.text ? (
+            <p className={`text-sm ${styles.status}`} role="status">
+              Your answer is saved. Writing the right answer here...
+            </p>
+          ) : (
+            <>
+              {explanation.streaming ? (
+                <p className={`text-sm ${styles.status}`} role="status">
+                  Your answer is saved. Writing the right answer here...
+                </p>
+              ) : resolvedSelfCheck === null ? (
+                <p className={`text-sm ${styles.status}`} role="status">
+                  Here is the answer. Compare it with yours:
+                </p>
+              ) : null}
+              <div className={`text ${styles.modelAnswer}`}>
+                <MarkdownRenderer
+                  content={explanation.text}
+                  activeWordIndex={explanation.speaking ? explanation.spokenWord : undefined}
+                  spokenWord={explanation.speaking ? explanation.spokenWord : undefined}
+                />
+              </div>
+              {!explanation.streaming && explanation.source && (
+                <SourceLine label={explanation.source.label} detail={explanation.source.detail} />
+              )}
+              {!explanation.streaming && resolvedSelfCheck === null && (
+                <div className={styles.row} role="group" aria-label="Did you have it?">
+                  <Chip
+                    className={styles.primaryChip}
+                    onClick={() => {
+                      if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, true);
+                      setInlineSelfCheck('got_it');
+                    }}
+                  >
+                    👍 I had it
+                  </Chip>
+                  <Chip
+                    onClick={() => {
+                      if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, false);
+                      setInlineSelfCheck('missed');
+                    }}
+                  >
+                    🤔 I missed something
+                  </Chip>
+                </div>
+              )}
+              {!explanation.streaming && resolvedSelfCheck !== null && (
+                <>
+                  <p className={`text-sm ${styles.status}`} role="status">
+                    {resolvedSelfCheck === 'got_it'
+                      ? '🌟 Great work! It is saved in My practice.'
+                      : 'Saved in My practice to revise. Tap “Explain another way” to see it differently.'}
+                  </p>
+                  {onProgress && (
+                    <Button variant="text" onClick={onProgress}>
+                      📈 See my practice
+                    </Button>
+                  )}
+                </>
+              )}
+            </>
+          )}
         </>
       )}
     </div>

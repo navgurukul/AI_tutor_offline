@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
+import type { PracticeExplanation } from '../../practice/PracticeCard';
 import { splitPractice } from '../../practice/practiceText';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
@@ -36,7 +37,12 @@ interface MessageListProps {
   // Under the conversation, once nothing is being answered: what the student can do next.
   footer?: ReactNode;
   // Renders the persistent Your Turn card for a tutor turn with a practice question.
-  renderPractice?: (message: ChatMessage, question: string, isActiveTurn: boolean) => ReactNode;
+  renderPractice?: (
+    message: ChatMessage,
+    question: string,
+    isActiveTurn: boolean,
+    explanation?: PracticeExplanation,
+  ) => ReactNode;
   // Shown inside this answer, above Make It Simpler: the quick-action chips.
   beforeActions?: ReactNode;
   beforeActionsFor?: string;
@@ -63,11 +69,29 @@ export function MessageList({
   beforeActions,
   beforeActionsFor,
 }: MessageListProps) {
+  const { visibleMessages, explanationsByTurnId } = useMemo(() => {
+    const visible: ChatMessage[] = [];
+    const grouped = new Map<string, { student?: ChatMessage; tutor?: ChatMessage }>();
+    for (const message of messages) {
+      if (message.practiceTurnId) {
+        const entry = grouped.get(message.practiceTurnId) ?? {};
+        if (message.role === 'student') {
+          grouped.set(message.practiceTurnId, { student: message });
+        } else {
+          grouped.set(message.practiceTurnId, { ...entry, tutor: message });
+        }
+        continue;
+      }
+      visible.push(message);
+    }
+    return { visibleMessages: visible, explanationsByTurnId: grouped };
+  }, [messages]);
+
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
   const previousConversationId = useRef(conversationId);
-  const previousMessageCount = useRef(messages.length);
+  const previousMessageCount = useRef(visibleMessages.length);
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
@@ -77,11 +101,12 @@ export function MessageList({
   const ttsScrollTargetRef = useRef<number | null>(null);
 
   // Messages already there when this chat opened don't animate in.
-  const [known] = useState(() => new Set(messages.map((message) => message.id)));
-  const perchOn = messages.findLast((message) => message.role === 'student')?.id;
+  const [known] = useState(() => new Set(visibleMessages.map((message) => message.id)));
+  const perchOn = visibleMessages.findLast((message) => message.role === 'student')?.id;
 
-  const isGenerating = busy;
-  const lastMessage = messages.at(-1);
+  const lastRawMessage = messages.at(-1);
+  const isGenerating = busy && Boolean(lastRawMessage && !lastRawMessage.practiceTurnId);
+  const lastMessage = visibleMessages.at(-1);
 
   // Handle manual scroll detection
   const handleScroll = () => {
@@ -173,7 +198,7 @@ export function MessageList({
     const container = chatContainerRef.current;
     if (!container) return;
     const conversationChanged = previousConversationId.current !== conversationId;
-    const messageCountChanged = previousMessageCount.current !== messages.length;
+    const messageCountChanged = previousMessageCount.current !== visibleMessages.length;
     const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`;
     const layoutStateChanged = previousLayoutState.current !== layoutState;
     const target = messageListScrollTarget({
@@ -200,11 +225,11 @@ export function MessageList({
       autoScrollAllowedRef.current = true;
     }
     previousConversationId.current = conversationId;
-    previousMessageCount.current = messages.length;
+    previousMessageCount.current = visibleMessages.length;
     previousLayoutState.current = layoutState;
   }, [
     conversationId,
-    messages.length,
+    visibleMessages.length,
     thinking?.steps.length,
     error,
     speechNotice,
@@ -213,7 +238,7 @@ export function MessageList({
     lastMessage?.supportCardAfter,
   ]);
 
-  if (messages.length === 0) {
+  if (visibleMessages.length === 0) {
     return null;
   }
 
@@ -227,14 +252,33 @@ export function MessageList({
       onPointerDown={suspendTtsForManualScroll}
     >
       <div className={styles.column} role="log" aria-label="Conversation">
-        {messages.map((message, index) => {
-          const isLastMessage = index === messages.length - 1;
-          const isStreamingThis = busy && isLastMessage;
+        {visibleMessages.map((message, index) => {
+          const isLastMessage = index === visibleMessages.length - 1;
+          const isStreamingThis = isGenerating && isLastMessage && lastRawMessage?.id === message.id;
           const split =
             message.role === 'tutor' && message.turnId && !isStreamingThis
               ? splitPractice(message.text)
               : null;
           const practiceQuestion = split?.question ?? null;
+          let explanation: PracticeExplanation | undefined;
+          if (message.turnId && practiceQuestion) {
+            const linked = explanationsByTurnId.get(message.turnId);
+            if (linked && (linked.student || linked.tutor)) {
+              const reply = linked.student?.text.replace(/^My answer:\s*/i, '');
+              const tutor = linked.tutor;
+              explanation = {
+                reply,
+                text: tutor?.text ?? '',
+                source: tutor?.source,
+                model: tutor?.model,
+                streaming: Boolean(busy && (!tutor || tutor.id === lastRawMessage?.id)),
+                speaking: tutor ? tutor.id === speakingId : false,
+                spokenWord: tutor && tutor.id === speakingId ? spokenWord : undefined,
+                attemptId: message.practiceAttempt?.attemptId,
+                selfCheck: message.practiceAttempt?.selfCheck,
+              };
+            }
+          }
 
           return message.role === 'student' ? (
             <MessageStudent
@@ -286,7 +330,7 @@ export function MessageList({
                 fading={message.fading}
                 note={message.note}
               />
-              {practiceQuestion && renderPractice?.(message, practiceQuestion, isLastMessage)}
+              {practiceQuestion && renderPractice?.(message, practiceQuestion, isLastMessage, explanation)}
             </Fragment>
           );
         })}

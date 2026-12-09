@@ -68,4 +68,18 @@ describe('turnMessages', () => {
     expect(answer.source?.label).toContain('Class 9');
     expect(answer.rawSources).toEqual([SOURCE]);
   });
+
+  it('preserves practiceTurnId on both question and answer messages when set on a Turn', () => {
+    const t: Turn = {
+      ...turn(null),
+      turn_id: 't2',
+      question: 'My answer: inertia',
+      answer: 'Inertia keeps an object at rest unless acted on by a force.',
+      practice_turn_id: 't1',
+    };
+
+    const msgs = turnMessages(t);
+    expect(msgs[0]?.practiceTurnId).toBe('t1');
+    expect(msgs[1]?.practiceTurnId).toBe('t1');
+  });
 });

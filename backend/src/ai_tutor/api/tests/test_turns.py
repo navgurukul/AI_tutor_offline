@@ -569,3 +569,54 @@ def test_answer_completed_carries_the_cited_pages_only_when_the_answer_named_the
     assert wire(None)["sources"] is None  # keep retrieval.completed's
     assert wire(())["sources"] == []
     assert [s["heading"] for s in wire((page,))["sources"]] == ["Force"]
+
+
+def test_answering_an_earlier_practice_card_explains_it_and_saves_self_check(
+    client_with: Callable[..., TestClient],
+) -> None:
+    client = client_with(reply=PRACTICE_REPLY, answers_online=True)
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    first = ask(
+        client, profile_id, session_id, "What did Newton say about objects at rest?",
+        accept="application/json",
+    ).json()
+    second = ask(
+        client, profile_id, session_id, "What is friction?",
+        accept="application/json",
+    ).json()
+    assert second["turn_id"] != first["turn_id"]
+
+    practice_url = f"{turns_url(profile_id, session_id)}/{first['turn_id']}/practice"
+    answered = client.post(
+        practice_url,
+        json={"question": "Which has more inertia, a cat or an elephant?", "answer": "elephant"},
+    )
+    body = answered.json()
+    assert (body["right"], body["answer"]) == (False, None)
+    assert body["attempt_id"]
+
+    explained = client.post(
+        turns_url(profile_id, session_id),
+        json={
+            "question": "My answer: elephant",
+            "input_mode": "text",
+            "keep_pages": True,
+            "practice_answer": True,
+            "practice_turn_id": first["turn_id"],
+        },
+        headers={"Accept": "application/json"},
+    )
+    assert explained.status_code == 200
+    assert explained.json()["sources"] == first["sources"]
+    assert explained.json()["practice_turn_id"] == first["turn_id"]
+
+    history = client.get(turns_url(profile_id, session_id)).json()["turns"]
+    stored_explained = next(t for t in history if t["turn_id"] == explained.json()["turn_id"])
+    assert stored_explained["practice_turn_id"] == first["turn_id"]
+
+    checked = client.post(
+        f"{PROFILES}/{profile_id}/practice/{body['attempt_id']}/self-check",
+        json={"got_it": True},
+    )
+    assert checked.status_code == 204

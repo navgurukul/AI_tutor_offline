@@ -122,6 +122,19 @@ PRACTICE_NOTE = (
 )
 
 
+def _practice_note(question: str | None) -> str:
+    """Prompt note for explaining a practice question without evaluating the student's answer."""
+    if not question:
+        return PRACTICE_NOTE
+    return (
+        f'The student has answered the practice question "{question}", and wants '
+        "to see the right answer to compare with their own. Explain the correct answer to this "
+        "specific practice question simply, in two or three short sentences, grounded in the "
+        "textbook excerpts. You have not seen their answer, so never say or hint that it was "
+        "right, wrong or on the right track. Do not ask a new practice question."
+    )
+
+
 # The usage of an answer no model wrote, or whose counts never arrived.
 _NO_USAGE = UsageReport(0, 0, None, None, None)
 # How many earlier questions are looked through for the topic a follow-up is about.
@@ -203,7 +216,8 @@ class AcceptedTurn:
     # What the student told the tutor about themselves, as the prompt says it.
     student: StudentContext = field(default_factory=StudentContext)
     keep_pages: bool = False  # answered from the pages of the question it follows, unsearched
-    practice_answer: bool = False  # the student's answer to the last practice question
+    practice_answer: bool = False  # the student's answer to a practice question
+    practice_turn_id: str | None = None  # turn id of the answered practice card, when given
     check: InputCheck = field(default_factory=InputCheck)  # what L1 found in the question
 
 
@@ -346,6 +360,7 @@ class TurnService:
         *,
         keep_pages: bool = False,
         practice_answer: bool = False,
+        practice_turn_id: str | None = None,
     ) -> AcceptedTurn:
         """Accepts a question if the profile (and the session, when given) exists, no turn is
         running and the model is up.
@@ -378,6 +393,9 @@ class TurnService:
             if session is None:
                 session = self._sessions.create(profile_id, subject)
             logs.session_id.set(session.session_id)
+            resolved_practice_turn_id = (
+                practice_turn_id if (practice_answer and existing is not None) else None
+            )
             past = PastTurn(
                 turn_id=turn_id,
                 session_id=session.session_id,
@@ -389,6 +407,7 @@ class TurnService:
                 class_level=session.class_level,
                 model=self._chat.id,
                 created_at=now(),
+                practice_turn_id=resolved_practice_turn_id,
             )
             seq = self._sessions.add_turn(past)
         except BaseException:
@@ -449,6 +468,9 @@ class TurnService:
             student=student,
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,
+            practice_turn_id=(
+                practice_turn_id if (practice_answer and existing is not None) else None
+            ),
             check=check,
         )
         if check.label:
@@ -555,7 +577,17 @@ class TurnService:
 
                 asked = time.perf_counter()
                 replies_to = self._reply_to_tutor(turn)
-                topic = self._topic(turn, replying=replies_to is not None)
+                practice_target = self._practice_target(turn)
+                topic = (
+                    None
+                    if practice_target is not None
+                    else self._topic(turn, replying=replies_to is not None)
+                )
+                target_question = (
+                    practice_question(practice_target.answer)
+                    if practice_target is not None and practice_target.answer
+                    else None
+                )
                 interaction = choose_interaction(
                     turn.question,
                     practice_answer=turn.practice_answer,
@@ -566,8 +598,16 @@ class TurnService:
                 )
                 meter.interaction = interaction
                 log_event(logger, "turn.interaction", interaction=interaction)
-                search = f"{topic.question} {turn.question}" if topic else turn.question
-                kept = self._kept_pages(turn, topic) if turn.keep_pages else ()
+                search = (
+                    f"{practice_target.question} {target_question or ''}".strip()
+                    if practice_target is not None
+                    else f"{topic.question} {turn.question}" if topic else turn.question
+                )
+                kept = (
+                    self._kept_pages(turn, topic, practice_target)
+                    if (turn.keep_pages or turn.practice_turn_id is not None)
+                    else ()
+                )
                 if kept:
                     # The app's buttons ("an example from kabaddi") and practice answers are
                     # about the answer before: searched, a hobby's word pulls in another chapter.
@@ -670,12 +710,13 @@ class TurnService:
                     # sent from the card or typed: shown "because electrons keep hitting atoms",
                     # DeepSeek said "You have the right idea" to an answer that was not one
                     # (1 Dec 2026, 2 of 2).
+                    note = _practice_note(target_question)
                     local_question = (
-                        f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
+                        f"{note}\nShow me the right answer to the practice question."
                     )
                     if noted:
                         online_question = "Show me the right answer to the practice question."
-                        online_notes = [PRACTICE_NOTE]
+                        online_notes = [note]
                     else:
                         online_question = local_question
                 else:
@@ -1145,8 +1186,35 @@ class TurnService:
         )
         return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
 
-    def _kept_pages(self, turn: AcceptedTurn, topic: PastTurn | None) -> tuple[Passage, ...]:
-        """The pages of the question this turn follows: its topic's, or else the last turn's."""
+    def _practice_target(self, turn: AcceptedTurn) -> PastTurn | None:
+        """The turn whose practice question is being explained, or the latest completed turn."""
+        if not turn.practice_answer or turn.seq <= 1:
+            return None
+        if turn.practice_turn_id:
+            try:
+                target = self._sessions.turn(
+                    turn.session.profile_id, turn.session.session_id, turn.practice_turn_id
+                )
+            except TutorError:
+                return None
+            return target if target.seq < turn.seq else None
+        try:
+            last = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            ).items
+        except TutorError:
+            return None
+        return last[0] if last else None
+
+    def _kept_pages(
+        self, turn: AcceptedTurn, topic: PastTurn | None, practice_target: PastTurn | None = None
+    ) -> tuple[Passage, ...]:
+        """The pages of the question this turn follows: the answered practice turn's, its
+        topic's, or else the last turn's."""
+        if turn.practice_answer and turn.practice_turn_id:
+            return practice_target.sources if practice_target is not None else ()
+        if practice_target is not None and practice_target.sources:
+            return practice_target.sources
         if topic is not None and topic.sources:
             return topic.sources
         if turn.seq <= 1:

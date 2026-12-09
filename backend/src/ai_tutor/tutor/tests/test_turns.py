@@ -1619,3 +1619,81 @@ async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model
     assert "hitting atoms" not in system and "hitting atoms" not in user
     assert "You have not seen their answer" in system
     assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model
+
+
+async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question_and_pages() -> None:
+    """Answering an earlier PracticeCard uses that turn's question and pages, not the latest's."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(
+        ONLINE_POLICY.online,
+        context=replace(ONLINE_POLICY.online.context, history_turns=3),
+        prompts=PromptSettings(template_set="deepseek-v2"),
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(
+            "Inertia resists change.\n\n"
+            "Practice question: What happens to an object at rest when no force acts on it?"
+        ),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    first = [
+        e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)
+    ][0]
+
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = (
+        "Force equals mass times acceleration.\n\nPractice question: What is the SI unit of force?"
+    )
+    await tutor.ask("What is the second law?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id,
+        tutor.session.session_id,
+        "My answer: it stays at rest",
+        keep_pages=True,
+        practice_answer=True,
+        practice_turn_id=first.turn_id,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    sources_event = next(event for event in events if isinstance(event, SourcesFound))
+    assert [p.chunk_id for p in sources_event.sources] == [INERTIA.chunk_id]
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system, online_user = (m.content for m in request.online.messages)
+    assert "What happens to an object at rest when no force acts on it?" in online_system
+    assert "What is the SI unit of force?" not in online_system.split("<conversation_history>")[0]
+    assert "it stays at rest" not in online_system and "it stays at rest" not in online_user
+    assert "You have not seen their answer" in online_system
+    local_user = request.messages[1].content
+    assert "What happens to an object at rest when no force acts on it?" in local_user
+    assert "it stays at rest" not in local_user
+
+
+async def test_a_practice_answer_handles_target_turn_without_stored_practice_question() -> None:
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    first = [
+        e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)
+    ][0]
+
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = (
+        "Force equals mass times acceleration.\n\nPractice question: What is the SI unit of force?"
+    )
+    await tutor.ask("What is the second law?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id,
+        tutor.session.session_id,
+        "My answer: mass",
+        keep_pages=True,
+        practice_answer=True,
+        practice_turn_id=first.turn_id,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    sources_event = next(event for event in events if isinstance(event, SourcesFound))
+    assert [p.chunk_id for p in sources_event.sources] == [INERTIA.chunk_id]
+    _, user = tutor.sent()
+    assert "Explain the correct answer to that practice question" in user

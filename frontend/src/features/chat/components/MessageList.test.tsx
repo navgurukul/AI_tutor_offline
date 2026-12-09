@@ -124,4 +124,73 @@ describe('MessageList status notices', () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('Speech could not be completed.');
   });
+
+  it('filters practice_answer bubbles from the bottom timeline and passes explanation to matching PracticeCard', () => {
+    let capturedForTurn1: unknown;
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is combustion?', at: 1 },
+          {
+            id: 'a1',
+            turnId: 't1',
+            role: 'tutor',
+            text: 'Combustion is burning.\n\nPractice question: Does combustion need oxygen?',
+            practiceAttempt: { attemptId: 'att-1', selfCheck: null },
+            at: 2,
+          },
+          { id: 'q2', role: 'student', text: 'What is a fast reaction?', at: 3 },
+          {
+            id: 'a2',
+            turnId: 't2',
+            role: 'tutor',
+            text: 'Fast reactions happen quickly.',
+            at: 4,
+          },
+          { id: 'q3', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 5 },
+          {
+            id: 'a3',
+            turnId: 't3',
+            role: 'tutor',
+            text: 'Yes, oxygen is required for combustion.',
+            practiceTurnId: 't1',
+            at: 6,
+          },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        renderPractice={(message, question, isActiveTurn, explanation) => {
+          if (message.turnId === 't1') capturedForTurn1 = { question, isActiveTurn, explanation };
+          return (
+            <div data-card={message.turnId}>
+              {question} | {explanation?.reply} | {explanation?.text}
+            </div>
+          );
+        }}
+      />,
+    );
+
+    expect(html).not.toContain('My answer: yes');
+    expect(capturedForTurn1).toEqual({
+      question: 'Does combustion need oxygen?',
+      isActiveTurn: false,
+      explanation: {
+        reply: 'yes',
+        text: 'Yes, oxygen is required for combustion.',
+        source: undefined,
+        model: undefined,
+        streaming: false,
+        speaking: false,
+        spokenWord: undefined,
+        attemptId: 'att-1',
+        selfCheck: null,
+      },
+    });
+    // The explanation appears inside Turn 1's card before Turn 2, not at the bottom of the chat.
+    expect(html.indexOf('Yes, oxygen is required for combustion.')).toBeLessThan(
+      html.indexOf('What is a fast reaction?'),
+    );
+  });
 });

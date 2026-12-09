@@ -27,16 +27,17 @@ export const POLICY_POINTS: { title: string; body: string }[] = [
   },
   {
     title: 'You stay in charge',
-    body: 'You can skip the personal questions, change what I remember, and delete your profile at any time from the Privacy page.',
+    body: 'You can skip the personal questions, change what I remember, and delete your profile at any time from the Account & Privacy page.',
   },
 ];
 
 /** The choice under the points, in the same words wherever they are shown: as a profile is made
- * (CreateProfilePage's PrivacyChoices) and on "Before we start" (BeforeWeStart). */
+ * and on "Before we start" (both through PrivacyChoices). Made with one tap. */
 export const PERSONAL_QUESTIONS = {
-  agree: 'I’m in',
-  skip: 'Let me explore first',
-  note: 'Exploring first? You can still ask me anything, and tell me about yourself later from the Privacy page.',
+  prompt: 'What would you like to do?',
+  agree: 'I’m In',
+  skip: 'Let Me Explore First',
+  note: 'Exploring first? You can ask me anything, and tell me about yourself later from Account & Privacy.',
 } as const;
 
 /** True when this answer is missing or for an older policy: the points are shown again. */

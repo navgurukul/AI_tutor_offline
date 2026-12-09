@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import Button from '../../shared/components/Button';
 import type { ExplainStyle } from '../profiles/profileTypes';
@@ -112,6 +113,8 @@ export function PersonalizationChoices({
     favouriteGames: '',
     moviePreferences: '',
   });
+  // The group whose "+ Add your own" chip is open as a box, if any.
+  const [adding, setAdding] = useState<CategorySpec['id'] | null>(null);
 
   const valueMap: Record<CategorySpec['id'], { list: string[]; update: (v: string[]) => void }> = {
     interests: { list: interests, update: onChangeInterests },
@@ -133,6 +136,12 @@ export function PersonalizationChoices({
       update([...list, clean]);
     }
     setCustomInputs((prev) => ({ ...prev, [catId]: '' }));
+    setAdding(null);
+  };
+
+  const closeAdding = (catId: CategorySpec['id']) => {
+    setCustomInputs((prev) => ({ ...prev, [catId]: '' }));
+    setAdding(null);
   };
 
   return (
@@ -174,36 +183,53 @@ export function PersonalizationChoices({
                   <span aria-hidden="true">⭐</span> {val}
                 </button>
               ))}
-            </div>
-
-            <div className={styles.otherRow}>
-              <label htmlFor={`custom-input-${cat.id}`} className="text-sm">
-                Something else?
-              </label>
-              <input
-                id={`custom-input-${cat.id}`}
-                className={styles.otherInput}
-                value={inputVal}
-                maxLength={30}
-                placeholder={cat.placeholder}
-                onChange={(e) =>
-                  setCustomInputs((prev) => ({ ...prev, [cat.id]: e.target.value }))
-                }
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addOther(cat.id);
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!inputVal.trim()}
-                onClick={() => addOther(cat.id)}
-              >
-                Add
-              </Button>
+              {/* Their own, typed: a chip that opens into a box in the row. */}
+              {adding === cat.id ? (
+                <span className={styles.addBox}>
+                  <input
+                    className={styles.addInput}
+                    value={inputVal}
+                    maxLength={30}
+                    placeholder={cat.placeholder}
+                    aria-label={`Add your own ${cat.label.toLowerCase()}`}
+                    autoFocus
+                    onChange={(e) =>
+                      setCustomInputs((prev) => ({ ...prev, [cat.id]: e.target.value }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addOther(cat.id);
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeAdding(cat.id);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!inputVal.trim()) closeAdding(cat.id);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={styles.addConfirm}
+                    disabled={!inputVal.trim()}
+                    // Before the box's blur, so a tap here adds rather than closes.
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => addOther(cat.id)}
+                  >
+                    Add
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className={`${styles.choice} ${styles.addChip}`}
+                  onClick={() => setAdding(cat.id)}
+                >
+                  <Plus aria-hidden="true" /> Add Your Own
+                </button>
+              )}
             </div>
           </div>
         );
@@ -303,6 +329,19 @@ type StyleProps = {
   value: ExplainStyle | null;
   onPick: (style: ExplainStyle) => void;
 };
+
+// How to explain, headed like the groups of what they enjoy: first in the profile wizard's
+// "Tell me about you" and in My preferences.
+export function ExplainGroup({ value, onPick }: StyleProps) {
+  return (
+    <div className={styles.categoryGroup} role="group" aria-label="How Should I Explain?">
+      <h3 className={styles.categoryTitle}>
+        <span aria-hidden="true">💬</span> How Should I Explain?
+      </h3>
+      <StyleChoices value={value} onPick={onPick} />
+    </div>
+  );
+}
 
 // How the student likes things explained.
 export function StyleChoices({ value, onPick }: StyleProps) {

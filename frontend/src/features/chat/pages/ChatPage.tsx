@@ -1,7 +1,6 @@
 import { PanelLeftOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { readAboutReply } from '../../../api/endpoints/profiles';
 import {
   answerPractice,
   learnFromTurn,
@@ -13,7 +12,6 @@ import type { LearnedItem } from '../../../api/types';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
-import FirstChat, { firstChatAsks } from '../../practice/FirstChat';
 import GetToKnowYou from '../../practice/GetToKnowYou';
 import LearnedLine from '../../practice/LearnedLine';
 import AskNext from '../../practice/AskNext';
@@ -25,6 +23,7 @@ import WelcomeBack from '../../practice/WelcomeBack';
 import { WELCOME_BACK_AFTER_MS, placeIn } from '../../practice/learnText';
 import { useProfileStore } from '../../profiles/profileStore';
 import ChatSidebar from '../components/ChatSidebar';
+import { asksForPreferences } from '../components/PreferencesNudge';
 import MessageComposer from '../components/MessageComposer';
 import MessageList from '../components/MessageList';
 import OnlineStatus from '../components/OnlineStatus';
@@ -150,6 +149,7 @@ export default function ChatPage() {
     navigate('/profiles', { state: { from: 'chat' } });
   };
 
+  const nudge = !activeProfile.onboarded && asksForPreferences(activeProfile);
   const sidebarProps = {
     profile: {
       name: activeProfile.name,
@@ -173,12 +173,16 @@ export default function ChatPage() {
     },
     onSwitch: handleSwitch,
     onPractice: undefined,
-    onAboutMe: activeProfile.onboarded
-      ? () => {
-          setEditingAbout(true);
-          setDrawerOpen(false);
-        }
-      : undefined,
+    onAboutMe: () => {
+      setEditingAbout(true);
+      setDrawerOpen(false);
+      // Opening My Preferences answers the nudge.
+      if (nudge) void updateActive({ onboarded: true }).catch(() => {});
+    },
+    // Said "I'm in" and then skipped "Tell me about you": the mascot points at My Preferences
+    // until it is opened or closed (#32: never for a student who chose to explore first).
+    nudge,
+    onDismissNudge: () => void updateActive({ onboarded: true }).catch(() => {}),
   };
 
   const messages = activeChat?.messages ?? [];
@@ -187,11 +191,6 @@ export default function ChatPage() {
   const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
-  // The first chat asks what the student skipped as the profile was made, once, and only if
-  // they agreed to the personal questions: a student who did not is asked neither (#32).
-  const firstChat = !activeProfile.onboarded && !editingAbout;
-  const toAsk = firstChatAsks(activeProfile);
-  const gettingToKnow = firstChat || editingAbout;
   const undoLearned = async (items: LearnedItem[]) => {
     const said = (kind: LearnedItem['kind'], text: string) =>
       items.some((item) => item.kind === kind && item.text.toLowerCase() === text.toLowerCase());
@@ -277,7 +276,7 @@ export default function ChatPage() {
           <OnlineStatus state={online.state} onToggle={online.setEnabled} />
         </div>
 
-        {showPractice && !gettingToKnow ? (
+        {showPractice && !editingAbout ? (
           <MyPractice
             profileId={activeProfile.id}
             name={activeProfile.name}
@@ -299,29 +298,6 @@ export default function ChatPage() {
             onDone={async (about) => {
               await saveAbout(about);
               setEditingAbout(false);
-            }}
-          />
-        ) : firstChat ? (
-          <FirstChat
-            key={activeProfile.id}
-            name={activeProfile.name}
-            animal={animalOf(activeProfile.animalId)}
-            ask={toAsk}
-            classNum={activeProfile.classNum}
-            voiceOn={voiceSettings.voiceOn}
-            isSpeaking={Boolean(speakingId)}
-            onStopSpeaking={stopSpeaking}
-            onRead={async (asked, reply) => {
-              const read = await readAboutReply(activeProfile.id, asked, reply);
-              applyProfile(read.profile);
-              return read;
-            }}
-            onDone={async () => {
-              await updateActive({ onboarded: true });
-            }}
-            onQuestion={async (text, inputMode) => {
-              await updateActive({ onboarded: true });
-              void ask(text, inputMode);
             }}
           />
         ) : (

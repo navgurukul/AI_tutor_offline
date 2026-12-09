@@ -87,8 +87,8 @@ The limits are in the Table Editor, and take effect on the next question; no red
 | `tutor_settings` | `global_daily_token_limit` | 5,000,000 | All laptops together, per UTC day |
 | `tutor_settings` | `max_new_devices_per_hour` | 30 | New registrations per hour |
 | `tutor_settings` | `default_daily_token_limit` | 200,000 | A new laptop's daily limit |
-| `tutor_settings` | `max_questions_per_minute` | 6 | Questions one laptop may ask per minute |
-| `tutor_settings` | `max_open_answers_per_device` | 2 | Answers of one laptop streaming at once |
+| `tutor_settings` | `max_questions_per_minute` | 20 | Calls one laptop may make per minute. A question makes up to 5 (answer, two for its answer key, Ask next, memory), so 3 questions a minute fit |
+| `tutor_settings` | `max_open_answers_per_device` | 5 | Calls of one laptop streaming at once: a question's extras start together as its answer ends |
 | `tutor_settings` | `open_answer_seconds` | 120 | How long an answer whose end was never heard counts as streaming |
 | `tutor_devices` | `daily_token_limit` | from the above | One laptop's daily limit |
 

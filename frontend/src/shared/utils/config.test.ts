@@ -23,4 +23,29 @@ describe('app identity', () => {
     expect(icons).toEqual(expect.arrayContaining(['/icons/mitra-32.png', '/icons/mitra-256.png']))
     for (const href of [...icons, APP_ICON]) expect(existsSync(publicFile(href))).toBe(true)
   })
+
+  it('links a manifest that lets Chrome install MITRA with its own name and icons', () => {
+    const href = /<link rel="manifest" href="([^"]+)"/.exec(indexHtml)?.[1] ?? ''
+    expect(href).toBe('/manifest.webmanifest')
+    const manifest = JSON.parse(readFileSync(publicFile(href), 'utf-8')) as {
+      name: string
+      short_name: string
+      start_url: string
+      display: string
+      icons: { src: string; sizes: string; type: string }[]
+    }
+    expect(manifest.name).toBe(APP_TITLE)
+    expect(manifest.short_name).toBe(APP_NAME)
+    expect(manifest.start_url).toBe('/')
+    expect(manifest.display).toBe('standalone')
+
+    const pngs = manifest.icons.filter((icon) => icon.type === 'image/png')
+    expect(pngs.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']))
+    for (const icon of manifest.icons) expect(existsSync(publicFile(icon.src))).toBe(true)
+    for (const icon of pngs) {
+      // A png's width and height are the big-endian numbers at bytes 16 and 20.
+      const png = readFileSync(publicFile(icon.src))
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(icon.sizes)
+    }
+  })
 })

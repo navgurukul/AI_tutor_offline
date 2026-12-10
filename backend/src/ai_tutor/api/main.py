@@ -126,7 +126,7 @@ def create_app(
 
     packaged = is_packaged()
     app = FastAPI(
-        title="AI Tutor API",
+        title="MITRA API",
         version="1.0.0-draft",
         lifespan=lifespan,
         # A packaged build serves no API browser (03 §1).

@@ -1,4 +1,4 @@
-"""The first start's "Getting the AI Tutor ready" page, in the app's own window.
+"""The first start's "Getting MITRA ready" page, in the app's own window.
 
 While the models download, nothing listens on the app's address yet, so the launcher answers
 there itself: it serves the built UI, which shows the download, and one JSON status for that

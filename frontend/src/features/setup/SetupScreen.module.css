@@ -24,10 +24,9 @@
   font-weight: 700;
 }
 
-.brand svg {
+.brand img {
   width: var(--icon-24);
   height: var(--icon-24);
-  color: var(--purple);
 }
 
 .heading {

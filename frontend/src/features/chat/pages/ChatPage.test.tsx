@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OPEN_ABOUT_ME } from '../../privacy/switchChoice';
 import * as profileStoreModule from '../../profiles/profileStore';
 import type { UserProfile } from '../../profiles/profileTypes';
 import * as chatStoreModule from '../chatStore';
@@ -195,5 +196,25 @@ describe('ChatPage layout and practice card', () => {
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Is candle burning a fast reaction?');
     expect(html).toContain('Type or say your answer');
+  });
+});
+
+describe('ChatPage after switching to "I\'m in" (#34)', () => {
+  const render = (state: unknown) => {
+    mockChatStore();
+    mockProfileStore({ activeProfile: mockProfile, profiles: [mockProfile], hasProfiles: true });
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state }]}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+  };
+
+  it('opens My Preferences when the Privacy page sends the student here to be asked', () => {
+    expect(render(OPEN_ABOUT_ME)).toContain('id="my-preferences"');
+  });
+
+  it('opens the chat as usual otherwise', () => {
+    expect(render(null)).not.toContain('id="my-preferences"');
   });
 });

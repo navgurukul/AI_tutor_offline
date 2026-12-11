@@ -245,7 +245,7 @@ def _safe_latex_fallback(expression: str) -> str:
 
     def replace_command(match: re.Match[str]) -> str:
         command = match.group("command")
-        argument = match.group("argument") or ""
+        argument = match.groupdict().get("argument") or ""
         if command in _GREEK:
             return _GREEK[command] + (" " + argument if argument else "")
         if command in _COMMANDS:

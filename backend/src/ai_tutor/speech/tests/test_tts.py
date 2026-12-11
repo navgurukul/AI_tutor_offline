@@ -1,6 +1,7 @@
 import pytest
 
 from ai_tutor.speech import AudioClip, SpeechUnavailable, TextChunker, TtsService, Voice
+from ai_tutor.speech.math_speech import _safe_latex_fallback
 from ai_tutor.speech.tts import normalize_speech_segments, normalize_speech_text
 
 
@@ -611,6 +612,25 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
 )
 def test_normalize_latex_for_speech(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"\alpha", "alpha"),
+        (r"\beta", "beta"),
+        (r"\times", "times"),
+        (r"\sqrt", "sqrt"),
+        (r"\text{example}", "example"),
+        (r"\alpha + \times", "alpha + times"),
+        (r"\unknown{x}", "x"),
+        (r"\alpha + \beta + \times", "alpha + beta + times"),
+    ],
+)
+def test_safe_latex_fallback_handles_bare_braced_and_unsupported_commands(
+    source: str, expected: str
+) -> None:
+    assert _safe_latex_fallback(source) == expected
 
 
 def test_water_tank_fraction_solution_and_multiplication_steps_reach_tts_and_segments() -> None:

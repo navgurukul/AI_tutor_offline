@@ -64,7 +64,8 @@ _MAX_REPLY_WORDS = 8
 # An answer to a practice question may say why: "Because Earth pulls the heavier ball more".
 MAX_PRACTICE_REPLY_WORDS = 20
 
-ReplyTo = Literal["check_in", "practice"]
+# "quiz": an answer to the question an offline quiz reply asked, in the chat (issue #89).
+ReplyTo = Literal["check_in", "practice", "quiz"]
 
 # How a question or a request for a lesson starts, after an optional "hi," or "ok,".
 _REQUEST_START = re.compile(
@@ -83,6 +84,68 @@ def is_greeting(message: str) -> bool:
 
 def asks_to_revise(message: str) -> bool:
     return bool(_REVISION.search(message))
+
+
+# A request to be quizzed or tested: "Quiz me on refraction", "Test my understanding", "Ask me a
+# question on it", "Check if I understood", "Give me 3 practice questions", "Can you provide me
+# some question for that?", "Give me one more question", "Another question please", "Make a quiz
+# on this". Not "What is a test tube?", "a test for starch", "Why do we have quizzes?" or "I have
+# another question": each needs "me", "my" or "myself", or a request for a question.
+_QUIZ = re.compile(
+    r"\b(?:quiz|test|check|examine)\s+(?:me|myself|my\s+(?:understanding|knowledge))\b"
+    r"|\bcheck\s+(?:if|whether)\s+i\s+(?:have\s+)?(?:understood|understand|got)\b"
+    r"|\b(?:ask|give|set|provide|send|share)\s+(?:me|us)\s+"
+    r"(?:a|an|one\s+more|one|some|a\s+few|few|more|another|\d+|two|three|four|five)?\s*"
+    r"(?:(?:quick|short|small|practice|quiz|test)\s+)*(?:questions?|quiz|quizzes|test|problems?)\b"
+    r"|\b(?:make|create|prepare)\s+(?:me\s+)?(?:a|an|one|some|\d+)?\s*"
+    r"(?:(?:quick|short|small|practice)\s+)*(?:questions?|quiz)\b"
+    r"|\b(?:take|give\s+me)\s+a\s+(?:(?:quick|short|small)\s+)?(?:quiz|test)\b"
+    # "Another question please", not "I have another question" (the student's own to ask).
+    r"|(?<!have\s)(?<!got\s)\b(?:another|one\s+more)\s+(?:(?:practice|quiz)\s+)?(?:question|quiz)\b",
+    re.IGNORECASE,
+)
+# More than one question asked for: "some questions", "3 practice questions".
+_SEVERAL = re.compile(
+    r"\b(?:questions|problems|some|few|[2-9]|two|three|four|five)\b", re.IGNORECASE
+)
+
+
+def asks_to_be_quizzed(message: str) -> bool:
+    return bool(_QUIZ.search(message))
+
+
+# The words of a quiz request that name no topic: "Quiz me.", "just quiz me", "test me",
+# "Another question please", "Can you provide me some question for that?".
+_QUIZ_WORDS = frozenset(
+    _stems(
+        """
+        quiz quizzes test tests me my myself us just please another one more some few question
+        questions practice problem problems give ask set provide send share make create prepare
+        take quick short small check whether if i understood understand understanding knowledge
+        examine again now ok okay can you could would will for a an the on this that it these
+        those and also then next do have got let lets
+        """
+    )
+)
+
+
+def asks_to_be_quizzed_on_the_lesson(message: str) -> bool:
+    """A request to be quizzed that names no topic of its own: it is about the lesson before.
+    "Quiz me on metals" names one."""
+    return asks_to_be_quizzed(message) and not (
+        _stems(message) - _ASKING - _QUIZ_WORDS - {str(n) for n in range(10)}
+    )
+
+
+def starts_like_request(message: str) -> bool:
+    """It starts as a question or request does ("Can you …", "Give me …", "Explain …"): never
+    a student's answer to the tutor's question."""
+    return bool(_REQUEST_START.search(message))
+
+
+def asks_for_several(message: str) -> bool:
+    """A quiz request that asks for more than one question."""
+    return bool(_SEVERAL.search(message))
 
 
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:

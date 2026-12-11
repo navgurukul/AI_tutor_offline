@@ -56,6 +56,12 @@ _LINE_MARKS = re.compile(r"[ \t>*_#-]*")
 _GIVEN_AWAY = re.compile(
     r"\s*[(\[]?\s*(?:short\s+|correct\s+|expected\s+)?answers?\s*[:=-].*$", re.I
 )
+# What a formula the answer was given away in leaves behind once it is cut: "\\[\\text{" of
+# "\\[\\text{Answer:} \\text{Towards}\\]" (the 2B asked to quiz offline, 15 times in 45; #89).
+_FORMULA_LEFT = re.compile(
+    r"\s*(?:\\[\[(]|\${1,2})?\s*\\(?:text|textbf|mathrm)\s*\{\s*\**\s*$"
+    r"|\s*(?:\\[\[(]|\${1,2})\s*\**\s*$"
+)
 # The app block an online answer ends with (deepseek-v2 app_block.txt): its marker, or, should
 # the marker come out wrong, JSON that opens with one of its keys. Neither is ever in a sentence,
 # so it is found wherever it is, and everything from it on is the app's, never the student's.
@@ -201,6 +207,94 @@ def read_app_block(text: str) -> AppBlock | None:
     return AppBlock(question, tuple(sorted(numbers)), dropped, isinstance(used, list))
 
 
+def _up_to_question(held: str) -> tuple[str, str]:
+    """A question the model wrote under its own heading, up to the line it ends on, and what
+    it wrote after: the answer, given away ("Answer: towards the normal") or explained ("Here
+    is why: …"; issue #89, 5 times in 45 when asked to quiz offline). A question with no "?"
+    is kept whole."""
+    lines = held.split("\n")
+    for i, line in enumerate(lines):
+        if "?" in line:
+            return "\n".join(lines[: i + 1]), "\n".join(lines[i + 1 :])
+    return held, ""
+
+
+# In a reply that quizzes the student offline, the lines that give an answer away or offer
+# options: "Answer: towards", "\\[ \\text{Answer: Towards} \\]", a formula line on its own, "B) It
+# appears higher." (issue #89: 10 and 12 of 45 replies; MCQs are not asked, 19 Nov 2026).
+_QUIZ_GIVEAWAY = re.compile(
+    r"\banswers?\b\s*\**\s*[:=]"
+    r"|^\s*(?:\\[\[(]|\${1,2})"
+    r"|^\s*[-*>]*\s*\**\(?[A-Da-d][).:]\**\s",
+    re.IGNORECASE,
+)
+
+
+_QUESTION_END = re.compile(r"\?[\s*_)\]]*$")
+_LAST_QUESTION = re.compile(r"\?\**(?=[^?]*$)", re.DOTALL)
+
+
+class QuizFilter:
+    """What the student sees of a reply that quizzes them offline: each question as it comes,
+    and nothing after the last one ("Think about it before you choose!", its answer). Lines
+    between two questions stay, but for an answer given away or an option (A) … D)). A reply
+    with no "?" at all is let through whole. Off (`on=False`): everything passes."""
+
+    def __init__(self, *, on: bool) -> None:
+        self._on = on
+        self._newline = False  # the newline after the last question shown, not yet sent
+        self._line = ""  # the line being written
+        self._held: list[str] = []  # whole lines since the last question line
+        self._asked = False
+        self.removed: list[str] = []
+
+    def feed(self, text: str) -> str:
+        if not self._on:
+            return text
+        self._line += text
+        *lines, self._line = self._line.split("\n")
+        return "".join(self._take(line) for line in lines)
+
+    def flush(self) -> str:
+        if not self._on:
+            return ""
+        out = self._take(self._line) if self._line else ""
+        self._line = ""
+        if not self._asked:
+            # No question line found ("Which of these is right:" then options): nothing to cut
+            # it back to, but an answer or an option still goes ("(Answer: C)"; issue #89).
+            kept = [line for line in self._held if not _QUIZ_GIVEAWAY.search(line)]
+            self.removed += [line for line in self._held if _QUIZ_GIVEAWAY.search(line)]
+            text = "\n".join(kept).rstrip()
+            # A question with a hint after it on its line ("…free state? *(Iron and gold…)*"):
+            # the reply ends on its last "?".
+            if (end := _LAST_QUESTION.search(text)) is not None:
+                self.removed.append(text[end.end() :].strip())
+                text = text[: end.end()]
+            out, self._held = out + text, []
+        self.removed += [line for line in self._held if line.strip()]
+        self._held = []
+        return out
+
+    def _take(self, line: str) -> str:
+        # The answer on the question's own line ("…from the normal? Answer: towards"): the line
+        # is cut after the "?" and kept as the question. Dropped whole, the reply was empty.
+        if (found := _QUIZ_GIVEAWAY.search(line)) and (end := line.rfind("?", 0, found.start())) >= 0:
+            closing = re.match(r"[*_]*", line[end + 1 :]).group(0)
+            self.removed.append(line[end + 1 + len(closing) :].strip())
+            line = line[: end + 1] + closing
+        # A question line ends on its "?" ("Why? Because light slows down." explains).
+        if not _QUESTION_END.search(line) or _QUIZ_GIVEAWAY.search(line):
+            self._held.append(line)
+            return ""
+        kept = [held for held in self._held if not _QUIZ_GIVEAWAY.search(held)]
+        self.removed += [held for held in self._held if _QUIZ_GIVEAWAY.search(held)]
+        self._held = []
+        out = ("\n" if self._newline else "") + "".join(f"{held}\n" for held in kept) + line
+        self._asked = self._newline = True
+        return out
+
+
 class PracticeFilter:
     """What the student sees of an answer, as it streams.
 
@@ -217,6 +311,7 @@ class PracticeFilter:
     def __init__(
         self, *, cut: bool = True, about: frozenset[str] = frozenset(),
         previous: str | None = None, repeat_offer: str | None = None,
+        quiz_about: frozenset[str] = frozenset(),
     ) -> None:
         # The chat's last practice question: one that only changes its numbers is dropped, and
         # the reply then ends with `repeat_offer` instead, when one is given.
@@ -228,6 +323,9 @@ class PracticeFilter:
         # The topic's words (as passages._stems cuts them): a practice question with none of
         # them is about something else, and is dropped. Empty: every question is kept.
         self._about = about
+        # For a question kept in the reply offline (`flush(inline=True)`): the words of the pages
+        # too. A quiz has no explanation before its question to share a word with.
+        self._quiz_about = quiz_about
         self._pending = ""
         self._tail: str | None = None  # the app block, from its marker on, once it starts
         # `_pending` starts where a line starts (the answer's start or just after a newline). The
@@ -272,9 +370,11 @@ class PracticeFilter:
         self._said += out
         return out
 
-    def flush(self, *, keep_question: bool = True) -> str:
+    def flush(self, *, keep_question: bool = True, inline: bool = False) -> str:
         """The rest of the answer. `keep_question=False` drops its practice question, as when
-        it is not wanted: offline, or in a follow-up."""
+        it is not wanted: offline, or in a follow-up. `inline`: offline, a student who asked to
+        be quizzed gets the question in the reply itself, without its heading, so no card is
+        shown and no answer is checked (issue #89)."""
         text, self._pending = self._pending, ""
         tail, self._tail = self._tail, None
         if tail is None and (found := _APP_BLOCK.search(text)):
@@ -289,6 +389,8 @@ class PracticeFilter:
             self._said += text
         asked = self.block.practice_question if self.block else None
         if asked is None:
+            if inline:
+                return self._inline_question(text)
             return self._held_question(text, keep_question)
         if self._holding:
             # A question the model wrote in the answer as well: the app block's is the one.
@@ -330,10 +432,30 @@ class PracticeFilter:
             return ""
         return cleaned
 
-    def _on_topic(self, question: str) -> bool:
+    def _inline_question(self, text: str) -> str:
+        """The rest of an answer that quizzes the student offline. A question the model wrote
+        under its own heading stays, up to the line it ends on, without the heading: in the
+        reply, not on a card. What came after it, its answer, is cut; an unrelated question goes.
+        """
+        if not self._holding:
+            return text
+        question_part, after = _up_to_question(text)
+        cleaned = _FORMULA_LEFT.sub("", _GIVEN_AWAY.sub("", question_part)).rstrip()
+        self.removed = (question_part[len(cleaned) :] + "\n" + after).strip()
+        question = practice_question(cleaned)
+        about = self._about | self._quiz_about
+        if question is not None and (not self._on_topic(question, about) or self._repeats(question)):
+            self.dropped, self.removed = True, (cleaned + "\n" + after).strip()
+            return ""
+        # The heading goes, and with it its own line's marks ("**", "### "), the newline before
+        # it kept: "\n\n**Practice question:**\nWhy …?" reads "\n\nWhy …?".
+        return _PRACTICE.sub(lambda m: "\n" if m.group(0).startswith("\n") else "", cleaned, 1)
+
+    def _on_topic(self, question: str, about: frozenset[str] | None = None) -> bool:
         """It shares a word with what was asked, the pages' headings, or the explanation just
         given ("its state at the top" after "a state of rest or motion")."""
-        return not self._about or bool(_stems(question) & (self._about | _stems(self._said)))
+        about = self._about if about is None else about
+        return not about or bool(_stems(question) & (about | _stems(self._said)))
 
     def _repeats(self, question: str) -> bool:
         return self._previous is not None and same_kind(question, self._previous)

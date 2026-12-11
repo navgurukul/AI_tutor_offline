@@ -70,12 +70,16 @@ from ai_tutor.tutor.interactions import (
     STYLED,
     ReplyTo,
     asks_for_more,
+    asks_for_several,
+    asks_to_be_quizzed,
+    asks_to_be_quizzed_on_the_lesson,
     choose_interaction,
     ends_with_question,
     is_greeting,
     is_new_request,
     is_question,
     is_short_reply,
+    starts_like_request,
 )
 from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
@@ -85,6 +89,7 @@ from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
 from ai_tutor.tutor.practice import (
     AppBlock,
     PracticeFilter,
+    QuizFilter,
     marked_open_practice,
     practice_question,
 )
@@ -120,6 +125,32 @@ PRACTICE_NOTE = (
     "practice question simply, in two or three short sentences. You have not seen their "
     "answer, so never say or hint that it was right, wrong or on the right track. Do not ask "
     "a new practice question."
+)
+# After a request to be quizzed ("Quiz me on refraction"), for the laptop's model: its prompt
+# says to end without a practice question (#37), and the 2B explained and offered one instead
+# (issue #89: a question reached the student 3 times in 13). The question is the reply's own,
+# never a card's: offline no answer key can be trusted, so none is checked. No "textbook" or
+# "excerpts" in these notes: the 2B says them back ("Based on the provided textbook excerpts",
+# "Based on your textbook"; manual tests, 11 Dec 2026). The pages are still all it has to go on.
+QUIZ_NOTE = (
+    "The student wants to be quizzed: reply with only one short question on this topic, with "
+    "nothing before or after it and no options (A, B, C, D). Do not explain the topic or give "
+    "the answer."
+)
+QUIZ_NOTE_SEVERAL = (
+    "The student wants to be quizzed: reply with only the questions they asked for, numbered, "
+    "with nothing before or after them and no options (A, B, C, D). Do not explain the topic or "
+    "give the answers."
+)
+# Before the student's answer to the question an offline quiz reply asked, sent from the quiz's
+# own pages (kept for this turn). Like PRACTICE_NOTE: the laptop's model is no judge of an
+# answer. Told "say whether theirs matches", the 2B said "you got it right!" to answers that
+# did not fit its question (issue #89), so it only explains the right one, and the student
+# compares.
+QUIZ_REPLY_NOTE = (
+    "The student has answered the question at the end of your last reply. Explain the correct "
+    "answer to that question simply, in two or three short sentences. Never say or hint that "
+    "the student's answer was right, wrong or on the right track. Do not ask a new question."
 )
 
 
@@ -560,7 +591,25 @@ class TurnService:
 
                 asked = time.perf_counter()
                 replies_to = self._reply_to_tutor(turn)
-                topic = self._topic(turn, replying=replies_to is not None)
+                # Read once: whether the online model answers first. Offline, "Quiz me." after
+                # "How do plants make their food?" is about that lesson: searched alone, it found
+                # a page on stomach acid (manual test, 11 Dec 2026). Online is as before.
+                online_first = await self._chat.online_ready()
+                quiz_offline = (
+                    not online_first
+                    and not turn.practice_answer
+                    and replies_to in (None, "check_in")
+                    and asks_to_be_quizzed(turn.question)
+                )
+                if quiz_offline:
+                    # "Quiz me on metals" after "…Do you have any questions?" asks for a quiz, it
+                    # answers nothing: taken for a reply, it was searched with the plants question.
+                    replies_to = None
+                quiz_on_lesson = quiz_offline and asks_to_be_quizzed_on_the_lesson(turn.question)
+                topic = (
+                    self._lesson(turn) if quiz_on_lesson
+                    else self._topic(turn, replying=replies_to is not None)
+                )
                 interaction = choose_interaction(
                     turn.question,
                     practice_answer=turn.practice_answer,
@@ -572,7 +621,17 @@ class TurnService:
                 meter.interaction = interaction
                 log_event(logger, "turn.interaction", interaction=interaction)
                 search = f"{topic.question} {turn.question}" if topic else turn.question
-                kept = self._kept_pages(turn, topic) if turn.keep_pages else ()
+                # An answer to an offline quiz's question is checked against the quiz's own
+                # pages: searched, "towards the normal" finds Carbon, Heredity (issue #89).
+                kept = (
+                    self._kept_pages(turn, None) if replies_to == "quiz"  # the quiz turn's
+                    else topic.sources if quiz_on_lesson and topic is not None
+                    else self._kept_pages(turn, topic) if turn.keep_pages else ()
+                )
+                if kept and quiz_on_lesson:
+                    log_event(logger, "turn.quiz_kept_lesson_pages", passages=len(kept))
+                if kept and replies_to == "quiz":
+                    log_event(logger, "turn.quiz_answer_kept_pages", passages=len(kept))
                 if kept:
                     # The app's buttons ("an example from kabaddi") and practice answers are
                     # about the answer before: searched, a hobby's word pulls in another chapter.
@@ -666,6 +725,14 @@ class TurnService:
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
+                # "Quiz me on refraction", "Test me": the student asks for a question to answer
+                # (issue #89). Not when the message is itself an answer to one.
+                quiz = (
+                    not turn.practice_answer and replies_to != "practice"
+                    and asks_to_be_quizzed(turn.question)
+                )
+                if quiz:
+                    log_event(logger, "turn.quiz_requested")
                 # A weak crisis match ("so stressed", "exams are killing me"): the support card
                 # first, shown by code, and the model is asked to reply only to how the student
                 # feels, offering the lesson for later (guardrails CARE_NOTE; 1 Dec 2026).
@@ -688,12 +755,27 @@ class TurnService:
                         online_notes = [PRACTICE_NOTE]
                     else:
                         online_question = local_question
+                elif replies_to == "quiz":
+                    # The answer to an offline quiz's question, the same way: the laptop's
+                    # model never sees the student's answer, it explains the right one from the
+                    # quiz's pages, and the student compares (issue #89). Online is as before.
+                    local_question = (
+                        f"{QUIZ_REPLY_NOTE}\nShow me the right answer to the question you asked."
+                    )
+                    if not noted:
+                        asked = turn.question if in_history else question
+                        online_question = _with_reminders(asked, "", concept)
+                    elif correction := _correction(concept):
+                        online_notes.append(correction)
                 else:
-                    styled = interaction in STYLED
+                    # A quiz is asked, not explained: how the student likes explanations would
+                    # turn it back into a lesson.
+                    styled = interaction in STYLED and not quiz
                     # The laptop's small model follows best what it reads last, so its reminders
-                    # stay right after the question.
+                    # stay right after the question, the quiz note last of all.
                     local_question = _with_reminders(
-                        question, offline_student.reminder if styled else "", concept
+                        question, offline_student.reminder if styled else "", concept,
+                        quiz=_quiz_note(turn.question) if quiz else "",
                     )
                     # DeepSeek: the profile and style are in its system message, cached.
                     if not noted:
@@ -741,24 +823,30 @@ class TurnService:
                 prefix = system_prefix(
                     self._templates, grade=past.class_level, subject=past.subject
                 )
-                if await self._chat.online_ready():
+                if online_first:
                     self._prime_soon(prefix)
                 else:
                     await self._prime(prefix)
                 completed: Completed | None = None
                 # "Great question!" and the like are dropped before the student sees or hears
                 # them (tutor/openers.py); the first word of any other answer is not held back.
-                opener = OpenerFilter(turn.question)
+                # After an offline quiz, a verdict on the answer it never saw goes too (#89).
+                opener = OpenerFilter(turn.question, verdicts=replies_to == "quiz")
                 # "A real case:" before an example: the label goes, the sentence stays.
                 label = LabelFilter()
                 # The practice question at the end is held back until it is whole, so an
                 # answer given away after it is cut before the student sees or hears it.
                 practice = PracticeFilter(
                     cut=not turn.practice_answer, about=_topic_words(turn, topic, sent),
+                    quiz_about=_topic_words(turn, topic, sent, quiz=True) if quiz else frozenset(),
                     previous=_last_practice(earlier),
                     # English only: the app writes it, not the model, so it cannot translate it.
                     repeat_offer=REPEAT_OFFER if turn.student.language == "English" else None,
                 )
+                # Offline, a reply that quizzes the student ends on its question: what the 2B
+                # adds after it, the answer or options, is cut, as it streams (issue #89). Not
+                # when the online model is asked first: its answer keeps its own rules.
+                quizzing = QuizFilter(on=quiz and not online_first)
                 # A closing offer that repeats the previous reply's is dropped
                 # (tutor/closings.py); only an offer-like last sentence is held back.
                 closing = ClosingFilter(_last_answer(earlier))
@@ -776,11 +864,12 @@ class TurnService:
                 # as soon as it is read, before the reply's words, whatever L1 found.
                 marker = SupportMarker()
 
-                def rest(keep_question: bool) -> str:
+                def rest(keep_question: bool, inline: bool = False) -> str:
                     # The practice question, held back to the end, is checked like the rest.
                     held = practice.feed(
                         label.feed(opener.feed(marker.flush()) + opener.flush()) + label.flush()
-                    ) + practice.flush(keep_question=keep_question)
+                    ) + practice.flush(keep_question=keep_question, inline=inline)
+                    held = quizzing.feed(held) + quizzing.flush()
                     held = closing.feed(held) + closing.flush()
                     return checked.feed(held) + checked.flush()
 
@@ -819,7 +908,9 @@ class TurnService:
                                 if marker.found and shown_card is None:
                                     yield show_card()
                                 if text := checked.feed(
-                                    closing.feed(practice.feed(label.feed(opener.feed(visible))))
+                                    closing.feed(quizzing.feed(
+                                        practice.feed(label.feed(opener.feed(visible)))
+                                    ))
                                 ):
                                     meter.token()
                                     parts.append(text)
@@ -858,8 +949,18 @@ class TurnService:
                     and turn.check.crisis is None
                     and not self._last_asked_practice(turn)
                 )
+                # Offline, a student who asked to be quizzed gets the question in the reply,
+                # never on a card: no answer key the laptop's model writes can be trusted, so
+                # what the student answers is not checked (issue #89). Online is unchanged.
+                inline = (
+                    quiz
+                    and completed is not None
+                    and not completed.online
+                    and not marker.found
+                    and turn.check.crisis is None
+                )
                 if withdrawn is None and not checked.withdrawn:
-                    if text := rest(keep_question):
+                    if text := rest(keep_question, inline=inline):
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
@@ -875,6 +976,10 @@ class TurnService:
                         removed_chars=len(practice.removed),
                         reason="OFFLINE" if practice.offline else None,
                     )
+                if quizzing.removed:
+                    log_event(logger, "turn.quiz_reply_cut", removed_chars=len(
+                        "\n".join(quizzing.removed)
+                    ))
                 if practice.had_block:
                     self._log_app_block(practice.block, online.passages if online else ())
                 if opener.removed:
@@ -1204,7 +1309,9 @@ class TurnService:
     def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
         """What the message answers, when it answers the question the last answer ended with:
         its practice question ("practice") or a check-in question ("check_in"). None for a
-        greeting, a new question or request, an app button, or a long message."""
+        greeting, a new question or request, an app button, or a long message. After an
+        offline quiz ("quiz"): any short message that does not ask for something new, "am I
+        right?" too."""
         question = turn.question
         if (
             turn.seq <= 1
@@ -1212,7 +1319,6 @@ class TurnService:
             or turn.keep_pages
             or is_greeting(question)
             or is_new_request(question)
-            or is_question(question)
         ):
             return None
         try:
@@ -1223,6 +1329,10 @@ class TurnService:
             return None
         answer = last[0].answer if last else None
         if not answer:
+            return None
+        if _quizzed_offline(last[0]):
+            return "quiz" if _answers_offline_quiz(question, last[0]) else None
+        if is_question(question):
             return None
         if practice_question(answer) and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
             return "practice"
@@ -1238,6 +1348,31 @@ class TurnService:
         if turn.practice_answer or turn.keep_pages:
             return False
         return not self._last_asked_practice(turn)
+
+    def _lesson(self, turn: AcceptedTurn) -> PastTurn | None:
+        """For a request to be quizzed that names no topic, offline: the lesson it is about, the
+        latest earlier turn that is not a follow-up, another such request, or the student's
+        answer to an offline quiz ("towards the normal"). None in a new chat."""
+        if turn.seq <= 1:
+            return None
+        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
+        try:
+            earlier = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
+            ).items
+        except TutorError:
+            return None
+        for i in reversed(range(len(earlier))):
+            asked = earlier[i].question
+            if (
+                is_follow_up(asked)
+                or asks_for_more(asked, turn.student.interests)
+                or asks_to_be_quizzed_on_the_lesson(asked)
+                or (i > 0 and _answers_offline_quiz(asked, earlier[i - 1]))
+            ):
+                continue
+            return earlier[i] if earlier[i].sources else None
+        return None
 
     def _topic(self, turn: AcceptedTurn, *, replying: bool = False) -> PastTurn | None:
         """For a follow-up, the earlier turn it is about; None for a question of its own. A reply
@@ -1537,12 +1672,41 @@ def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> boo
     )
 
 
-def _with_reminders(question: str, reminder: str, concept: Any) -> str:
+def _with_reminders(question: str, reminder: str, concept: Any, quiz: str = "") -> str:
     """The question with, right after it where a small model follows best, how the student
     wants it and the reviewed correction of the concept's common mistakes, so the explanation
-    does not repeat them."""
-    reminders = [r for r in (reminder, _correction(concept)) if r]
+    does not repeat them; and last, for a request to be quizzed, what to do instead."""
+    reminders = [r for r in (reminder, _correction(concept), quiz) if r]
     return f"{question}\n\n({' '.join(reminders)})" if reminders else question
+
+
+def _answers_offline_quiz(message: str, last: PastTurn) -> bool:
+    """`message` answers the question the offline quiz `last` asked: short, and no request.
+    "Can you provide me some question for that?" asks for more, it answers nothing (manual
+    test, 11 Dec 2026): taken for an answer, the 2B answered its own question."""
+    return (
+        _quizzed_offline(last)
+        and not is_greeting(message)
+        and not is_new_request(message)
+        and not asks_to_be_quizzed(message)
+        and not starts_like_request(message)
+        and is_short_reply(message, MAX_PRACTICE_REPLY_WORDS)
+    )
+
+
+def _quizzed_offline(past: PastTurn) -> bool:
+    """The turn was a request to be quizzed that the laptop's model answered: its question is
+    in the reply, with no card (issue #89). Online answers keep their own rules."""
+    return (
+        asks_to_be_quizzed(past.question)
+        and not past.model.startswith("openai_compat:")
+        and bool(past.answer)
+        and practice_question(past.answer or "") is None
+    )
+
+
+def _quiz_note(message: str) -> str:
+    return QUIZ_NOTE_SEVERAL if asks_for_several(message) else QUIZ_NOTE
 
 
 def _takes_app_note(templates: TemplateSet | None) -> bool:
@@ -1559,13 +1723,16 @@ def _correction(concept: Any) -> str:
 
 
 def _topic_words(
-    turn: AcceptedTurn, topic: PastTurn | None, passages: Sequence[Passage]
+    turn: AcceptedTurn, topic: PastTurn | None, passages: Sequence[Passage], quiz: bool = False
 ) -> frozenset[str]:
     """What the turn is about: its question's own words, the question it follows, and the
-    headings of the pages it is answered from. A practice question must share one of them."""
+    headings of the pages it is answered from. A practice question must share one of them.
+    For a quiz, the pages' own words too: it is asked from them, with no explanation before it
+    to share a word with ("Why does a coin in water look raised?" after "Quiz me on refraction")."""
     text = " ".join(
         [turn.question, topic.question if topic else ""]
         + [f"{p.heading} {p.chapter or ''}" for p in passages]
+        + ([p.text for p in passages] if quiz else [])
     )
     return frozenset(_stems(text) - _ASKING)
 

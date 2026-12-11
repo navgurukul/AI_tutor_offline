@@ -10,6 +10,7 @@ from ai_tutor.llm import ChatEvent, ChatRequest, Completed, TextDelta, UsageRepo
 from ai_tutor.llm.testing.fakes import FakeChatModel
 from ai_tutor.rag.ports import Passage
 from ai_tutor.tutor.practice import (
+    QuizFilter,
     AppBlock,
     PracticeFilter,
     PracticeService,
@@ -230,6 +231,113 @@ def test_the_practice_filter_streams_the_answer_and_cuts_a_given_away_answer() -
     )
     assert "elephant" not in "".join(streamed) + tail
     assert practice.removed.startswith("(Short answer")
+
+
+QUIZ = "Practice question: Does light bend towards or away from the normal?"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "\n\n\\[\\text{Answer:} \\text{Towards}\\]",
+        "\n\n\\[ \\text{Answer: Towards} \\]\n\nWhy? Because light slows down in water.",
+        "\n\nAnswer: It bends **towards** the normal.\n\nHere is why: light slows down.",
+        "\n\\[\\text{Answer: Towards}\\]\nDoes this mean the angle is smaller?",
+        "\n\nYes, that's correct! Light changes direction in water.",
+        " \\[\\text{Answer:} \\text{Towards}\\]",
+        " (Short answer: towards)",
+    ],
+)
+def test_inline_a_quiz_question_loses_its_heading_and_what_came_after_it(after: str) -> None:
+    """Issue #89, offline: the question in the reply, never a card, and its answer never shown."""
+    practice = PracticeFilter()
+
+    shown = practice.feed("Light bends.\n\n" + QUIZ + after) + practice.flush(inline=True)
+
+    assert shown == "Light bends.\n\nDoes light bend towards or away from the normal?"
+    assert practice_question(shown) is None
+    assert practice.removed and not practice.dropped
+
+
+def test_inline_a_quiz_question_under_a_bold_heading_line_keeps_its_lines() -> None:
+    held = "**Practice question:**\nA coin lies in a bucket of water.\nWhere does it seem to be?"
+    practice = PracticeFilter()
+
+    shown = practice.feed("Text.\n\n" + held) + practice.flush(inline=True)
+
+    assert shown == "Text.\n\nA coin lies in a bucket of water.\nWhere does it seem to be?"
+
+
+def test_inline_an_unrelated_quiz_question_is_dropped() -> None:
+    practice = PracticeFilter(about=frozenset({"refract"}), quiz_about=frozenset({"light"}))
+
+    shown = practice.feed("Practice question: What is photosynthesis?") + practice.flush(
+        inline=True
+    )
+
+    assert shown == "" and practice.dropped
+
+
+def test_inline_a_quiz_question_on_the_pages_words_is_kept() -> None:
+    practice = PracticeFilter(about=frozenset({"refract"}), quiz_about=frozenset({"coin"}))
+
+    shown = practice.feed("Practice question: Where does the coin seem to be?") + practice.flush(
+        inline=True
+    )
+
+    assert shown == "Where does the coin seem to be?"
+
+
+def test_without_inline_a_given_away_answer_is_cut_as_before() -> None:
+    """The card's path (online) is unchanged: only the answer on its own last line is cut."""
+    practice = PracticeFilter()
+
+    shown = practice.feed(QUIZ + " (Short answer: towards)") + practice.flush()
+
+    assert shown == QUIZ
+
+
+def _quiz(text: str, size: int = 7) -> tuple[str, QuizFilter]:
+    quiz = QuizFilter(on=True)
+    chunks = [text[i : i + size] for i in range(0, len(text), size)]
+    return "".join(quiz.feed(chunk) for chunk in chunks) + quiz.flush(), quiz
+
+
+@pytest.mark.parametrize(
+    ("reply", "shown"),
+    [
+        ("Q?\n\nThink about it before you choose!", "Q?"),
+        ("Q?\nA) up\nB) down\n\nPlease choose!", "Q?"),
+        ("Q?\n\n\\[ \\text{Answer: Towards} \\]\n\nWhy? Light slows down.", "Q?"),
+        ("**Where is the coin?**\n\n*(Think!)*", "**Where is the coin?**"),
+        ("1. One?\n\\[\\text{Answer: x}\\]\n2. Two?\n\nTry these!", "1. One?\n2. Two?"),
+        ("Light bends.\n\nSo, where does the coin seem to be?", "Light bends.\n\nSo, where does the coin seem to be?"),
+        ("No question here.\n\nJust text.", "No question here.\n\nJust text."),
+        ("Which of these is right:\nA) up\nB) down\n(Answer: A)", "Which of these is right:"),
+        ("Which metals are free in nature? *(Iron and gold exist pure.)*", "Which metals are free in nature?"),
+        ("**Which metals are free?** (Hint: gold)", "**Which metals are free?**"),
+        ("Does light bend towards or away from the normal? Answer: towards", "Does light bend towards or away from the normal?"),
+        ("**Does it bend towards the normal?** \\[\\text{Answer: Yes}\\]", "**Does it bend towards the normal?**"),
+    ],
+)
+def test_the_quiz_filter_ends_the_reply_on_its_question(reply: str, shown: str) -> None:
+    out, _ = _quiz(reply)
+
+    assert out == shown
+
+
+def test_the_quiz_filter_streams_a_question_as_soon_as_its_line_ends() -> None:
+    quiz = QuizFilter(on=True)
+
+    assert quiz.feed("Where is the coin?\nAnswer: hi") == "Where is the coin?"
+    assert quiz.flush() == ""
+    assert quiz.removed == ["Answer: hi"]
+
+
+def test_the_quiz_filter_off_passes_everything() -> None:
+    quiz = QuizFilter(on=False)
+
+    assert quiz.feed("Q?\nAnswer: x") + quiz.flush() == "Q?\nAnswer: x"
 
 
 def test_the_practice_filter_lets_an_answer_without_a_question_through_whole() -> None:

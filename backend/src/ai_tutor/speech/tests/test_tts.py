@@ -468,12 +468,22 @@ def test_service_synthesizes_and_returns_monotonic_timing() -> None:
     assert result.duration_ms >= 0
 
 
-@pytest.mark.parametrize("text", ["", "   ", "\n\t", "✨🌬️🇮🇳👩🏽‍🔬"])
+@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
 def test_service_rejects_empty_text(text: str) -> None:
     provider = FakeTextToSpeech()
 
     with pytest.raises(ValueError, match="must not be empty"):
         TtsService(provider).synthesize(text)
+    assert provider.call_count == 0
+
+
+def test_service_returns_short_silence_for_emoji_only_input() -> None:
+    provider = FakeTextToSpeech()
+
+    result = TtsService(provider).synthesize("🎯")
+
+    assert result.audio.sample_rate == 22050
+    assert result.audio.data == b"\x00\x00" * 220
     assert provider.call_count == 0
 
 
@@ -566,6 +576,39 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("alpha (α)", "alpha"),
+        ("beta (β)", "beta"),
+        ("gamma (γ)", "gamma"),
+        ("α = 30°", "alpha equals thirty degrees"),
+        ("α + β", "alpha plus beta"),
+        ("α+β+γ=180∘", "alpha plus beta plus gamma equals one hundred eighty degrees"),
+        (
+            "180∘−50∘−60∘=70∘",
+            "one hundred eighty degrees minus fifty degrees minus sixty degrees equals seventy degrees",
+        ),
+        (
+            r"$α+β+γ=180∘$",
+            "alpha plus beta plus gamma equals one hundred eighty degrees",
+        ),
+        (
+            "`α+β+γ=180∘`",
+            "alpha plus beta plus gamma equals one hundred eighty degrees",
+        ),
+        (r"$180^\circ$", "one hundred eighty degrees"),
+        (r"$180^{\circ}$", "one hundred eighty degrees"),
+        (r"$180\degree$", "one hundred eighty degrees"),
+        (
+            "Alpha is an angle. α = 30°.",
+            "Alpha is an angle. alpha equals thirty degrees.",
+        ),
+        (
+            "α = 50° and β = 60°",
+            "alpha equals fifty degrees and beta equals sixty degrees",
+        ),
+        ("1°", "one degree"),
+        ("2°", "two degrees"),
+        ("30°", "thirty degrees"),
+        ("180°", "one hundred eighty degrees"),
         (r"$$B = \frac{\mu_0 I}{2r}$$", "B equals mu naught I divided by two r"),
         (r"The field is $B=2r$.", "The field is B equals two r."),
         (r"\(\theta + \alpha = \beta\)", "theta plus alpha equals beta"),
@@ -631,6 +674,13 @@ def test_safe_latex_fallback_handles_bare_braced_and_unsupported_commands(
     source: str, expected: str
 ) -> None:
     assert _safe_latex_fallback(source) == expected
+
+
+def test_ring_operator_is_not_mistaken_for_degrees_in_composition() -> None:
+    assert normalize_speech_text("f∘g") == "f∘g"
+    assert normalize_speech_text("180∘") == "one hundred eighty∘"
+    assert normalize_speech_text("2∘3 = x") == "two∘three = x"
+    assert "degrees" not in normalize_speech_text(r"$f\circ g$")
 
 
 def test_water_tank_fraction_solution_and_multiplication_steps_reach_tts_and_segments() -> None:

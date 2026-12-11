@@ -20,6 +20,23 @@ describe('formatLaTeXDelimiters', () => {
     expect(output).toBe('Formula $F = ma$ and $$E = mc^2$$.');
   });
 
+  it('formats a ring as degrees only in a clear Greek-angle equation', () => {
+    expect(formatLaTeXDelimiters('$α+β+γ=180∘$')).toBe('$α+β+γ=180°$');
+    expect(formatLaTeXDelimiters('\\(α+β+γ=180∘\\)')).toBe('$α+β+γ=180°$');
+    expect(formatLaTeXDelimiters('`α+β+γ=180∘`')).toBe('`α+β+γ=180°`');
+  });
+
+  it('formats repeated numeric ring markers as degrees in an angle calculation', () => {
+    expect(formatLaTeXDelimiters('$180∘−50∘−60∘=70∘$')).toBe('$180°−50°−60°=70°$');
+  });
+
+  it('preserves ring and composition operators outside degree contexts', () => {
+    expect(formatLaTeXDelimiters('$f∘g$ and $f\\circ g$')).toBe('$f∘g$ and $f\\circ g$');
+    expect(formatLaTeXDelimiters('$2∘3 = x$')).toBe('$2∘3 = x$');
+    expect(formatLaTeXDelimiters('180° and $180^\\circ$, $180^{\\circ}$, $180\\degree$'))
+      .toBe('180° and $180^\\circ$, $180^{\\circ}$, $180\\degree$');
+  });
+
   it('handles empty string safely', () => {
     expect(formatLaTeXDelimiters('')).toBe('');
   });

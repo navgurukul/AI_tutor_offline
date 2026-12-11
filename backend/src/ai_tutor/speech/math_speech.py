@@ -26,6 +26,7 @@ _COMMANDS = {
     "le": "less than or equal to", "geq": "greater than or equal to",
     "ge": "greater than or equal to", "neq": "not equal to", "approx": "approximately equals",
     "pm": "plus or minus", "infty": "infinity",
+    "angle": "angle",
     "dots": "dot dot dot", "ldots": "dot dot dot", "cdots": "dot dot dot",
     "quad": "space", "qquad": "space",
 }
@@ -70,6 +71,7 @@ _BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|div|leq|le|geq|ge|neq|appro
 _BARE_MATH_EXPRESSION = re.compile(
     rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?!\w|\.\d)"
 )
+_LATEX_DEGREE_SCRIPT = re.compile(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ)")
 
 
 def normalize_latex_for_speech(text: str) -> str:
@@ -120,7 +122,21 @@ def normalize_latex_for_speech(text: str) -> str:
     text = text.replace("≥", " greater than or equal to ")
 
     text = re.sub(r"\\text\{\}", "", text)
-    return _normalize_bare_math(text)
+    return normalize_degree_symbols_for_speech(_normalize_bare_math(text))
+
+
+def normalize_degree_symbols_for_speech(text: str) -> str:
+    """Speak a bare angle marker as degree or degrees, without changing temperatures."""
+    pattern = re.compile(
+        r"(?<![\w./])(?P<number>[+−-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*°(?![CF])"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        value = float(match["number"].replace(",", "").replace("−", "-"))
+        unit = "degree" if abs(value) == 1 else "degrees"
+        return f"{match['number']} {unit}"
+
+    return pattern.sub(replace, text)
 
 
 _UNIT_NAMES = {
@@ -241,11 +257,11 @@ def _speak_measurement(match: re.Match[str]) -> str:
 
 def _safe_latex_fallback(expression: str) -> str:
     """Remove LaTeX formatting while preserving readable mathematical words and values."""
-    result = expression
+    result = _LATEX_DEGREE_SCRIPT.sub("°", expression)
 
     def replace_command(match: re.Match[str]) -> str:
         command = match.group("command")
-        argument = match.group("argument") or ""
+        argument = match.groupdict().get("argument") or ""
         if command in _GREEK:
             return _GREEK[command] + (" " + argument if argument else "")
         if command in _COMMANDS:
@@ -274,8 +290,18 @@ def _safe_latex_fallback(expression: str) -> str:
 
 
 def _normalize_unicode_math(text: str) -> str:
+    text = _normalize_contextual_ring_operator(text)
     text = text.replace("4π", "four π")
     text = text.replace("−", "-")
+    text = text.replace("∠", r"\angle ")
+    # A Greek symbol followed by ordinary prose is a spoken word, not the
+    # beginning of a math command that should consume the rest of the clause.
+    greek_names = {"α": "alpha", "β": "beta", "γ": "gamma"}
+    text = re.sub(
+        r"(?P<symbol>[αβγ])-(?=[A-Za-z]{2,}\b)|(?P<spaced_symbol>[αβγ])\s+(?=[A-Za-z])",
+        lambda match: greek_names[match["symbol"] or match["spaced_symbol"]] + " ",
+        text,
+    )
     text = re.sub(r"∑\s*F\b", r"\\forcesum", text)
     text = re.sub(
         r"(?<=⟹)\s*v\s*=\s*constant(?!\w)",
@@ -284,7 +310,17 @@ def _normalize_unicode_math(text: str) -> str:
     )
     text = text.replace("∑", r"\sum").replace("⟹", r"\implies")
     text = text.replace("ε₀", " epsilon_0 ").replace("epsilon₀", " epsilon subscript naught ")
+    for name, symbol in (("alpha", "α"), ("beta", "β"), ("gamma", "γ")):
+        text = re.sub(
+            rf"\b({name})\s*\(\s*{symbol}\s*\)",
+            lambda match: match.group(1),
+            text,
+            flags=re.IGNORECASE,
+        )
     replacements = {
+        "α": r"\alpha",
+        "β": r"\beta",
+        "γ": r"\gamma",
         "ω": "\\omega",
         "Ω": "\\Omega",
         "π": "\\pi",
@@ -300,8 +336,29 @@ def _normalize_unicode_math(text: str) -> str:
     return text
 
 
+def _normalize_contextual_ring_operator(text: str) -> str:
+    """Treat a numeric ring as a degree only in clearly angular equations."""
+    parts = re.split(r"([.!?;]\s+|\n+)", text)
+    for index in range(0, len(parts), 2):
+        clause = parts[index]
+        ring_angles = re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?∘(?!\w)", clause)
+        greek_equation = re.search(
+            r"(?:[αβγθΑΒΓΘ]|\\(?:alpha|beta|gamma|theta))[^=]*=", clause
+        )
+        repeated_angle_equation = len(ring_angles) > 1 and re.search(r"[=+\-−]", clause)
+        if not ring_angles or not (greek_equation and "=" in clause or repeated_angle_equation):
+            continue
+        parts[index] = re.sub(
+            r"(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)∘(?!\w)",
+            r"\g<number>\\degree",
+            clause,
+        )
+    return "".join(parts)
+
+
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
+    text = _LATEX_DEGREE_SCRIPT.sub("°", text)
     # A nearby explicit "fraction" label disambiguates a plain numeric slash.
     # Otherwise, slash remains the consistent spoken division fallback.
     text = re.sub(
@@ -324,13 +381,7 @@ def _normalize_bare_math(text: str) -> str:
     text = _normalize_dates(text)
     text = _normalize_phone_numbers(text)
     text = _normalize_numeric_ranges(text)
-    text = re.sub(
-        r"(?i)(\bratio(?:\s+(?:of|is))?\s+)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\b",
-        lambda match: (
-            match[1] + _number(match[2]) + " to " + _number(match[3])
-        ),
-        text,
-    )
+    text = _normalize_ratios(text)
 
     nested_power = re.compile(r"[A-Za-z0-9]+\^\{[^{}]*\{[^{}]*\}[^{}]*\}")
     text = nested_power.sub(
@@ -394,7 +445,9 @@ def _normalize_bare_math(text: str) -> str:
             bare_candidate = candidate.strip()
             spoken = _ExpressionParser(bare_candidate).parse() if bare_candidate else candidate
         except (ValueError, RecursionError):
-            spoken = candidate
+            spoken = _safe_latex_fallback(bare_candidate)
+        if suffix and "\\" in suffix:
+            suffix = _normalize_bare_math(suffix)
         output.append(prefix + spoken + suffix)
     return "".join(output)
 
@@ -454,14 +507,30 @@ def _speak_bare_expression(match: re.Match[str]) -> str:
 
 
 def _split_latex_expression(candidate: str) -> tuple[str, str]:
+    # An angle command takes one label/number as its operand. Once that atom
+    # is followed by a multi-letter word, prose has begun (for example,
+    # ``\\angle 2 form a linear pair``). Keep this grammar-based boundary
+    # independent of the specific geometry or optics vocabulary.
+    angle_prose = re.match(
+        r"(?P<expression>\\angle\s*(?:\d+|[A-Za-z]))(?P<space>\s+)"
+        r"(?P<prose>[A-Za-z]{2,}\b.*)",
+        candidate,
+        flags=re.DOTALL,
+    )
+    if angle_prose:
+        return angle_prose["expression"], angle_prose["space"] + angle_prose["prose"]
+
     boundary = re.search(
         r"\s+(?:and|but|so|then|because|therefore|which|the|this|that|it|we|you|"
         r"as|of|in|on|to|is|are|was|were|has|have|with|for|called|named|"
-        r"represents|denotes|equals|where|when|while)\b",
+        r"represents|denotes|equals|means|where|when|while)\b",
         candidate,
         flags=re.IGNORECASE,
     )
-    if boundary:
+    # A remainder can start with a conjunction (for example, the second
+    # ``\\angle`` in an equation sentence). Splitting at zero would recurse
+    # on the unchanged suffix forever.
+    if boundary and boundary.start() > 0:
         return candidate[:boundary.start()], candidate[boundary.start():]
     return candidate, ""
 
@@ -567,6 +636,47 @@ def _normalize_numeric_ranges(text: str) -> str:
             left = _integer_number(start)
             right = _integer_number(end)
         return f"{left} to {right}"
+
+    return pattern.sub(speak, text)
+
+
+def _normalize_ratios(text: str) -> str:
+    """Speak numeric ratios naturally while preserving clocks and labeled colons."""
+    pattern = re.compile(
+        r"(?<![\w./:])(?P<left>\d+(?:\.\d+)?)\s*:\s*"
+        r"(?P<right>\d+(?:\.\d+)?)(?![\w/])"
+    )
+
+    def speak(match: re.Match[str]) -> str:
+        prefix_start = max(
+            text.rfind(".", 0, match.start()),
+            text.rfind("!", 0, match.start()),
+            text.rfind("?", 0, match.start()),
+            text.rfind(";", 0, match.start()),
+            text.rfind("\n", 0, match.start()),
+        ) + 1
+        prefix = text[prefix_start:match.start()]
+        ratio_context = re.search(r"\bratio\b", prefix, re.IGNORECASE)
+        has_ratio_context = bool(ratio_context)
+        if ratio_context and re.search(
+            r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?",
+            prefix[ratio_context.end():],
+        ):
+            has_ratio_context = False
+        is_label_value = bool(
+            re.search(r"(?:^|\s)[A-Za-z][\w -]*:\s*$", prefix)
+        )
+        left, right = match["left"], match["right"]
+        is_clock_time = (
+            right.isdigit()
+            and len(right) == 2
+            and left.isdigit()
+            and 0 <= int(left) <= 23
+            and 0 <= int(right) <= 59
+        )
+        if not has_ratio_context and (is_label_value or is_clock_time):
+            return match.group(0)
+        return f"{_number(left)} to {_number(right)}"
 
     return pattern.sub(speak, text)
 
@@ -698,6 +808,19 @@ def _speak_fraction(
     return _join([numerator, "divided by", denominator])
 
 
+def _degree_word(number: str) -> str:
+    value = float(number.replace(",", "").replace("−", "-"))
+    return "degree" if abs(value) == 1 else "degrees"
+
+
+def _degree_word_after_number(source: str, position: int) -> str | None:
+    match = re.search(
+        r"(?P<number>[+−-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*$",
+        source[:position],
+    )
+    return _degree_word(match["number"]) if match else None
+
+
 class _ExpressionParser:
     """Recursive scanner for basic operators, groups, fractions, roots and powers."""
 
@@ -716,6 +839,12 @@ class _ExpressionParser:
                 continue
             if char == "\\":
                 parts.append(self._command())
+            elif char == "°":
+                degree = _degree_word_after_number(self.source, self.index)
+                if degree is None:
+                    raise ValueError("degree symbol must follow a number")
+                parts.append(degree)
+                self.index += 1
             elif char in "^_":
                 parts.append(self._script(char))
             elif char == "{":
@@ -734,7 +863,10 @@ class _ExpressionParser:
                 parts.append(char)
                 self.index += 1
             elif char in "()[],:;.!?":
-                parts.append(char)
+                if char in ",.;!?" and parts and parts[-1] in {"degree", "degrees"}:
+                    parts[-1] += char
+                else:
+                    parts.append(char)
                 self.index += 1
             else:
                 raise ValueError(f"unsupported math character: {char}")
@@ -755,6 +887,11 @@ class _ExpressionParser:
         while self.index < len(self.source) and self.source[self.index].isalpha():
             self.index += 1
         command = self.source[command_start:self.index]
+        if command == "degree":
+            degree = _degree_word_after_number(self.source, start)
+            if degree is None:
+                raise ValueError("degree command must follow a number")
+            return degree
         if command in _GREEK:
             return _GREEK[command]
         if command in _COMMANDS:
@@ -790,6 +927,14 @@ class _ExpressionParser:
     def _script(self, marker: str) -> str:
         base = self.source[:self.index].rstrip()
         self.index += 1
+        if marker == "^":
+            base_number = re.search(
+                r"(?P<number>[+−-]?\d+(?:,\d{3})*(?:\.\d+)?)$", base
+            )
+            degree_script = re.match(r"\s*(?:\{\s*)?\\circ(?:\s*\})?", self.source[self.index:])
+            if base_number and degree_script:
+                self.index += degree_script.end()
+                return _degree_word(base_number["number"])
         value = self._argument()
         if marker == "_":
             if base.endswith("F") and value.lower() == "c":

@@ -88,30 +88,3 @@ def test_it_says_what_it_dropped() -> None:
     opener.flush()
 
     assert opener.removed == "Great question! "
-
-
-@pytest.mark.parametrize(
-    "verdict",
-    ["You are absolutely correct! ", "You're right! ", "That's right. ", "Correct! ",
-     "Not quite. ", "Well done! ", "Exactly right! "],
-)
-def test_after_an_offline_quiz_a_verdict_on_an_unseen_answer_is_dropped(verdict: str) -> None:
-    """Issue #89: the model never sees the student's answer, so any verdict is made up."""
-    rest = "When light enters water, it bends towards the normal."
-    opener = OpenerFilter("towards the normal", verdicts=True)
-
-    assert opener.feed(verdict + rest) + opener.flush() == rest
-
-
-def test_without_verdicts_a_verdict_opener_is_kept() -> None:
-    text = "You are absolutely correct! Light bends."
-    opener = OpenerFilter("towards the normal")
-
-    assert opener.feed(text) + opener.flush() == text
-
-
-def test_a_sentence_that_starts_like_a_verdict_is_kept() -> None:
-    text = "That is why the pencil looks bent."
-    opener = OpenerFilter("am I right?", verdicts=True)
-
-    assert opener.feed(text) + opener.flush() == text

@@ -9,9 +9,7 @@ from ai_tutor.llm import ChatEvent, ChatRequest
 from ai_tutor.tutor import AnswerFinished, ContextSettings, SourcesFound, TurnPolicy
 from ai_tutor.tutor.interactions import (
     asks_for_more,
-    asks_for_several,
     asks_to_be_quizzed,
-    asks_to_be_quizzed_on_the_lesson,
     asks_to_revise,
     choose_interaction,
     ends_with_question,
@@ -52,22 +50,23 @@ def test_revision_requests(message: str) -> None:
 @pytest.mark.parametrize(
     "message",
     [
-        "Quiz me on refraction.",
-        "quiz me",
+        "Quiz me.",
+        "Quiz me on refraction",
         "Test me on refraction of light.",
-        "Can you test my understanding of refraction?",
+        "Test my understanding of refraction.",
+        "I want to test myself on refraction",
         "Check if I understood refraction of light.",
         "Ask me a question on refraction.",
-        "Ask me some questions on refraction to check if I understood",
         "Give me 3 practice questions on refraction of light",
-        "I want to test myself on refraction",
-        "Give me a quick test on lenses",
-        "And give me quiz for that.",
         "Can you provide me some question for that?",
         "Give me one more question",
         "Another question please",
-        "Can you ask me more questions?",
+        "One more question",
         "Make a quiz on this",
+        # Manual test of #92: Ollama wrote five questions for this one.
+        "Can you provide the various questions?",
+        "Give some questions on light",
+        "Can you give us some practice questions?",
     ],
 )
 def test_quiz_requests(message: str) -> None:
@@ -77,53 +76,26 @@ def test_quiz_requests(message: str) -> None:
 @pytest.mark.parametrize(
     "message",
     [
+        # Review of #92: each was taken for a request to be quizzed.
+        "One more question: why does a pencil look bent in water?",
+        "Another question: why does the bottom of a pond look raised?",
+        "My teacher will give us a test tomorrow",
+        "Give me a test for starch",
+        "I have to take a test tomorrow, how should I prepare?",
         "What is a test tube?",
         "How do we test for starch?",
-        "Why do we have quizzes in school?",
-        "What is refraction?",
-        "Tell me what the question means",
-        "I have a test tomorrow on light",
         "I have another question about light",
-        "I have more questions",
-        "towards the normal",
-        "am I right?",
+        "Why do we have quizzes?",
+        "What questions come in the exam?",
+        "Provide answers to the questions",
+        "I have a question about light",
+        "Why do scientists ask questions?",
     ],
 )
-def test_a_question_that_only_mentions_a_test_is_not_a_quiz_request(message: str) -> None:
-    assert not asks_to_be_quizzed(message)
-
-
-@pytest.mark.parametrize(
-    ("message", "on_the_lesson"),
-    [
-        ("Quiz me.", True),
-        ("just quiz me", True),
-        ("test me", True),
-        ("Another question please", True),
-        ("Can you provide me some question for that?", True),
-        ("Give me 3 practice questions", True),
-        ("Quiz me on metals", False),
-        ("Test me on refraction of light.", False),
-        ("Give me 3 practice questions on refraction", False),
-    ],
-)
-def test_a_quiz_request_naming_no_topic_is_about_the_lesson(
-    message: str, on_the_lesson: bool
+def test_a_question_that_mentions_a_test_or_another_question_is_not_a_quiz_request(
+    message: str,
 ) -> None:
-    assert asks_to_be_quizzed_on_the_lesson(message) is on_the_lesson
-
-
-@pytest.mark.parametrize(
-    ("message", "several"),
-    [
-        ("Quiz me on refraction", False),
-        ("Ask me a question on refraction", False),
-        ("Ask me some questions on refraction", True),
-        ("Give me 3 practice questions on lenses", True),
-    ],
-)
-def test_a_quiz_request_for_more_than_one_question(message: str, several: bool) -> None:
-    assert asks_for_several(message) is several
+    assert not asks_to_be_quizzed(message)
 
 
 @pytest.mark.parametrize(

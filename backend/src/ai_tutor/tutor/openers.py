@@ -28,21 +28,6 @@ _GREETING = r"(?:hello|hi|hey)(?:\s+there)?"
 _PRAISE_RE = re.compile(rf"\s*{_PRAISE}\s*[!.,]+\s*", re.IGNORECASE)
 _AGREE_RE = re.compile(rf"\s*{_AGREE}\s*[!.]+\s*", re.IGNORECASE)
 _GREETING_RE = re.compile(rf"\s*{_GREETING}\s*[!.,]+\s*", re.IGNORECASE)
-# A verdict on an answer the model never saw: after an offline quiz it explains the right
-# answer and the student compares, yet the 2B opened with "You are absolutely correct!" in 4 of
-# 45 (issue #89). Dropped only on that turn (`verdicts=True`).
-_VERDICT = (
-    r"(?:(?:you(?:'re|\s+are)|that(?:'s|\s+is)|this\s+is|it(?:'s|\s+is))\s+"
-    r"(?:absolutely\s+|totally\s+|completely\s+|exactly\s+|quite\s+|so\s+)?"
-    r"(?:correct|right|wrong|incorrect|on\s+the\s+right\s+track)"
-    r"|correct|exactly|exactly\s+right|well\s+done|great\s+job|good\s+job|good\s+try|nice\s+try|"
-    r"not\s+quite|spot\s+on|perfect|bingo)"
-)
-_VERDICT_RE = re.compile(rf"\s*{_VERDICT}\s*[!.,]+\s*", re.IGNORECASE)
-_VERDICT_FIRST_WORDS = frozenset(
-    "you you're youre that that's this it it's correct exactly well great good nice not spot "
-    "perfect bingo".split()
-)
 _STUDENT_GREETS = re.compile(
     r"^\s*(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening))\b", re.IGNORECASE
 )
@@ -57,12 +42,8 @@ _MAX_OPENERS = 3
 class OpenerFilter:
     """Feed it the answer's pieces as they stream; each call returns the text to show now."""
 
-    def __init__(self, question: str, *, verdicts: bool = False) -> None:
+    def __init__(self, question: str) -> None:
         self._patterns = [_PRAISE_RE, _AGREE_RE]
-        self._first_words = _FIRST_WORDS
-        if verdicts:
-            self._patterns.append(_VERDICT_RE)
-            self._first_words = _FIRST_WORDS | _VERDICT_FIRST_WORDS
         if not _STUDENT_GREETS.match(question):
             self._patterns.append(_GREETING_RE)
         self._held = ""
@@ -109,7 +90,7 @@ class OpenerFilter:
             return False  # starts with a digit, a symbol or nothing letter-like
         if word.end() == len(text) and not final:
             return True  # the first word is not finished yet
-        return word.group().lower() in self._first_words
+        return word.group().lower() in _FIRST_WORDS
 
     def _pass(self) -> str:
         self._passing = True

@@ -589,10 +589,23 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
             "∠A = 60° and ∠B = 60° and ∠C = 60°",
             "angle A equals sixty degrees and angle B equals sixty degrees and angle C equals sixty degrees",
         ),
+        ("∠1 and ∠2 form a linear pair.", "angle one and angle two form a linear pair."),
+        (
+            "∠A and ∠B form supplementary angles.",
+            "angle A and angle B form supplementary angles.",
+        ),
+        ("∠1 + ∠2 = 180°", "angle one plus angle two equals one hundred eighty degrees"),
+        (
+            "Light reflects at an angle of 45°.",
+            "Light reflects at an angle of forty-five degrees.",
+        ),
+        ("α - x", "alpha minus x"),
+        ("α - β", "alpha minus beta"),
         ("α particles", "alpha particles"),
         ("β-decay", "beta decay"),
         ("γ-rays", "gamma rays"),
         ("α particles are positive.", "alpha particles are positive."),
+        ("α particles are positively charged.", "alpha particles are positively charged."),
         ("γ-rays are electromagnetic waves.", "gamma rays are electromagnetic waves."),
         (
             "β-decay changes a neutron into a proton.",

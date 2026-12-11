@@ -297,8 +297,8 @@ def _normalize_unicode_math(text: str) -> str:
     # beginning of a math command that should consume the rest of the clause.
     greek_names = {"α": "alpha", "β": "beta", "γ": "gamma"}
     text = re.sub(
-        r"(?P<symbol>[αβγ])(?:\s*-\s*|\s+)(?=[A-Za-z])",
-        lambda match: greek_names[match["symbol"]] + " ",
+        r"(?P<symbol>[αβγ])-(?=[A-Za-z]{2,}\b)|(?P<spaced_symbol>[αβγ])\s+(?=[A-Za-z])",
+        lambda match: greek_names[match["symbol"] or match["spaced_symbol"]] + " ",
         text,
     )
     text = re.sub(r"∑\s*F\b", r"\\forcesum", text)
@@ -511,6 +511,19 @@ def _speak_bare_expression(match: re.Match[str]) -> str:
 
 
 def _split_latex_expression(candidate: str) -> tuple[str, str]:
+    # An angle command takes one label/number as its operand. Once that atom
+    # is followed by a multi-letter word, prose has begun (for example,
+    # ``\\angle 2 form a linear pair``). Keep this grammar-based boundary
+    # independent of the specific geometry or optics vocabulary.
+    angle_prose = re.match(
+        r"(?P<expression>\\angle\s*(?:\d+|[A-Za-z]))(?P<space>\s+)"
+        r"(?P<prose>[A-Za-z]{2,}\b.*)",
+        candidate,
+        flags=re.DOTALL,
+    )
+    if angle_prose:
+        return angle_prose["expression"], angle_prose["space"] + angle_prose["prose"]
+
     boundary = re.search(
         r"\s+(?:and|but|so|then|because|therefore|which|the|this|that|it|we|you|"
         r"as|of|in|on|to|is|are|was|were|has|have|with|for|called|named|"

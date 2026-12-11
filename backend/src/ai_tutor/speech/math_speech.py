@@ -26,6 +26,7 @@ _COMMANDS = {
     "le": "less than or equal to", "geq": "greater than or equal to",
     "ge": "greater than or equal to", "neq": "not equal to", "approx": "approximately equals",
     "pm": "plus or minus", "infty": "infinity",
+    "angle": "angle",
     "dots": "dot dot dot", "ldots": "dot dot dot", "cdots": "dot dot dot",
     "quad": "space", "qquad": "space",
 }
@@ -291,6 +292,15 @@ def _normalize_unicode_math(text: str) -> str:
     text = _normalize_contextual_ring_operator(text)
     text = text.replace("4π", "four π")
     text = text.replace("−", "-")
+    text = text.replace("∠", r"\angle ")
+    # A Greek symbol followed by ordinary prose is a spoken word, not the
+    # beginning of a math command that should consume the rest of the clause.
+    greek_names = {"α": "alpha", "β": "beta", "γ": "gamma"}
+    text = re.sub(
+        r"(?P<symbol>[αβγ])(?:\s*-\s*|\s+)(?=[A-Za-z])",
+        lambda match: greek_names[match["symbol"]] + " ",
+        text,
+    )
     text = re.sub(r"∑\s*F\b", r"\\forcesum", text)
     text = re.sub(
         r"(?<=⟹)\s*v\s*=\s*constant(?!\w)",
@@ -504,11 +514,14 @@ def _split_latex_expression(candidate: str) -> tuple[str, str]:
     boundary = re.search(
         r"\s+(?:and|but|so|then|because|therefore|which|the|this|that|it|we|you|"
         r"as|of|in|on|to|is|are|was|were|has|have|with|for|called|named|"
-        r"represents|denotes|equals|where|when|while)\b",
+        r"represents|denotes|equals|means|where|when|while)\b",
         candidate,
         flags=re.IGNORECASE,
     )
-    if boundary:
+    # A remainder can start with a conjunction (for example, the second
+    # ``\\angle`` in an equation sentence). Splitting at zero would recurse
+    # on the unchanged suffix forever.
+    if boundary and boundary.start() > 0:
         return candidate[:boundary.start()], candidate[boundary.start():]
     return candidate, ""
 

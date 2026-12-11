@@ -71,6 +71,7 @@ _BARE_MATH_OPERATOR = r"(?:[+=*/<>-]|\\(?:times|cdot|div|leq|le|geq|ge|neq|appro
 _BARE_MATH_EXPRESSION = re.compile(
     rf"(?<![\w.])(?P<expression>{_BARE_MATH_ATOM}(?:\s*{_BARE_MATH_OPERATOR}\s*{_BARE_MATH_ATOM})*)(?!\w|\.\d)"
 )
+_LATEX_DEGREE_SCRIPT = re.compile(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ)")
 
 
 def normalize_latex_for_speech(text: str) -> str:
@@ -256,7 +257,7 @@ def _speak_measurement(match: re.Match[str]) -> str:
 
 def _safe_latex_fallback(expression: str) -> str:
     """Remove LaTeX formatting while preserving readable mathematical words and values."""
-    result = expression
+    result = _LATEX_DEGREE_SCRIPT.sub("°", expression)
 
     def replace_command(match: re.Match[str]) -> str:
         command = match.group("command")
@@ -357,6 +358,7 @@ def _normalize_contextual_ring_operator(text: str) -> str:
 
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
+    text = _LATEX_DEGREE_SCRIPT.sub("°", text)
     # A nearby explicit "fraction" label disambiguates a plain numeric slash.
     # Otherwise, slash remains the consistent spoken division fallback.
     text = re.sub(
@@ -379,13 +381,7 @@ def _normalize_bare_math(text: str) -> str:
     text = _normalize_dates(text)
     text = _normalize_phone_numbers(text)
     text = _normalize_numeric_ranges(text)
-    text = re.sub(
-        r"(?i)(\bratio(?:\s+(?:of|is))?\s+)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\b",
-        lambda match: (
-            match[1] + _number(match[2]) + " to " + _number(match[3])
-        ),
-        text,
-    )
+    text = _normalize_ratios(text)
 
     nested_power = re.compile(r"[A-Za-z0-9]+\^\{[^{}]*\{[^{}]*\}[^{}]*\}")
     text = nested_power.sub(
@@ -640,6 +636,47 @@ def _normalize_numeric_ranges(text: str) -> str:
             left = _integer_number(start)
             right = _integer_number(end)
         return f"{left} to {right}"
+
+    return pattern.sub(speak, text)
+
+
+def _normalize_ratios(text: str) -> str:
+    """Speak numeric ratios naturally while preserving clocks and labeled colons."""
+    pattern = re.compile(
+        r"(?<![\w./:])(?P<left>\d+(?:\.\d+)?)\s*:\s*"
+        r"(?P<right>\d+(?:\.\d+)?)(?![\w/])"
+    )
+
+    def speak(match: re.Match[str]) -> str:
+        prefix_start = max(
+            text.rfind(".", 0, match.start()),
+            text.rfind("!", 0, match.start()),
+            text.rfind("?", 0, match.start()),
+            text.rfind(";", 0, match.start()),
+            text.rfind("\n", 0, match.start()),
+        ) + 1
+        prefix = text[prefix_start:match.start()]
+        ratio_context = re.search(r"\bratio\b", prefix, re.IGNORECASE)
+        has_ratio_context = bool(ratio_context)
+        if ratio_context and re.search(
+            r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?",
+            prefix[ratio_context.end():],
+        ):
+            has_ratio_context = False
+        is_label_value = bool(
+            re.search(r"(?:^|\s)[A-Za-z][\w -]*:\s*$", prefix)
+        )
+        left, right = match["left"], match["right"]
+        is_clock_time = (
+            right.isdigit()
+            and len(right) == 2
+            and left.isdigit()
+            and 0 <= int(left) <= 23
+            and 0 <= int(right) <= 59
+        )
+        if not has_ratio_context and (is_label_value or is_clock_time):
+            return match.group(0)
+        return f"{_number(left)} to {_number(right)}"
 
     return pattern.sub(speak, text)
 

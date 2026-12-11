@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -750,6 +751,62 @@ def test_personal_details_never_reach_the_extractors_model(store: SqliteTutorSto
         assert "Nice to meet you, [name]. Keep [phone] to yourself." in sent
 
     asyncio.run(run())
+
+
+def test_memory_logs_carry_ids_and_sizes_not_what_the_student_typed(
+    store: SqliteTutorStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    class OnlineFake(FakeChatModel):
+        async def online_model(self) -> FakeChatModel:
+            return self
+
+    message = "I love zebrafish genetics"
+    reply = "Quokka biology is a lovely subject."
+
+    async def run() -> str:
+        profiles = ProfileService(store)
+        sessions = SessionService(store)
+        profile = profiles.create("Asha", 9)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
+        session = sessions.create(profile.profile_id)
+        _turn(
+            sessions, session.session_id, profile.profile_id, "Hello there", answer=reply,
+        )
+        turn = _turn(
+            sessions, session.session_id, profile.profile_id, message, answer="Fine.",
+        )
+        service = MemoryService(
+            MemoryStore(store),
+            OnlineFake(_raw_candidate(quote="zebrafish genetics")),
+            settings=MemorySettings(enabled=True, quiet_seconds=0, retry_delay_s=0),
+        )
+        service.enqueue_on_turn_completed(
+            profile.profile_id, turn.turn_id, turn.question,
+            turn_seq=1, status="completed", mode="online",
+        )
+        job = await service.process_job(profile.profile_id, turn.turn_id)
+        assert job is not None and job.status == "done"
+        return turn.turn_id
+
+    with caplog.at_level(logging.INFO, logger="ai_tutor"):
+        turn_id = asyncio.run(run())
+
+    events: dict[str | None, logging.LogRecord] = {}
+    for r in caplog.records:
+        events.setdefault(getattr(r, "event", None), r)
+    assert "memory.extraction_started" in events and "memory.extraction_completed" in events
+    started = events["memory.extraction_started"]
+    assert started.fields["turn_id"] == turn_id
+    assert started.fields["student_chars"] == len(message)
+    assert started.fields["reply_chars"] == len(reply)
+    for name in ("memory.extractor_prompt_built", "memory.extractor_responded"):
+        assert name in events, f"{name} was not logged"
+        assert events[name].name.startswith("ai_tutor")
+    logged = "\n".join(
+        f"{r.getMessage()} {getattr(r, 'fields', '')}" for r in caplog.records
+    )
+    for text in (message, reply, "zebrafish", "Quokka"):
+        assert text not in logged
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ import { splitPractice } from '../../practice/practiceText';
 import WelcomeBack from '../../practice/WelcomeBack';
 import { WELCOME_BACK_AFTER_MS, placeIn } from '../../practice/learnText';
 import { useProfileStore } from '../../profiles/profileStore';
+import { opensAboutMe } from '../../privacy/switchChoice';
 import ChatSidebar from '../components/ChatSidebar';
 import { asksForPreferences } from '../components/PreferencesNudge';
 import MessageComposer from '../components/MessageComposer';
@@ -55,6 +56,7 @@ export default function ChatPage() {
     setVoiceSettings,
   } = useChatStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [windowWidth, setWindowWidth] = useState(
     typeof window !== 'undefined' ? window.innerWidth : 1200,
@@ -66,8 +68,20 @@ export default function ChatPage() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // About me, opened from the sidebar to change the answers and what the tutor remembers.
-  const [editingAbout, setEditingAbout] = useState(false);
+  // About me, opened from the sidebar to change the answers and what the tutor remembers, or
+  // straight away after switching to "I'm in" on the Privacy page with nothing told yet (#34).
+  const [editingAbout, setEditingAbout] = useState(() => opensAboutMe(location.state));
+
+  // Opened that way, it answers the nudge as the sidebar link does, and the route state is
+  // cleared so going back or reloading does not open it again.
+  useEffect(() => {
+    if (!opensAboutMe(location.state)) return;
+    if (activeProfile && !activeProfile.onboarded && asksForPreferences(activeProfile)) {
+      void updateActive({ onboarded: true }).catch(() => {});
+    }
+    navigate(location.pathname, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
   // What the online tutor learned from each answer's question, by answer, with an undo.
   const [learned, setLearned] = useState<Record<string, LearnedItem[]>>({});
   const learnAsked = useRef(new Set<string>());
@@ -188,7 +202,6 @@ export default function ChatPage() {
   const messages = activeChat?.messages ?? [];
   const isEmpty = messages.length === 0;
 
-  const location = useLocation();
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
   const undoLearned = async (items: LearnedItem[]) => {

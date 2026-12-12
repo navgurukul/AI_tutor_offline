@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<title>MITRA icon</title>
+<defs><clipPath id="c"><rect x="16" y="16" width="224" height="224" rx="56"/></clipPath></defs>
+<rect x="16" y="16" width="224" height="224" rx="56" fill="#9347DD"/>
+<g clip-path="url(#c)">
+<g fill="none" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round"><path d="M80 114 C76 98 70 90 58 84"/><path d="M88 112 C92 96 98 86 108 78"/><path d="M96 116 C108 104 118 100 130 100"/></g><path d="M-70 262 C-56 172 4 110 88 110 C170 110 216 178 236 262 Z" fill="#FFFFFF"/><g fill="#E4D4F7"><circle cx="40" cy="210" r="7"/><circle cx="170" cy="226" r="6"/><circle cx="60" cy="176" r="4"/></g><rect x="96" y="132" width="20" height="34" rx="10.0" fill="#262626"/><rect x="134" y="132" width="20" height="34" rx="10.0" fill="#262626"/><circle cx="108.0" cy="141.2" r="4.0" fill="#FFFFFF"/><circle cx="146.0" cy="141.2" r="4.0" fill="#FFFFFF"/><path d="M110 190 Q126 202 142 188" fill="none" stroke="#262626" stroke-width="8" stroke-linecap="round"/><path d="M196 64 Q196 80 212 80 Q196 80 196 96 Q196 80 180 80 Q196 80 196 64Z" fill="#FFFFFF" opacity=".9"/>
+</g>
+</svg>

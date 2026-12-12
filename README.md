@@ -405,4 +405,11 @@ while tutor text remains available.
 On macOS, `pnpm dev:borderless` starts Vite and opens its URL in Chrome app mode with an isolated
 profile. Set `CHROME_BIN` if Chrome is installed at a non-standard path. On Windows, run
 `pnpm dev` and open the printed URL in Chrome or Edge; Borderless app mode is currently macOS-only.
+
+On macOS the borderless window runs inside Chrome, so the Dock shows Chrome's icon. To get the MITRA
+icon and name instead, install it once: in the borderless window, open the ⋮ menu and choose
+**Install MITRA** (installing from this window keeps the app in its own Chrome profile, with its
+microphone permission and speech pack). Chrome puts the app in `~/Applications/Chrome Apps.localized`,
+and from then on `scripts/start.sh` opens it rather than the borderless window. The install belongs to
+`http://127.0.0.1:5173`, so it only works with the dev server on that address and port.
 The Vite proxy preserves `API_TARGET` for tests and forwards WebSocket connections for STT.

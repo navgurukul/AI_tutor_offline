@@ -142,16 +142,29 @@ export default function PracticeCard({
   const prevActiveTurnRef = useRef(isActiveTurn);
   const prevStageKindRef = useRef(stage.kind);
   const prevMicRef = useRef(`${transcriber.status}:${transcriber.error ?? ''}`);
+  const hasScrolledOnMountRef = useRef(false);
+
+  const explanationPending = stage.kind === 'checking' || stage.kind === 'explaining';
 
   useEffect(() => {
     if (prevActiveTurnRef.current && !isActiveTurn) {
       transcriber.cancel();
-      setIsExpanded(false);
+      if (!explanationPending) {
+        setIsExpanded(false);
+      }
     } else if (!prevActiveTurnRef.current && isActiveTurn) {
       setIsExpanded(true);
     }
     prevActiveTurnRef.current = isActiveTurn;
-  }, [isActiveTurn, transcriber]);
+  }, [isActiveTurn, transcriber, explanationPending]);
+
+  // Bring a newly mounted active-turn card into view once (e.g. after a long answer finishes).
+  useEffect(() => {
+    if (hasScrolledOnMountRef.current) return;
+    hasScrolledOnMountRef.current = true;
+    if (!waiting) return;
+    card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [waiting]);
 
   // Scroll when submitting/checking an answer or as the mic's line comes and goes while expanded.
   useEffect(() => {

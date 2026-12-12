@@ -48,7 +48,7 @@ type Stage =
   | { kind: 'answering' }
   | { kind: 'checking'; reply: string }
   | { kind: 'compare'; reply: string; answer: string; attemptId: string | null }
-  | { kind: 'checked'; reply: string; answer: string; gotIt: boolean }
+  | { kind: 'checked'; reply: string; answer: string; gotIt: boolean; attemptId: string | null }
   | { kind: 'explaining'; reply: string }
   | { kind: 'skipped' };
 
@@ -384,7 +384,7 @@ export default function PracticeCard({
               className={styles.primaryChip}
               onClick={() => {
                 if (stage.attemptId) onSelfCheck(stage.attemptId, true);
-                setStage({ kind: 'checked', reply: stage.reply, answer: stage.answer, gotIt: true });
+                setStage({ kind: 'checked', reply: stage.reply, answer: stage.answer, gotIt: true, attemptId: stage.attemptId });
               }}
             >
               👍 I had it
@@ -392,7 +392,7 @@ export default function PracticeCard({
             <Chip
               onClick={() => {
                 if (stage.attemptId) onSelfCheck(stage.attemptId, false);
-                setStage({ kind: 'checked', reply: stage.reply, answer: stage.answer, gotIt: false });
+                setStage({ kind: 'checked', reply: stage.reply, answer: stage.answer, gotIt: false, attemptId: stage.attemptId });
               }}
             >
               🤔 I missed something
@@ -406,9 +406,7 @@ export default function PracticeCard({
           {yours(stage.reply)}
           <p className={`text ${styles.modelAnswer}`}>{stage.answer}</p>
           <p className={`text-sm ${styles.status}`} role="status">
-            {stage.gotIt
-              ? '🌟 Great work! It is saved in My practice.'
-              : 'Saved in My practice to revise. Tap “Explain another way” to see it differently.'}
+            {selfCheckNote(stage.gotIt, stage.attemptId !== null)}
           </p>
           {onProgress && (
             <Button variant="text" onClick={onProgress}>
@@ -442,7 +440,7 @@ export default function PracticeCard({
               ) : (
                 <>
                   <p className={`text-sm ${styles.status}`} role="status">
-                    {resolvedSelfCheck === 'got_it' ? '🌟 Great work! It is saved in My practice.' : 'Saved in My practice to revise. Tap “Explain another way” to see it differently.'}
+                    {selfCheckNote(resolvedSelfCheck === 'got_it', resolvedAttemptId !== null)}
                   </p>
                   {onProgress && <Button variant="text" onClick={onProgress}>📈 See my practice</Button>}
                 </>
@@ -453,4 +451,13 @@ export default function PracticeCard({
       )}
     </div>
   );
+}
+
+/** What the card says after "I had it" or "I missed something". It says the answer is saved in
+ *  My practice only when the attempt was saved: with no attempt id nothing was (review of #85). */
+export function selfCheckNote(gotIt: boolean, saved: boolean): string {
+  if (gotIt) return saved ? '🌟 Great work! It is saved in My practice.' : '🌟 Great work!';
+  return saved
+    ? 'Saved in My practice to revise. Tap “Explain another way” to see it differently.'
+    : 'Tap “Explain another way” to see it differently.';
 }

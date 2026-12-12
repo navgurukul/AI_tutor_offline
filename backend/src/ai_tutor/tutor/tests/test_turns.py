@@ -1651,3 +1651,34 @@ async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question
     plain_events = [e async for e in plain.service.run(plain_turn)]
     assert [p.chunk_id for p in next(e for e in plain_events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
     assert "Explain the correct answer to that practice question" in plain.sent()[1]
+
+
+async def test_after_an_older_card_is_answered_the_next_follow_up_is_about_the_last_answer_shown() -> None:
+    """The explanation for an older Your turn card is shown inside that card, not in the chat.
+    A chip ("Give me an example") or a typed follow-up after it is about the answer the chat
+    shows last, so it keeps that answer's pages, not the older card's (review of #85)."""
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    await tutor.ask("What is the second law?")
+    answered = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest",
+        keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id,
+    )
+    [e async for e in tutor.service.run(answered)]
+    tutor.knowledge.passages = ()  # a search would find nothing: only kept pages can answer
+
+    chip = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Give me an example", keep_pages=True
+    )
+    events = [e async for e in tutor.service.run(chip)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "What is the second law?" in tutor.sent()[1]
+
+    events = await tutor.ask("Give me another example")
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "it stays at rest" not in tutor.sent()[1]

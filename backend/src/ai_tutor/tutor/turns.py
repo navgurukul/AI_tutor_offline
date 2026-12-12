@@ -1216,15 +1216,25 @@ class TurnService:
             return practice_target.sources
         if topic is not None and topic.sources:
             return topic.sources
+        shown = self._shown_before(turn)
+        return shown[-1].sources if shown else ()
+
+    def _shown_before(self, turn: AcceptedTurn) -> list[PastTurn]:
+        """The turns before this one that the chat shows, oldest first, from the last
+        _TOPIC_LOOKBACK. An answer to a Your turn card that names its card is shown inside that
+        card, not in the chat, so a chip or a typed follow-up after it is about the answer the
+        chat shows last: after answering an older card, "Give me an example" kept that card's
+        pages (review of #85)."""
         if turn.seq <= 1:
-            return ()
+            return []
+        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
         try:
-            last = self._sessions.turns(
-                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            earlier = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
             ).items
         except TutorError:
-            return ()
-        return last[0].sources if last else ()
+            return []
+        return [past for past in earlier if not past.practice_turn_id]
 
     @staticmethod
     def _log_app_block(block: AppBlock | None, passages: Sequence[Passage]) -> None:
@@ -1307,13 +1317,8 @@ class TurnService:
             and not asks_for_more(turn.question, turn.student.interests)
         ):
             return None
-        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
-        try:
-            earlier = self._sessions.turns(
-                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
-            ).items
-        except TutorError:
-            return None  # searched as asked: worse excerpts, but still an answer
+        # A failed read leaves none: searched as asked, worse excerpts but still an answer.
+        earlier = self._shown_before(turn)
         index = topic_question(
             [past.question for past in earlier],
             lambda asked: asks_for_more(asked, turn.student.interests),

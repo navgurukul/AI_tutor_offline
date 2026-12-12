@@ -1,7 +1,7 @@
-import { AlertTriangle, BookOpen, Hourglass, RotateCw, ScanSearch, Sparkles } from 'lucide-react'
+import { AlertTriangle, Hourglass, RotateCw, ScanSearch, Sparkles } from 'lucide-react'
 import Button from '../../shared/components/Button'
 import Mascot from '../../shared/components/Mascot'
-import { APP_NAME } from '../../shared/utils/config'
+import { APP_ICON, APP_NAME } from '../../shared/utils/config'
 import { formatBytes, formatTimeLeft, percentDone, retryText, type SetupStatus } from './setupStatus'
 import styles from './SetupScreen.module.css'
 
@@ -10,7 +10,7 @@ type Props = {
   onTryAgain: () => void
 }
 
-/** "Getting the AI Tutor ready": the first start, while the models download, in the app's own
+/** "Getting MITRA ready": the first start, while the models download, in the app's own
  *  window. Once the tutor starts, the same window becomes the app. */
 export default function SetupScreen({ status, onTryAgain }: Props) {
   const percent = percentDone(status)
@@ -19,7 +19,7 @@ export default function SetupScreen({ status, onTryAgain }: Props) {
   return (
     <main className={styles.screen}>
       <p className={styles.brand}>
-        <BookOpen aria-hidden="true" />
+        <img src={APP_ICON} alt="" />
         {APP_NAME}
       </p>
       <h1 className={styles.heading}>Getting {APP_NAME} ready</h1>

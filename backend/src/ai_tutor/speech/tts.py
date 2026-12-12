@@ -26,6 +26,8 @@ _SPEECH_SEGMENT_PATTERN = re.compile(
     r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))",
     re.MULTILINE,
 )
+_EMPTY_SPEECH_SAMPLE_RATE = 22050
+_EMPTY_SPEECH_DURATION_MS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,15 +82,30 @@ class TtsService:
     ) -> SynthesisResult:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
-        normalized = normalize_speech_text(text)
-        if not normalized:
+        if not text.strip():
             raise ValueError("text must not be empty")
+        normalized = normalize_speech_text(text)
         if voice_id is not None and (not isinstance(voice_id, str) or not voice_id.strip()):
             raise ValueError("voice_id must be a non-empty string when provided")
         if not isinstance(speed, (int, float)) or not 0.5 <= speed <= 2.0:
             raise ValueError("speed must be between 0.5 and 2.0")
 
         started_at = time.monotonic()
+        if not normalized:
+            # A chunk containing only removed formatting or emoji has no text to
+            # synthesize. Return a tiny valid silent clip so it cannot fail the
+            # ordered playback queue as an HTTP 500.
+            audio = AudioClip(
+                data=b"\x00\x00" * (_EMPTY_SPEECH_SAMPLE_RATE * _EMPTY_SPEECH_DURATION_MS // 1000),
+                sample_rate=_EMPTY_SPEECH_SAMPLE_RATE,
+            )
+            completed_at = time.monotonic()
+            return SynthesisResult(
+                audio=audio,
+                started_at=started_at,
+                completed_at=completed_at,
+                duration_ms=max(0.0, (completed_at - started_at) * 1000),
+            )
         try:
             audio = self._provider.synthesize(normalized, voice_id=voice_id, speed=float(speed))
         except SpeechUnavailable:

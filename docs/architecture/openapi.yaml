@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: AI Tutor API
+  title: MITRA API
   version: 1.0.0-draft
-  summary: Local API between the AI Tutor window and the tutor-api backend.
+  summary: Local API between the MITRA window and the tutor-api backend.
   description: |
     Every endpoint is served on the loopback interface only, by the same process that serves the UI.
     Design-first contract: the FastAPI app must match this file (see docs/architecture/03-api-design.md §7).
@@ -1324,6 +1324,12 @@ components:
         subject: { type: [string, 'null'], maxLength: 80, description: Null, blank, or omitted means any subject. }
         keep_pages: { type: boolean, default: false, description: "Answer from the textbook pages of the question this one follows, without searching again (the app's buttons)." }
         practice_answer: { type: boolean, default: false, description: "The student's answer to the last practice question: the tutor explains the right answer, without saying right or wrong." }
+        practice_turn_id:
+          anyOf:
+            - { $ref: '#/components/schemas/HexId' }
+            - { type: 'null' }
+          default: null
+          description: "Turn id of the assistant answer whose practice question the student answered. When set with practice_answer, explains that turn's practice question from its pages."
         simplify_turn_id:
           anyOf:
             - { $ref: '#/components/schemas/HexId' }
@@ -1385,6 +1391,12 @@ components:
             fewer than retrieval.completed sent, or none; empty with a support card.
           items: { $ref: '#/components/schemas/Source' }
         model: { type: string }
+        practice_turn_id:
+          anyOf:
+            - { $ref: '#/components/schemas/HexId' }
+            - { type: 'null' }
+          default: null
+          description: Turn id of the answered practice card when this turn explains a practice answer.
         usage:
           oneOf:
             - $ref: '#/components/schemas/Usage'

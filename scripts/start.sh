@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts AI Tutor on macOS, Windows or Linux: Ollama (if it isn't running), the backend, and the
+# Starts MITRA on macOS, Windows or Linux: Ollama (if it isn't running), the backend, and the
 # app. Run ./scripts/setup.sh once first. Ctrl+C stops everything this script started.
 # On Windows, run it in Git Bash (installed with Git for Windows, https://git-scm.com).
 set -euo pipefail
@@ -39,7 +39,7 @@ started=()
 stop_all() {
   trap - EXIT INT TERM
   if ((${#started[@]})); then
-    printf '\nStopping AI Tutor...\n'
+    printf '\nStopping MITRA...\n'
     for pid in "${started[@]}"; do
       if [[ "$os" == "Windows" ]]; then
         # Git Bash's kill doesn't reach the Windows programs a process started (Python under
@@ -50,6 +50,10 @@ stop_all() {
       kill "$pid" 2>/dev/null || true
     done
     wait "${started[@]}" 2>/dev/null || true
+  fi
+  # The installed MITRA app outlives the dev server; close it too, as the borderless window is.
+  if [[ -n "${mitra_app_ref:-}" ]]; then
+    osascript -e "if $mitra_app_ref is running then tell $mitra_app_ref to quit" >/dev/null 2>&1 || true
   fi
 }
 trap stop_all EXIT INT TERM
@@ -125,9 +129,57 @@ if [[ -n "$owner" ]]; then
     kill $owner"
 fi
 cd "$frontend"
+# MITRA installed from Chrome ("Install MITRA") runs as its own Mac app, with its icon in the Dock.
+# Chrome names the app after the manifest's name, and the student may rename it while installing,
+# so it is found by the address it opens, or else by a name that starts with MITRA.
+plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
+find_mitra_app() {
+  local dir="$HOME/Applications/Chrome Apps.localized" candidate
+  for candidate in "$dir"/*.app; do
+    [[ "$(plist_value "$candidate" CrAppModeShortcutURL)" == "$app"* ]] && { echo "$candidate"; return; }
+  done
+  for candidate in "$dir"/MITRA*.app; do
+    [[ -d "$candidate" ]] && { echo "$candidate"; return; }
+  done
+  return 0
+}
+mitra_app=""
+[[ "$os" == "Darwin" ]] && mitra_app="$(find_mitra_app)"
+if [[ -n "$mitra_app" ]]; then
+  pnpm dev &
+  dev_pid=$!
+  started+=("$dev_pid")
+  wait_for "$app" 30 "The app" "this window"
+  # Quit it on exit by its bundle id, or else by its name, even if open launches it and then fails.
+  mitra_app_id="$(plist_value "$mitra_app" CFBundleIdentifier)"
+  mitra_app_ref="application \"$(basename "$mitra_app" .app)\""
+  [[ -n "$mitra_app_id" ]] && mitra_app_ref="application id \"$mitra_app_id\""
+  if open -a "$mitra_app"; then
+    echo "    MITRA opens as its own app  (Ctrl+C here to stop)"
+    wait "$dev_pid"
+    exit 0
+  fi
+  # The app didn't open: free the port again and use the borderless window below. Vite runs under
+  # pnpm, so whatever still holds the port is stopped too.
+  echo "    $(basename "$mitra_app") didn't open; using the borderless window instead"
+  kill "$dev_pid" 2>/dev/null || true
+  wait "$dev_pid" 2>/dev/null || true
+  still_started=()
+  for pid in "${started[@]}"; do [[ "$pid" == "$dev_pid" ]] || still_started+=("$pid"); done
+  started=(${still_started[@]+"${still_started[@]}"})
+  for _ in $(seq 1 10); do
+    owner="$(port_owner)"
+    [[ -z "$owner" ]] && break
+    kill "$owner" 2>/dev/null || true
+    sleep 1
+  done
+  owner="$(port_owner)"
+  [[ -z "$owner" ]] || fail "Port 5173 is still held by the dev server MITRA started. Stop it, then re-run:
+    kill $owner"
+fi
 if [[ "$os" != "Linux" && -n "$(find_chrome)" ]]; then
   # A Chrome app window with no browser bars, as students will see it.
-  echo "    AI Tutor opens in its own window  (Ctrl+C here to stop)"
+  echo "    MITRA opens in its own window  (Ctrl+C here to stop)"
   pnpm dev:borderless
   exit 0
 fi
@@ -136,5 +188,5 @@ pnpm dev &
 started+=($!)
 wait_for "$app" 30 "The app" "this window"
 open_url "$app"
-echo "    AI Tutor is at $app  (Ctrl+C to stop)"
+echo "    MITRA is at $app  (Ctrl+C to stop)"
 wait

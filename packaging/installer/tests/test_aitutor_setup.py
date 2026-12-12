@@ -21,7 +21,7 @@ import aitutor_setup as setup
 def server(tmp_path: Path):
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
-    (web / "index.html").write_text("<!doctype html><title>AI Tutor</title>")
+    (web / "index.html").write_text(f"<!doctype html><title>{launcher.APP_TITLE}</title>")
     (web / "assets" / "index-abc.js").write_text("export {}")
     (tmp_path / "secret.txt").write_text("not for the page")
     state = setup.SetupState()
@@ -63,7 +63,7 @@ def test_nothing_outside_the_ui_folder_is_served(server) -> None:
 
     code, kind, body = get(running, "/../secret.txt")
 
-    assert code == 200 and b"AI Tutor" in body  # index.html, not the file
+    assert code == 200 and b"MITRA" in body  # index.html, not the file
 
 
 def test_tutor_apis_routes_answer_404_until_it_starts(server) -> None:
@@ -116,7 +116,7 @@ def test_the_page_is_told_each_stage_of_the_download() -> None:
     page.progress(models.Progress(done=10, total=100, label="E5", attempt=2, trouble="network"))
     snapshot = state.snapshot()
     assert (snapshot["state"], snapshot["trouble"], snapshot["attempt"]) == ("retrying", "network", 2)
-    page.status("Starting the AI Tutor…")
+    page.status(f"Starting {launcher.APP_NAME}…")
     assert state.snapshot()["state"] == "starting"
 
 

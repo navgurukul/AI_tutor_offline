@@ -1,14 +1,14 @@
-# Windows test installer
+# Windows installer
 
-Builds `AITutor-Setup-<version>-<commit>.exe`, one file.
+Builds `AITutor-Setup-<version>-<commit>.exe`, one file, which installs **MITRA: My Interactive Tutor, Runs Anywhere**.
 
-- **No administrator rights.** It installs the AI Tutor for the signed-in Windows user, and never shows a UAC prompt.
+- **No administrator rights.** It installs MITRA for the signed-in Windows user, and never shows a UAC prompt.
 - **What it carries:** Python, Ollama, the built UI and a textbook library.
-- **What it doesn't carry:** the models. The AI Tutor downloads them, about 2.5 GB, the first time it starts.
+- **What it doesn't carry:** the models. MITRA downloads them, about 2.5 GB, the first time it starts.
 - **Interrupted downloads resume.** If the connection drops, or the window is closed, the next attempt carries on where it stopped.
-- **Offline afterwards.** Once the models are in place, the AI Tutor works without internet.
+- **Offline afterwards.** Once the models are in place, MITRA works without internet.
 
-This is a **test build** for internal testing on the reference laptop. It is unsigned, and an interim launcher handles start-up until `AITutor.exe` (architecture 12) exists.
+It is unsigned, and an interim launcher handles start-up until `AITutor.exe` (architecture 12) exists.
 
 It comes in two variants:
 
@@ -17,7 +17,7 @@ It comes in two variants:
 | **Online** | about 2.5 GB: the chat model, E5 and the speech models | Any laptop with internet for the first start. Carries its own Ollama. |
 | **Lite** (`…-lite.exe`) | about 0.7 GB: the speech models, and E5 unless Setup finds a copy | A laptop that already has an Ollama with `qwen3.5:2b-q4_K_M`, such as the earlier AI Tutor (the POC). Setup finds it, or you browse to it, and refuses to install while it is missing. |
 
-Both install **beside** the POC, in their own folders and with their own "AI Tutor (test build)" shortcuts. They never change the POC's files, shortcuts or data.
+Both install **beside** the POC, in their own folders and with their own "MITRA" shortcuts. They never change the POC's files, shortcuts or data.
 
 ## Build it
 
@@ -85,7 +85,7 @@ To make sure a laptop never meets a file it cannot fetch, the build asks every a
 
    - Pick an Ollama together with the model folder **it** uses: a newer Ollama tries to upgrade an older one's folder, and fails on a read-only one.
    - Setup remembers the Ollama paths for the next install.
-   - E5 is optional. Setup copies a copy it finds into the AI Tutor's model folder, and the first start checks it and keeps it. Without one, the first start downloads E5 (470 MB).
+   - E5 is optional. Setup copies a copy it finds into MITRA's model folder, and the first start checks it and keeps it. Without one, the first start downloads E5 (470 MB).
 4. The next screen shows:
    - the laptop's memory
    - its free disk, which must hold the models too
@@ -94,22 +94,22 @@ To make sure a laptop never meets a file it cannot fetch, the build asks every a
 
    A laptop with no library gets this build's. One that has a library keeps it, unless you tick **Replace the textbook library on this laptop**, which also replaces any books added there. Enter a school or site ID if you have one, then choose **Install**.
 5. Setup copies the files and checks that Python and Ollama run. This takes a minute or two.
-6. The AI Tutor opens by itself, in its Chrome or Edge window.
-   - The first time, that window shows **Getting AI Tutor ready**: how much of the models has arrived, and about how long is left. It needs internet for this.
+6. MITRA opens by itself, in its Chrome or Edge window.
+   - The first time, that window shows **Getting MITRA ready**: how much of the models has arrived, and about how long is left. It needs internet for this.
    - Closing the window keeps what has arrived; the next start carries on from there.
    - If a download attempt fails, the page says it is trying again. If the download stops, it says why (no connection, a busy server, a blocked network, a full disk), with **Try again**.
-   - Once the models are in place, the page says the AI Tutor is starting, then becomes the app in the same window. The first start can take a minute or more on a slow laptop.
+   - Once the models are in place, the page says MITRA is starting, then becomes the app in the same window. The first start can take a minute or more on a slow laptop.
    - The launcher serves that page itself until tutor-api takes over the address (`launcher\aitutor_setup.py`). Without Chrome or Edge, or when the address is taken, a small window shows the same progress instead.
-7. Turn off Wi-Fi, close the AI Tutor and open it again, to prove it works offline.
+7. Turn off Wi-Fi, close MITRA and open it again, to prove it works offline.
 
 To test resuming:
 1. Turn Wi-Fi off partway through the download.
 2. The page says it is trying again, a few times, then offers **Try again**.
 3. Turn Wi-Fi back on and choose it. The bar carries on from where it was.
 
-Closing the AI Tutor window stops everything and frees the memory. Open it again with **AI Tutor (test build)** on the desktop or in the Start menu. **AI Tutor (test build) Logs** in the Start menu opens the log viewer.
+Closing MITRA window stops everything and frees the memory. Open it again with **MITRA** on the desktop or in the Start menu. **MITRA Logs** in the Start menu opens the log viewer.
 
-The POC and the test build use the same ports, so only one can run at a time. The POC keeps running after its window closes: close its console window, or restart the laptop, before starting the test build.
+The POC and MITRA use the same ports, so only one can run at a time. The POC keeps running after its window closes: close its console window, or restart the laptop, before starting MITRA.
 
 ## Install from a script
 
@@ -125,7 +125,7 @@ $setup.ExitCode
 | Option | What it does |
 |---|---|
 | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` | No screens and no questions. Setup never needs a restart. |
-| `/CLOSEAPPLICATIONS` | Closes a running AI Tutor whose files Setup replaces. |
+| `/CLOSEAPPLICATIONS` | Closes a running MITRA whose files Setup replaces. |
 | `/LOG=<file>` | Setup's log. Without it, Setup writes one to `%TEMP%\Setup Log *.txt` anyway. |
 | `/SITEID=<id>` | The school or site ID: letters, digits, `-` and `_`. |
 | `/DOWNLOADMODELS=yes` | Once Setup is done, starts the model download in the background, so the first start finds the models in place. Setup does not wait for it. |
@@ -181,10 +181,10 @@ The downloads use the proxy set in Windows' Internet Options, and trust the cert
 
 Setup installs the library the build carries (step 4). To use a different one, built on another machine:
 
-1. Close the AI Tutor window, and wait until `python.exe` and `ollama.exe` are gone from Task Manager.
+1. Close MITRA window, and wait until `python.exe` and `ollama.exe` are gone from Task Manager.
 2. In `%LOCALAPPDATA%\AITutor-Test\data\`, delete `user-library.db-wal` and `user-library.db-shm` if they are there. SQLite reads a new `user-library.db` through a leftover `-wal` file as an empty library, without any error.
 3. Copy the library in as `user-library.db`, replacing the old one. It replaces any books students added on this laptop.
-4. Start the AI Tutor. The `library.opened` line in `backend.log` names the file and counts its books and passages per grade and subject. It is a warning when the library is empty.
+4. Start MITRA. The `library.opened` line in `backend.log` names the file and counts its books and passages per grade and subject. It is a warning when the library is empty.
 
 Each question's `rag.searched` line lists the distances of the nearest passages:
 - An empty list means the library has nothing for that grade and subject.
@@ -192,7 +192,7 @@ Each question's `rag.searched` line lists the distances of the nearest passages:
 
 ### What to send back
 
-Note the version the AI Tutor shows under **Start Asking** and at the bottom of the chat sidebar, such as `Version 0.1.0+e612ab0`: the part after `+` is the commit the build was made from. Zip `%LOCALAPPDATA%\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt` (or the `/LOG=` file):
+Note the version MITRA shows under **Start Asking** and at the bottom of the chat sidebar, such as `Version 0.1.0+e612ab0`: the part after `+` is the commit the build was made from. Zip `%LOCALAPPDATA%\AITutor-Test\logs`, and Setup's own log from `%TEMP%\Setup Log *.txt` (or the `/LOG=` file):
 
 | File | What it holds |
 |---|---|
@@ -236,11 +236,11 @@ The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`,
 
 Uninstalling removes the program and asks whether to delete the students' books, profiles, history and logs, and the downloaded models, in `%LOCALAPPDATA%\AITutor-Test`. It keeps them by default, so a reinstall needs no download. It never touches the POC.
 
-## Known limits of this test build
+## Known limits of this version
 
 - **AppLocker.** A school image whose AppLocker rules allow programs only from Program Files and Windows blocks a per-user install, which runs from `%LOCALAPPDATA%\Programs`. Ollama and Ella install the same way. Such a laptop needs an exception, or a per-machine build, which this one deliberately is not.
-- **Per Windows user.** Each Windows account that uses the AI Tutor installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
-- **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and the AI Tutor checks each file and downloads nothing.
+- **Per Windows user.** Each Windows account that uses MITRA installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
+- **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and MITRA checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns. Code signing is decision D-8.
 - **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
 - **No app or content updates.** A new build is installed over the old one, which keeps the students' data and the models. A model the new build pins differently downloads on its first start.

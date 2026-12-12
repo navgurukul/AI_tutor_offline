@@ -38,6 +38,8 @@ export function renderChunkedMessage(
     // If the part is Math (starts with $): Render it directly using lightweight ReactMarkdown (do not increment word index)
     if (part.startsWith('$')) {
       const isBlock = part.startsWith('$$');
+      const followingText = parts[partIndex + 1] ?? '';
+      const hasSpaceAfterInlineMath = !isBlock && /^[\t ]/.test(followingText);
       const currentIndex = globalWordIndex++;
       const isCurrent = activeWordIndex !== undefined && currentIndex === activeWordIndex;
       const isPast = activeWordIndex !== undefined && currentIndex < activeWordIndex;
@@ -46,21 +48,23 @@ export function renderChunkedMessage(
       else if (isPast) cls += ` ${styles.said} said`;
       const mathSource = isBlock ? `\n\n$$\n${part.slice(2, -2)}\n$$\n\n` : part;
       return (
-        <span
-          key={`math-${partIndex}`}
-          className={cls}
-          data-word-index={currentIndex}
-        >
-          <ReactMarkdown
-            remarkPlugins={[remarkMath]}
-            rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#cc0000', strict: false }]]}
-            components={{
-              p: 'span',
-            }}
+        <React.Fragment key={`math-${partIndex}`}>
+          <span
+            className={cls}
+            data-word-index={currentIndex}
           >
-            {mathSource}
-          </ReactMarkdown>
-        </span>
+            <ReactMarkdown
+              remarkPlugins={[remarkMath]}
+              rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#cc0000', strict: false }]]}
+              components={{
+                p: 'span',
+              }}
+            >
+              {mathSource}
+            </ReactMarkdown>
+          </span>
+          {hasSpaceAfterInlineMath ? ' ' : null}
+        </React.Fragment>
       );
     }
 

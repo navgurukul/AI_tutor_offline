@@ -31,6 +31,5 @@ export type SupportCardEvent = Schemas['SupportCardEvent'];
 export type PersonalDetailsEvent = Schemas['PersonalDetailsEvent'];
 export type AnswerWithdrawnEvent = Schemas['AnswerWithdrawnEvent'];
 export type SystemInfo = Schemas['SystemInfo'];
-export type AboutReplyResult = Schemas['AboutReplyResult'];
 export type LearnResult = Schemas['LearnResult'];
 export type LearnedItem = Schemas['LearnedItem'];

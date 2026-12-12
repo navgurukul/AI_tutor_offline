@@ -14,7 +14,7 @@ export interface ProfileStoreContextType {
   addProfile: (input: CreateProfileInput) => Promise<UserProfile>;
   // Saves what the active student told the tutor (null: they skipped), and marks it done.
   saveAbout: (about: AboutMeInput | null) => Promise<UserProfile | null>;
-  // Changes the active student's profile (an undo, the first chat done).
+  // Changes the active student's profile (an undo, the preferences nudge answered).
   updateActive: (update: ProfileUpdate) => Promise<UserProfile | null>;
   // The profile as the backend now has it, after it learned or saved something itself.
   applyProfile: (profile: Profile) => void;

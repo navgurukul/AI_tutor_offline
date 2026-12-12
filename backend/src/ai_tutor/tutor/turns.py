@@ -426,7 +426,7 @@ class TurnService:
         # them and what they have not shared yet reach DeepSeek only if they agreed to the
         # personal questions (privacy policy, "For an online answer"): otherwise it is neither
         # told their hobbies nor asked to find out more, and the reviewed notes give their
-        # everyday example, not one for a hobby. A style saved anyway (in About me, before
+        # everyday example, not one for a hobby. A style saved anyway (in My Preferences, before
         # switching to skip on the Privacy page, or on a profile made before #32) stays on the
         # laptop, for its own model, but only when the online model has a prompt of its own:
         # without [*.online] sections a hybrid model sends the laptop's prompt online as it is.

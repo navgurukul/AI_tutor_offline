@@ -24,7 +24,7 @@ class PreferencesStatus(BaseModel):
 
 class ProfileCreate(BaseModel):
     """With both `interests` and `explain_style` the profile is onboarded at once; either one
-    left out (both are optional), the first chat asks it."""
+    left out (both are optional), the sidebar mascot asks it over My Preferences."""
 
     model_config = ConfigDict(
         extra="forbid",
@@ -75,8 +75,8 @@ class ProfileUpdate(BaseModel):
     )
     onboarded: bool | None = Field(
         default=None,
-        description="true: the first chat's questions are done (or skipped) and are not asked "
-        "again; false: ask them again.",
+        description="true: the preferences nudge was answered or put away and is not shown "
+        "again; false: show it again.",
     )
     notes: Notes | None = Field(
         default=None,
@@ -135,7 +135,7 @@ class Profile(BaseModel):
     preferences_status: PreferencesStatus
     explain_style: ExplainStyle | None
     onboarded_at: datetime | None = Field(
-        description="When the first chat's questions were done or skipped; null: not yet."
+        description="When the preferences nudge was answered or put away; null: not yet."
     )
     notes: list[str] = Field(
         default_factory=list,
@@ -152,30 +152,6 @@ class Profile(BaseModel):
 class ProfileList(BaseModel):
     profiles: list[Profile]
     has_more: bool = Field(description="True if another page follows; ask with a larger offset.")
-
-
-class AboutReplyRequest(BaseModel):
-    """The student's reply, typed or spoken, to a first-chat question."""
-
-    model_config = ConfigDict(
-        extra="forbid",
-        json_schema_extra={"examples": [{"asked": "interests", "reply": "I love football"}]},
-    )
-
-    asked: Literal["interests", "style"] = Field(
-        description="`interests`: what do you enjoy doing; `style`: short or step by step."
-    )
-    reply: str = Field(min_length=1, max_length=2000)
-
-
-class AboutReplyResult(BaseModel):
-    kind: Literal["answer", "question", "unclear"] = Field(
-        description="`answer`: what it said is saved (the profile has it); `question`: it is a "
-        "study question, for the app to ask the tutor; `unclear`: nothing could be read."
-    )
-    interests: list[str] = Field(description="The interests the reply named, as saved.")
-    explain_style: ExplainStyle | None
-    profile: Profile
 
 
 class LearnedItem(BaseModel):

@@ -27,6 +27,7 @@ from typing import Literal
 
 from ai_tutor.tutor.followups import _ASKING, _POINTING
 from ai_tutor.tutor.passages import _stems
+from ai_tutor.tutor.quiz_topic import with_spelling_fixed
 
 Interaction = Literal[
     "learning", "learning_practice", "follow_up", "practice_answer", "greeting", "revision"
@@ -89,10 +90,19 @@ def asks_to_revise(message: str) -> bool:
 # if I understood", "Ask me a question on it", "Give me 3 practice questions", "Can you provide
 # me some questions?", "Make a quiz on this". "Test" counts only with "me", "my" or "myself":
 # "Give me a test for starch", "My teacher will give us a test", "I have to take a test
-# tomorrow" are not requests (review of #92).
+# tomorrow" are not requests (review of #92). "Check" counts with "my understanding /
+# knowledge", "if I understood", or as "Check me" alone (_CHECK_ME): "Check me if I am wrong,
+# …?" and "How do I check myself for anaemia?" are questions (#98), as are "test myself for …"
+# and "examine myself".
 _QUIZ = re.compile(
-    r"\b(?:quiz|test|check|examine)\s+(?:me|myself|my\s+(?:understanding|knowledge))\b"
-    r"|\bcheck\s+(?:if|whether)\s+i\s+(?:have\s+)?(?:understood|understand|got)\b"
+    r"\bquiz\s+(?:me|myself|us)\b"
+    # "Test me for my exams", not "test myself for anaemia"
+    r"|\btest\s+(?:me|myself|us)\b"
+    r"(?!\s+for\s+(?!(?:my|the|our|an?)\s+(?:exams?|tests?|boards?)\b))"
+    r"|\b(?:quiz|test|check|examine)\s+(?:my|our)\s+(?:understanding|knowledge|learning)\b"
+    r"|\bcheck\s+(?:if|whether|how\s+much|how\s+well)\s+i\s+(?:have\s+)?"
+    r"(?:understood|understand|know|learnt|learned)\b"
+    r"|\bexamine\s+me\s+on\b"
     r"|\b(?:ask|give|set|provide|send)\s+(?:me|us)\s+(?:with\s+)?"
     r"(?:a|an|one|one\s+more|some|some\s+more|a\s+few|few|more|another|the|various|any|\d+|two|three|four|five)?\s*"
     r"(?:(?:quick|short|small|practice|quiz|important|extra)\s+)*(?:questions?|quiz|quizzes|problems?)\b"
@@ -110,8 +120,39 @@ _ONE_MORE = re.compile(r"\b(?:another|one\s+more)\s+(?:practice\s+)?(?:question|
 _ONE_MORE_WORDS = frozenset(_stems("another one more practice question quiz me please can you give ask"))
 
 
+# Not a request whatever follows: "Don't quiz me, just explain", "How can I test myself for
+# diabetes?", "How do I check my understanding?" asks for a way, not a quiz.
+_NOT_QUIZ = re.compile(
+    r"\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
+    r"(?:(?:you|please|just|ever|again|to)\s+)*(?:quiz|test|check|ask|give)\w*\s+(?:me|us|my)\b"
+    r"|^\s*how\s+(?:do|can|should|would|could|to)\b",
+    re.IGNORECASE,
+)
+# A claim for the tutor to check: "Check if I understood: light bends towards the normal?",
+# "Test my understanding, is the image virtual?" The student wants it answered.
+_CHECK_CLAIM = re.compile(
+    r"\b(?:check|test)\s+(?:if|whether|my)\b[^:,;–-]*[:,;–-]\s*(?:\S+\s+){2,}\S+",
+    re.IGNORECASE,
+)
+
+
+# "Check me." alone, or with a topic: "Can you check me?", "Check me on inertia please". Not
+# when it says more: "Check me if I am wrong, light bends towards the normal?" (#98).
+_CHECK_ME = re.compile(
+    r"^\W*(?:(?:ok|okay|now|so|hi|sir|ma'?am)\b[\s,!.]*)?"
+    r"(?:(?:can|could|will|would)\s+you\s+|please\s+|pls\s+|just\s+)*"
+    r"check\s+(?:me|us)"
+    r"(?:\s+(?:now|please|pls|again|once|out|too|on\s+[^?.!,;:]+|about\s+[^?.!,;:]+))*"
+    r"[\s?.!]*$",
+    re.IGNORECASE,
+)
+
+
 def asks_to_be_quizzed(message: str) -> bool:
-    if _QUIZ.search(message):
+    message = with_spelling_fixed(message)
+    if _NOT_QUIZ.search(message) or _CHECK_CLAIM.search(message):
+        return False
+    if _QUIZ.search(message) or _CHECK_ME.search(message):
         return True
     return bool(_ONE_MORE.search(message)) and not (_stems(message) - _ASKING - _ONE_MORE_WORDS)
 

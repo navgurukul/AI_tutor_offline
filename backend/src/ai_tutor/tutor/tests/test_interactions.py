@@ -67,6 +67,34 @@ def test_revision_requests(message: str) -> None:
         "Can you provide the various questions?",
         "Give some questions on light",
         "Can you give us some practice questions?",
+        # Issue #98: "check me" alone is a request; with a question after it, it is not.
+        "Check me.",
+        "Check me",
+        "Can you check me?",
+        "Check me please",
+        "ok check me now",
+        "Check me on inertia",
+        "Please check me on refraction of light.",
+        "Check my understanding",
+        "Check my understanding of refraction",
+        "Can you check my knowledge of light?",
+        "Check if I understood",
+        "Check how much I know about light",
+        "Examine me on refraction",
+        "Test me for my exams",
+        "Test me please",
+        "Quiz me, I have a test tomorrow",
+        "Quiz me on acids, bases and salts",
+        "I could not understand, quiz me on light",
+        # Misspelt while typing (manual test of #98: "Quizz" reached the model).
+        "Can you Quizz me on that?",
+        "quize me on inertia",
+        "Qiuz me",
+        "make a quizz on light",
+        "Give me some quizes on light",
+        "chek me",
+        "Chk my understanding of motion",
+        "tset me on force",
     ],
 )
 def test_quiz_requests(message: str) -> None:
@@ -90,6 +118,28 @@ def test_quiz_requests(message: str) -> None:
         "Provide answers to the questions",
         "I have a question about light",
         "Why do scientists ask questions?",
+        # Issue #98: a question that says "check me" is answered.
+        "Check me if I am wrong, light bends towards the normal?",
+        "How do I check myself for anaemia?",
+        "Correct me if I am wrong, refraction is bending of light",
+        # The same, for "test" and "examine" (health), and for "how do I …".
+        "How can I test myself for diabetes?",
+        "How do I examine myself for lumps?",
+        "Doctors test me for anaemia every year, what is anaemia?",
+        "How can I check my understanding of refraction?",
+        # A claim given to be checked is answered.
+        "Check if I understood: light bends towards the normal?",
+        "Test my understanding, is the image formed by a plane mirror virtual?",
+        "Check whether I got it right: the image is virtual",
+        "Can you check my answer? Light bends towards the normal",
+        # Asked not to quiz.
+        "Don't quiz me, just explain refraction",
+        "Please do not ask me questions, explain light",
+        "Stop testing me",
+        "What is a quiet place?",
+        "Check me if I am right",
+        "Check me, is light bending towards the normal?",
+        "Check myself",
     ],
 )
 def test_a_question_that_mentions_a_test_or_another_question_is_not_a_quiz_request(

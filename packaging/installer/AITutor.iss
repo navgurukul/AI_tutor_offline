@@ -54,6 +54,11 @@
 #ifndef LlmGateway
   #define LlmGateway ""
 #endif
+; The prod prompt version a release was built with (#79, /DPromptMinVersion=9 from the Installers
+; workflow on a release tag). Empty for a test build: the app then gets the live version.
+#ifndef PromptMinVersion
+  #define PromptMinVersion ""
+#endif
 ; What the first start downloads, from config\models.ini, which the payload build writes.
 #define ModelsIni Payload + "\config\models.ini"
 #if !FileExists(ModelsIni)
@@ -731,6 +736,9 @@ begin
     '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
     '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
     '  "chat_model": "' + ChatModel + '",' + #13#10 +
+#if PromptMinVersion != ""
+    '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
+#endif
     '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
 end;
 

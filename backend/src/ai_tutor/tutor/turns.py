@@ -224,10 +224,17 @@ class PromptSettings:
     # Which gateway versions an online prompt is fetched from (#79): dev in a developer's
     # checkout, prod in an installed app. Only [prompts.online] uses it.
     channel: str = "prod"
+    # The prod version a release installer was built with (#79), from its launcher.json: the app
+    # asks for at least this one and never uses an older one. None in a checkout or test build.
+    min_version: int | None = None
 
     def __post_init__(self) -> None:
         if self.channel not in ("dev", "prod"):
             raise ProfileError(f"prompts.channel: expected dev or prod, not {self.channel!r}")
+        if self.min_version is not None and self.min_version < 1:
+            raise ProfileError(
+                f"prompts.min_version: expected a positive number, not {self.min_version!r}"
+            )
 
 
 @dataclass(frozen=True)

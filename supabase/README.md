@@ -225,7 +225,16 @@ when a release is tagged (below), and `publish_prompt` refuses prod elsewhere un
    It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
    copies the dev version holding that text to a new prod version, **not live**, and the run
    summary says which: `stored as prod v9 from dev v7`. Run again, it stores nothing new.
-4. Push the installers through RMS.
+4. The installers are built only after that, with `"prompt_min_version": 9` in their
+   `launcher.json`. If `prompt-prod` fails or is not approved, no installer is built.
+5. Push the installers through RMS.
+
+An updated laptop asks the gateway for at least v9 (`min_version`), so it gets the release's
+prompt straight away, and never uses an older one: offline, before its first fetch, it uses the
+prompt bundled in the release, which is v9's text. Laptops not yet updated stay on the live
+version. Activating a prod version still reaches every laptop, but a release's laptops get the
+newer of it and their own v9, so a roll back below v9 needs a new release. A test build has no
+`prompt_min_version` and gets the live version.
 
 The job fails, and stores nothing, when that text was never published to dev: publish it from
 the tagged commit, try it, and re-run the job. A dev version counts live or not, so someone trying

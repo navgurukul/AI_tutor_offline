@@ -78,10 +78,22 @@ def local_app_data() -> Path:
     return Path.home() / "Library" / "Application Support"
 
 
+def prompt_min_version(settings: dict) -> int | None:
+    """The prod prompt version a release installer was built with (#79), or None: a test build
+    has none, and anything but a positive number is ignored rather than stopping the app."""
+    value = settings.get("prompt_min_version")
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 SETTINGS = read_config("launcher.json")
 # The commit the payload was built from, such as e612ab0. tutor-api adds it to the version the
 # UI shows, so a tester can say which build they used.
 BUILD_ID = str(read_config("build.json").get("commit", ""))
+# The backend asks the gateway for at least this prod prompt, so a release's prompt reaches the
+# laptops it is installed on, and only those.
+PROMPT_MIN_VERSION = prompt_min_version(SETTINGS)
 NAME = SETTINGS.get("name", "AITutor")
 # What students see. NAME stays: it names the install, data and mutex, which upgrades keep.
 APP_NAME = "MITRA"
@@ -176,6 +188,8 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
         **({"AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL": f"{GATEWAY}/tutor-llm",
             "AITUTOR_LLM_API_KEY": token} if GATEWAY and token else {}),
         **({"AITUTOR_BUILD_ID": BUILD_ID} if BUILD_ID else {}),
+        **({"AITUTOR__PROMPTS__ONLINE__MIN_VERSION": str(PROMPT_MIN_VERSION)}
+           if PROMPT_MIN_VERSION else {}),
         "PACKAGED": "true",
         "AITUTOR_PROFILE": str(APP / "profiles" / "reference-8gb.toml"),
         "AITUTOR_MODELS_DIR": str(MODELS),

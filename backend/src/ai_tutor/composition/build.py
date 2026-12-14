@@ -242,6 +242,7 @@ def _online_prompts(
         return OnlinePrompts(
             bundled, url=url, token=token, cache_dir=tutor_db_path().parent / "prompts",
             channel=policy.online.prompts.channel,
+            min_version=policy.online.prompts.min_version,
         )
     except Exception as error:  # noqa: BLE001 - the bundled set is used, as before
         logger.warning("Online prompt fetching is off: %s", error)

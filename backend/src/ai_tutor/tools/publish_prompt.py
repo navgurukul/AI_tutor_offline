@@ -15,8 +15,8 @@ never stored:
 
 Each version belongs to a channel (#79). `dev` is a developer's: `publish` and `off` use it
 unless told --channel prod, and a developer's checkout asks for it. `prod` is what installed apps
-get, and is written by GitHub Actions from main; anywhere else it needs --allow-prod, for an
-urgent roll back. `activate` uses the version's own channel.
+get, and is stored by GitHub Actions when a release is tagged (`release`, below); by hand it
+needs --allow-prod, for an urgent roll back. `activate` uses the version's own channel.
 
 Is the prompt in this checkout the live dev text? `check` answers with a laptop's gateway token
 (tut_..., from tutor-enroll) instead of the service role key, as laptops fetch it:
@@ -29,6 +29,11 @@ Is the prompt in this checkout the live dev text? `check` answers with a laptop'
 checks, and adds it as the next version. When the newest stored version already holds the same
 text, it adds nothing (and with --activate makes that one live). Add --dry-run to any command to
 see what it would do without changing anything.
+
+`release` is for GitHub Actions on a release tag (.github/workflows/installers.yml): it asks the
+gateway's tutor-prompt-publish function to store this checkout's text as a prod version, not
+live, copied from the dev version that holds the same text. It needs PROMPT_PUBLISH_SECRET, not
+the service role key, and prints the prod version the installer is built with.
 """
 
 import argparse
@@ -55,6 +60,7 @@ CHANNELS = ("dev", "prod")
 DEFAULT_CHANNEL = "dev"
 PUBLISH_NEEDED = 3  # check's and status's exit code when the live dev text is not the folder's
 COMPARED_WITH = "Compared with templates/ in this checkout: pull the latest dev first."
+PUBLISH_SECRET = "PROMPT_PUBLISH_SECRET"
 
 
 class PublishError(RuntimeError):
@@ -357,6 +363,80 @@ def check(
     return Verdict(found.text, found.publish_needed, asked)
 
 
+def release(
+    template_set: str,
+    *,
+    notes: str,
+    url: str | None = None,
+    secret: str | None = None,
+    client: httpx.Client | None = None,
+) -> tuple[int, str]:
+    """Stores this checkout's text of `template_set` as a prod version, not live, through the
+    gateway's tutor-prompt-publish function (#79): the prod version a release installer is built
+    with, and what happened. The function copies the dev version with the same text, so a text
+    nobody published to dev is refused."""
+    sha = bundled_parts(template_set).sha256()
+    url = url or _publish_endpoint()
+    secret = secret or os.environ.get(PUBLISH_SECRET)
+    if not url:
+        raise PublishError(
+            "No gateway to publish to: set AITUTOR_LLM_GATEWAY (the tutor-llm URL) or SUPABASE_URL."
+        )
+    if not secret:
+        raise PublishError(f"{PUBLISH_SECRET} is not set (GitHub environment prompt-prod).")
+    client = client or httpx.Client(timeout=60.0)
+    try:
+        response = client.post(
+            url,
+            json={"set": template_set, "contract": PROMPT_CONTRACT, "sha256": sha,
+                  "notes": notes},
+            headers={"Authorization": f"Bearer {secret}"},
+        )
+    except httpx.HTTPError as error:
+        reason = type(error).__name__
+        raise PublishError(f"Could not reach the gateway ({reason}): {url}") from error
+    if response.status_code == 401:
+        raise PublishError(
+            f"The gateway refused the secret: {PUBLISH_SECRET} must be the same in GitHub's "
+            "prompt-prod environment and in the project's Edge Function secrets."
+        )
+    if response.status_code >= 400:
+        try:
+            reason = response.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            reason = response.text[:300]
+        raise PublishError(f"The gateway said {response.status_code}: {reason}")
+    body = response.json()
+    version = int(body["version"])
+    if body.get("added"):
+        message = (
+            f"{template_set}: stored as prod v{version} from dev v{body.get('from_dev_version')} "
+            f"(sha {sha[:12]}), not live."
+        )
+    else:
+        message = f"{template_set}: prod v{version} already holds this text (sha {sha[:12]})."
+    return version, message + " Installers built from this commit ask for it."
+
+
+def _publish_endpoint() -> str | None:
+    """tutor-prompt-publish beside the gateway's tutor-llm (the AITUTOR_LLM_GATEWAY variable the
+    installers are built with), else in the project SUPABASE_URL names."""
+    for name in ("AITUTOR_LLM_GATEWAY", "AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL"):
+        base = (os.environ.get(name) or "").rstrip("/")
+        if base.endswith("/tutor-llm"):
+            return base[: -len("tutor-llm")] + "tutor-prompt-publish"
+    project = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+    return f"{project}/functions/v1/tutor-prompt-publish" if project else None
+
+
+def _github_output(name: str, value: str) -> None:
+    """A step output for the next jobs, when run by GitHub Actions."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"{name}={value}\n")
+
+
 def _gateway_access() -> tuple[str, str, str]:
     """The tutor-prompt URL, a gateway token, and where they came from. Only the environment:
     an installed app's own token asks for prod, which a developer's change is not compared with."""
@@ -401,12 +481,13 @@ def _check_channel(channel: str) -> None:
 
 
 def _check_prod(channel: str, allow_prod: bool) -> None:
-    """Prod is written by GitHub Actions from main (#79); by hand only with --allow-prod, for an
-    urgent roll back, so nobody changes what students get by mistake."""
-    if channel == "prod" and not allow_prod and os.environ.get("GITHUB_ACTIONS") != "true":
+    """Prod is stored by GitHub Actions when a release is tagged, through `release` (#79); by
+    hand only with --allow-prod, for an urgent roll back, so nobody changes what students get by
+    mistake."""
+    if channel == "prod" and not allow_prod:
         raise PublishError(
-            "prod is written by GitHub Actions from main. To change it by hand (an urgent roll "
-            "back), add --allow-prod."
+            "prod is stored by GitHub Actions when a release is tagged. To change it by hand (an "
+            "urgent roll back), add --allow-prod."
         )
 
 
@@ -419,7 +500,7 @@ def main(
     parser.add_argument("--dry-run", action="store_true", help="show what it would do")
     parser.add_argument(
         "--allow-prod", action="store_true",
-        help="change prod by hand (GitHub Actions writes it from main): an urgent roll back",
+        help="change prod by hand (a release tag stores it): an urgent roll back",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     chk = commands.add_parser(
@@ -434,6 +515,12 @@ def main(
     pub.add_argument("--activate", action="store_true", help="also make it live")
     pub.add_argument("--contract", type=int, default=PROMPT_CONTRACT)
     pub.add_argument("--channel", choices=CHANNELS, default=DEFAULT_CHANNEL)
+    rel = commands.add_parser(
+        "release",
+        help="GitHub Actions on a release tag: store this code's text as prod, not live",
+    )
+    rel.add_argument("template_set", nargs="?", default="deepseek-v2")
+    rel.add_argument("--notes", required=True, help="the release, kept with the version")
     act = commands.add_parser("activate", help="make a stored version live (or roll back)")
     act.add_argument("template_set")
     act.add_argument("version", type=int)
@@ -448,6 +535,11 @@ def main(
             found = check(args.template_set, client=prompt_client)
             print(f"{found.text}\n\nAsked: {found.asked}\n{COMPARED_WITH}")
             return PUBLISH_NEEDED if found.publish_needed else 0
+        if args.command == "release":
+            version, message = release(args.template_set, notes=args.notes, client=prompt_client)
+            print(message)
+            _github_output("version", str(version))
+            return 0
         gateway = gateway or Gateway.from_env()
         if args.command == "status":
             text, needed = status_report(gateway)

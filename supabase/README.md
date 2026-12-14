@@ -169,7 +169,7 @@ bundled in the app, as before. A laptop refuses a version, and keeps what it has
 version belongs to a channel, and each channel has its own live version:
 - `dev`: stored by a developer with `--channel dev` to try a change. A developer's checkout asks
   for dev.
-- `prod`: stored from main. Installed apps ask for prod, and so does any laptop that sends no
+- `prod`: stored when a release is tagged. Installed apps ask for prod, and so does any laptop that sends no
   channel (every one installed before channels). Version 1 became prod's live version, so they
   saw no change.
 
@@ -213,8 +213,46 @@ version, not the folder, so before merging:
 
 One dev channel is shared by everyone: say on the team channel before making a version live on
 dev while someone else is trying theirs. Prod is not written by hand: GitHub Actions stores it
-from main, and `publish_prompt` refuses prod elsewhere unless given `--allow-prod`, kept for an
-urgent roll back.
+when a release is tagged (below), and `publish_prompt` refuses prod elsewhere unless given
+`--allow-prod`, kept for an urgent roll back.
+
+### A release brings its own prompt
+
+1. Merge dev into main. Every prompt change in it was published to dev and tried (above).
+2. On main: `git tag installer-0.4.0 && git push origin installer-0.4.0`.
+3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, nothing after
+   it, on a commit on main) and runs `prompt-prod`, which waits for a reviewer to approve it.
+   It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
+   copies the dev version holding that text to a new prod version, **not live**, and the run
+   summary says which: `stored as prod v9 from dev v7`. Run again, it stores nothing new.
+4. Push the installers through RMS.
+
+The job fails, and stores nothing, when that text was never published to dev: publish it from
+the tagged commit, try it, and re-run the job. A dev version counts live or not, so someone trying
+another change on dev at release time neither blocks the release nor gets into it. Test tags
+(`installer-0.4.0-test1`) and tags off main build installers without touching the prompt.
+
+`tutor-prompt-publish` takes no prompt text and makes nothing live: with its secret, the most
+anyone can do is copy a stored dev version to prod. The service role key never leaves Supabase.
+
+One-time setup (an admin of the repository and of the Supabase project):
+
+From the repository root (if the CLI stops at "failed to parse environment file: .env", move the
+app's `.env` aside while it runs):
+
+```bash
+openssl rand -hex 32                                   # the secret: copy it
+supabase secrets set PROMPT_PUBLISH_SECRET=<the secret> --project-ref <project-ref>
+supabase functions deploy tutor-prompt-publish --project-ref <project-ref>
+```
+
+On GitHub, Settings > Environments > New environment `prompt-prod`:
+- Deployment branches and tags: Selected, add the tag rule `installer-*`.
+- Required reviewers: the people who release.
+- Environment secret `PROMPT_PUBLISH_SECRET`: the same secret.
+
+The project comes from the repository variable `AITUTOR_LLM_GATEWAY` the installers already use.
+A tag ruleset limiting who can create `installer-*` tags keeps releases to the same people.
 
 ### Publishing a version
 
@@ -233,7 +271,7 @@ uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # liv
 ```
 
 `publish` adds the folder's text as the next version number on the channel given (`--channel`,
-dev when left out; prod needs `--allow-prod` outside GitHub Actions), and adds nothing when that
+dev when left out; prod needs `--allow-prod`), and adds nothing when that
 channel already holds the same text. `publish ... --activate` adds it and makes it live in one
 step. `--dry-run` before any command shows what it would do. Publish on the test project first.
 

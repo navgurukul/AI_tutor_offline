@@ -62,7 +62,7 @@ class ControlledExtractor(MemoryExtractor):
 
 
 def attach(
-    tutor: Tutor, extractor: ControlledExtractor, **settings: object
+    tutor: Tutor, extractor: ControlledExtractor, *, agree: bool = True, **settings: object
 ) -> MemoryService:
     memory = MemoryService(
         MemoryStore(tutor.store),
@@ -74,7 +74,8 @@ def attach(
     )
     tutor.service._memory = memory
     # Only a student who agreed to the personal questions is learned about.
-    tutor.privacy("agreed")
+    if agree:
+        tutor.privacy("agreed")
     return memory
 
 
@@ -318,6 +319,69 @@ async def test_a_job_made_before_the_student_skipped_the_personal_questions_neve
         tutor.store.close()
 
 
+class RecordingExtractor(ControlledExtractor):
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    async def extract(self, model: ChatModel, student_message: str, *args: object) -> str:
+        self.messages.append(student_message)
+        return await super().extract(model, student_message, *args)  # type: ignore[arg-type]
+
+
+async def test_switching_to_im_in_mid_chat_sweeps_only_later_questions() -> None:
+    tutor = Tutor(OnlineChat())
+    tutor.chat.id = "openai_compat:test"
+    extractor = RecordingExtractor()
+    memory = attach(tutor, extractor, agree=False)
+    tutor.privacy("skipped")
+    await memory.start()
+    try:
+        for text in ("secret one", "secret two"):
+            _ = [event async for event in tutor.service.run(await tutor.start(text))]
+        await asyncio.sleep(0.01)
+        tutor.privacy("agreed")
+        await asyncio.sleep(0.01)
+        for text in ("public one", "public two"):
+            _ = [event async for event in tutor.service.run(await tutor.start(text))]
+        fifth = await tutor.start("public three")
+        _ = [event async for event in tutor.service.run(fifth)]
+        await wait_for_job(tutor, fifth.turn_id)
+        await memory.join(tutor.profile.profile_id, fifth.turn_id)
+
+        assert extractor.messages
+        assert all("secret" not in message for message in extractor.messages)
+        assert "public one\npublic two\npublic three" in extractor.messages
+    finally:
+        await memory.aclose()
+        tutor.store.close()
+
+
+async def test_a_sweep_of_only_pre_agreement_turns_is_skipped_not_failed() -> None:
+    tutor = Tutor(OnlineChat())
+    tutor.chat.id = "openai_compat:test"
+    extractor = RecordingExtractor()
+    memory = attach(tutor, extractor, agree=False)  # not started: the job waits
+    tutor.privacy("agreed")
+    try:
+        _ = [event async for event in tutor.service.run(await tutor.start("one"))]
+        for text in ("two", "three", "four"):
+            _ = [event async for event in tutor.service.run(await tutor.start(text))]
+        fifth = await tutor.start("five")
+        _ = [event async for event in tutor.service.run(fifth)]
+        await wait_for_job(tutor, fifth.turn_id)
+        await asyncio.sleep(0.01)
+        tutor.privacy("agreed")  # answered again: everything above is now "before"
+
+        job = await memory.process_job(tutor.profile.profile_id, fifth.turn_id)
+
+        assert job is not None and job.status == "skipped"
+        assert extractor.calls == 0
+    finally:
+        await memory.aclose()
+        tutor.store.close()
+
+
 async def test_disabled_and_missing_profile_do_not_enqueue() -> None:
     tutor = Tutor(OnlineChat())
     extractor = ControlledExtractor()
@@ -345,13 +409,14 @@ async def test_disabled_and_missing_profile_do_not_enqueue() -> None:
 async def test_sweep_extracts_from_an_earlier_online_student_turn() -> None:
     tutor = Tutor(OnlineChat())
     tutor.chat.id = "openai_compat:test"
+    tutor.privacy("agreed")  # the sweep reads only what was asked after this (#35)
     first = await tutor.start("I love cricket")
     _ = [event async for event in tutor.service.run(first)]
     for _ in range(3):
         turn = await tutor.start("Explain inertia please")
         _ = [event async for event in tutor.service.run(turn)]
     extractor = ControlledExtractor()
-    memory = attach(tutor, extractor)
+    memory = attach(tutor, extractor, agree=False)
     await memory.start()
     try:
         fifth = await tutor.start("Explain acceleration please")

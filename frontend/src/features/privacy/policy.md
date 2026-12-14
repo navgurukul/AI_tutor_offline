@@ -21,7 +21,7 @@ These are kept only on this laptop. NavGurukul does not receive them:
 - **Your profile:** the name you chose, your animal picture and your class. The app suggests a
   made-up name, such as "Lucky Penguin". We recommend you keep it rather than type your real name.
 - **Your chats:** your questions and the tutor's answers, so you can open them again.
-- **About me:** what you enjoy, how you like things explained, and short study notes the tutor
+- **My Preferences:** what you enjoy, how you like things explained, and short study notes the tutor
   has learned from your questions, such as "finds fractions hard". You can see, change and
   remove each one.
 - **Your voice:** when you speak, your voice is turned into text on this laptop. Recordings are

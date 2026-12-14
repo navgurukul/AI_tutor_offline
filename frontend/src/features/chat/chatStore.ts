@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { listProfileSessions, listTurns } from '../../api/endpoints/sessions';
+import { listPractice, listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Session, Source, SupportCard, Turn } from '../../api/types';
+import type { PracticeHistory, Problem, Session, Source, SupportCard, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
@@ -55,7 +55,16 @@ function formatSource(source: Source): ChatSource {
 /** A turn from the history as the question and answer the conversation shows. */
 export function turnMessages(turn: Turn): ChatMessage[] {
   const at = Date.parse(turn.created_at);
-  const messages: ChatMessage[] = [{ id: `${turn.turn_id}:question`, role: 'student', text: turn.question, at }];
+  const practiceTurnId = turn.practice_turn_id ?? undefined;
+  const messages: ChatMessage[] = [
+    {
+      id: `${turn.turn_id}:question`,
+      role: 'student',
+      text: turn.question,
+      ...(practiceTurnId ? { practiceTurnId } : {}),
+      at,
+    },
+  ];
   if (turn.answer) {
     const [first] = turn.sources;
     // In place of the answer (the crisis list matched), or under it (the model sensed distress).
@@ -64,6 +73,7 @@ export function turnMessages(turn: Turn): ChatMessage[] {
     messages.push({
       id: turn.turn_id,
       turnId: turn.turn_id,
+      ...(practiceTurnId ? { practiceTurnId } : {}),
       role: 'tutor',
       // A support card is read aloud from its own script, the numbers digit by digit.
       text: card ? card.spoken : turn.answer,
@@ -106,8 +116,12 @@ const SESSION_START_UNCONFIRMED: Problem = {
 export interface AskOptions {
   // Answered from the pages of the question it follows, not searched again (the app's buttons).
   keepPages?: boolean;
-  // The student's answer to the last practice question: the tutor explains, with no verdict.
+  // The student's answer to a practice question: the tutor explains, with no verdict.
   practiceAnswer?: boolean;
+  // Turn id of the answered PracticeCard so the backend uses that turn's pages and question.
+  practiceTurnId?: string;
+  // Turn id of the assistant answer when clicking "Make It Simpler".
+  simplifyTurnId?: string;
 }
 
 export interface ChatStoreContextType {
@@ -131,9 +145,59 @@ export interface ChatStoreContextType {
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
   speak: (message: ChatMessage) => void;
   stopSpeaking: () => void;
+  setPracticeAttempt?: (
+    turnId: string,
+    attempt: { attemptId: string; selfCheck: 'got_it' | 'missed' | null },
+  ) => void;
 }
 
 const ChatContext = createContext<ChatStoreContextType | null>(null);
+
+type PracticeAttemptItem = PracticeHistory['attempts'][number];
+
+/** Loads every saved practice attempt for a profile, newest first, across all pages. */
+export async function loadAllPractice(profileId: string): Promise<PracticeAttemptItem[]> {
+  const all: PracticeAttemptItem[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    try {
+      const page = await listPractice(profileId, 100, offset);
+      all.push(...page.attempts);
+      hasMore = page.has_more && page.attempts.length > 0;
+      offset += page.attempts.length;
+    } catch {
+      break;
+    }
+  }
+  return all;
+}
+
+/** Loads a chat's turns and attaches all saved practice attempts for that session. */
+export async function hydrateChatHistory(profileId: string, sessionId: string): Promise<ChatMessage[]> {
+  const practicePromise = loadAllPractice(profileId);
+  const turns: Turn[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    const page = await listTurns(profileId, sessionId, 100, offset);
+    turns.push(...page.turns);
+    hasMore = page.has_more && page.turns.length > 0;
+    offset += page.turns.length;
+  }
+  const practiceAttempts = await practicePromise;
+  const attempts = new Map<string, { attemptId: string; reply?: string; selfCheck: 'got_it' | 'missed' | null }>();
+  for (const a of practiceAttempts) {
+    if (a.session_id === sessionId && !attempts.has(a.turn_id)) {
+      attempts.set(a.turn_id, { attemptId: a.attempt_id, reply: a.reply, selfCheck: a.self_check ?? null });
+    }
+  }
+  return turns.flatMap(turnMessages).map((msg) =>
+    msg.role === 'tutor' && msg.turnId && attempts.has(msg.turnId)
+      ? { ...msg, practiceAttempt: attempts.get(msg.turnId) }
+      : msg,
+  );
+}
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfileStore();
@@ -228,17 +292,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /** Loads a chat's questions and answers from its history, oldest first. */
   const loadHistory = async (profileId: string, sessionId: string) => {
     try {
-      const turns: Turn[] = [];
-      let offset = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const page = await listTurns(profileId, sessionId, 100, offset);
-        turns.push(...page.turns);
-        hasMore = page.has_more;
-        offset += page.turns.length;
-      }
+      const hydrated = await hydrateChatHistory(profileId, sessionId);
       if (profileIdRef.current !== profileId) return;
-      setMessages((prev) => ({ ...prev, [sessionId]: turns.flatMap(turnMessages) }));
+      setMessages((prev) => ({ ...prev, [sessionId]: hydrated }));
     } catch (err) {
       if (profileIdRef.current === profileId) setError(toProblem(err));
     }
@@ -462,17 +518,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let chatKey = activeChatId ?? NEW_CHAT;
     let sessionId = activeChatId;
     let sawTurnStarted = false;
+    const practiceAnswer = Boolean(options.practiceAnswer && sessionId);
+    const practiceTurnId = practiceAnswer ? options.practiceTurnId : undefined;
+    const simplifyTurnId = !practiceAnswer && sessionId ? options.simplifyTurnId : undefined;
     const studentMsg: ChatMessage = {
       id: generateId(),
       role: 'student',
       text,
+      ...(practiceTurnId ? { practiceTurnId } : {}),
       at: Date.now(),
     };
     updateMessages(chatKey, (list) => [...list, studentMsg]);
 
     const isSimpler = text.toLowerCase().includes('simpler') || Boolean(options.keepPages);
     setPhase('thinking');
-    setThinking({
+    const setStep = (step: Parameters<typeof setThinking>[0]) => {
+      if (!practiceTurnId) setThinking(step);
+    };
+    setStep({
       steps: [
         {
           label: options.practiceAnswer
@@ -513,6 +576,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const answer: ChatMessage = {
         id: tutorMsgId,
         turnId,
+        ...(practiceTurnId ? { practiceTurnId } : {}),
         role: 'tutor',
         text: displayedText,
         // The card under an answer arrives after the sources: from then on they are hidden.
@@ -549,7 +613,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           question: text,
           input_mode: inputMode,
           keep_pages: Boolean(options.keepPages && sessionId),
-          practice_answer: Boolean(options.practiceAnswer && sessionId),
+          practice_answer: practiceAnswer,
+          ...(practiceTurnId ? { practice_turn_id: practiceTurnId } : {}),
+          ...(simplifyTurnId ? { simplify_turn_id: simplifyTurnId } : {}),
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },
@@ -649,7 +715,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             const chapterPart = cleanChapter ? `, Chapter ${cleanChapter}` : '';
             const pagePart = first.page_start ? `, page ${first.page_start}` : '';
             const foundText = `Found it in ${subject}${chapterPart}${pagePart}`;
-            setThinking((prev) => ({
+            setStep((prev) => ({
               steps: [
                 {
                   label: foundText,
@@ -665,7 +731,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               slow: prev?.slow ?? false,
             }));
           } else {
-            setThinking((prev) => ({
+            setStep((prev) => ({
               steps: [
                 {
                   label: `Searching your Class ${activeProfile.classNum} books`,
@@ -767,6 +833,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const setPracticeAttempt = (
+    turnId: string,
+    attempt: { attemptId: string; selfCheck: 'got_it' | 'missed' | null },
+  ) => {
+    if (!activeChatId) return;
+    updateMessages(activeChatId, (list) =>
+      list.map((m) => (m.role === 'tutor' && m.turnId === turnId ? { ...m, practiceAttempt: attempt } : m)),
+    );
+  };
+
   const value: ChatStoreContextType = {
     chats,
     activeChatId,
@@ -788,6 +864,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setVoiceSettings,
     speak,
     stopSpeaking,
+    setPracticeAttempt,
   };
 
   return React.createElement(ChatContext.Provider, { value }, children);

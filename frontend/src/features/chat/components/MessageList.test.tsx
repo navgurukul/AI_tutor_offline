@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Problem, SupportCard as Card } from '../../../api/types';
+import PracticeCard from '../../practice/PracticeCard';
 import type { ChatMessage } from '../chatTypes';
 import { MessageList } from './MessageList';
 
@@ -77,6 +78,53 @@ describe('MessageList support card', () => {
     expect(html).not.toContain('one four four one six'); // the voice's script is not shown
   });
 
+  it('never shows a Your turn card, or its question, under a support card (#58)', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          QUESTION,
+          {
+            id: 'a',
+            turnId: 't1',
+            role: 'tutor',
+            text: "I'm really sorry you feel this way.\n\nPractice question: What is inertia?",
+            supportCardAfter: CARD,
+            at: 1,
+          },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        renderPractice={(_message, question) => <div data-testid="your-turn">{question}</div>}
+      />,
+    );
+
+    expect(html).toContain('>14416<');
+    expect(html).toContain('sorry');
+    expect(html).not.toContain('your-turn');
+    expect(html).not.toContain('What is inertia?');
+  });
+
+  it('shows a Your turn card under an ordinary answer', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          QUESTION,
+          { id: 'a', turnId: 't1', role: 'tutor', text: 'Inertia resists change.\n\nPractice question: What is inertia?', at: 1 },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        renderPractice={(_message, question) => <div data-testid="your-turn">{question}</div>}
+      />,
+    );
+
+    expect(html).toContain('data-testid="your-turn"');
+    expect(html).toContain('What is inertia?');
+  });
+
   it('shows an ordinary answer with no card', () => {
     const html = render({ id: 'a', role: 'tutor', text: 'Inertia resists change.', at: 1 });
 
@@ -123,5 +171,67 @@ describe('MessageList status notices', () => {
     expect(html).toContain("The tutor isn&#x27;t responding.");
     expect(html).toContain('role="status"');
     expect(html).toContain('Speech could not be completed.');
+  });
+
+  it('filters practice_answer bubbles from the bottom timeline and passes explanation to matching PracticeCard', () => {
+    let captured: unknown;
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is combustion?', at: 1 },
+          { id: 'a1', turnId: 't1', role: 'tutor', text: 'Burning.\n\nPractice question: Needs oxygen?', practiceAttempt: { attemptId: 'att-1', selfCheck: null }, at: 2 },
+          { id: 'q2', role: 'student', text: 'Fast reaction?', at: 3 },
+          { id: 'a2', turnId: 't2', role: 'tutor', text: 'Fast reactions happen quickly.', at: 4 },
+          { id: 'q3', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 5 },
+          { id: 'a3', turnId: 't3', role: 'tutor', text: 'Yes, oxygen supports combustion.', practiceTurnId: 't1', at: 6 },
+        ]}
+        thinking={null} error={null} speakingId={null} spokenWord={-1}
+        renderPractice={(m, q, isActive, exp) => {
+          if (m.turnId === 't1') captured = { q, isActive, exp };
+          return <div>{q} | {exp?.text}</div>;
+        }}
+      />,
+    );
+    expect(html).not.toContain('My answer: yes');
+    expect(captured).toMatchObject({ q: 'Needs oxygen?', isActive: false, exp: { reply: 'yes', text: 'Yes, oxygen supports combustion.', streaming: false, attemptId: 'att-1', selfCheck: null } });
+    expect(html.indexOf('Yes, oxygen supports combustion.')).toBeLessThan(html.indexOf('Fast reaction?'));
+  });
+
+  it('renders saved self-check result without Writing status when reloaded with no linked explanation (#95)', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is combustion?', at: 1 },
+          {
+            id: 'a1',
+            turnId: 't1',
+            role: 'tutor',
+            text: 'Burning.\n\nPractice question: Needs oxygen?',
+            practiceAttempt: { attemptId: 'att-1', reply: 'yes', selfCheck: 'got_it' },
+            at: 2,
+          },
+          { id: 'q2', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 3 },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        busy={false}
+        renderPractice={(_m, question, isActiveTurn, explanation) => (
+          <PracticeCard
+            question={question}
+            explanation={explanation}
+            isActiveTurn={isActiveTurn}
+            onAnswer={async () => ({ right: false, answer: null, attempt_id: null })}
+            onExplain={() => undefined}
+            onSelfCheck={() => undefined}
+            onHint={async () => ({ hint: null, source: null })}
+          />
+        )}
+      />,
+    );
+
+    expect(html).toContain('Great work! It is saved in My practice.');
+    expect(html).not.toContain('Writing the right answer here...');
   });
 });

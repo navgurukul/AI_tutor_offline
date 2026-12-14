@@ -9,6 +9,7 @@ from ai_tutor.llm import ChatEvent, ChatRequest
 from ai_tutor.tutor import AnswerFinished, ContextSettings, SourcesFound, TurnPolicy
 from ai_tutor.tutor.interactions import (
     asks_for_more,
+    asks_to_be_quizzed,
     asks_to_revise,
     choose_interaction,
     ends_with_question,
@@ -44,6 +45,107 @@ def test_a_reply_or_a_question_is_not_a_greeting(message: str) -> None:
 )
 def test_revision_requests(message: str) -> None:
     assert asks_to_revise(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Quiz me.",
+        "Quiz me on refraction",
+        "Test me on refraction of light.",
+        "Test my understanding of refraction.",
+        "I want to test myself on refraction",
+        "Check if I understood refraction of light.",
+        "Ask me a question on refraction.",
+        "Give me 3 practice questions on refraction of light",
+        "Can you provide me some question for that?",
+        "Give me one more question",
+        "Another question please",
+        "One more question",
+        "Make a quiz on this",
+        # Manual test of #92: Ollama wrote five questions for this one.
+        "Can you provide the various questions?",
+        "Give some questions on light",
+        "Can you give us some practice questions?",
+        # Issue #98: "check me" alone is a request; with a question after it, it is not.
+        "Check me.",
+        "Check me",
+        "Can you check me?",
+        "Check me please",
+        "ok check me now",
+        "Check me on inertia",
+        "Please check me on refraction of light.",
+        "Check my understanding",
+        "Check my understanding of refraction",
+        "Can you check my knowledge of light?",
+        "Check if I understood",
+        "Check how much I know about light",
+        "Examine me on refraction",
+        "Test me for my exams",
+        "Test me please",
+        "Quiz me, I have a test tomorrow",
+        "Quiz me on acids, bases and salts",
+        "I could not understand, quiz me on light",
+        # Misspelt while typing (manual test of #98: "Quizz" reached the model).
+        "Can you Quizz me on that?",
+        "quize me on inertia",
+        "Qiuz me",
+        "make a quizz on light",
+        "Give me some quizes on light",
+        "chek me",
+        "Chk my understanding of motion",
+        "tset me on force",
+    ],
+)
+def test_quiz_requests(message: str) -> None:
+    assert asks_to_be_quizzed(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Review of #92: each was taken for a request to be quizzed.
+        "One more question: why does a pencil look bent in water?",
+        "Another question: why does the bottom of a pond look raised?",
+        "My teacher will give us a test tomorrow",
+        "Give me a test for starch",
+        "I have to take a test tomorrow, how should I prepare?",
+        "What is a test tube?",
+        "How do we test for starch?",
+        "I have another question about light",
+        "Why do we have quizzes?",
+        "What questions come in the exam?",
+        "Provide answers to the questions",
+        "I have a question about light",
+        "Why do scientists ask questions?",
+        # Issue #98: a question that says "check me" is answered.
+        "Check me if I am wrong, light bends towards the normal?",
+        "How do I check myself for anaemia?",
+        "Correct me if I am wrong, refraction is bending of light",
+        # The same, for "test" and "examine" (health), and for "how do I …".
+        "How can I test myself for diabetes?",
+        "How do I examine myself for lumps?",
+        "Doctors test me for anaemia every year, what is anaemia?",
+        "How can I check my understanding of refraction?",
+        # A claim given to be checked is answered.
+        "Check if I understood: light bends towards the normal?",
+        "Test my understanding, is the image formed by a plane mirror virtual?",
+        "Check whether I got it right: the image is virtual",
+        "Can you check my answer? Light bends towards the normal",
+        # Asked not to quiz.
+        "Don't quiz me, just explain refraction",
+        "Please do not ask me questions, explain light",
+        "Stop testing me",
+        "What is a quiet place?",
+        "Check me if I am right",
+        "Check me, is light bending towards the normal?",
+        "Check myself",
+    ],
+)
+def test_a_question_that_mentions_a_test_or_another_question_is_not_a_quiz_request(
+    message: str,
+) -> None:
+    assert not asks_to_be_quizzed(message)
 
 
 @pytest.mark.parametrize(
@@ -299,3 +401,81 @@ async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_syst
     assert lesson[1].content == "What is inertia?" and thanks[1].content == "thank you"
     assert "Teaching style: Step by step." in lesson[0].content
     assert "Interests: cricket." in lesson[0].content
+
+
+_INERTIA_PRACTICE = (
+    "Inertia keeps things as they are.\n\n"
+    "Practice question: Which has more inertia, an empty box or a box full of books?"
+)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I feel so alone, nothing makes sense", "I am so stressed", "nobody cares about me",
+     "mujhe bahut akela lag raha hai"],
+)
+async def test_distress_after_a_practice_question_is_not_its_answer(message: str) -> None:
+    """Issue #96: "I feel so alone, nothing makes sense" right after a Your turn question was
+    taken for its answer: the model got "Show me the right answer…" instead of the student's
+    words, explained the box of books and never flagged distress, so no support card."""
+    from ai_tutor.guardrails import SUPPORT_MARKER
+    from ai_tutor.tutor import SupportCardShown
+
+    replies = [_INERTIA_PRACTICE, f"{SUPPORT_MARKER}\nThat sounds really hard. Talk to an adult."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask(message)
+
+    assert tutor.log.records[-1].interaction != "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == message
+    assert "Show me the right answer" not in request.online.messages[-1].content
+    assert any(isinstance(e, SupportCardShown) for e in events)
+
+
+@pytest.mark.parametrize("message", ["the full box", "more mass", "the box full of books"])
+async def test_a_short_answer_after_a_practice_question_is_still_its_answer(message: str) -> None:
+    replies = [_INERTIA_PRACTICE, "The box full of books has more mass, so more inertia."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask(message)
+
+    assert tutor.log.records[-1].interaction == "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == (
+        "Show me the right answer to the practice question."
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "feelings"),
+    [("I feel so alone, nothing makes sense", True), ("I am so stressed", True),
+     ("main bahut udaas hoon", True), ("मुझे अकेला लगता है", True),
+     ("मुझे डर लग रहा है", True), ("mujhe bahut ghabrahat ho rahi hai", True),
+     ("mujhe darr lagta hai", True), ("mujhe tension ho rahi hai", True),
+     ("I feel it is the full box", False), ("more mass", False), ("I am confused", False),
+     ("the box alone", False), ("the main force is tension", False),
+     ("tension in my string", False), ("my hand gets hurt", False),
+     ("i am afraid I do not know", False)],
+)
+def test_a_message_telling_feelings_is_told_from_an_answer(message: str, feelings: bool) -> None:
+    from ai_tutor.tutor.interactions import tells_feelings
+
+    assert tells_feelings(message) is feelings
+
+
+async def test_offline_distress_after_a_practice_question_reaches_the_laptops_model() -> None:
+    """Issue #96, offline: the laptop's model reads the student's words, not the practice note."""
+    replies = [_INERTIA_PRACTICE, "That sounds hard. Please talk to a trusted adult."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("I feel so alone, nothing makes sense")
+
+    local = tutor.chat.requests[-1].messages[-1].content
+    assert "I feel so alone, nothing makes sense" in local
+    assert "Show me the right answer" not in local

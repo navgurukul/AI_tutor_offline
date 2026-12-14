@@ -162,7 +162,7 @@ def test_a_profile_can_be_made_with_its_hobbies_and_style(client: TestClient) ->
     skipped = client.post(PROFILES, json={"name": "Ravi", "class": 9}).json()
 
     assert (both["interests"], both["explain_style"]) == (["football"], "short")
-    assert both["onboarded_at"] is not None  # nothing left for the first chat to ask
+    assert both["onboarded_at"] is not None  # nothing left for the preferences nudge to ask
     assert (skipped["interests"], skipped["explain_style"], skipped["onboarded_at"]) == (
         [], None, None,
     )
@@ -178,21 +178,6 @@ def test_a_study_note_can_be_forgotten(client: TestClient) -> None:
 
     assert kept["notes"] == ["likes diagrams"]
     assert client.patch(url, json={"notes": None}).status_code == 422
-
-
-def test_a_first_chat_reply_is_read_and_saved(client: TestClient) -> None:
-    profile_id = client.post(PROFILES, json={"name": "Asha", "class": 9}).json()["profile_id"]
-    about = f"{PROFILES}/{profile_id}/about"
-
-    hobby = client.post(about, json={"asked": "interests", "reply": "I love cricket"}).json()
-    style = client.post(about, json={"asked": "style", "reply": "short and quick"}).json()
-    question = client.post(about, json={"asked": "interests", "reply": "What is inertia?"}).json()
-
-    assert (hobby["kind"], hobby["interests"]) == ("answer", ["cricket"])
-    assert (style["kind"], style["explain_style"]) == ("answer", "short")
-    assert style["profile"]["interests"] == ["cricket"]
-    assert question["kind"] == "question"
-    assert client.post(about, json={"asked": "age", "reply": "12"}).status_code == 422
 
 
 def test_a_new_profile_has_not_answered_the_privacy_points(client: TestClient) -> None:

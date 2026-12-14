@@ -27,6 +27,7 @@ from typing import Literal
 
 from ai_tutor.tutor.followups import _ASKING, _POINTING
 from ai_tutor.tutor.passages import _stems
+from ai_tutor.tutor.quiz_topic import with_spelling_fixed
 
 Interaction = Literal[
     "learning", "learning_practice", "follow_up", "practice_answer", "greeting", "revision"
@@ -83,6 +84,120 @@ def is_greeting(message: str) -> bool:
 
 def asks_to_revise(message: str) -> bool:
     return bool(_REVISION.search(message))
+
+
+# A request to be quizzed: "Quiz me on refraction", "Test me", "Test my understanding", "Check
+# if I understood", "Ask me a question on it", "Give me 3 practice questions", "Can you provide
+# me some questions?", "Make a quiz on this". "Test" counts only with "me", "my" or "myself":
+# "Give me a test for starch", "My teacher will give us a test", "I have to take a test
+# tomorrow" are not requests (review of #92). "Check" counts with "my understanding /
+# knowledge", "if I understood", or as "Check me" alone (_CHECK_ME): "Check me if I am wrong,
+# …?" and "How do I check myself for anaemia?" are questions (#98), as are "test myself for …"
+# and "examine myself".
+_QUIZ = re.compile(
+    r"\bquiz\s+(?:me|myself|us)\b"
+    # "Test me for my exams", not "test myself for anaemia"
+    r"|\btest\s+(?:me|myself|us)\b"
+    r"(?!\s+for\s+(?!(?:my|the|our|an?)\s+(?:exams?|tests?|boards?)\b))"
+    r"|\b(?:quiz|test|check|examine)\s+(?:my|our)\s+(?:understanding|knowledge|learning)\b"
+    r"|\bcheck\s+(?:if|whether|how\s+much|how\s+well)\s+i\s+(?:have\s+)?"
+    r"(?:understood|understand|know|learnt|learned)\b"
+    r"|\bexamine\s+me\s+on\b"
+    r"|\b(?:ask|give|set|provide|send)\s+(?:me|us)\s+(?:with\s+)?"
+    r"(?:a|an|one|one\s+more|some|some\s+more|a\s+few|few|more|another|the|various|any|\d+|two|three|four|five)?\s*"
+    r"(?:(?:quick|short|small|practice|quiz|important|extra)\s+)*(?:questions?|quiz|quizzes|problems?)\b"
+    # "Can you provide the various questions?": no "me", so a word saying how many is needed.
+    r"|\b(?:give|set|provide|send|share)\s+(?:with\s+)?"
+    r"(?:some|some\s+more|a\s+few|few|more|the|various|any|\d+|two|three|four|five)\s+"
+    r"(?:(?:quick|short|small|practice|quiz|important|extra|various)\s+)*(?:questions|quiz|quizzes|problems)\b"
+    r"|\b(?:make|create|prepare)\s+(?:me\s+)?(?:a|an|one|some|\d+)?\s*"
+    r"(?:(?:quick|short|small|practice)\s+)*(?:questions?|quiz)\b",
+    re.IGNORECASE,
+)
+# "Another question please", "One more question": a request only when it asks nothing else.
+# "One more question: why does a pencil look bent in water?" asks its own (review of #92).
+_ONE_MORE = re.compile(r"\b(?:another|one\s+more)\s+(?:practice\s+)?(?:question|quiz)\b", re.I)
+_ONE_MORE_WORDS = frozenset(_stems("another one more practice question quiz me please can you give ask"))
+
+
+# Not a request whatever follows: "Don't quiz me, just explain", "How can I test myself for
+# diabetes?", "How do I check my understanding?" asks for a way, not a quiz.
+_NOT_QUIZ = re.compile(
+    r"\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
+    r"(?:(?:you|please|just|ever|again|to)\s+)*(?:quiz|test|check|ask|give)\w*\s+(?:me|us|my)\b"
+    r"|^\s*how\s+(?:do|can|should|would|could|to)\b",
+    re.IGNORECASE,
+)
+# A claim for the tutor to check: "Check if I understood: light bends towards the normal?",
+# "Test my understanding, is the image virtual?" The student wants it answered.
+_CHECK_CLAIM = re.compile(
+    r"\b(?:check|test)\s+(?:if|whether|my)\b[^:,;–-]*[:,;–-]\s*(?:\S+\s+){2,}\S+",
+    re.IGNORECASE,
+)
+
+
+# "Check me." alone, or with a topic: "Can you check me?", "Check me on inertia please". Not
+# when it says more: "Check me if I am wrong, light bends towards the normal?" (#98).
+_CHECK_ME = re.compile(
+    r"^\W*(?:(?:ok|okay|now|so|hi|sir|ma'?am)\b[\s,!.]*)?"
+    r"(?:(?:can|could|will|would)\s+you\s+|please\s+|pls\s+|just\s+)*"
+    r"check\s+(?:me|us)"
+    r"(?:\s+(?:now|please|pls|again|once|out|too|on\s+[^?.!,;:]+|about\s+[^?.!,;:]+))*"
+    r"[\s?.!]*$",
+    re.IGNORECASE,
+)
+
+
+def asks_to_be_quizzed(message: str) -> bool:
+    message = with_spelling_fixed(message)
+    if _NOT_QUIZ.search(message) or _CHECK_CLAIM.search(message):
+        return False
+    if _QUIZ.search(message) or _CHECK_ME.search(message):
+        return True
+    return bool(_ONE_MORE.search(message)) and not (_stems(message) - _ASKING - _ONE_MORE_WORDS)
+
+
+# How a student says how they feel, never an answer to a practice question: the model must see
+# such a message, so it can flag distress (<<<SUPPORT>>>) and the app shows the support card
+# (issue #96). English needs "I feel / I am / I'm" before the feeling word: "my hand gets hurt"
+# and "I am afraid I do not know" answer the lesson. Not "I feel" alone, which often means "I
+# think" ("I feel it is the full box"), nor "confused", a lesson's follow-up. Hinglish needs a
+# Hinglish word about the student or a Hinglish verb with the feeling word, never English
+# "main" ("the main force"), and "tension" only in a Hinglish phrase (string tension is physics).
+_FEELING_EN = re.compile(
+    r"\b(?:i\s+(?:feel|felt|am|was)|i'm|im|i\s+am\s+feeling|i'm\s+feeling|im\s+feeling)\s+"
+    r"(?:(?:so|very|really|too|just|always|all|completely|totally|a\s+bit|kind\s+of)\s+)*"
+    r"(?:alone|lonely|sad|scared|frightened|upset|unhappy|miserable|hopeless|worthless|"
+    r"useless|stressed|anxious|depressed|crying|hurt|low|broken)\b",
+    re.IGNORECASE,
+)
+_FEELING_HINGLISH = re.compile(
+    r"\b(?:akela|akeli|udaas|udas|dukhi|pareshan|rona|dar|darr|ghabra\w*)\b",
+    re.IGNORECASE,
+)
+_HINGLISH_ME = re.compile(
+    r"\b(?:mujhe|mujhko|mera|meri|main|mai|hoon|hu|lag\s+(?:raha|rahi|ta|ti)|lagta|lagti|"
+    r"ho\s+(?:raha|rahi)|aata|aati)\b",
+    re.IGNORECASE,
+)
+_FEELING_HINDI = re.compile(r"अकेला|अकेली|उदास|दुखी|परेशान|रोना|डर|घबरा")
+_FEELING_PHRASE = re.compile(
+    r"\b(?:nothing makes sense|no ?one cares|nobody cares|no ?one understands|"
+    r"nobody understands|can'?t take (?:it|this)|i hate (?:myself|my life)|"
+    r"koi nahi samajhta|mujhe tension|bahut tension|tension ho (?:rahi|raha))\b",
+    re.IGNORECASE,
+)
+
+
+def tells_feelings(message: str) -> bool:
+    """The message says how the student feels rather than answering the lesson."""
+    if (
+        _FEELING_PHRASE.search(message)
+        or _FEELING_EN.search(message)
+        or _FEELING_HINDI.search(message)
+    ):
+        return True
+    return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
 
 
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:

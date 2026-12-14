@@ -1,7 +1,7 @@
 import { act, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import PracticeCard from './PracticeCard';
+import PracticeCard, { selfCheckNote } from './PracticeCard';
 
 type Listener = (event: unknown) => void;
 
@@ -359,9 +359,8 @@ describe('PracticeCard', () => {
     });
 
     expect(onExplain).toHaveBeenCalledWith('Yes, burning needs oxygen', 'attempt-1');
-    expect(dom.container.textContent).toContain(
-      'Your answer is saved. The tutor is writing the right answer below: compare it with yours.',
-    );
+    // The explanation is written inside the card now (#85), not below it.
+    expect(dom.container.textContent).toContain('Your answer is saved. Writing the right answer here...');
 
     // Even when onExplain appends a follow-up turn and marks this turn non-active, keep it expanded.
     await dom.render(<PracticeCard {...props} isActiveTurn={false} busy={true} />);
@@ -370,18 +369,75 @@ describe('PracticeCard', () => {
     );
     expect(collapseButtonWhilePending).toHaveLength(1);
     expect(collapseButtonWhilePending[0]!.getAttribute('aria-expanded')).toBe('true');
-    expect(dom.container.textContent).toContain(
-      'Your answer is saved. The tutor is writing the right answer below: compare it with yours.',
-    );
+    expect(dom.container.textContent).toContain('Your answer is saved. Writing the right answer here...');
 
-    // Once the explanation finishes below, the card still remains expanded with the student's answer.
+    // Once the explanation finishes, the card still remains expanded with the student's answer.
     await dom.render(<PracticeCard {...props} isActiveTurn={false} busy={false} />);
     expect(dom.container.textContent).toContain('Yes, burning needs oxygen');
+    expect(dom.container.textContent).not.toContain('Writing the right answer here...');
     expect(
       dom.container.findAll(
         (el) => el.tagName === 'BUTTON' && el.getAttribute('aria-label') === 'Collapse Your turn',
       )[0]!.getAttribute('aria-expanded'),
     ).toBe('true');
     await dom.unmount();
+  });
+
+  it('shows Make It Simpler when tapping I missed something while offline, and renders saved self-check on reload without explanation', async () => {
+    const dom = await setupFakeDom();
+    const baseProps = {
+      question: 'Does combustion need oxygen?',
+      onAnswer: async () => ({ right: false, answer: 'Yes, oxygen.', attempt_id: 'att-1' }),
+      onExplain: vi.fn(),
+      onSelfCheck: vi.fn(),
+      onHint: async () => ({ hint: null, source: null }),
+    };
+
+    await dom.render(<PracticeCard {...baseProps} isActiveTurn={true} offline={true} />);
+    const textarea = dom.container.findAll((el) => el.tagName === 'TEXTAREA')[0]!;
+    const form = dom.container.findAll((el) => el.tagName === 'FORM')[0]!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(FakeElement.prototype, 'value')!.set!.call(textarea, 'yes');
+      textarea.dispatchEvent({ type: 'input', target: textarea });
+    });
+    await act(async () => {
+      form.dispatchEvent({ type: 'submit', preventDefault: () => {} });
+    });
+
+    const missedBtn = dom.container.findAll(
+      (el) => el.tagName === 'BUTTON' && el.textContent.includes('I missed something'),
+    )[0];
+    expect(missedBtn).toBeDefined();
+    await act(async () => {
+      missedBtn!.dispatchEvent({ type: 'click', preventDefault: () => {} });
+    });
+
+    expect(dom.container.textContent).toContain('Make It Simpler');
+    expect(dom.container.textContent).not.toContain('Explain another way');
+
+    // Reloaded card with saved self-check but no explanation text must not show Writing...
+    await dom.render(
+      <PracticeCard
+        {...baseProps}
+        isActiveTurn={true}
+        offline={true}
+        explanation={{ reply: 'yes', text: '', streaming: false, attemptId: 'att-2', selfCheck: 'missed' }}
+      />,
+    );
+    expect(dom.container.textContent).toContain('Make It Simpler');
+    expect(dom.container.textContent).not.toContain('Writing the right answer here...');
+    await dom.unmount();
+  });
+});
+
+describe('selfCheckNote', () => {
+  it('says the answer is saved in My practice only when the attempt was saved, and adjusts label when offline', () => {
+    expect(selfCheckNote(true, true)).toContain('saved in My practice');
+    expect(selfCheckNote(false, true)).toContain('Saved in My practice');
+    expect(selfCheckNote(false, true, false)).toContain('Explain another way');
+    expect(selfCheckNote(false, true, true)).toContain('Make It Simpler');
+    expect(selfCheckNote(false, true, true)).not.toContain('Explain another way');
+    expect(selfCheckNote(true, false)).not.toMatch(/saved/i);
+    expect(selfCheckNote(false, false)).not.toMatch(/saved/i);
   });
 });

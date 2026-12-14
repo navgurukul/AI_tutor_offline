@@ -1,7 +1,7 @@
 """Calls the selected online chat model and returns its JSON response as text."""
 
 import json
-from venv import logger
+import logging
 
 from ai_tutor.common.logs import private_model_input
 from ai_tutor.common.logs import log_event
@@ -10,6 +10,8 @@ from ai_tutor.tutor.practice import _ask_json
 from ai_tutor.tutor.memory.prompt import build_extractor_prompt
 
 MAX_TOKENS = 700
+
+logger = logging.getLogger(__name__)
 
 
 class MemoryExtractionError(Exception):
@@ -32,16 +34,16 @@ class MemoryExtractor:
         )
         token = private_model_input.set(True)
         log_event(
-            logger, "memory.extraction_started",
-            system=system,
-            user=user,
+            logger, "memory.extractor_prompt_built",
+            system_chars=len(system),
+            user_chars=len(user),
         )
         try:
             data = await _ask_json(model, system, user, MAX_TOKENS)
             log_event(
-                logger, "memory.extraction_completed",
-                system=system,
-                user=user,
+                logger, "memory.extractor_responded",
+                system_chars=len(system),
+                user_chars=len(user),
             )
         finally:
             private_model_input.reset(token)

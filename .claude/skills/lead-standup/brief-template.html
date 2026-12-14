@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team standup board</title>
+<meta name="claude:search" content="A daily standup board for a small software team. A dark desk band at the top lists what needs the lead and the proposed actions, with tick boxes and a button that copies the approval. Below, each person's day is a row of stations, then agent runs, chat notes, pull requests by what they wait on, and a housekeeping band: watch list, deploy checklist and branches to clean up.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a lead's morning read, dense and calm
+   IDEA a survey map legend: each person's day is a route through stations
+   PICTURE the team board: one row per person, magenta route through fix, task, review
+   COLOUR land #fbfbf2, ink #13242e, sea #bfe3ee bands, contour brown for warnings, route magenta for what needs action
+   TYPE Overpass 800 for titles and figures, Overpass for text
+   LAYOUT title and finding across the top, board full width beneath; PR columns next; phone stacks each row */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6eee9);--mute:light-dark(#5d6b70,#93a6ac);--sea:light-dark(#bfe3ee,#173a4a);--brown:light-dark(#a8551b,#e39a62);--mag:light-dark(#d6127e,#ff5aa8);--line:light-dark(#dcd9c8,#29424f);--panel:light-dark(#ffffff,#132a36);--deep:light-dark(#13242e,#06121a);--on-deep:#f3f0e4;--on-deep-mute:#a9bcc2;--house:light-dark(#f0eee1,#0a1922)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--mag);text-underline-offset:3px}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--sea)}
+h1{font-weight:800;font-size:clamp(32px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+h2{font-weight:800;font-size:24px;line-height:1.1;letter-spacing:-.01em;margin:0 0 14px}
+.find{font-size:19px;max-width:62ch;margin:0}
+.figs{display:flex;flex-wrap:wrap;gap:10px 34px;margin-top:20px}
+.fig b{display:block;font-weight:800;font-size:clamp(28px,3.4vw,38px);line-height:1}
+.fig span{font-size:14px;color:var(--mute)}
+.fig.hot b{color:var(--mag)}
+.since{margin-top:16px;font-size:15px;color:var(--mute)}
+.board{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:stretch;position:relative;padding:12px 0;border-bottom:1px solid var(--line)}
+.row::before{content:"";position:absolute;left:150px;right:0;top:50%;border-top:3px solid var(--mag);opacity:.35;z-index:0}
+.row.free::before{border-top-style:dashed}
+.who b{display:block;font-weight:800;font-size:19px}
+.who span{font-size:13px;color:var(--mute)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:9px;margin-top:4px;background:var(--panel);border:1px solid var(--line)}
+.tag.free{border-color:var(--mag);color:var(--mag)}
+.tag.full{border-color:var(--brown);color:var(--brown)}
+.stop{position:relative;z-index:1;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:15px}
+.stop small{display:block;font-size:13px;color:var(--mute);margin-bottom:2px}
+.stop.fix{border-color:var(--brown);border-width:2px}
+.stop.main{border-color:var(--mag);border-width:2px}
+.stop.none{background:transparent;border-style:dashed;color:var(--mute)}
+.ref{font-weight:600}
+.ref a{font-weight:800}
+.note{display:block;font-size:13px;color:var(--mute);margin-top:3px}
+.heads{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:12px;font-size:13px;color:var(--mute);font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.col h3{margin:0 0 10px;font-size:16px;font-weight:800;display:flex;justify-content:space-between;gap:8px}
+.col h3 span{color:var(--mute);font-weight:600}
+.col.changes h3{color:var(--brown)}
+.col.review h3{color:var(--mag)}
+.pr{padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.pr:first-of-type{border-top:0;padding-top:0}
+.meta{font-size:13px;color:var(--mute)}
+.size{height:6px;background:var(--line);border-radius:3px;position:relative;margin:7px 0 4px}
+.size i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--ink)}
+.size.big i{background:var(--brown)}
+.size::after{content:"";position:absolute;left:33.3%;top:-3px;bottom:-3px;border-left:2px solid var(--mag)}
+.flag{display:inline-block;font-size:13px;color:var(--brown);margin-right:10px}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+code{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.run{padding:11px 0;border-top:1px solid var(--line)}
+.run:first-child{border-top:0;padding-top:0}
+.run code{display:block;margin:6px 0 4px;padding:6px 8px;white-space:pre-wrap}
+.desk{background:var(--deep);color:var(--on-deep)}
+.desk h2{color:var(--on-deep)}
+.desk a{color:var(--on-deep)}
+.desk .grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+.q{list-style:none;margin:0;padding:0}
+.q li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 12px;padding:14px 0;border-top:1px solid #ffffff26}
+.q li:first-child{border-top:0;padding-top:0}
+.q .num{grid-row:span 3;font-weight:800;font-size:30px;line-height:1;color:var(--mag)}
+.q b{font-weight:800;font-size:18px}
+.q p{margin:2px 0 0;color:var(--on-deep-mute);font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font-size:13px;border:1px solid #ffffff40;border-radius:12px;padding:2px 9px}
+.chip a{font-weight:800;margin-right:4px}
+.ok{background:#ffffff0f;border:1px solid #ffffff2e;border-radius:12px;padding:16px}
+.ok h2{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ok h2 span{font-size:14px;font-weight:600;color:var(--on-deep-mute)}
+.act{display:grid;grid-template-columns:28px 22px minmax(0,1fr);gap:10px;align-items:start;padding:10px 6px;border-radius:8px;cursor:pointer;min-height:44px}
+.act:hover{background:#ffffff12}
+.act input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--mag);cursor:pointer}
+.act .n{font-weight:800;color:var(--mag)}
+.act .t{font-size:15px}
+.act .t .ref{display:block;color:var(--on-deep-mute);font-weight:400;margin-top:2px}
+.act .t .ref a{color:var(--on-deep)}
+.okbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.okbar button{font:inherit;font-weight:800;font-size:15px;min-height:44px;padding:8px 16px;border-radius:22px;border:0;background:var(--mag);color:#fff;cursor:pointer}
+.okbar button:focus-visible{outline:3px solid var(--on-deep);outline-offset:2px}
+.okbar small{color:var(--on-deep-mute);font-size:13px}
+.house{background:var(--house)}
+.hgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.box h2{font-size:20px;margin-bottom:10px}
+.radar{list-style:none;margin:0;padding:0}
+.radar li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:4px 10px;padding:10px 0;border-top:1px solid var(--line)}
+.radar li:first-child{border-top:0;padding-top:0}
+.dot{width:12px;height:12px;border-radius:50%;margin-top:5px;background:var(--brown)}
+.dot.risk{background:var(--mag)}
+.dot.info{background:transparent;border:2px solid var(--mute)}
+.dot.done{background:var(--ink)}
+.radar .r{grid-column:2;font-size:14px;color:var(--mute)}
+.chk{list-style:none;margin:0;padding:0}
+.chk li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 10px;align-items:start;padding:10px 0;border-top:1px dashed var(--line)}
+.chk li:first-child{border-top:0;padding-top:0}
+.sq{width:18px;height:18px;border:2px solid var(--mag);border-radius:4px;margin-top:3px}
+.sq.done{border-color:var(--mute);background:var(--mute);position:relative}
+.sq.done::after{content:"";position:absolute;left:4px;top:0;width:5px;height:10px;border:solid var(--panel);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.chk .r{grid-column:2/4;font-size:14px;color:var(--mute)}
+.pill{font-size:13px;font-weight:600;border-radius:10px;padding:1px 9px;white-space:nowrap;border:1px solid currentColor}
+.pill.confirm,.pill.ask{color:var(--mag)}
+.pill.done,.pill.keep{color:var(--mute)}
+.pill.go{color:var(--brown)}
+.br{list-style:none;margin:0;padding:0}
+.br li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:3px 10px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}
+.br li:first-child{border-top:0;padding-top:0}
+.br svg{width:16px;height:18px;margin-top:3px;fill:none;stroke:var(--mute);stroke-width:2}
+.br code{background:none;border:0;padding:0;font-size:14px;font-weight:600}
+.br .r{grid-column:2/4;font-size:14px;color:var(--mute)}
+.foot{font-size:13px;color:var(--mute)}
+.empty{color:var(--mute);font-size:15px}
+@media(max-width:760px){.two,.desk .grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.heads{display:none}.row{grid-template-columns:minmax(0,1fr);gap:8px}.row::before{left:14px;right:auto;top:60px;bottom:12px;border-top:0;border-left:3px solid var(--mag)}.stop{margin-left:28px}.stop small{display:block}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="wrap">
+  <h1 id="title">Standup</h1>
+  <p class="find" id="headline"></p>
+  <div class="figs" id="figs"></div>
+  <p class="since" id="since"></p>
+</div></header>
+
+<section class="band" id="wrapband" hidden><div class="wrap">
+  <h2>End of day</h2>
+  <ul class="radar" id="wrapday"></ul>
+</div></section>
+
+<section class="band desk"><div class="wrap grid">
+  <div><h2>Needs you, Mayur</h2><ol class="q" id="needs"></ol></div>
+  <div class="ok"><h2>Waiting for your OK <span id="okcount"></span></h2>
+    <div id="actions"></div>
+    <div class="okbar"><button type="button" id="copyok">Copy my OK</button><small id="okmsg">Tick what you approve, copy, and paste it in the chat.</small></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Who does what today</h2>
+  <div class="heads"><span></span><span>Fix first</span><span>Main task</span><span>Review</span></div>
+  <div class="board" id="board"></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap two">
+  <div><h2>Your Claude agents today</h2><div id="agents"></div></div>
+  <div><h2>From Slack yesterday</h2><div id="slack"></div></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Pull requests, by what they wait on</h2>
+  <div class="cols" id="prs"></div>
+  <p class="foot">Bar: changed lines. The magenta tick marks the 500-line guide.</p>
+</div></section>
+
+<section class="band house"><div class="wrap hgrid">
+  <div class="box"><h2>Watch</h2><ul class="radar" id="watch"></ul></div>
+  <div class="box"><h2>Deploys to confirm</h2><ul class="chk" id="deploys"></ul></div>
+  <div class="box"><h2>Branches to ask about</h2><ul class="br" id="branches"></ul></div>
+</div></section>
+
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+{
+const D=JSON.parse(document.getElementById('data').textContent);
+const REPO='https://github.com/navgurukul/AI_tutor_offline/';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ref=r=>r?`<span class="ref"><a href="${REPO}${r.kind==='pr'?'pull':'issues'}/${+r.n}">#${+r.n}</a> ${esc(r.short||r.title)}</span>`:'';
+const refs=a=>(a||[]).map(ref).join('<br>');
+const $=id=>document.getElementById(id);
+const day=new Date(D.date+'T12:00:00');
+document.title='Standup '+day.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+$('title').textContent='Standup, '+day.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+$('headline').textContent=D.headline||'';
+if((D.wrap||[]).length){$('wrapband').hidden=false;$('wrapday').innerHTML=D.wrap.map(w=>`<li><span class="dot ${esc(w.level||'info')}"></span><span>${esc(w.text)}</span><span class="r">${(w.refs||[]).map(r=>`#${+r.n} ${esc(r.short||r.title)}`).join(' · ')}</span></li>`).join('')}
+$('figs').innerHTML=(D.figures||[]).map(f=>`<div class="fig${f.hot?' hot':''}"><b>${esc(f.value)}</b><span>${esc(f.label)}</span></div>`).join('');
+const S=D.since_summary||{};
+const part=(k,l)=>(S[k]||[]).length?`${l}: ${(S[k]).map(r=>`#${+r.n} ${esc(r.short||r.title)}`).join('; ')}`:'';
+$('since').innerHTML=`Since ${esc(D.since)}. `+[part('merged','Merged'),part('new','New')].filter(Boolean).join('. ');
+const stop=(cls,label,r,note)=>r?`<div class="stop ${cls}"><small>${label}</small>${ref(r)}${note?`<span class="note">${esc(note)}</span>`:''}</div>`:`<div class="stop none"><small>${label}</small>${esc(note||'nothing')}</div>`;
+$('board').innerHTML=(D.people||[]).map(p=>`<div class="row ${esc(p.status)}">
+  <div class="who"><b>${esc(p.name)}</b><span>${esc(p.role)}</span><br><span class="tag ${esc(p.status)}">${esc(p.status_label||p.status)}</span>${p.note?`<span class="note">${esc(p.note)}</span>`:''}</div>
+  ${stop('fix','Fix first',p.first,p.first_note)}
+  ${stop('main','Main task',p.main,p.main_note)}
+  ${stop('rev','Review',p.review,p.review_note)}
+</div>`).join('');
+const STAGES=[['changes','Waiting on the author'],['review','Waiting on a review'],['approved','Ready to merge'],['draft','Draft']];
+$('prs').innerHTML=STAGES.map(([k,l])=>{const L=(D.prs||[]).filter(p=>p.stage===k);if(!L.length&&k!=='review'&&k!=='changes')return'';
+ return `<div class="col ${k}"><h3>${l}<span>${L.length}</span></h3>${L.length?L.map(p=>`<div class="pr">${ref(p)}
+  <div class="size${p.lines>500?' big':''}"><i style="width:${Math.min(100,p.lines/15).toFixed(1)}%"></i></div>
+  <div class="meta">${esc(p.author)} · ${esc(p.lines)} lines · ${esc(p.days)} d open · waiting on ${esc(p.waiting_on)}</div>
+  ${p.closes&&p.closes.length?`<div class="meta">Closes ${p.closes.map(r=>`#${+r.n} ${esc(r.short||r.title)}`).join('; ')}</div>`:''}
+  ${(p.flags||[]).map(f=>`<span class="flag">${esc(f)}</span>`).join('')}</div>`).join(''):'<p class="empty">None</p>'}</div>`}).join('');
+const chips=a=>(a||[]).length?`<div class="chips">${a.map(r=>`<span class="chip"><a href="${REPO}${r.kind==='pr'?'pull':'issues'}/${+r.n}">#${+r.n}</a>${esc(r.short||r.title)}</span>`).join('')}</div>`:'';
+$('needs').innerHTML=(D.needs_you||[]).map((n,i)=>`<li><span class="num">${i+1}</span><b>${esc(n.what)}</b><p>${esc(n.why)}</p>${chips(n.refs)}</li>`).join('')||'<li><b>Nothing today.</b></li>';
+const tbl=(rows,cols,heads)=>rows&&rows.length?`<div class="scroll"><table class="stack"><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map((c,i)=>`<td data-l="${heads[i]}">${c(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="empty">Nothing.</p>';
+const plain=a=>(a||[]).map(r=>`#${+r.n} ${esc(r.short||r.title)}`).join(' · ');
+$('watch').innerHTML=(D.watch||[]).map(w=>`<li><span class="dot ${esc(w.level||'stale')}"></span><span>${esc(w.what)}</span><span class="r">${plain(w.refs)}</span></li>`).join('')||'<li class="empty">Nothing.</li>';
+const dkind=t=>/done/i.test(t||'')?'done':'confirm';
+$('deploys').innerHTML=(D.deploys||[]).map(x=>`<li><span class="sq ${dkind(x.status)}"></span><b>${esc(x.what)}</b><span class="pill ${dkind(x.status)}">${esc(x.status)}</span><span class="r">${plain(x.refs)}</span></li>`).join('')||'<li class="empty">Nothing to deploy.</li>';
+const bkind=b=>b.verdict||(/^keep/i.test(b.state)?'keep':/delete|closed|can go/i.test(b.state)?'go':'ask');
+const blabel={go:'can go',ask:'ask',keep:'keep'};
+const glyph='<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="4" cy="3" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="12" cy="6" r="2"/><path d="M4 5v8M12 8c0 4-8 3-8 5"/></svg>';
+$('branches').innerHTML=(D.branches||[]).map(b=>`<li>${glyph}<code>${esc(b.name)}</code><span class="pill ${bkind(b)}">${blabel[bkind(b)]}</span><span class="r">${esc(b.owner)} · ${esc(b.state)}</span></li>`).join('')||'<li class="empty">Nothing to clean.</li>';
+$('agents').innerHTML=(D.agents||[]).map(a=>`<div class="run">${ref(a.ref)}<code>${esc(a.command)}</code><div class="meta">${esc(a.why)} · Check: ${esc(a.check)}</div></div>`).join('')||'<p class="empty">No agent runs today.</p>';
+$('slack').innerHTML=tbl(D.slack,[r=>esc(r.who),r=>esc(r.said),r=>refs(r.refs),r=>esc(r.action)],['Who','Said','About','What to do']);
+const ACTS=D.actions||[];
+let h=0;for(const c of JSON.stringify(ACTS.map(a=>[a.id,a.text,a.ref&&a.ref.n])))h=(h*31+c.charCodeAt(0))|0;
+const KEY='standup-ok-'+D.date+'-'+(h>>>0).toString(36);
+let ticked=new Set();
+try{ticked=new Set(JSON.parse(localStorage.getItem(KEY)||'[]'))}catch(e){}
+$('actions').innerHTML=ACTS.map(a=>`<label class="act" for="act-${+a.id}"><input type="checkbox" id="act-${+a.id}" data-id="${+a.id}"${ticked.has(+a.id)?' checked':''}><span class="n">${+a.id}</span><span class="t">${esc(a.text)}${a.ref?ref(a.ref):''}</span></label>`).join('')||'<p class="empty">No actions proposed.</p>';
+const count=()=>{$('okcount').textContent=`${ticked.size} of ${ACTS.length} ticked`};
+count();
+$('actions').addEventListener('change',e=>{const id=+e.target.dataset.id;if(!id)return;e.target.checked?ticked.add(id):ticked.delete(id);try{localStorage.setItem(KEY,JSON.stringify([...ticked]))}catch(x){}count()});
+$('copyok').addEventListener('click',async()=>{
+  const ids=[...ticked].sort((a,b)=>a-b);
+  const label=id=>{const a=ACTS.find(x=>+x.id===id);return a?`${id} (${a.text}${a.ref?' #'+(+a.ref.n):''})`:String(id)};
+  const msg=ids.length?`Apply actions ${ids.map(label).join('; ')} from the ${D.date} standup.`:'';
+  if(!msg){$('okmsg').textContent='Tick at least one action first.';return}
+  try{await navigator.clipboard.writeText(msg);$('okmsg').textContent='Copied: '+msg}catch(e){$('okmsg').textContent='Copy this into the chat: '+msg}
+});
+}
+</script>
+</body>
+</html>

@@ -73,7 +73,7 @@ export async function saveAboutMe(profileId: string, about: AboutMeInput | null)
   return toUserProfile(updated);
 }
 
-/** Changes only the fields sent: an undo of something learned, or the first chat done. */
+/** Changes only the fields sent: an undo of something learned, or the preferences nudge answered. */
 export async function patchProfile(profileId: string, update: ProfileUpdate): Promise<UserProfile> {
   return toUserProfile(await updateProfile(profileId, update));
 }

@@ -309,7 +309,7 @@ export default function CreateProfilePage() {
         explainStyle: keep ? style : null,
       });
       // The privacy answer, so "Before we start" is not shown again before the first chat.
-      // What was not picked here the first chat asks, if they agreed.
+      // What was not picked here the sidebar mascot asks over My Preferences, if they agreed.
       replaceProfile(
         toUserProfile(await answerPrivacy(created.id, { version: POLICY_VERSION, choice })),
       );

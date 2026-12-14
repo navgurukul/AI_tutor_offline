@@ -478,6 +478,8 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("turns", "guardrail", "TEXT"),
     # The chunk ids of the pages the answer cites, as JSON (PastTurn.cited); NULL: all of them.
     ("turns", "cited", "TEXT"),
+    # Target practice card turn id when a turn explains a practice answer (PastTurn.practice_turn_id).
+    ("turns", "practice_turn_id", "TEXT"),
     # The privacy points the student answered (StudentProfile.privacy): all three, or none.
     ("profiles", "privacy_version", "TEXT"),
     ("profiles", "privacy_choice", "TEXT"),
@@ -500,7 +502,7 @@ _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
     "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, concept_id, "
-    "practice_item_id, guardrail, cited"
+    "practice_item_id, guardrail, cited, practice_turn_id"
 )
 
 
@@ -680,18 +682,25 @@ class SqliteTutorStore:
         self, profile_id: str, turn_id: str
     ) -> tuple[str, str, int] | None:
         with self._read() as conn:
+            # Only what was asked, and answered, after the student agreed ("I'm in") is read.
+            agreed_at = (
+                "(SELECT privacy_answered_at FROM profiles "
+                "WHERE profile_id = ? AND privacy_choice = 'agreed')"
+            )
             current = conn.execute(
-                "SELECT question, seq, session_id FROM turns "
-                "WHERE profile_id = ? AND turn_id = ? AND status = 'completed'",
-                (profile_id, turn_id),
+                f"SELECT question, seq, session_id, created_at >= {agreed_at} AS after "
+                "FROM turns WHERE profile_id = ? AND turn_id = ? AND status = 'completed'",
+                (profile_id, profile_id, turn_id),
             ).fetchone()
             if current is None:
                 return None
+            if not current["after"]:
+                return "", "", current["seq"]
             previous = conn.execute(
                 "SELECT answer FROM turns WHERE profile_id = ? AND session_id = ? "
                 "AND seq < ? AND status = 'completed' AND answer IS NOT NULL "
-                "ORDER BY seq DESC LIMIT 1",
-                (profile_id, current["session_id"], current["seq"]),
+                f"AND created_at >= {agreed_at} ORDER BY seq DESC LIMIT 1",
+                (profile_id, current["session_id"], current["seq"], profile_id),
             ).fetchone()
         return (
             current["question"],
@@ -722,10 +731,14 @@ class SqliteTutorStore:
             rows = conn.execute(
                 "SELECT turn_id, question FROM turns WHERE profile_id = ? AND session_id = ? "
                 "AND seq <= ? AND status = 'completed' "
-                "AND model LIKE ? ORDER BY seq DESC LIMIT ?",
+                "AND model LIKE ? "
+                # Only what was asked after the student agreed (Privacy page, "I'm in").
+                "AND created_at >= (SELECT privacy_answered_at FROM profiles "
+                "WHERE profile_id = ? AND privacy_choice = 'agreed') "
+                "ORDER BY seq DESC LIMIT ?",
                 (
                     profile_id, current["session_id"], current["seq"],
-                    f"{online_model_prefix}%", limit,
+                    f"{online_model_prefix}%", profile_id, limit,
                 ),
             ).fetchall()
         return tuple((row["turn_id"], row["question"]) for row in reversed(rows))
@@ -1257,7 +1270,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 26)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 27)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -1822,6 +1835,7 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         practice_item_id=row["practice_item_id"],
         guardrail=row["guardrail"],
         cited=None if row["cited"] is None else tuple(json.loads(row["cited"])),
+        practice_turn_id=row["practice_turn_id"],
     )
 
 
@@ -1833,6 +1847,7 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
         turn.concept_id, turn.practice_item_id, turn.guardrail, _cited_json(turn.cited),
+        turn.practice_turn_id,
     )
 
 

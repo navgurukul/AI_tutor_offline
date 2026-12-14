@@ -87,6 +87,7 @@ from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
 from ai_tutor.tutor.practice import (
     AppBlock,
     PracticeFilter,
+    answer_body,
     marked_open_practice,
     practice_question,
 )
@@ -144,6 +145,36 @@ PRACTICE_NOTE = (
     "answer, so never say or hint that it was right, wrong or on the right track. Do not ask "
     "a new practice question."
 )
+
+
+def _simplify_note(target: PastTurn) -> str:
+    """Bind Make It Simpler to the targeted turn's original question and answer."""
+    body = answer_body(target.answer or "")
+    if not body:
+        return (
+            f'The student tapped "Make It Simpler" on the answer to: "{target.question}". '
+            "Explain ONLY that topic in simpler, clearer words grounded in the textbook excerpts. "
+            "Do NOT simplify or refer to any other or newer answers in the conversation."
+        )
+    return (
+        f'The student tapped "Make It Simpler" on this earlier answer (original question: '
+        f'"{target.question}"):\n"{body}"\n'
+        "Explain ONLY that specific answer in simpler, clearer words grounded in the "
+        "textbook excerpts. Do NOT simplify or refer to any other or newer answers in the "
+        "conversation."
+    )
+
+
+def _practice_note(question: str | None) -> str:
+    if not question:
+        return PRACTICE_NOTE
+    return (
+        f'The student has answered the practice question "{question}", and wants '
+        "to see the right answer to compare with their own. Explain the correct answer to this "
+        "specific practice question simply, in two or three short sentences, grounded in the "
+        "textbook excerpts. You have not seen their answer, so never say or hint that it was "
+        "right, wrong or on the right track. Do not ask a new practice question."
+    )
 
 
 # The usage of an answer no model wrote, or whose counts never arrived.
@@ -227,7 +258,9 @@ class AcceptedTurn:
     # What the student told the tutor about themselves, as the prompt says it.
     student: StudentContext = field(default_factory=StudentContext)
     keep_pages: bool = False  # answered from the pages of the question it follows, unsearched
-    practice_answer: bool = False  # the student's answer to the last practice question
+    practice_answer: bool = False  # the student's answer to a practice question
+    practice_turn_id: str | None = None  # turn id of the answered practice card, when given
+    simplify_turn_id: str | None = None  # turn id of the answer clicked for Make It Simpler
     check: InputCheck = field(default_factory=InputCheck)  # what L1 found in the question
 
 
@@ -374,6 +407,8 @@ class TurnService:
         *,
         keep_pages: bool = False,
         practice_answer: bool = False,
+        practice_turn_id: str | None = None,
+        simplify_turn_id: str | None = None,
     ) -> AcceptedTurn:
         """Accepts a question if the profile (and the session, when given) exists, no turn is
         running and the model is up.
@@ -406,6 +441,9 @@ class TurnService:
             if session is None:
                 session = self._sessions.create(profile_id, subject)
             logs.session_id.set(session.session_id)
+            resolved_practice_turn_id = (
+                practice_turn_id if (practice_answer and existing is not None) else None
+            )
             past = PastTurn(
                 turn_id=turn_id,
                 session_id=session.session_id,
@@ -417,6 +455,7 @@ class TurnService:
                 class_level=session.class_level,
                 model=self._chat.id,
                 created_at=now(),
+                practice_turn_id=resolved_practice_turn_id,
             )
             seq = self._sessions.add_turn(past)
         except BaseException:
@@ -449,7 +488,7 @@ class TurnService:
         # them and what they have not shared yet reach DeepSeek only if they agreed to the
         # personal questions (privacy policy, "For an online answer"): otherwise it is neither
         # told their hobbies nor asked to find out more, and the reviewed notes give their
-        # everyday example, not one for a hobby. A style saved anyway (in About me, before
+        # everyday example, not one for a hobby. A style saved anyway (in My Preferences, before
         # switching to skip on the Privacy page, or on a profile made before #32) stays on the
         # laptop, for its own model, but only when the online model has a prompt of its own:
         # without [*.online] sections a hybrid model sends the laptop's prompt online as it is.
@@ -477,6 +516,10 @@ class TurnService:
             student=student,
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,
+            practice_turn_id=past.practice_turn_id,
+            simplify_turn_id=(
+                simplify_turn_id if (not practice_answer and existing is not None) else None
+            ),
             check=check,
         )
         if check.label:
@@ -583,7 +626,20 @@ class TurnService:
 
                 asked = time.perf_counter()
                 replies_to = self._reply_to_tutor(turn)
-                topic = self._topic(turn, replying=replies_to is not None)
+                practice_target = self._practice_target(turn)
+                simplify_target = self._simplify_target(turn)
+                topic = (
+                    simplify_target
+                    if simplify_target is not None
+                    else None
+                    if practice_target is not None
+                    else self._topic(turn, replying=replies_to is not None)
+                )
+                target_question = (
+                    practice_question(practice_target.answer)
+                    if practice_target is not None and practice_target.answer
+                    else None
+                )
                 interaction = choose_interaction(
                     turn.question,
                     practice_answer=turn.practice_answer,
@@ -605,8 +661,20 @@ class TurnService:
                 )
                 if quiz_offline:
                     log_event(logger, "turn.quiz_offline")
-                search = f"{topic.question} {turn.question}" if topic else turn.question
-                kept = self._kept_pages(turn, topic) if turn.keep_pages else ()
+                search = (
+                    f"{practice_target.question} {target_question or ''}".strip()
+                    if practice_target is not None
+                    else f"{topic.question} {turn.question}" if topic else turn.question
+                )
+                kept = (
+                    self._kept_pages(turn, topic, practice_target, simplify_target)
+                    if (
+                        turn.keep_pages
+                        or turn.practice_turn_id is not None
+                        or turn.simplify_turn_id is not None
+                    )
+                    else ()
+                )
                 if kept:
                     # The app's buttons ("an example from kabaddi") and practice answers are
                     # about the answer before: searched, a hobby's word pulls in another chapter.
@@ -703,7 +771,12 @@ class TurnService:
                 # Typed ones too ("Give me an example of this from music"), unless the student is
                 # answering the tutor's own question: with the lesson only in the history, DeepSeek
                 # took "this" from the question its last reply ended with (2 Dec 2026).
-                if topic and noted and (not in_history or turn.keep_pages or replies_to is None):
+                if (
+                    topic
+                    and simplify_target is None
+                    and noted
+                    and (not in_history or turn.keep_pages or replies_to is None)
+                ):
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
@@ -721,14 +794,31 @@ class TurnService:
                     # sent from the card or typed: shown "because electrons keep hitting atoms",
                     # DeepSeek said "You have the right idea" to an answer that was not one
                     # (1 Dec 2026, 2 of 2).
+                    note = _practice_note(target_question)
                     local_question = (
-                        f"{PRACTICE_NOTE}\nShow me the right answer to the practice question."
+                        f"{note}\nShow me the right answer to the practice question."
                     )
                     if noted:
                         online_question = "Show me the right answer to the practice question."
-                        online_notes = [PRACTICE_NOTE]
+                        online_notes = [note]
                     else:
                         online_question = local_question
+                elif simplify_target is not None:
+                    simplify_note = _simplify_note(simplify_target)
+                    styled = interaction in STYLED
+                    local_question = _with_reminders(
+                        f"{simplify_note}\nFollow-up: {turn.question}",
+                        offline_student.reminder if styled else "",
+                        concept,
+                    )
+                    if noted:
+                        online_notes.append(simplify_note)
+                        if correction := _correction(concept):
+                            online_notes.append(correction)
+                    else:
+                        online_question = _with_reminders(
+                            f"{simplify_note}\nFollow-up: {turn.question}", "", concept
+                        )
                 else:
                     styled = interaction in STYLED
                     # The laptop's small model follows best what it reads last, so its reminders
@@ -1196,19 +1286,66 @@ class TurnService:
         )
         return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
 
-    def _kept_pages(self, turn: AcceptedTurn, topic: PastTurn | None) -> tuple[Passage, ...]:
-        """The pages of the question this turn follows: its topic's, or else the last turn's."""
+    def _practice_target(self, turn: AcceptedTurn) -> PastTurn | None:
+        if not turn.practice_answer or turn.seq <= 1:
+            return None
+        try:
+            if turn.practice_turn_id:
+                t = self._sessions.turn(turn.session.profile_id, turn.session.session_id, turn.practice_turn_id)
+                return t if t.seq < turn.seq else None
+            items = self._sessions.turns(turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2).items
+            return items[0] if items else None
+        except TutorError:
+            return None
+
+    def _simplify_target(self, turn: AcceptedTurn) -> PastTurn | None:
+        """The turn targeted by Make It Simpler, when an explicit simplify_turn_id was sent."""
+        if turn.practice_answer or not turn.simplify_turn_id or turn.seq <= 1:
+            return None
+        try:
+            target = self._sessions.turn(
+                turn.session.profile_id, turn.session.session_id, turn.simplify_turn_id
+            )
+        except TutorError:
+            return None
+        return target if target.seq < turn.seq else None
+
+    def _kept_pages(
+        self,
+        turn: AcceptedTurn,
+        topic: PastTurn | None,
+        practice_target: PastTurn | None = None,
+        simplify_target: PastTurn | None = None,
+    ) -> tuple[Passage, ...]:
+        """The pages of the question this turn follows: the answer Make It Simpler was tapped
+        on, the answered practice turn's, its topic's, or else the last answer shown."""
+        if simplify_target is not None:
+            return simplify_target.sources
+        if turn.practice_answer and turn.practice_turn_id:
+            return practice_target.sources if practice_target is not None else ()
+        if practice_target is not None and practice_target.sources:
+            return practice_target.sources
         if topic is not None and topic.sources:
             return topic.sources
+        shown = self._shown_before(turn)
+        return shown[-1].sources if shown else ()
+
+    def _shown_before(self, turn: AcceptedTurn) -> list[PastTurn]:
+        """The turns before this one that the chat shows, oldest first, from the last
+        _TOPIC_LOOKBACK. An answer to a Your turn card that names its card is shown inside that
+        card, not in the chat, so a chip or a typed follow-up after it is about the answer the
+        chat shows last: after answering an older card, "Give me an example" kept that card's
+        pages (review of #85)."""
         if turn.seq <= 1:
-            return ()
+            return []
+        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
         try:
-            last = self._sessions.turns(
-                turn.session.profile_id, turn.session.session_id, 1, turn.seq - 2
+            earlier = self._sessions.turns(
+                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
             ).items
         except TutorError:
-            return ()
-        return last[0].sources if last else ()
+            return []
+        return [past for past in earlier if not past.practice_turn_id]
 
     @staticmethod
     def _log_app_block(block: AppBlock | None, passages: Sequence[Passage]) -> None:
@@ -1291,13 +1428,8 @@ class TurnService:
             and not asks_for_more(turn.question, turn.student.interests)
         ):
             return None
-        offset = max(0, turn.seq - 1 - _TOPIC_LOOKBACK)
-        try:
-            earlier = self._sessions.turns(
-                turn.session.profile_id, turn.session.session_id, turn.seq - 1 - offset, offset
-            ).items
-        except TutorError:
-            return None  # searched as asked: worse excerpts, but still an answer
+        # A failed read leaves none: searched as asked, worse excerpts but still an answer.
+        earlier = self._shown_before(turn)
         index = topic_question(
             [past.question for past in earlier],
             lambda asked: asks_for_more(asked, turn.student.interests),

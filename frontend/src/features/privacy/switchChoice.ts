@@ -13,8 +13,8 @@ export function opensAboutMe(state: unknown): boolean {
 }
 
 /** Turns the student's privacy choice round, from the Privacy page. `askAboutMe` is true when
- * they now said "I'm in" but have told the tutor nothing about themselves: the first chat that
- * asked is over, so they are asked in My Preferences (#34). */
+ * they now said "I'm in" but have told the tutor nothing about themselves: the sidebar mascot
+ * asks them in My Preferences (#34). */
 export async function switchChoice(
   profile: UserProfile,
   answer: typeof answerPrivacy = answerPrivacy,

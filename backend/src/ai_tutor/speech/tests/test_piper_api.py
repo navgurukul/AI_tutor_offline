@@ -79,6 +79,41 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: 
     assert "Hello there." not in record.getMessage()
 
 
+def test_tts_api_synthesizes_audio_after_unsupported_command_and_bare_latex_command() -> None:
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post(
+        "/api/v1/speech/tts",
+        json={"text": r"The formula is $\unknown{x} + \alpha$. Continue speaking."},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content.startswith(b"RIFF")
+    assert provider.calls == [("The formula is x + alpha. Continue speaking.", None)]
+
+
+def test_tts_api_returns_silent_audio_for_emoji_only_chunk_eight() -> None:
+    provider = FakeTextToSpeech()
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post(
+        "/api/v1/speech/tts",
+        json={"text": "🎯"},
+        headers={"X-Turn-Id": "greek-math", "X-Chunk-Id": "8"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["x-audio-duration-ms"] == "10"
+    with wave.open(BytesIO(response.content), "rb") as audio:
+        assert audio.getframerate() == 22050
+        assert audio.getnframes() == 220
+        assert audio.readframes(audio.getnframes()) == b"\x00\x00" * 220
+    assert provider.call_count == 0
+
+
 def test_tts_api_removes_emoji_and_preserves_following_question() -> None:
     source = (
         "Physics is the study of how the universe works, especially how things move and change. "

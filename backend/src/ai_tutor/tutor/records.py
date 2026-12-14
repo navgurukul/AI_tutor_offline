@@ -77,14 +77,14 @@ class StudentProfile:
     avatar: str | None
     created_at: datetime
     updated_at: datetime
-    # What the student told the tutor: as the profile was made, in the first chat, or in passing
+    # What the student told the tutor: as the profile was made, in My Preferences, or in passing
     # in a question ("I love football"), which the online tutor learns (tutor/learning.py).
     interests: tuple[str, ...] = ()  # hobbies, as they read: "cricket", "cooking"
     hobbies: tuple[str, ...] = ()
     favourite_games: tuple[str, ...] = ()
     movie_preferences: tuple[str, ...] = ()
     explain_style: ExplainStyle | None = None
-    onboarded_at: datetime | None = None  # None: the first chat still asks what is missing
+    onboarded_at: datetime | None = None  # None: the preferences nudge is not answered or put away yet
     notes: tuple[str, ...] = ()  # study notes, oldest first: "finds fractions hard"
     # Set only for the prompt (TutorStore.profile_for_prompt), split out of `notes` so the
     # online tutor reads them under their own heading: "wants to become a doctor".
@@ -169,6 +169,8 @@ class PastTurn:
     # wrote the support marker, and the card was shown above its reply, which is kept (its safe
     # reply, if the answer was also withdrawn).
     guardrail: str | None = None
+    # Turn id of the answered practice card when this turn explains a practice answer.
+    practice_turn_id: str | None = None
     # The chunk ids of the pages the answer cites, which are what the student sees: the excerpts
     # DeepSeek named in its app block (excerpts_used), () when it used none. None: all of
     # `sources` (offline, no block, or a turn from before 1 Dec 2026). `sources` stays every page

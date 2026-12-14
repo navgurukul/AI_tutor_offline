@@ -347,15 +347,25 @@ class MemoryService:
                 if context is None:
                     raise RuntimeError("turn context unavailable")
                 student_message, last_assistant, turn_seq = context
-                sources = ((turn_id, student_message),)
+                sources = ((turn_id, student_message),) if student_message else ()
                 if turn_seq % self._settings.sweep_every_n_turns == 0:
                     sources = await asyncio.to_thread(
                         self._store.sweep_context, profile_id, turn_id,
                         limit=self._settings.sweep_every_n_turns+1,
                     )
-                    if not sources:
-                        raise RuntimeError("sweep context unavailable")
                     student_message = "\n".join(message for _, message in sources)
+                if not sources:
+                    # Asked before the student agreed: never read.
+                    await asyncio.to_thread(
+                        self._store.fail,
+                        profile_id, turn_id, attempts=job.attempts, status="skipped",
+                        prompt_version=PROMPT_VERSION,
+                    )
+                    log_event(
+                        logger, "memory.job_skipped", job_id=job.job_id, status="skipped",
+                        reason="before_agreed", prompt_version=PROMPT_VERSION,
+                    )
+                    return await asyncio.to_thread(self._store.job, profile_id, turn_id)
                 # L1, as in an answer's own prompt: the student's messages, and the tutor's last
                 # reply that can repeat them, are sent with personal details replaced. Names: the
                 # laptop's, and any the student gave in this chat ("my name is Amit"). Quotes are
@@ -383,11 +393,12 @@ class MemoryService:
                 log_event(
                     logger, "memory.extraction_started",
                     profile_id=profile_id, turn_id=turn_id,
-                    student_message=student_message,
-                    last_assistant=last_assistant,
-                    keys=keys,
-                    unclassified=unclassified,
-                    domains=domains,
+                    student_chars=len(student_message),
+                    student_messages=len(sources),
+                    reply_chars=len(last_assistant),
+                    key_count=len(keys),
+                    unclassified_count=len(unclassified),
+                    domain_count=len(domains),
                 )
                 raw = await self._extractor.extract(
                     model, redact(student_message).text, redact(last_assistant).text,
@@ -396,11 +407,12 @@ class MemoryService:
                 log_event(
                     logger, "memory.extraction_completed",
                     profile_id=profile_id, turn_id=turn_id,
-                    student_message=student_message,
-                    last_assistant=last_assistant,
-                    keys=keys,
-                    unclassified=unclassified,
-                    domains=domains,
+                    student_chars=len(student_message),
+                    student_messages=len(sources),
+                    reply_chars=len(last_assistant),
+                    key_count=len(keys),
+                    unclassified_count=len(unclassified),
+                    domain_count=len(domains),
                 )
                 result = validate_output(
                     raw,

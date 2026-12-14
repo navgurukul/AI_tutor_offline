@@ -337,6 +337,7 @@ export default function ChatPage() {
                 question={question}
                 explanation={explanation}
                 isActiveTurn={isActiveTurn}
+                offline={!(online.state?.online ?? message.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
                 onStopSpeaking={stopSpeaking}
                 onWaiting={isActiveTurn ? setPracticeWaiting : undefined}

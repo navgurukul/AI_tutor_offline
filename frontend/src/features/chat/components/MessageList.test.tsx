@@ -77,6 +77,53 @@ describe('MessageList support card', () => {
     expect(html).not.toContain('one four four one six'); // the voice's script is not shown
   });
 
+  it('never shows a Your turn card, or its question, under a support card (#58)', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          QUESTION,
+          {
+            id: 'a',
+            turnId: 't1',
+            role: 'tutor',
+            text: "I'm really sorry you feel this way.\n\nPractice question: What is inertia?",
+            supportCardAfter: CARD,
+            at: 1,
+          },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        renderPractice={(_message, question) => <div data-testid="your-turn">{question}</div>}
+      />,
+    );
+
+    expect(html).toContain('>14416<');
+    expect(html).toContain('sorry');
+    expect(html).not.toContain('your-turn');
+    expect(html).not.toContain('What is inertia?');
+  });
+
+  it('shows a Your turn card under an ordinary answer', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          QUESTION,
+          { id: 'a', turnId: 't1', role: 'tutor', text: 'Inertia resists change.\n\nPractice question: What is inertia?', at: 1 },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        renderPractice={(_message, question) => <div data-testid="your-turn">{question}</div>}
+      />,
+    );
+
+    expect(html).toContain('data-testid="your-turn"');
+    expect(html).toContain('What is inertia?');
+  });
+
   it('shows an ordinary answer with no card', () => {
     const html = render({ id: 'a', role: 'tutor', text: 'Inertia resists change.', at: 1 });
 

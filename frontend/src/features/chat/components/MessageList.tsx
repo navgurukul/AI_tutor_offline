@@ -255,7 +255,11 @@ export function MessageList({
             message.role === 'tutor' && message.turnId && !isStreamingThis
               ? splitPractice(message.text)
               : null;
-          const practiceQuestion = split?.question ?? null;
+          // Never a Your turn card under a support card: a quiz there reads as not listening.
+          // The backend leaves the question out of these answers; the text still loses any
+          // that an older turn has.
+          const practiceQuestion =
+            message.supportCard || message.supportCardAfter ? null : (split?.question ?? null);
           const linked = message.turnId && practiceQuestion ? explanationsByTurnId.get(message.turnId) : undefined;
           const explanation: PracticeExplanation | undefined =
             linked && (linked.student || linked.tutor)
@@ -303,7 +307,7 @@ export function MessageList({
                 />
               )}
               <TutorAnswer
-                text={practiceQuestion && split ? split.body : message.text}
+                text={split?.question ? split.body : message.text}
                 source={message.source}
                 fresh={!known.has(message.id)}
                 model={message.model}

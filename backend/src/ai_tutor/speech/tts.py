@@ -189,7 +189,17 @@ def normalize_speech_text(text: str) -> str:
         amount = match.group(1).replace(",", "")
         if "." in amount:
             dollars, cents = amount.split(".", 1)
-            return f"{dollars}.{cents} dollars"
+            if len(cents) in {1, 2}:
+                cents_value = int(cents.ljust(2, "0"))
+                dollar_value = int(dollars)
+                parts = []
+                if dollar_value or cents_value == 0:
+                    parts.append(f"{dollars} dollars")
+                if cents_value:
+                    cent_unit = "cent" if cents_value == 1 else "cents"
+                    parts.append(f"{cents_value} {cent_unit}")
+                return " and ".join(parts)
+            return f"{amount} dollars"
         return f"{amount} dollars"
 
     # A math parser may leave a number-plus-unit expression intact (for example,

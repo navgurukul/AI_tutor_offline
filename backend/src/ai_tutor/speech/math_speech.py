@@ -187,22 +187,28 @@ _LATEX_MEASUREMENT = re.compile(
 
 
 def normalize_si_units_for_speech(text: str) -> str:
-    """Expand unambiguous number-plus-SI-unit forms before math slash parsing."""
+    """Expand SI measurements in prose while leaving delimited math untouched."""
     text = _LATEX_MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
     return _MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
 
 
 def _measurement_for_context(match: re.Match[str], text: str) -> str:
+    if _inside_math(text, match.start()):
+        return match.group(0)
     spoken = _speak_measurement(match)
-    return rf"\text{{{spoken}}}" if _inside_math(text, match.start()) else spoken
+    return spoken
 
 
 def _inside_math(text: str, position: int) -> bool:
-    for opener, closer in _DELIMITERS:
-        opening = text.rfind(opener, 0, position)
-        closing = text.rfind(closer, 0, position)
-        if opening > closing:
+    cursor = 0
+    while (opening := _next_opening(text, cursor)) is not None:
+        start, opener, closer = opening
+        closing = text.find(closer, start + len(opener))
+        if closing < 0:
+            return False
+        if start < position < closing:
             return True
+        cursor = closing + len(closer)
     return False
 
 
@@ -253,6 +259,24 @@ def _speak_measurement(match: re.Match[str]) -> str:
     singular, plural = _UNIT_NAMES[unit]
     spoken_unit = singular if abs(numeric_value) == 1 else plural
     return f"{spoken_number} {spoken_unit}"
+
+
+def _speak_latex_unit(value: str, prefix: str) -> str:
+    unit = value.strip()
+    number_match = re.search(r"(?<![\w^{}])(?P<number>[+-]?\d+(?:\.\d+)?)\s*$", prefix)
+    numeric_value = float(number_match["number"]) if number_match else None
+    singular = numeric_value is not None and abs(numeric_value) == 1
+    if unit in {"°C", "degC"}:
+        return f"degree{' ' if singular else 's '}Celsius"
+    if unit in {"°F", "degF"}:
+        return f"degree{' ' if singular else 's '}Fahrenheit"
+    if unit in _COMPOUND_UNITS:
+        one, many, ending = _COMPOUND_UNITS[unit]
+        return f"{one if singular else many} {ending}"
+    if unit in _UNIT_NAMES:
+        one, many = _UNIT_NAMES[unit]
+        return one if singular else many
+    return value
 
 
 def _safe_latex_fallback(expression: str) -> str:
@@ -747,16 +771,16 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
             if opener == "$":
                 closing = text.find(closer, position + len(opener))
                 currency_match = re.match(
-                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,.;:!?)]|\Z)",
+                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,;:!?)]|\.(?!\d)|\Z)",
                     text[position:],
                 )
                 if currency_match and closing >= 0:
                     contents = text[position + len(opener):closing]
-                    has_math_operator = re.search(
-                        r"(?:\\(?:times|cdot|div)\b|=)",
+                    has_math_syntax = re.search(
+                        r"(?:\\(?:times|cdot|div|text|mathrm|frac|sqrt|degree|circ)\b|[=+*/^_])",
                         contents,
                     )
-                    if not has_math_operator:
+                    if not has_math_syntax:
                         position = text.find(opener, position + 1)
                         continue
             if text.find(closer, position + len(opener)) >= 0:
@@ -918,8 +942,8 @@ class _ExpressionParser:
                 ordinal = _ORDINALS.get(degree, f"{degree}th")
                 return _join([ordinal, "root of", radicand])
             return _join(["square root of", radicand])
-        if command == "text":
-            return self._text_argument()
+        if command in {"text", "mathrm"}:
+            return self._text_argument(self.source[:start])
         # Leave unknown commands intact by making the whole delimited expression fall back.
         self.index = start
         raise ValueError(f"unsupported LaTeX command: {command}")
@@ -978,7 +1002,7 @@ class _ExpressionParser:
         self.index += 1
         return _join(["(", value, ")"])
 
-    def _text_argument(self) -> str:
+    def _text_argument(self, prefix: str) -> str:
         while self.index < len(self.source) and self.source[self.index].isspace():
             self.index += 1
         if self.index >= len(self.source) or self.source[self.index] != "{":
@@ -994,7 +1018,7 @@ class _ExpressionParser:
                 if depth == 0:
                     value = self.source[start:self.index]
                     self.index += 1
-                    return value
+                    return _speak_latex_unit(value, prefix)
             self.index += 1
         raise ValueError("unclosed text argument")
 

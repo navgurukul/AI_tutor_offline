@@ -284,7 +284,7 @@ def test_malformed_math_does_not_abort_tts_request(source: str) -> None:
         (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
         ("$5", "five dollars"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
         (
             r"Derive this formula: $F_c = \frac{m(\omega r)^2}{r} = m\omega^2r$",
             (
@@ -340,7 +340,7 @@ def test_bare_arrow_equation_is_spoken_without_rewriting_prose_identifiers() -> 
 def test_dollar_signs_in_ordinary_prose_are_preserved() -> None:
     source = "The price is $12.50, not $20!"
     assert normalize_speech_text(source) == (
-        "The price is twelve point five zero dollars, not twenty dollars!"
+        "The price is twelve dollars and fifty cents, not twenty dollars!"
     )
 
 
@@ -399,7 +399,21 @@ from ai_tutor.speech.testing.fakes import FakeTextToSpeech
         ("$50+25=75$", "fifty plus twenty-five equals seventy-five"),
         ("$x^2+5x+6$", "x squared plus five x plus six"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
+        ("It costs $12.50.", "It costs twelve dollars and fifty cents."),
+        ("It costs $5 and $10 more.", "It costs five dollars and ten dollars more."),
+        ("$20 \\text{ m/s}$", "twenty meters per second"),
+        ("$30^\\circ$", "thirty degrees"),
+        ("$0.5$", "zero point five"),
+        ("$1.5$", "one point five"),
+        ("$\\frac{1}{2g}$", "one divided by two g"),
+        ("$h = \\frac{u_y^2}{2g}$", "h equals u subscript y squared divided by two g"),
+        ("\\(20 \\text{ m/s}\\)", "twenty meters per second"),
+        ("\\[20 \\text{ m/s}\\]", "twenty meters per second"),
+        (
+            "The speed is $20 \\text{ m/s}$ and 5 m/s outside formulas.",
+            "The speed is twenty meters per second and five meters per second outside formulas.",
+        ),
         ("₹100", "one hundred rupees"),
     ],
 )
@@ -423,7 +437,7 @@ def test_math_dollar_delimiters_and_currency_reach_provider_correctly(
         (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
         ("$5", "five dollars"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
     ],
 )
 def test_math_currency_metadata_matches_audio_normalization(source: str, expected: str) -> None:
@@ -495,7 +509,7 @@ def test_service_returns_short_silence_for_emoji_only_input() -> None:
         ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = two: print(x)"),
         (
             "It costs $12.50; solve $x + 2 * 3 = 5$.",
-            "It costs twelve point five zero dollars; solve x plus two times three equals five.",
+            "It costs twelve dollars and fifty cents; solve x plus two times three equals five.",
         ),
         ("(Hello, world!) That's ordinary English.", "(Hello, world!) That's ordinary English."),
         ("", ""),
@@ -970,7 +984,7 @@ def test_normalizer_preserves_math_currency_and_text_presentation_marks() -> Non
 
     assert normalize_speech_text(source) == (
         "© two thousand twenty-five Example™; x less than or equal to three, "
-        "two times four equals eight; cost is twelve point five zero dollars or five rupees."
+        "two times four equals eight; cost is twelve dollars and fifty cents or five rupees."
     )
     assert normalize_speech_text("© ® ™ ©️ ®️ ™️") == "© ® ™"
 

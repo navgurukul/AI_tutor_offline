@@ -116,6 +116,23 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('2');
   });
 
+  it('keeps currency amounts in answer prose out of LaTeX math rendering', () => {
+    const raw =
+      'You have **$7.50** left. To find this, subtract the amount spent from what you started with: ' +
+      '`$20` minus `$12.50` equals `$7.50`. You can think of it like this...';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('You have 7 dollars and 50 cents left.');
+    expect(visible).toContain('20 dollars minus 12 dollars and 50 cents equals 7 dollars and 50 cents.');
+    expect(html).toContain('<strong>7</strong>');
+    expect(html).toContain('<code>20</code>');
+    expect(html).not.toContain('class="katex"');
+    expect(html).not.toContain('$');
+    expect(html).not.toContain('**');
+    expect(html).not.toContain('`');
+  });
+
   it('safely handles malformed math without throwing', () => {
     expect(() => {
       renderToStaticMarkup(<MarkdownRenderer content="Bad math: $\\invalidcommand{foo}$" />);

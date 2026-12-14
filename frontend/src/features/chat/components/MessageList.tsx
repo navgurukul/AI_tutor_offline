@@ -30,7 +30,7 @@ interface MessageListProps {
   animal?: Animal;
   onSpeak?: (message: ChatMessage) => void;
   onStopSpeaking?: () => void;
-  onExplainSimpler?: (about: string) => void;
+  onExplainSimpler?: (about: string, turnId?: string) => void;
   onRetry?: () => void;
   hearing?: boolean;
   transcript?: string;
@@ -313,7 +313,9 @@ export function MessageList({
                 onStop={onStopSpeaking}
                 // A withdrawn answer's replacement has nothing to simplify.
                 onExplainSimpler={
-                  onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
+                  onExplainSimpler && !message.withdrawn
+                    ? () => onExplainSimpler(message.text, message.turnId)
+                    : undefined
                 }
                 busy={busy}
                 beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}

@@ -8,6 +8,7 @@ import * as profileStoreModule from '../../profiles/profileStore';
 import type { UserProfile } from '../../profiles/profileTypes';
 import * as chatStoreModule from '../chatStore';
 import * as messageListModule from '../components/MessageList';
+import * as tutorAnswerModule from '../components/TutorAnswer';
 import ChatPage from './ChatPage';
 
 const mockProfile: UserProfile = {
@@ -199,6 +200,78 @@ describe('ChatPage layout and practice card', () => {
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Is candle burning a fast reaction?');
     expect(html).toContain('Type or say your answer');
+  });
+
+  it('passes target turnId into ask when clicking Make It Simpler on an earlier turn', () => {
+    const askMock = vi.fn(async () => {});
+    const capturedAnswers: Array<{ text: string; onExplainSimpler?: () => void }> = [];
+    const RealTutorAnswer = tutorAnswerModule.default;
+    vi.spyOn(tutorAnswerModule, 'default').mockImplementation((props) => {
+      capturedAnswers.push({ text: props.text, onExplainSimpler: props.onExplainSimpler });
+      return <RealTutorAnswer {...props} />;
+    });
+
+    const multiTurnChat = {
+      id: 'session-simpler',
+      profileId: 'profile-1',
+      title: 'Physics',
+      titled: true,
+      messages: [
+        { id: 'm1', role: 'student' as const, text: 'What is inertia?', at: 1000 },
+        {
+          id: 'm2',
+          turnId: 'turn-1',
+          role: 'tutor' as const,
+          text: 'Inertia resists changes in motion.',
+          at: 1001,
+        },
+        { id: 'm3', role: 'student' as const, text: 'What is friction?', at: 1002 },
+        {
+          id: 'm4',
+          turnId: 'turn-2',
+          role: 'tutor' as const,
+          text: 'Friction opposes motion between surfaces.',
+          at: 1003,
+        },
+        { id: 'm5', role: 'student' as const, text: 'What is momentum?', at: 1004 },
+        {
+          id: 'm6',
+          turnId: 'turn-3',
+          role: 'tutor' as const,
+          text: 'Momentum is mass times velocity.',
+          at: 1005,
+        },
+      ],
+      createdAt: 1000,
+      updatedAt: 1005,
+    };
+
+    mockChatStore({
+      chats: [multiTurnChat],
+      activeChatId: 'session-simpler',
+      activeChat: multiTurnChat,
+      ask: askMock,
+    });
+    mockProfileStore({
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+
+    const turn1Answer = capturedAnswers.find((a) => a.text.includes('Inertia resists'));
+    expect(turn1Answer?.onExplainSimpler).toBeDefined();
+    turn1Answer!.onExplainSimpler!();
+
+    expect(askMock).toHaveBeenCalledWith('Can you explain this simpler?', 'text', {
+      keepPages: true,
+      simplifyTurnId: 'turn-1',
+    });
   });
 
   it('passes answered turnId to ask on fallback, renders inline explanation, and saves self-check', async () => {

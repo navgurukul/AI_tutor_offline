@@ -590,3 +590,24 @@ def test_answering_an_earlier_practice_card_explains_it_and_saves_self_check(cli
     history = client.get(turns_url(profile_id, session_id)).json()["turns"]
     assert next(t for t in history if t["turn_id"] == explained["turn_id"])["practice_turn_id"] == first["turn_id"]
     assert client.post(f"{PROFILES}/{profile_id}/practice/{answered['attempt_id']}/self-check", json={"got_it": True}).status_code == 204
+
+
+def test_make_it_simpler_on_an_earlier_turn_uses_its_sources(client: TestClient) -> None:
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+    first = ask(client, profile_id, session_id, "What is inertia?", accept="application/json").json()
+    second = ask(client, profile_id, session_id, "What is friction?", accept="application/json").json()
+    assert second["turn_id"] != first["turn_id"]
+
+    simpler = client.post(
+        turns_url(profile_id, session_id),
+        json={
+            "question": "Can you explain this simpler?",
+            "input_mode": "text",
+            "keep_pages": True,
+            "simplify_turn_id": first["turn_id"],
+        },
+        headers={"Accept": "application/json"},
+    )
+    assert simpler.status_code == 200
+    assert simpler.json()["sources"] == first["sources"]

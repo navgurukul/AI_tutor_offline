@@ -315,7 +315,12 @@ export default function ChatPage() {
           animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
-          onExplainSimpler={() => void ask('Can you explain this simpler?', 'text', { keepPages: true })}
+          onExplainSimpler={(_about, turnId) =>
+            void ask('Can you explain this simpler?', 'text', {
+              keepPages: true,
+              ...(turnId ? { simplifyTurnId: turnId } : {}),
+            })
+          }
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {

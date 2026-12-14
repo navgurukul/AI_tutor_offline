@@ -120,6 +120,8 @@ export interface AskOptions {
   practiceAnswer?: boolean;
   // Turn id of the answered PracticeCard so the backend uses that turn's pages and question.
   practiceTurnId?: string;
+  // Turn id of the assistant answer when clicking "Make It Simpler".
+  simplifyTurnId?: string;
 }
 
 export interface ChatStoreContextType {
@@ -493,6 +495,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let sawTurnStarted = false;
     const practiceAnswer = Boolean(options.practiceAnswer && sessionId);
     const practiceTurnId = practiceAnswer ? options.practiceTurnId : undefined;
+    const simplifyTurnId = !practiceAnswer && sessionId ? options.simplifyTurnId : undefined;
     const studentMsg: ChatMessage = {
       id: generateId(),
       role: 'student',
@@ -587,6 +590,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           keep_pages: Boolean(options.keepPages && sessionId),
           practice_answer: practiceAnswer,
           ...(practiceTurnId ? { practice_turn_id: practiceTurnId } : {}),
+          ...(simplifyTurnId ? { simplify_turn_id: simplifyTurnId } : {}),
           // null: a new chat searches every subject's books for the student's class.
           ...(sessionId ? {} : { subject: null }),
         },

@@ -85,6 +85,7 @@ from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
 from ai_tutor.tutor.practice import (
     AppBlock,
     PracticeFilter,
+    answer_body,
     marked_open_practice,
     practice_question,
 )
@@ -121,6 +122,24 @@ PRACTICE_NOTE = (
     "answer, so never say or hint that it was right, wrong or on the right track. Do not ask "
     "a new practice question."
 )
+
+
+def _simplify_note(target: PastTurn) -> str:
+    """Bind Make It Simpler to the targeted turn's original question and answer."""
+    body = answer_body(target.answer or "")
+    if not body:
+        return (
+            f'The student tapped "Make It Simpler" on the answer to: "{target.question}". '
+            "Explain ONLY that topic in simpler, clearer words grounded in the textbook excerpts. "
+            "Do NOT simplify or refer to any other or newer answers in the conversation."
+        )
+    return (
+        f'The student tapped "Make It Simpler" on this earlier answer (original question: '
+        f'"{target.question}"):\n"{body}"\n'
+        "Explain ONLY that specific answer in simpler, clearer words grounded in the "
+        "textbook excerpts. Do NOT simplify or refer to any other or newer answers in the "
+        "conversation."
+    )
 
 
 def _practice_note(question: str | None) -> str:
@@ -218,6 +237,7 @@ class AcceptedTurn:
     keep_pages: bool = False  # answered from the pages of the question it follows, unsearched
     practice_answer: bool = False  # the student's answer to a practice question
     practice_turn_id: str | None = None  # turn id of the answered practice card, when given
+    simplify_turn_id: str | None = None  # turn id of the answer clicked for Make It Simpler
     check: InputCheck = field(default_factory=InputCheck)  # what L1 found in the question
 
 
@@ -365,6 +385,7 @@ class TurnService:
         keep_pages: bool = False,
         practice_answer: bool = False,
         practice_turn_id: str | None = None,
+        simplify_turn_id: str | None = None,
     ) -> AcceptedTurn:
         """Accepts a question if the profile (and the session, when given) exists, no turn is
         running and the model is up.
@@ -473,6 +494,9 @@ class TurnService:
             keep_pages=keep_pages and existing is not None,
             practice_answer=practice_answer and existing is not None,
             practice_turn_id=past.practice_turn_id,
+            simplify_turn_id=(
+                simplify_turn_id if (not practice_answer and existing is not None) else None
+            ),
             check=check,
         )
         if check.label:
@@ -580,8 +604,11 @@ class TurnService:
                 asked = time.perf_counter()
                 replies_to = self._reply_to_tutor(turn)
                 practice_target = self._practice_target(turn)
+                simplify_target = self._simplify_target(turn)
                 topic = (
-                    None
+                    simplify_target
+                    if simplify_target is not None
+                    else None
                     if practice_target is not None
                     else self._topic(turn, replying=replies_to is not None)
                 )
@@ -606,8 +633,12 @@ class TurnService:
                     else f"{topic.question} {turn.question}" if topic else turn.question
                 )
                 kept = (
-                    self._kept_pages(turn, topic, practice_target)
-                    if (turn.keep_pages or turn.practice_turn_id is not None)
+                    self._kept_pages(turn, topic, practice_target, simplify_target)
+                    if (
+                        turn.keep_pages
+                        or turn.practice_turn_id is not None
+                        or turn.simplify_turn_id is not None
+                    )
                     else ()
                 )
                 if kept:
@@ -699,7 +730,12 @@ class TurnService:
                 # Typed ones too ("Give me an example of this from music"), unless the student is
                 # answering the tutor's own question: with the lesson only in the history, DeepSeek
                 # took "this" from the question its last reply ended with (2 Dec 2026).
-                if topic and noted and (not in_history or turn.keep_pages or replies_to is None):
+                if (
+                    topic
+                    and simplify_target is None
+                    and noted
+                    and (not in_history or turn.keep_pages or replies_to is None)
+                ):
                     online_notes.append(
                         f"This message follows up the student's earlier question: {topic.question}"
                     )
@@ -726,6 +762,22 @@ class TurnService:
                         online_notes = [note]
                     else:
                         online_question = local_question
+                elif simplify_target is not None:
+                    simplify_note = _simplify_note(simplify_target)
+                    styled = interaction in STYLED
+                    local_question = _with_reminders(
+                        f"{simplify_note}\nFollow-up: {turn.question}",
+                        offline_student.reminder if styled else "",
+                        concept,
+                    )
+                    if noted:
+                        online_notes.append(simplify_note)
+                        if correction := _correction(concept):
+                            online_notes.append(correction)
+                    else:
+                        online_question = _with_reminders(
+                            f"{simplify_note}\nFollow-up: {turn.question}", "", concept
+                        )
                 else:
                     styled = interaction in STYLED
                     # The laptop's small model follows best what it reads last, so its reminders
@@ -1205,11 +1257,29 @@ class TurnService:
         except TutorError:
             return None
 
+    def _simplify_target(self, turn: AcceptedTurn) -> PastTurn | None:
+        """The turn targeted by Make It Simpler, when an explicit simplify_turn_id was sent."""
+        if turn.practice_answer or not turn.simplify_turn_id or turn.seq <= 1:
+            return None
+        try:
+            target = self._sessions.turn(
+                turn.session.profile_id, turn.session.session_id, turn.simplify_turn_id
+            )
+        except TutorError:
+            return None
+        return target if target.seq < turn.seq else None
+
     def _kept_pages(
-        self, turn: AcceptedTurn, topic: PastTurn | None, practice_target: PastTurn | None = None
+        self,
+        turn: AcceptedTurn,
+        topic: PastTurn | None,
+        practice_target: PastTurn | None = None,
+        simplify_target: PastTurn | None = None,
     ) -> tuple[Passage, ...]:
-        """The pages of the question this turn follows: the answered practice turn's, its
-        topic's, or else the last turn's."""
+        """The pages of the question this turn follows: the answer Make It Simpler was tapped
+        on, the answered practice turn's, its topic's, or else the last answer shown."""
+        if simplify_target is not None:
+            return simplify_target.sources
         if turn.practice_answer and turn.practice_turn_id:
             return practice_target.sources if practice_target is not None else ()
         if practice_target is not None and practice_target.sources:

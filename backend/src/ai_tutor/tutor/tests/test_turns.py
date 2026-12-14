@@ -1621,6 +1621,61 @@ async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model
     assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model
 
 
+async def test_make_it_simpler_on_an_earlier_turn_targets_that_turns_answer_and_pages() -> None:
+    """Clicking Make It Simpler on Turn 1 after Turn 3 binds pages and prompt to Turn 1."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(
+        ONLINE_POLICY.online,
+        context=replace(ONLINE_POLICY.online.context, history_turns=1),
+        prompts=PromptSettings(template_set="deepseek-v2"),
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(
+            "Inertia keeps an object in its state of rest or motion.\n\n"
+            "Practice question: What happens to an object at rest when no force acts on it?"
+        ),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    first = [
+        e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)
+    ][0]
+
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "Acceleration equals net force divided by mass."
+    await tutor.ask("What is Newton's second law?")
+
+    tutor.chat.reply = "Momentum is mass multiplied by velocity."
+    await tutor.ask("What is momentum?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id,
+        tutor.session.session_id,
+        "Can you explain this simpler?",
+        keep_pages=True,
+        simplify_turn_id=first.turn_id,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    sources_event = next(event for event in events if isinstance(event, SourcesFound))
+    assert [p.chunk_id for p in sources_event.sources] == [INERTIA.chunk_id]
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system, online_user = (m.content for m in request.online.messages)
+    app_note = online_system.split("<app_note>\n")[-1].split("\n</app_note>")[0]
+    assert "What is inertia?" in app_note
+    assert "Inertia keeps an object in its state of rest or motion." in app_note
+    assert "What happens to an object at rest" not in app_note
+    assert "Momentum is mass multiplied by velocity." not in app_note
+    assert "Do NOT simplify or refer to any other or newer answers" in app_note
+    assert online_user == "Can you explain this simpler?"
+
+    local_user = request.messages[1].content
+    assert "What is inertia?" in local_user
+    assert "Inertia keeps an object in its state of rest or motion." in local_user
+    assert "Do NOT simplify or refer to any other or newer answers" in local_user
+
+
 async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question_and_pages() -> None:
     """Answering an earlier PracticeCard uses that turn's question and pages (and handles missing questions)."""
     assert ONLINE_POLICY.online is not None

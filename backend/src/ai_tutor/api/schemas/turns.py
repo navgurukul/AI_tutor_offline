@@ -55,6 +55,11 @@ class TurnCreate(BaseModel):
         description="Turn id of the assistant answer whose practice question the student answered. "
         "When set with practice_answer, explains that turn's practice question from its pages.",
     )
+    simplify_turn_id: HexId | None = Field(
+        default=None,
+        description="Turn id of the assistant answer the student asked to make simpler. "
+        "Reuses that turn's pages and simplifies that specific answer.",
+    )
 
 
 class Source(BaseModel):

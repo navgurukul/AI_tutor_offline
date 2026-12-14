@@ -8,7 +8,7 @@ allowed-tools: Bash(git status *) Bash(git log *) Bash(git diff *) Bash(git show
 
 ## Current state
 - Branch: !`git branch --show-current`
-- Commits not on main: !`git log --oneline main..HEAD`
+- Commits not on dev: !`git log --oneline origin/dev..HEAD`
 - Uncommitted: !`git diff --shortstat HEAD`
 - Status: !`git status --short`
 
@@ -29,7 +29,7 @@ Group the uncommitted files (`git diff --stat HEAD` plus `git ls-files --others 
 - Each slice carries its own tests. Lock files and `.gitkeep` deletions go with the slice they belong to.
 - Aim for at most ~500 changed lines per slice, lock files excluded. Each file goes in exactly one slice (no partial hunks).
 - Mark each slice's risk:
-  - **core**: LLM/RAG providers, tutor logic, composition/registry, request handling that does I/O. In this repo: `llm/`, `rag/`, `tutor/`, `composition/`, `common/registry.py`, `common/providers.py`, `api/routes/`.
+  - **core**: LLM/RAG providers, tutor logic, composition/registry, request handling that does I/O. In this repo: `llm/`, `rag/`, `tutor/`, `guardrails/`, `composition/`, `api/routes/`, `common/registry.py`, `common/providers.py`.
   - **routine**: schemas, config/profiles, prompt templates, tests-only, frontend test config, docs.
 
 Show the plan as a compact table (slice, files, ~lines, risk, commit message in the repo's short imperative style) followed by the spec. Then ask with AskUserQuestion, options: "Commit slices, then review" (Recommended), "Review working tree without committing", "Cancel". On commit, `git add` and `git commit` each slice in order.
@@ -38,7 +38,7 @@ Show the plan as a compact table (slice, files, ~lines, risk, commit message in 
 One `diff-reviewer` subagent per slice, all launched in a single message so they run in parallel, in the foreground.
 - core: pass `model: "opus"`, findings cap 8. routine: default model (Sonnet), cap 5.
 - Skip slices that are only lock files, docs or whitespace.
-- If there was nothing uncommitted, slice `main..HEAD` by commit instead: one reviewer per commit, grouping tiny adjacent commits and splitting any commit over ~600 lines by path.
+- If there was nothing uncommitted, slice `origin/dev..HEAD` by commit instead: one reviewer per commit, grouping tiny adjacent commits and splitting any commit over ~600 lines by path.
 
 Each reviewer prompt contains only:
 - slice name and risk

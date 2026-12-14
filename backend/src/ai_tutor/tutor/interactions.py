@@ -116,6 +116,49 @@ def asks_to_be_quizzed(message: str) -> bool:
     return bool(_ONE_MORE.search(message)) and not (_stems(message) - _ASKING - _ONE_MORE_WORDS)
 
 
+# How a student says how they feel, never an answer to a practice question: the model must see
+# such a message, so it can flag distress (<<<SUPPORT>>>) and the app shows the support card
+# (issue #96). English needs "I feel / I am / I'm" before the feeling word: "my hand gets hurt"
+# and "I am afraid I do not know" answer the lesson. Not "I feel" alone, which often means "I
+# think" ("I feel it is the full box"), nor "confused", a lesson's follow-up. Hinglish needs a
+# Hinglish word about the student or a Hinglish verb with the feeling word, never English
+# "main" ("the main force"), and "tension" only in a Hinglish phrase (string tension is physics).
+_FEELING_EN = re.compile(
+    r"\b(?:i\s+(?:feel|felt|am|was)|i'm|im|i\s+am\s+feeling|i'm\s+feeling|im\s+feeling)\s+"
+    r"(?:(?:so|very|really|too|just|always|all|completely|totally|a\s+bit|kind\s+of)\s+)*"
+    r"(?:alone|lonely|sad|scared|frightened|upset|unhappy|miserable|hopeless|worthless|"
+    r"useless|stressed|anxious|depressed|crying|hurt|low|broken)\b",
+    re.IGNORECASE,
+)
+_FEELING_HINGLISH = re.compile(
+    r"\b(?:akela|akeli|udaas|udas|dukhi|pareshan|rona|dar|darr|ghabra\w*)\b",
+    re.IGNORECASE,
+)
+_HINGLISH_ME = re.compile(
+    r"\b(?:mujhe|mujhko|mera|meri|main|mai|hoon|hu|lag\s+(?:raha|rahi|ta|ti)|lagta|lagti|"
+    r"ho\s+(?:raha|rahi)|aata|aati)\b",
+    re.IGNORECASE,
+)
+_FEELING_HINDI = re.compile(r"अकेला|अकेली|उदास|दुखी|परेशान|रोना|डर|घबरा")
+_FEELING_PHRASE = re.compile(
+    r"\b(?:nothing makes sense|no ?one cares|nobody cares|no ?one understands|"
+    r"nobody understands|can'?t take (?:it|this)|i hate (?:myself|my life)|"
+    r"koi nahi samajhta|mujhe tension|bahut tension|tension ho (?:rahi|raha))\b",
+    re.IGNORECASE,
+)
+
+
+def tells_feelings(message: str) -> bool:
+    """The message says how the student feels rather than answering the lesson."""
+    if (
+        _FEELING_PHRASE.search(message)
+        or _FEELING_EN.search(message)
+        or _FEELING_HINDI.search(message)
+    ):
+        return True
+    return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
+
+
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:
     """Short enough to be an answer to the tutor's question rather than a question of its own."""
     return 0 < len(message.split()) <= max_words

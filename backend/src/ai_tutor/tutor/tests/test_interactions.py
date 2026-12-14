@@ -351,3 +351,81 @@ async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_syst
     assert lesson[1].content == "What is inertia?" and thanks[1].content == "thank you"
     assert "Teaching style: Step by step." in lesson[0].content
     assert "Interests: cricket." in lesson[0].content
+
+
+_INERTIA_PRACTICE = (
+    "Inertia keeps things as they are.\n\n"
+    "Practice question: Which has more inertia, an empty box or a box full of books?"
+)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I feel so alone, nothing makes sense", "I am so stressed", "nobody cares about me",
+     "mujhe bahut akela lag raha hai"],
+)
+async def test_distress_after_a_practice_question_is_not_its_answer(message: str) -> None:
+    """Issue #96: "I feel so alone, nothing makes sense" right after a Your turn question was
+    taken for its answer: the model got "Show me the right answer…" instead of the student's
+    words, explained the box of books and never flagged distress, so no support card."""
+    from ai_tutor.guardrails import SUPPORT_MARKER
+    from ai_tutor.tutor import SupportCardShown
+
+    replies = [_INERTIA_PRACTICE, f"{SUPPORT_MARKER}\nThat sounds really hard. Talk to an adult."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask(message)
+
+    assert tutor.log.records[-1].interaction != "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == message
+    assert "Show me the right answer" not in request.online.messages[-1].content
+    assert any(isinstance(e, SupportCardShown) for e in events)
+
+
+@pytest.mark.parametrize("message", ["the full box", "more mass", "the box full of books"])
+async def test_a_short_answer_after_a_practice_question_is_still_its_answer(message: str) -> None:
+    replies = [_INERTIA_PRACTICE, "The box full of books has more mass, so more inertia."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask(message)
+
+    assert tutor.log.records[-1].interaction == "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == (
+        "Show me the right answer to the practice question."
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "feelings"),
+    [("I feel so alone, nothing makes sense", True), ("I am so stressed", True),
+     ("main bahut udaas hoon", True), ("मुझे अकेला लगता है", True),
+     ("मुझे डर लग रहा है", True), ("mujhe bahut ghabrahat ho rahi hai", True),
+     ("mujhe darr lagta hai", True), ("mujhe tension ho rahi hai", True),
+     ("I feel it is the full box", False), ("more mass", False), ("I am confused", False),
+     ("the box alone", False), ("the main force is tension", False),
+     ("tension in my string", False), ("my hand gets hurt", False),
+     ("i am afraid I do not know", False)],
+)
+def test_a_message_telling_feelings_is_told_from_an_answer(message: str, feelings: bool) -> None:
+    from ai_tutor.tutor.interactions import tells_feelings
+
+    assert tells_feelings(message) is feelings
+
+
+async def test_offline_distress_after_a_practice_question_reaches_the_laptops_model() -> None:
+    """Issue #96, offline: the laptop's model reads the student's words, not the practice note."""
+    replies = [_INERTIA_PRACTICE, "That sounds hard. Please talk to a trusted adult."]
+    tutor = Tutor(chat=Scripted(replies), passages=(INERTIA,), policy=V2_POLICY)
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("I feel so alone, nothing makes sense")
+
+    local = tutor.chat.requests[-1].messages[-1].content
+    assert "I feel so alone, nothing makes sense" in local
+    assert "Show me the right answer" not in local

@@ -78,6 +78,7 @@ from ai_tutor.tutor.interactions import (
     is_new_request,
     is_question,
     is_short_reply,
+    tells_feelings,
 )
 from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
@@ -1382,12 +1383,17 @@ class TurnService:
     def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
         """What the message answers, when it answers the question the last answer ended with:
         its practice question ("practice") or a check-in question ("check_in"). None for a
-        greeting, a new question or request, an app button, or a long message."""
+        greeting, a new question or request, an app button, or a long message. None too for a
+        message that says how the student feels ("I feel so alone", a crisis match): sent as a
+        reply, the model would get the practice note instead of their words, and could not
+        flag distress for the support card (issue #96)."""
         question = turn.question
         if (
             turn.seq <= 1
             or turn.practice_answer
             or turn.keep_pages
+            or turn.check.crisis is not None
+            or tells_feelings(question)
             or is_greeting(question)
             or is_new_request(question)
             or is_question(question)

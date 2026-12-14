@@ -347,15 +347,25 @@ class MemoryService:
                 if context is None:
                     raise RuntimeError("turn context unavailable")
                 student_message, last_assistant, turn_seq = context
-                sources = ((turn_id, student_message),)
+                sources = ((turn_id, student_message),) if student_message else ()
                 if turn_seq % self._settings.sweep_every_n_turns == 0:
                     sources = await asyncio.to_thread(
                         self._store.sweep_context, profile_id, turn_id,
                         limit=self._settings.sweep_every_n_turns+1,
                     )
-                    if not sources:
-                        raise RuntimeError("sweep context unavailable")
                     student_message = "\n".join(message for _, message in sources)
+                if not sources:
+                    # Asked before the student agreed: never read.
+                    await asyncio.to_thread(
+                        self._store.fail,
+                        profile_id, turn_id, attempts=job.attempts, status="skipped",
+                        prompt_version=PROMPT_VERSION,
+                    )
+                    log_event(
+                        logger, "memory.job_skipped", job_id=job.job_id, status="skipped",
+                        reason="before_agreed", prompt_version=PROMPT_VERSION,
+                    )
+                    return await asyncio.to_thread(self._store.job, profile_id, turn_id)
                 # L1, as in an answer's own prompt: the student's messages, and the tutor's last
                 # reply that can repeat them, are sent with personal details replaced. Names: the
                 # laptop's, and any the student gave in this chat ("my name is Amit"). Quotes are

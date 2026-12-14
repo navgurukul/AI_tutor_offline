@@ -1,14 +1,12 @@
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { answerPrivacy } from '../../api/endpoints/privacy';
 import { deleteProfile } from '../../api/endpoints/profiles';
 import Button from '../../shared/components/Button';
-import { toUserProfile } from '../profiles/profileApi';
 import { useProfileStore } from '../profiles/profileStore';
 import PrivacyPoints from './PrivacyPoints';
-import { POLICY_VERSION } from './policy';
 import styles from './Privacy.module.css';
+import { OPEN_ABOUT_ME, switchChoice } from './switchChoice';
 
 const dateFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -30,9 +28,10 @@ export default function PrivacyPage() {
     setBusy('choice');
     setFailed(null);
     try {
-      const choice = privacy.choice === 'agreed' ? 'skipped' : 'agreed';
-      const saved = await answerPrivacy(profile.id, { version: POLICY_VERSION, choice });
-      replaceProfile(toUserProfile(saved));
+      const switched = await switchChoice(profile);
+      replaceProfile(switched.profile);
+      // Now "I'm in" with nothing told yet: straight to My Preferences to say what they enjoy.
+      if (switched.askAboutMe) navigate('/chat', { state: OPEN_ABOUT_ME });
     } catch {
       setFailed('I couldn’t save that. Please try again.');
     } finally {

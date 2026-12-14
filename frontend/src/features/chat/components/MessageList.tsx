@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
+import type { PracticeExplanation } from '../../practice/PracticeCard';
 import { splitPractice } from '../../practice/practiceText';
 import type { ChatMessage, ThinkingState } from '../chatTypes';
 import MessageStudent from './MessageStudent';
@@ -29,14 +30,19 @@ interface MessageListProps {
   animal?: Animal;
   onSpeak?: (message: ChatMessage) => void;
   onStopSpeaking?: () => void;
-  onExplainSimpler?: (about: string) => void;
+  onExplainSimpler?: (about: string, turnId?: string) => void;
   onRetry?: () => void;
   hearing?: boolean;
   transcript?: string;
   // Under the conversation, once nothing is being answered: what the student can do next.
   footer?: ReactNode;
   // Renders the persistent Your Turn card for a tutor turn with a practice question.
-  renderPractice?: (message: ChatMessage, question: string, isActiveTurn: boolean) => ReactNode;
+  renderPractice?: (
+    message: ChatMessage,
+    question: string,
+    isActiveTurn: boolean,
+    explanation?: PracticeExplanation,
+  ) => ReactNode;
   // Shown inside this answer, above Make It Simpler: the quick-action chips.
   beforeActions?: ReactNode;
   beforeActionsFor?: string;
@@ -44,7 +50,7 @@ interface MessageListProps {
 
 export function MessageList({
   conversationId = null,
-  messages,
+  messages: rawMessages,
   thinking,
   error,
   speechNotice = null,
@@ -63,6 +69,20 @@ export function MessageList({
   beforeActions,
   beforeActionsFor,
 }: MessageListProps) {
+  const { messages, explanationsByTurnId } = useMemo(() => {
+    const visible: ChatMessage[] = [];
+    const grouped = new Map<string, { student?: ChatMessage; tutor?: ChatMessage }>();
+    for (const m of rawMessages) {
+      if (!m.practiceTurnId) {
+        visible.push(m);
+        continue;
+      }
+      const prev = grouped.get(m.practiceTurnId);
+      grouped.set(m.practiceTurnId, m.role === 'student' ? { student: m } : { ...prev, tutor: m });
+    }
+    return { messages: visible, explanationsByTurnId: grouped };
+  }, [rawMessages]);
+
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
@@ -80,7 +100,8 @@ export function MessageList({
   const [known] = useState(() => new Set(messages.map((message) => message.id)));
   const perchOn = messages.findLast((message) => message.role === 'student')?.id;
 
-  const isGenerating = busy;
+  const lastRawMessage = rawMessages.at(-1);
+  const isGenerating = busy && Boolean(lastRawMessage && !lastRawMessage.practiceTurnId);
   const lastMessage = messages.at(-1);
 
   // Handle manual scroll detection
@@ -229,12 +250,30 @@ export function MessageList({
       <div className={styles.column} role="log" aria-label="Conversation">
         {messages.map((message, index) => {
           const isLastMessage = index === messages.length - 1;
-          const isStreamingThis = busy && isLastMessage;
+          const isStreamingThis = isGenerating && isLastMessage && lastRawMessage?.id === message.id;
           const split =
             message.role === 'tutor' && message.turnId && !isStreamingThis
               ? splitPractice(message.text)
               : null;
-          const practiceQuestion = split?.question ?? null;
+          // Never a Your turn card under a support card: a quiz there reads as not listening.
+          // The backend leaves the question out of these answers; the text still loses any
+          // that an older turn has.
+          const practiceQuestion =
+            message.supportCard || message.supportCardAfter ? null : (split?.question ?? null);
+          const linked = message.turnId && practiceQuestion ? explanationsByTurnId.get(message.turnId) : undefined;
+          const explanation: PracticeExplanation | undefined =
+            linked && (linked.student || linked.tutor)
+              ? {
+                  reply: linked.student?.text.replace(/^My answer:\s*/i, ''),
+                  text: linked.tutor?.text ?? '',
+                  source: linked.tutor?.source,
+                  streaming: Boolean(busy && (!linked.tutor || linked.tutor.id === lastRawMessage?.id)),
+                  speaking: linked.tutor?.id === speakingId,
+                  spokenWord: linked.tutor?.id === speakingId ? spokenWord : undefined,
+                  attemptId: message.practiceAttempt?.attemptId,
+                  selfCheck: message.practiceAttempt?.selfCheck,
+                }
+              : undefined;
 
           return message.role === 'student' ? (
             <MessageStudent
@@ -268,7 +307,7 @@ export function MessageList({
                 />
               )}
               <TutorAnswer
-                text={practiceQuestion && split ? split.body : message.text}
+                text={split?.question ? split.body : message.text}
                 source={message.source}
                 fresh={!known.has(message.id)}
                 model={message.model}
@@ -278,7 +317,9 @@ export function MessageList({
                 onStop={onStopSpeaking}
                 // A withdrawn answer's replacement has nothing to simplify.
                 onExplainSimpler={
-                  onExplainSimpler && !message.withdrawn ? () => onExplainSimpler(message.text) : undefined
+                  onExplainSimpler && !message.withdrawn
+                    ? () => onExplainSimpler(message.text, message.turnId)
+                    : undefined
                 }
                 busy={busy}
                 beforeActions={message.id === beforeActionsFor && !busy ? beforeActions : undefined}
@@ -286,7 +327,7 @@ export function MessageList({
                 fading={message.fading}
                 note={message.note}
               />
-              {practiceQuestion && renderPractice?.(message, practiceQuestion, isLastMessage)}
+              {practiceQuestion && renderPractice?.(message, practiceQuestion, isLastMessage, explanation)}
             </Fragment>
           );
         })}

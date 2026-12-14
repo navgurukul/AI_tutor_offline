@@ -35,6 +35,51 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('mfrac');
   });
 
+  it('converts contextual angle rings in inline code and rendered math only', () => {
+    const content = 'Code: `α+β+γ=180∘`. Math: $α+β+γ=180∘$. Composition: $f∘g$.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
+
+    expect(html).toContain('180°');
+    expect(html).not.toContain('180∘');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('f∘g');
+  });
+
+  it('renders braced and unbraced LaTeX degree markers without KaTeX errors', () => {
+    const html = renderToStaticMarkup(
+      <MarkdownRenderer content={'$180^\\circ$, $180^{\\circ}$, and $180\\degree$'} />,
+    );
+
+    expect(html.match(/class="katex"/g)?.length).toBe(3);
+    expect(html).not.toContain('katex-error');
+  });
+
+  it.each([
+    ['\\(\\alpha\\) stands', 'stands'],
+    ['$\\beta = 4$ and', 'and'],
+    ['\\(\\alpha + \\beta\\) if', 'if'],
+    ['\\(\\gamma\\) 4', '4'],
+  ])('preserves the source space after inline math before %s', (raw, followingText) => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html).toContain('class="katex"');
+    expect(html).toMatch(new RegExp(`</span> <span><span[^>]*>${followingText}`));
+  });
+
+  it('keeps punctuation attached to Greek math and preserves the following prose space', () => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content="\\(\\alpha\\), next" />);
+
+    expect(html).toContain('class="katex"');
+    expect(html).toMatch(/<\/span><span><span[^>]*>, <\/span><span[^>]*>next /);
+  });
+
+  it('does not add spaces inside a Greek formula or at an unspaced math boundary', () => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content="\\(\\alpha+\\beta\\)if" />);
+
+    expect(html).toContain('class="katex"');
+    expect(html).not.toMatch(/<\/span> <span><span[^>]*>if/);
+  });
+
   it('renders requested inline and display formulas without disturbing Markdown', () => {
     const raw = [
       'Average Speed',

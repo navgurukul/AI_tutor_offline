@@ -1619,3 +1619,121 @@ async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model
     assert "hitting atoms" not in system and "hitting atoms" not in user
     assert "You have not seen their answer" in system
     assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model
+
+
+async def test_make_it_simpler_on_an_earlier_turn_targets_that_turns_answer_and_pages() -> None:
+    """Clicking Make It Simpler on Turn 1 after Turn 3 binds pages and prompt to Turn 1."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(
+        ONLINE_POLICY.online,
+        context=replace(ONLINE_POLICY.online.context, history_turns=1),
+        prompts=PromptSettings(template_set="deepseek-v2"),
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(
+            "Inertia keeps an object in its state of rest or motion.\n\n"
+            "Practice question: What happens to an object at rest when no force acts on it?"
+        ),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    first = [
+        e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)
+    ][0]
+
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "Acceleration equals net force divided by mass."
+    await tutor.ask("What is Newton's second law?")
+
+    tutor.chat.reply = "Momentum is mass multiplied by velocity."
+    await tutor.ask("What is momentum?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id,
+        tutor.session.session_id,
+        "Can you explain this simpler?",
+        keep_pages=True,
+        simplify_turn_id=first.turn_id,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    sources_event = next(event for event in events if isinstance(event, SourcesFound))
+    assert [p.chunk_id for p in sources_event.sources] == [INERTIA.chunk_id]
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system, online_user = (m.content for m in request.online.messages)
+    app_note = online_system.split("<app_note>\n")[-1].split("\n</app_note>")[0]
+    assert "What is inertia?" in app_note
+    assert "Inertia keeps an object in its state of rest or motion." in app_note
+    assert "What happens to an object at rest" not in app_note
+    assert "Momentum is mass multiplied by velocity." not in app_note
+    assert "Do NOT simplify or refer to any other or newer answers" in app_note
+    assert online_user == "Can you explain this simpler?"
+
+    local_user = request.messages[1].content
+    assert "What is inertia?" in local_user
+    assert "Inertia keeps an object in its state of rest or motion." in local_user
+    assert "Do NOT simplify or refer to any other or newer answers" in local_user
+
+
+async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question_and_pages() -> None:
+    """Answering an earlier PracticeCard uses that turn's question and pages (and handles missing questions)."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, context=replace(ONLINE_POLICY.online.context, history_turns=3), prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(chat=AnsweredOnline("Inertia resists change.\n\nPractice question: What happens to an object at rest when no force acts on it?"), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await tutor.ask("What is the second law?")
+
+    turn = await tutor.service.start(tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest", keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id)
+    events = [e async for e in tutor.service.run(turn)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    req = tutor.chat.requests[-1]
+    assert req.online is not None
+    sys_msg, user_msg = (m.content for m in req.online.messages)
+    assert "What happens to an object at rest when no force acts on it?" in sys_msg and "What happens to an object at rest when no force acts on it?" in req.messages[1].content
+    assert "What is the SI unit of force?" not in sys_msg.split("<conversation_history>")[0]
+    assert "it stays at rest" not in sys_msg and "it stays at rest" not in user_msg and "it stays at rest" not in req.messages[1].content
+    assert "You have not seen their answer" in sys_msg
+
+    plain = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    plain_first = [e for e in await plain.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    plain.knowledge.passages = (SECOND_LAW,)
+    plain.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await plain.ask("What is the second law?")
+    plain_turn = await plain.service.start(plain.profile.profile_id, plain.session.session_id, "My answer: mass", keep_pages=True, practice_answer=True, practice_turn_id=plain_first.turn_id)
+    plain_events = [e async for e in plain.service.run(plain_turn)]
+    assert [p.chunk_id for p in next(e for e in plain_events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    assert "Explain the correct answer to that practice question" in plain.sent()[1]
+
+
+async def test_after_an_older_card_is_answered_the_next_follow_up_is_about_the_last_answer_shown() -> None:
+    """The explanation for an older Your turn card is shown inside that card, not in the chat.
+    A chip ("Give me an example") or a typed follow-up after it is about the answer the chat
+    shows last, so it keeps that answer's pages, not the older card's (review of #85)."""
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    await tutor.ask("What is the second law?")
+    answered = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest",
+        keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id,
+    )
+    [e async for e in tutor.service.run(answered)]
+    tutor.knowledge.passages = ()  # a search would find nothing: only kept pages can answer
+
+    chip = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Give me an example", keep_pages=True
+    )
+    events = [e async for e in tutor.service.run(chip)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "What is the second law?" in tutor.sent()[1]
+
+    events = await tutor.ask("Give me another example")
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "it stays at rest" not in tutor.sent()[1]

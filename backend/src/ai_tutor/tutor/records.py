@@ -169,6 +169,8 @@ class PastTurn:
     # wrote the support marker, and the card was shown above its reply, which is kept (its safe
     # reply, if the answer was also withdrawn).
     guardrail: str | None = None
+    # Turn id of the answered practice card when this turn explains a practice answer.
+    practice_turn_id: str | None = None
     # The chunk ids of the pages the answer cites, which are what the student sees: the excerpts
     # DeepSeek named in its app block (excerpts_used), () when it used none. None: all of
     # `sources` (offline, no block, or a turn from before 1 Dec 2026). `sources` stays every page

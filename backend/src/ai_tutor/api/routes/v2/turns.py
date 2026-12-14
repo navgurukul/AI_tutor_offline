@@ -345,6 +345,8 @@ async def _ask(
         body.subject,
         keep_pages=body.keep_pages,
         practice_answer=body.practice_answer,
+        practice_turn_id=body.practice_turn_id,
+        simplify_turn_id=body.simplify_turn_id,
     )
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))
@@ -494,6 +496,7 @@ def _turn(past: tutor.PastTurn) -> Turn:
         completed_at=past.completed_at,
         guardrail=_guardrail(past.guardrail),
         support_card=_stored_card(past.guardrail),
+        practice_turn_id=past.practice_turn_id,
     )
 
 

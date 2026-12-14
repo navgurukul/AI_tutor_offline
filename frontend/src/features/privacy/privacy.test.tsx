@@ -1,10 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Profile } from '../../api/types';
 import { ProfileProvider } from '../profiles/profileStore';
 import type { UserProfile } from '../profiles/profileTypes';
 import BeforeWeStart from './BeforeWeStart';
 import PrivacyChoices from './PrivacyChoices';
 import { needsPrivacyAnswer, POLICY_TEXT, POLICY_VERSION } from './policy';
+import { OPEN_ABOUT_ME, opensAboutMe, switchChoice } from './switchChoice';
 
 const ASHA: UserProfile = {
   id: 'e4b7c2a19f3d4e6b8a0c5d7f9e1b3a26',
@@ -86,5 +88,52 @@ describe('BeforeWeStart', () => {
     });
 
     expect(html).toContain('Our Privacy Promise Has Changed');
+  });
+});
+
+// The backend's copy of a profile after the privacy answer is saved.
+const saved = (choice: 'agreed' | 'skipped', told: { interests?: string[]; explain_style?: 'steps' } = {}) =>
+  ({
+    profile_id: ASHA.id,
+    name: ASHA.name,
+    class_level: 9,
+    avatar: 'penguin',
+    interests: told.interests ?? [],
+    explain_style: told.explain_style ?? null,
+    onboarded_at: '2026-12-01T00:00:00Z',
+    notes: [],
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-09T00:00:00Z',
+    privacy: { version: POLICY_VERSION, choice, answered_at: '2026-12-09T00:00:00Z' },
+  }) as unknown as Profile;
+
+describe('switching the choice on the Privacy page (#34)', () => {
+  const skipped = { ...ASHA, onboarded: true, privacy: { version: POLICY_VERSION, choice: 'skipped' as const, answeredAt: 0 } };
+
+  it("asks what they enjoy after switching to I'm in with nothing told, even when onboarded", async () => {
+    const answer = vi.fn(async () => saved('agreed'));
+    const switched = await switchChoice(skipped, answer);
+    expect(answer).toHaveBeenCalledWith(ASHA.id, { version: POLICY_VERSION, choice: 'agreed' });
+    expect(switched.profile.privacy?.choice).toBe('agreed');
+    expect(switched.askAboutMe).toBe(true);
+  });
+
+  it('does not ask again a student who already told the tutor about themselves', async () => {
+    const answer = vi.fn(async () => saved('agreed', { interests: ['cricket'], explain_style: 'steps' }));
+    expect((await switchChoice(skipped, answer)).askAboutMe).toBe(false);
+  });
+
+  it('does not ask when switching to skip', async () => {
+    const agreed = { ...skipped, privacy: { ...skipped.privacy, choice: 'agreed' as const } };
+    const answer = vi.fn(async () => saved('skipped'));
+    const switched = await switchChoice(agreed, answer);
+    expect(answer).toHaveBeenCalledWith(ASHA.id, { version: POLICY_VERSION, choice: 'skipped' });
+    expect(switched.askAboutMe).toBe(false);
+  });
+
+  it('opens My Preferences only for its own route state', () => {
+    expect(opensAboutMe(OPEN_ABOUT_ME)).toBe(true);
+    expect(opensAboutMe({ arrive: 'onboarding' })).toBe(false);
+    expect(opensAboutMe(null)).toBe(false);
   });
 });

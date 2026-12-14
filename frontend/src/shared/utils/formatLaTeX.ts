@@ -19,7 +19,22 @@ export function formatLaTeXDelimiters(text: string): string {
     .replace(/(?:\\\\|\\)\(/g, () => '$')
     // Replace \) and \\) with $
     .replace(/(?:\\\\|\\)\)/g, () => '$');
-  return formatBareVariableScripts(formatted);
+  return formatBareVariableScripts(normalizeContextualRingDegrees(formatted));
+}
+
+function normalizeContextualRingDegrees(text: string): string {
+  const parts = text.split(/([.!?;]\s+|\n+)/);
+  for (let index = 0; index < parts.length; index += 2) {
+    const clause = parts[index] ?? '';
+    const ringAngles = clause.match(/\d+(?:,\d{3})*(?:\.\d+)?∘(?![\p{L}\p{N}_])/gu) ?? [];
+    const greekEquation = /(?:[αβγθΑΒΓΘ]|\\(?:alpha|beta|gamma|theta))[^=]*=/.test(clause);
+    const repeatedAngleEquation = ringAngles.length > 1 && /[=+\-−]/.test(clause);
+    if (!ringAngles.length || !(greekEquation && clause.includes('=') || repeatedAngleEquation)) {
+      continue;
+    }
+    parts[index] = clause.replace(/(\d+(?:,\d{3})*(?:\.\d+)?)∘(?![\p{L}\p{N}_])/gu, '$1°');
+  }
+  return parts.join('');
 }
 
 function formatBareVariableScripts(text: string): string {

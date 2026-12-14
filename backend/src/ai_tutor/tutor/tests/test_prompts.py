@@ -204,12 +204,14 @@ def test_every_template_set_names_only_fields_a_turn_fills() -> None:
 
 def test_the_online_prompt_never_marks_a_practice_answer() -> None:
     """Online the app checks practice answers itself. The offline prompt is dev's (2 Dec 2026):
-    it ends with a short practice question and evaluates the student's attempt."""
+    it evaluates the student's attempt, but asks for no practice question, because the app shows
+    none offline and the 2B model's time writing one was wasted (#37)."""
     online = TemplateSet.load("deepseek-v1").system
     assert "do not say whether" in online.lower()
     assert 'starting with "Practice question:"' in online
     offline = TemplateSet.load("poc-v1").system
-    assert "normally end with one short practice question" in offline
+    assert "do not add a practice question" in offline
+    assert "normally end with one short practice question" not in offline
     assert "evaluate their attempt" in offline
 
 

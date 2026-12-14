@@ -2,10 +2,10 @@
 
 import asyncio
 import json
-import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+import logging
 
 import pytest
 
@@ -71,6 +71,7 @@ def _turn(
     *,
     answer: str | None = None,
     model: str = "fake:scripted",
+    created_at: datetime | None = None,
 ) -> PastTurn:
     session = sessions.get(profile_id, session_id)
     turn = PastTurn(
@@ -83,7 +84,8 @@ def _turn(
         subject=session.subject,
         class_level=session.class_level,
         model=model,
-        created_at=NOW,
+        # After the student agreed (the memory reads only what was asked since).
+        created_at=created_at or datetime.now(UTC) + timedelta(minutes=1),
     )
     sessions.add_turn(turn)
     if answer is not None:
@@ -717,15 +719,18 @@ def test_personal_details_never_reach_the_extractors_model(store: SqliteTutorSto
         profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
         session = sessions.create(profile.profile_id)
         online = "openai_compat:test"  # the sweep reads only turns answered online
+        after = datetime.now(UTC) + timedelta(minutes=1)  # after "I'm in"
         _turn(
             sessions, session.session_id, profile.profile_id,
             "My name is Amit and my number is 98765 43210",
             answer="Nice to meet you, Amit. Keep 98765 43210 to yourself.", model=online,
+            created_at=after,
         )
         turn = _turn(
             sessions, session.session_id, profile.profile_id,
             "Amit loves cricket, mail amit.k@example.com",
             answer="Cricket has a lot of physics in it.", model=online,
+            created_at=after,
         )
         model = OnlineFake(json.dumps({"candidates": []}))
         service = MemoryService(
@@ -753,60 +758,91 @@ def test_personal_details_never_reach_the_extractors_model(store: SqliteTutorSto
     asyncio.run(run())
 
 
-def test_memory_logs_carry_ids_and_sizes_not_what_the_student_typed(
-    store: SqliteTutorStore, caplog: pytest.LogCaptureFixture
+def test_sweep_sends_only_questions_asked_after_the_student_agreed(
+    store: SqliteTutorStore,
+) -> None:
+    """Questions from before "I'm in" (#35) never reach the model, even in the same chat."""
+
+    class OnlineFake(FakeChatModel):
+        async def online_model(self) -> FakeChatModel:
+            return self
+
+    async def run() -> None:
+        profiles = ProfileService(store)
+        sessions = SessionService(store)
+        profile = profiles.create("Asha", 9)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "skipped")
+        session = sessions.create(profile.profile_id)
+        online = "openai_compat:test"
+        before = datetime.now(UTC) - timedelta(minutes=5)
+        for text in ("secret before one", "secret before two"):
+            _turn(sessions, session.session_id, profile.profile_id, text,
+                  answer="ok", model=online, created_at=before)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
+        after = datetime.now(UTC) + timedelta(minutes=1)
+        turn = None
+        for text in ("after one", "after two"):
+            turn = _turn(sessions, session.session_id, profile.profile_id, text,
+                         answer="ok", model=online, created_at=after)
+        assert turn is not None
+        model = OnlineFake(json.dumps({"candidates": []}))
+        service = MemoryService(
+            MemoryStore(store), model,
+            settings=MemorySettings(
+                enabled=True, sweep_every_n_turns=4, quiet_seconds=0, retry_delay_s=0
+            ),
+        )
+        assert service.enqueue_on_turn_completed(
+            profile.profile_id, turn.turn_id, turn.question,
+            turn_seq=turn.seq, status="completed", mode="online",
+        ) is not None
+
+        job = await service.process_job(profile.profile_id, turn.turn_id)
+
+        assert job is not None and job.status == "done"
+        sent = model.requests[0].messages[1].content
+        assert "secret before" not in sent
+        assert "after one" in sent and "after two" in sent
+
+    asyncio.run(run())
+
+
+def test_the_tutors_reply_from_before_the_student_agreed_is_not_sent(
+    store: SqliteTutorStore,
 ) -> None:
     class OnlineFake(FakeChatModel):
         async def online_model(self) -> FakeChatModel:
             return self
 
-    message = "I love zebrafish genetics"
-    reply = "Quokka biology is a lovely subject."
-
-    async def run() -> str:
+    async def run() -> None:
         profiles = ProfileService(store)
         sessions = SessionService(store)
         profile = profiles.create("Asha", 9)
-        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
         session = sessions.create(profile.profile_id)
-        _turn(
-            sessions, session.session_id, profile.profile_id, "Hello there", answer=reply,
-        )
-        turn = _turn(
-            sessions, session.session_id, profile.profile_id, message, answer="Fine.",
-        )
+        before = datetime.now(UTC) - timedelta(minutes=5)
+        _turn(sessions, session.session_id, profile.profile_id, "hello",
+              answer="Nice to meet you, Pune boy", created_at=before)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
+        turn = _turn(sessions, session.session_id, profile.profile_id, "I love cricket",
+                     answer="ok", created_at=datetime.now(UTC) + timedelta(minutes=1))
+        model = OnlineFake(json.dumps({"candidates": []}))
         service = MemoryService(
-            MemoryStore(store),
-            OnlineFake(_raw_candidate(quote="zebrafish genetics")),
-            settings=MemorySettings(enabled=True, quiet_seconds=0, retry_delay_s=0),
+            MemoryStore(store), model,
+            settings=MemorySettings(enabled=True, sweep_every_n_turns=5, quiet_seconds=0,
+                                    retry_delay_s=0),
         )
-        service.enqueue_on_turn_completed(
+        assert service.enqueue_on_turn_completed(
             profile.profile_id, turn.turn_id, turn.question,
-            turn_seq=1, status="completed", mode="online",
-        )
+            turn_seq=turn.seq, status="completed", mode="online",
+        ) is not None
+
         job = await service.process_job(profile.profile_id, turn.turn_id)
+
         assert job is not None and job.status == "done"
-        return turn.turn_id
+        sent = model.requests[0].messages[1].content
+        assert "Pune" not in sent and "I love cricket" in sent
 
-    with caplog.at_level(logging.INFO, logger="ai_tutor"):
-        turn_id = asyncio.run(run())
-
-    events: dict[str | None, logging.LogRecord] = {}
-    for r in caplog.records:
-        events.setdefault(getattr(r, "event", None), r)
-    assert "memory.extraction_started" in events and "memory.extraction_completed" in events
-    started = events["memory.extraction_started"]
-    assert started.fields["turn_id"] == turn_id
-    assert started.fields["student_chars"] == len(message)
-    assert started.fields["reply_chars"] == len(reply)
-    for name in ("memory.extractor_prompt_built", "memory.extractor_responded"):
-        assert name in events, f"{name} was not logged"
-        assert events[name].name.startswith("ai_tutor")
-    logged = "\n".join(
-        f"{r.getMessage()} {getattr(r, 'fields', '')}" for r in caplog.records
-    )
-    for text in (message, reply, "zebrafish", "Quokka"):
-        assert text not in logged
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(
@@ -895,3 +931,59 @@ def test_a_request_to_the_tutor_is_never_kept_as_a_fact(message: str, kind: str,
 def test_what_the_student_says_about_themselves_is_still_kept(message: str) -> None:
     raw = _raw_candidate(quote=message)
     assert len(validate_output(raw, message, now=NOW).candidates) == 1
+
+
+def test_memory_logs_carry_ids_and_sizes_not_what_the_student_typed(
+    store: SqliteTutorStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    class OnlineFake(FakeChatModel):
+        async def online_model(self) -> FakeChatModel:
+            return self
+
+    message = "I love zebrafish genetics"
+    reply = "Quokka biology is a lovely subject."
+
+    async def run() -> str:
+        profiles = ProfileService(store)
+        sessions = SessionService(store)
+        profile = profiles.create("Asha", 9)
+        profiles.answer_privacy(profile.profile_id, "2026-11-25-draft", "agreed")
+        session = sessions.create(profile.profile_id)
+        _turn(
+            sessions, session.session_id, profile.profile_id, "Hello there", answer=reply,
+        )
+        turn = _turn(
+            sessions, session.session_id, profile.profile_id, message, answer="Fine.",
+        )
+        service = MemoryService(
+            MemoryStore(store),
+            OnlineFake(_raw_candidate(quote="zebrafish genetics")),
+            settings=MemorySettings(enabled=True, quiet_seconds=0, retry_delay_s=0),
+        )
+        service.enqueue_on_turn_completed(
+            profile.profile_id, turn.turn_id, turn.question,
+            turn_seq=1, status="completed", mode="online",
+        )
+        job = await service.process_job(profile.profile_id, turn.turn_id)
+        assert job is not None and job.status == "done"
+        return turn.turn_id
+
+    with caplog.at_level(logging.INFO, logger="ai_tutor"):
+        turn_id = asyncio.run(run())
+
+    events: dict[str | None, logging.LogRecord] = {}
+    for r in caplog.records:
+        events.setdefault(getattr(r, "event", None), r)
+    assert "memory.extraction_started" in events and "memory.extraction_completed" in events
+    started = events["memory.extraction_started"]
+    assert started.fields["turn_id"] == turn_id
+    assert started.fields["student_chars"] == len(message)
+    assert started.fields["reply_chars"] == len(reply)
+    for name in ("memory.extractor_prompt_built", "memory.extractor_responded"):
+        assert name in events, f"{name} was not logged"
+        assert events[name].name.startswith("ai_tutor")
+    logged = "\n".join(
+        f"{r.getMessage()} {getattr(r, 'fields', '')}" for r in caplog.records
+    )
+    for text in (message, reply, "zebrafish", "Quokka"):
+        assert text not in logged

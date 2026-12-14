@@ -179,33 +179,6 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v2/profiles/{profile_id}/about:
-    parameters:
-      - $ref: '#/components/parameters/ProfileId'
-    post:
-      tags: [profiles]
-      operationId: readAboutReply
-      summary: The student's reply to a first-chat question, read and saved
-      description: |
-        The first chat asks what the student skipped as the profile was made: what they enjoy
-        (`interests`), or how they like things explained (`style`), only if the student agreed
-        to the personal questions (`privacy.choice` `agreed`). Code reads the reply first; the
-        online model only when code cannot, and for either only if the student agreed: a reply
-        code cannot read is otherwise `unclear`. A study question instead comes
-        back as `question`, for the app to ask the tutor; nothing readable comes back as
-        `unclear`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/AboutReplyRequest' }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AboutReplyResult' }
-
   /api/v2/profiles/{profile_id}/privacy:
     parameters:
       - $ref: '#/components/parameters/ProfileId'
@@ -1125,7 +1098,7 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/Timestamp' }
             - { type: 'null' }
-          description: When the first chat's questions were done or skipped; null, not yet.
+          description: When the preferences nudge was answered or put away; null, not yet.
         notes:
           type: array
           items: { type: string }
@@ -1176,7 +1149,7 @@ components:
           type: array
           maxItems: 8
           items: { type: string, minLength: 1, maxLength: 30 }
-          description: Optional. With explain_style too, the profile is onboarded at once; either left out, the first chat asks it.
+          description: Optional. With explain_style too, the profile is onboarded at once; either left out, the sidebar mascot asks it over My Preferences.
         hobbies:
           type: array
           maxItems: 8
@@ -1218,34 +1191,12 @@ components:
         explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
         onboarded:
           type: boolean
-          description: true, the first chat's questions are done (or skipped) and are not asked again; false, ask them again.
+          description: true, the preferences nudge was answered or put away and is not shown again; false, show it again.
         notes:
           type: array
           maxItems: 6
           items: { type: string, minLength: 1, maxLength: 80 }
           description: Replaces the study notes; sent with one left out to forget it.
-
-    AboutReplyRequest:
-      type: object
-      additionalProperties: false
-      required: [asked, reply]
-      properties:
-        asked: { type: string, enum: [interests, style], description: 'interests: what do you enjoy doing; style: short or step by step.' }
-        reply: { type: string, minLength: 1, maxLength: 2000 }
-
-    AboutReplyResult:
-      type: object
-      required: [kind, interests, explain_style, profile]
-      properties:
-        kind:
-          type: string
-          enum: [answer, question, unclear]
-          description: 'answer: saved (the profile has it); question: a study question for the app to ask; unclear: nothing could be read.'
-        interests:
-          type: array
-          items: { type: string }
-        explain_style: { $ref: '#/components/schemas/ExplainStyleOrNull' }
-        profile: { $ref: '#/components/schemas/Profile' }
 
     LearnedItem:
       type: object

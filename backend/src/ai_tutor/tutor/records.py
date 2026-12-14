@@ -77,14 +77,14 @@ class StudentProfile:
     avatar: str | None
     created_at: datetime
     updated_at: datetime
-    # What the student told the tutor: as the profile was made, in the first chat, or in passing
+    # What the student told the tutor: as the profile was made, in My Preferences, or in passing
     # in a question ("I love football"), which the online tutor learns (tutor/learning.py).
     interests: tuple[str, ...] = ()  # hobbies, as they read: "cricket", "cooking"
     hobbies: tuple[str, ...] = ()
     favourite_games: tuple[str, ...] = ()
     movie_preferences: tuple[str, ...] = ()
     explain_style: ExplainStyle | None = None
-    onboarded_at: datetime | None = None  # None: the first chat still asks what is missing
+    onboarded_at: datetime | None = None  # None: the preferences nudge is not answered or put away yet
     notes: tuple[str, ...] = ()  # study notes, oldest first: "finds fractions hard"
     # Set only for the prompt (TutorStore.profile_for_prompt), split out of `notes` so the
     # online tutor reads them under their own heading: "wants to become a doctor".

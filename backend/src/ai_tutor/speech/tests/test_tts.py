@@ -563,6 +563,19 @@ def test_math_and_currency_normalization(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$KE = 1/2 m v^2$", "K E equals one divided by two m v squared"),
+        (r"$F = 2 m a$", "F equals two m a"),
+        (r"$y = 2x + 3 h$", "y equals two x plus three h"),
+        (r"$s = 5 t + 2 t^2$", "s equals five t plus two t squared"),
+    ],
+)
+def test_formula_variables_are_not_spoken_as_spaced_units(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
 def test_calculation_steps_and_explanations_have_sentence_pauses() -> None:
     source = (
         "Let's use your numbers.\n\n"

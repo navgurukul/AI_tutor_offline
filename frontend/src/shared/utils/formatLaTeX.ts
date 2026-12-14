@@ -42,6 +42,9 @@ function formatDollarAmounts(text: string): string {
 }
 
 function containsOrdinaryMathProse(expression: string): boolean {
+  // A number touching a variable, group, or LaTeX command is a numeric-first
+  // formula even when the rest of the expression contains ordinary words.
+  if (/^\d+(?:,\d{3})*(?:\.\d+)?(?:[A-Za-z(\\])/.test(expression)) return false;
   const prose = expression
     .replace(/\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}/g, ' ')
     .replace(/\\[A-Za-z]+/g, ' ')

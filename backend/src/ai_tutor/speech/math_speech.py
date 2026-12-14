@@ -184,7 +184,7 @@ _UNIT_NAME_TO_SYMBOL = {
 _SPACED_UNIT_ALTERNATION = "|".join(
     re.escape(unit)
     for unit in sorted(
-        {*_UNIT_NAMES, *_COMPOUND_UNITS, *_UNIT_NAME_TO_SYMBOL},
+        ({*_UNIT_NAMES, *_COMPOUND_UNITS, *_UNIT_NAME_TO_SYMBOL} - {"t", "h"}),
         key=len,
         reverse=True,
     )
@@ -1052,6 +1052,11 @@ class _ExpressionParser:
     def _read_spaced_unit(self, number: str) -> str | None:
         match = _SPACED_MATH_UNIT.match(self.source, self.index)
         if match is None:
+            return None
+        # In formulas like "2 m v" and "2 m a", m is a variable in a
+        # product rather than a unit attached to the preceding number.
+        following = self.source[match.end():].lstrip()
+        if match["unit"] == "m" and following[:1] in {"v", "a"}:
             return None
         self.index = match.end()
         unit = match["unit"]

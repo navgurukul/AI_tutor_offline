@@ -21,9 +21,16 @@ describe('formatLaTeXDelimiters', () => {
   });
 
   it('preserves numeric-first formulas rather than formatting them as currency', () => {
-    for (const input of ['$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$', '$45°$', '$2\\lambda = 1$']) {
+    for (const input of ['$2ab$', '$2xy = 6$', '$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$', '$45°$', '$2\\lambda = 1$']) {
       expect(formatLaTeXDelimiters(input)).toBe(input);
     }
+  });
+
+  it('preserves currency amounts in ordinary prose', () => {
+    expect(formatLaTeXDelimiters('$5 and $10 more')).toBe('5 dollars and 10 dollars more');
+    expect(formatLaTeXDelimiters('**$7.50** left')).toBe('**7 dollars and 50 cents** left');
+    expect(formatLaTeXDelimiters('$1')).toBe('1 dollar');
+    expect(formatLaTeXDelimiters('$5 + tax')).toBe('5 dollars + tax');
   });
 
   it('converts currency amounts while keeping the following math expression intact', () => {

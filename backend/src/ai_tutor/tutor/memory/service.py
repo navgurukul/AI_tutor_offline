@@ -393,11 +393,12 @@ class MemoryService:
                 log_event(
                     logger, "memory.extraction_started",
                     profile_id=profile_id, turn_id=turn_id,
-                    student_message=student_message,
-                    last_assistant=last_assistant,
-                    keys=keys,
-                    unclassified=unclassified,
-                    domains=domains,
+                    student_chars=len(student_message),
+                    student_messages=len(sources),
+                    reply_chars=len(last_assistant),
+                    key_count=len(keys),
+                    unclassified_count=len(unclassified),
+                    domain_count=len(domains),
                 )
                 raw = await self._extractor.extract(
                     model, redact(student_message).text, redact(last_assistant).text,
@@ -406,11 +407,12 @@ class MemoryService:
                 log_event(
                     logger, "memory.extraction_completed",
                     profile_id=profile_id, turn_id=turn_id,
-                    student_message=student_message,
-                    last_assistant=last_assistant,
-                    keys=keys,
-                    unclassified=unclassified,
-                    domains=domains,
+                    student_chars=len(student_message),
+                    student_messages=len(sources),
+                    reply_chars=len(last_assistant),
+                    key_count=len(keys),
+                    unclassified_count=len(unclassified),
+                    domain_count=len(domains),
                 )
                 result = validate_output(
                     raw,

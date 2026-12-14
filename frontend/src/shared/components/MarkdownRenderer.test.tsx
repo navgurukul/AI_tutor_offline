@@ -133,6 +133,21 @@ describe('MarkdownRenderer component', () => {
     expect(html).not.toContain('`');
   });
 
+  it('keeps numeric-first math formulas intact and resumes normal prose after them', () => {
+    const raw =
+      'The circumference is $2\\pi r$, the exponent is $10^{-7}$, and the resistance is $100 \\Omega$. ' +
+      'The rest of the explanation remains readable.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(html.match(/class="katex"/g)?.length).toBe(3);
+    expect(visible).toContain('The circumference is');
+    expect(visible).toContain('the exponent is');
+    expect(visible).toContain('and the resistance is');
+    expect(visible).toContain('The rest of the explanation remains readable.');
+    expect(html).not.toContain('dollars');
+  });
+
   it('safely handles malformed math without throwing', () => {
     expect(() => {
       renderToStaticMarkup(<MarkdownRenderer content="Bad math: $\\invalidcommand{foo}$" />);

@@ -176,6 +176,24 @@ _UNIT_ALTERNATION = "|".join(
     re.escape(unit)
     for unit in sorted((*_UNIT_NAMES, *_COMPOUND_UNITS, "°C", "°F", "degC", "degF"), key=len, reverse=True)
 )
+_UNIT_NAME_TO_SYMBOL = {
+    name: symbol
+    for symbol, names in _UNIT_NAMES.items()
+    for name in names
+}
+_SPACED_UNIT_ALTERNATION = "|".join(
+    re.escape(unit)
+    for unit in sorted(
+        {*_UNIT_NAMES, *_COMPOUND_UNITS, *_UNIT_NAME_TO_SYMBOL},
+        key=len,
+        reverse=True,
+    )
+)
+_SPACED_MATH_UNIT = re.compile(rf"\s+(?P<unit>{_SPACED_UNIT_ALTERNATION})(?![A-Za-z])")
+_MATH_UNIT_WORDS = re.compile(
+    r"\b(?:kg|mg|g|km|cm|mm|m|ms|s|min|h|ml|l|n|kn|j|kj|w|kw|pa|kpa|mpa|v|a|hz|mol|k|c|f|ev|t|wb|ohm|ohms|newtons?|meters?|metres?|seconds?|grams?|joules?|watts?|volts?|amperes?|kilograms?|milligrams?|kelvins?)\b",
+    re.IGNORECASE,
+)
 _MEASUREMENT = re.compile(
     rf"(?<![\w./])(?P<number>[+−-]?\d+(?:,\d{{3}})*(?:\.\d+)?)\s*"
     rf"(?P<unit>{_UNIT_ALTERNATION})(?![A-Za-z])"
@@ -263,9 +281,13 @@ def _speak_measurement(match: re.Match[str]) -> str:
 
 def _speak_latex_unit(value: str, prefix: str) -> str:
     unit = value.strip()
-    number_match = re.search(r"(?<![\w^{}])(?P<number>[+-]?\d+(?:\.\d+)?)\s*$", prefix)
-    numeric_value = float(number_match["number"]) if number_match else None
-    singular = numeric_value is not None and abs(numeric_value) == 1
+    number_match = re.search(
+        r"(?<![\w^{}])(?P<number>[+-]?\d+(?:\.\d+)?)\s*(?:\\[,;: ]\s*)?$",
+        prefix,
+    )
+    if number_match is None:
+        return value
+    singular = abs(float(number_match["number"])) == 1
     if unit in {"°C", "degC"}:
         return f"degree{' ' if singular else 's '}Celsius"
     if unit in {"°F", "degF"}:
@@ -776,11 +798,7 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
                 )
                 if currency_match and closing >= 0:
                     contents = text[position + len(opener):closing]
-                    has_math_syntax = re.search(
-                        r"(?:\\(?:times|cdot|div|text|mathrm|frac|sqrt|degree|circ)\b|[=+*/^_])",
-                        contents,
-                    )
-                    if not has_math_syntax:
+                    if contains_ordinary_math_prose(contents):
                         position = text.find(opener, position + 1)
                         continue
             if text.find(closer, position + len(opener)) >= 0:
@@ -790,6 +808,13 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         return None
     position, _, opener, closer = min(candidates)
     return position, opener, closer
+
+
+def contains_ordinary_math_prose(expression: str) -> bool:
+    prose = re.sub(r"\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}", " ", expression)
+    prose = re.sub(r"\\[A-Za-z]+|\\[^\sA-Za-z]", " ", prose)
+    prose = _MATH_UNIT_WORDS.sub(" ", prose)
+    return re.search(r"[A-Za-z]{2,}", prose) is not None
 
 
 def _speak_fraction(
@@ -877,7 +902,9 @@ class _ExpressionParser:
                 parts.append(_OPERATORS[char])
                 self.index += 1
             elif char.isdigit():
-                parts.append(_number(self._read_number()))
+                number = self._read_number()
+                spoken_unit = self._read_spaced_unit(number)
+                parts.append(_join([_number(number), spoken_unit]) if spoken_unit else _number(number))
             elif char.isalpha():
                 greek = next((word for word in _GREEK if self.source.startswith(word, self.index)), None)
                 if greek:
@@ -1021,6 +1048,14 @@ class _ExpressionParser:
                     return _speak_latex_unit(value, prefix)
             self.index += 1
         raise ValueError("unclosed text argument")
+
+    def _read_spaced_unit(self, number: str) -> str | None:
+        match = _SPACED_MATH_UNIT.match(self.source, self.index)
+        if match is None:
+            return None
+        self.index = match.end()
+        unit = match["unit"]
+        return _speak_latex_unit(_UNIT_NAME_TO_SYMBOL.get(unit, unit), number)
 
     def _group(self) -> str:
         if self.source[self.index] != "{":

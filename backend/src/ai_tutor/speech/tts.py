@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import re
 import time
-import html
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
@@ -12,6 +12,7 @@ from typing import Protocol
 import emoji
 
 from ai_tutor.speech.math_speech import (
+    contains_ordinary_math_prose,
     normalize_latex_for_speech,
     normalize_number_words,
     normalize_si_units_for_speech,
@@ -162,6 +163,7 @@ def normalize_speech_text(text: str) -> str:
     text = re.sub(r"```[^\n]*\n?", "", text)
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = text.replace("`", "")
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)
@@ -194,13 +196,16 @@ def normalize_speech_text(text: str) -> str:
                 dollar_value = int(dollars)
                 parts = []
                 if dollar_value or cents_value == 0:
-                    parts.append(f"{dollars} dollars")
+                    dollar_unit = "dollar" if dollar_value == 1 else "dollars"
+                    parts.append(f"{dollars} {dollar_unit}")
                 if cents_value:
                     cent_unit = "cent" if cents_value == 1 else "cents"
                     parts.append(f"{cents_value} {cent_unit}")
                 return " and ".join(parts)
             return f"{amount} dollars"
-        return f"{amount} dollars"
+        dollars_value = int(amount)
+        dollar_unit = "dollar" if dollars_value == 1 else "dollars"
+        return f"{amount} {dollar_unit}"
 
     # A math parser may leave a number-plus-unit expression intact (for example,
     # `$100 meters÷10 seconds$`). Do not treat its opening dollar delimiter as
@@ -223,7 +228,12 @@ def normalize_speech_text(text: str) -> str:
     )
 
     def currency_or_math(match: re.Match[str]) -> str:
-        if non_currency_suffix.match(text[match.end():]):
+        suffix = text[match.end():]
+        next_dollar = suffix.find("$")
+        prose_context = suffix[:next_dollar] if next_dollar >= 0 else suffix
+        if contains_ordinary_math_prose(prose_context):
+            return currency(match)
+        if non_currency_suffix.match(suffix):
             return match.group(0)
         return currency(match)
 

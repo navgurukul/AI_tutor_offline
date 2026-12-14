@@ -33,14 +33,24 @@ function formatDollarAmounts(text: string): string {
 
     const nextDollar = afterAmount.indexOf('$');
     if (nextDollar >= 0) {
-      const between = `${amount}${afterAmount.slice(0, nextDollar)}`
-        .replace(/\*\*|__|`/g, '');
-      const isMath = /(?:\\(?:times|cdot|div|frac|sqrt|text|mathrm|degree|circ)\b|[×÷/]|\d\s*[°∘]?\s*[:+−×÷=*/^-]\s*(?:\d|[A-Za-z])|\d[A-Za-z_])/.test(between);
-      if (isMath) return match;
+      const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
+      if (!containsOrdinaryMathProse(between)) return match;
     }
 
     return currencyWords(amount);
   });
+}
+
+function containsOrdinaryMathProse(expression: string): boolean {
+  const prose = expression
+    .replace(/\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}/g, ' ')
+    .replace(/\\[A-Za-z]+/g, ' ')
+    .replace(/\\[^\sA-Za-z]/g, ' ')
+    .replace(
+      /\b(?:kg|mg|g|km|cm|mm|m|ms|s|min|h|ml|l|n|kn|j|kj|w|kw|pa|kpa|mpa|v|a|hz|mol|k|c|f|ev|t|wb|ohm|ohms|newtons?|meters?|metres?|seconds?|grams?|joules?|watts?|volts?|amperes?|kilograms?|milligrams?|kelvins?)\b/giu,
+      ' ',
+    );
+  return /[A-Za-z]{2,}/.test(prose);
 }
 
 function currencyWords(amount: string): string {

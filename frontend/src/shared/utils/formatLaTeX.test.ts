@@ -20,6 +20,22 @@ describe('formatLaTeXDelimiters', () => {
     expect(output).toBe('Formula $F = ma$ and $$E = mc^2$$.');
   });
 
+  it('preserves numeric-first formulas rather than formatting them as currency', () => {
+    for (const input of ['$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$', '$45°$', '$2\\lambda = 1$']) {
+      expect(formatLaTeXDelimiters(input)).toBe(input);
+    }
+  });
+
+  it('converts currency amounts while keeping the following math expression intact', () => {
+    expect(formatLaTeXDelimiters('The price is $12.50 and $5; the formula is $2\\pi r$.'))
+      .toBe('The price is 12 dollars and 50 cents and 5 dollars; the formula is $2\\pi r$.');
+  });
+
+  it('keeps currency amounts before another inline formula from swallowing that formula', () => {
+    expect(formatLaTeXDelimiters('You have **$7.50** left. The equation is $2\\pi r$.'))
+      .toBe('You have **7 dollars and 50 cents** left. The equation is $2\\pi r$.');
+  });
+
   it('formats a ring as degrees only in a clear Greek-angle equation', () => {
     expect(formatLaTeXDelimiters('$α+β+γ=180∘$')).toBe('$α+β+γ=180°$');
     expect(formatLaTeXDelimiters('\\(α+β+γ=180∘\\)')).toBe('$α+β+γ=180°$');

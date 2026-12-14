@@ -76,4 +76,7 @@ backend/src/ai_tutor/rag/tests/*.pyc
 backend/src/ai_tutor/rag/tests/pdfs/
 backend/src/ai_tutor/rag/tests/result/
 tree.md
-.claude/
+.claude/worktrees/
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/team-lead/

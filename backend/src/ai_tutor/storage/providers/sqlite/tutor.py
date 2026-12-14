@@ -682,18 +682,25 @@ class SqliteTutorStore:
         self, profile_id: str, turn_id: str
     ) -> tuple[str, str, int] | None:
         with self._read() as conn:
+            # Only what was asked, and answered, after the student agreed ("I'm in") is read.
+            agreed_at = (
+                "(SELECT privacy_answered_at FROM profiles "
+                "WHERE profile_id = ? AND privacy_choice = 'agreed')"
+            )
             current = conn.execute(
-                "SELECT question, seq, session_id FROM turns "
-                "WHERE profile_id = ? AND turn_id = ? AND status = 'completed'",
-                (profile_id, turn_id),
+                f"SELECT question, seq, session_id, created_at >= {agreed_at} AS after "
+                "FROM turns WHERE profile_id = ? AND turn_id = ? AND status = 'completed'",
+                (profile_id, profile_id, turn_id),
             ).fetchone()
             if current is None:
                 return None
+            if not current["after"]:
+                return "", "", current["seq"]
             previous = conn.execute(
                 "SELECT answer FROM turns WHERE profile_id = ? AND session_id = ? "
                 "AND seq < ? AND status = 'completed' AND answer IS NOT NULL "
-                "ORDER BY seq DESC LIMIT 1",
-                (profile_id, current["session_id"], current["seq"]),
+                f"AND created_at >= {agreed_at} ORDER BY seq DESC LIMIT 1",
+                (profile_id, current["session_id"], current["seq"], profile_id),
             ).fetchone()
         return (
             current["question"],
@@ -724,10 +731,14 @@ class SqliteTutorStore:
             rows = conn.execute(
                 "SELECT turn_id, question FROM turns WHERE profile_id = ? AND session_id = ? "
                 "AND seq <= ? AND status = 'completed' "
-                "AND model LIKE ? ORDER BY seq DESC LIMIT ?",
+                "AND model LIKE ? "
+                # Only what was asked after the student agreed (Privacy page, "I'm in").
+                "AND created_at >= (SELECT privacy_answered_at FROM profiles "
+                "WHERE profile_id = ? AND privacy_choice = 'agreed') "
+                "ORDER BY seq DESC LIMIT ?",
                 (
                     profile_id, current["session_id"], current["seq"],
-                    f"{online_model_prefix}%", limit,
+                    f"{online_model_prefix}%", profile_id, limit,
                 ),
             ).fetchall()
         return tuple((row["turn_id"], row["question"]) for row in reversed(rows))

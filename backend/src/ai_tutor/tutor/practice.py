@@ -126,14 +126,22 @@ OPEN_PRACTICE = (
 )
 
 
+def answer_body(answer: str) -> str:
+    """The answer without its trailing practice question, if one is present."""
+    question = practice_question(answer)
+    if question is None:
+        return answer
+    start = list(_PRACTICE.finditer(answer))[-1].start()
+    return answer[:start].rstrip()
+
+
 def marked_open_practice(answer: str) -> str:
     """The answer as the history shows it while its practice question is still open: the
     question kept, so it is not asked again, but marked as the card's, not the lesson's."""
     question = practice_question(answer)
     if question is None:
         return answer
-    start = list(_PRACTICE.finditer(answer))[-1].start()
-    return f"{answer[:start].rstrip()}\n\n{OPEN_PRACTICE.format(question=question)}"
+    return f"{answer_body(answer)}\n\n{OPEN_PRACTICE.format(question=question)}"
 
 
 # A practice question that asks two things ("Which element is it, and what is its mass

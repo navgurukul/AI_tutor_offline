@@ -19,5 +19,5 @@ def mount_ui(app: FastAPI, environ: Mapping[str, str] = os.environ) -> None:
     web_dir = Path(value)
     if not (web_dir / "index.html").is_file():
         # A broken install: fail at start, where the launcher's log shows why.
-        raise RuntimeError(f"WEB_DIR={web_dir} has no index.html; reinstall the AI Tutor.")
+        raise RuntimeError(f"WEB_DIR={web_dir} has no index.html; reinstall MITRA.")
     app.mount("/", StaticFiles(directory=web_dir, html=True), name="ui")

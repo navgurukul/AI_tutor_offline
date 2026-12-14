@@ -171,4 +171,28 @@ describe('MessageList status notices', () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('Speech could not be completed.');
   });
+
+  it('filters practice_answer bubbles from the bottom timeline and passes explanation to matching PracticeCard', () => {
+    let captured: unknown;
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is combustion?', at: 1 },
+          { id: 'a1', turnId: 't1', role: 'tutor', text: 'Burning.\n\nPractice question: Needs oxygen?', practiceAttempt: { attemptId: 'att-1', selfCheck: null }, at: 2 },
+          { id: 'q2', role: 'student', text: 'Fast reaction?', at: 3 },
+          { id: 'a2', turnId: 't2', role: 'tutor', text: 'Fast reactions happen quickly.', at: 4 },
+          { id: 'q3', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 5 },
+          { id: 'a3', turnId: 't3', role: 'tutor', text: 'Yes, oxygen supports combustion.', practiceTurnId: 't1', at: 6 },
+        ]}
+        thinking={null} error={null} speakingId={null} spokenWord={-1}
+        renderPractice={(m, q, isActive, exp) => {
+          if (m.turnId === 't1') captured = { q, isActive, exp };
+          return <div>{q} | {exp?.text}</div>;
+        }}
+      />,
+    );
+    expect(html).not.toContain('My answer: yes');
+    expect(captured).toMatchObject({ q: 'Needs oxygen?', isActive: false, exp: { reply: 'yes', text: 'Yes, oxygen supports combustion.', streaming: false, attemptId: 'att-1', selfCheck: null } });
+    expect(html.indexOf('Yes, oxygen supports combustion.')).toBeLessThan(html.indexOf('Fast reaction?'));
+  });
 });

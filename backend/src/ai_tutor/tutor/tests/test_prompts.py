@@ -1,9 +1,13 @@
 """The prompt's layout, which the POC measured and which every template set must keep."""
 
+import json
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from ai_tutor.guardrails import SUPPORT_MARKER
-from ai_tutor.tutor.prompts import TEMPLATES, TemplateSet, build_messages
+from ai_tutor.tutor.prompts import TEMPLATES, PromptParts, TemplateSet, build_messages
 
 EXCERPTS = "[1] Science, Class 9 - First Law of Motion - p. 116\nAn object remains at rest."
 PREAMBLE = "Retrieved textbook excerpts:"
@@ -200,12 +204,14 @@ def test_every_template_set_names_only_fields_a_turn_fills() -> None:
 
 def test_the_online_prompt_never_marks_a_practice_answer() -> None:
     """Online the app checks practice answers itself. The offline prompt is dev's (2 Dec 2026):
-    it ends with a short practice question and evaluates the student's attempt."""
+    it evaluates the student's attempt, but asks for no practice question, because the app shows
+    none offline and the 2B model's time writing one was wasted (#37)."""
     online = TemplateSet.load("deepseek-v1").system
     assert "do not say whether" in online.lower()
     assert 'starting with "Practice question:"' in online
     offline = TemplateSet.load("poc-v1").system
-    assert "normally end with one short practice question" in offline
+    assert "do not add a practice question" in offline
+    assert "normally end with one short practice question" not in offline
     assert "evaluate their attempt" in offline
 
 
@@ -502,3 +508,43 @@ def test_v2_keeps_the_fix_lines_when_the_prompt_is_shortened() -> None:
     ):
         assert line in system, line
     assert "An example from something they enjoy: as HOW YOU TEACH says." in V2.interactions["follow_up"]
+
+
+# A modular set's fixed text as PromptParts: what the online prompt's database row holds.
+
+
+def test_the_parts_rebuild_the_bundled_set_exactly() -> None:
+    rebuilt = TemplateSet.from_parts("deepseek-v2", PromptParts.read("deepseek-v2"))
+    assert (rebuilt.system, rebuilt.context, rebuilt.interactions) == (
+        V2.system, V2.context, V2.interactions
+    )
+    assert rebuilt.interactions_in_system and rebuilt.drops_empty
+
+
+def test_the_parts_go_through_json_unchanged() -> None:
+    parts = PromptParts.read("deepseek-v2")
+    assert PromptParts.from_json(json.loads(json.dumps(parts.as_json()))) == parts
+
+
+def test_the_sha256_does_not_depend_on_the_order_of_the_json() -> None:
+    parts = PromptParts.read("deepseek-v2")
+    shuffled = json.loads(json.dumps(parts.as_json(), sort_keys=True))
+    shuffled["parts"] = dict(reversed(list(shuffled["parts"].items())))
+    assert PromptParts.from_json(shuffled).sha256() == parts.sha256()
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda v: "not an object", "expected an object"),
+        (lambda v: {**v, "modules": []}, "modules"),
+        (lambda v: {**v, "parts": {"core": 1}}, "parts"),
+        (lambda v: {**v, "context": ""}, "context"),
+        (lambda v: {**v, "modules": [*v["modules"], "extra"]}, "no text for extra"),
+    ],
+)
+def test_parts_of_the_wrong_shape_are_refused(
+    change: Callable[[dict[str, Any]], object], why: str
+) -> None:
+    with pytest.raises(ValueError, match=why):
+        PromptParts.from_json(change(PromptParts.read("deepseek-v2").as_json()))

@@ -1,9 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as sessionsApi from '../../../api/endpoints/sessions';
+import * as practiceCardModule from '../../practice/PracticeCard';
+import { OPEN_ABOUT_ME } from '../../privacy/switchChoice';
 import * as profileStoreModule from '../../profiles/profileStore';
 import type { UserProfile } from '../../profiles/profileTypes';
 import * as chatStoreModule from '../chatStore';
+import * as messageListModule from '../components/MessageList';
+import * as tutorAnswerModule from '../components/TutorAnswer';
 import ChatPage from './ChatPage';
 
 const mockProfile: UserProfile = {
@@ -195,5 +200,156 @@ describe('ChatPage layout and practice card', () => {
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Is candle burning a fast reaction?');
     expect(html).toContain('Type or say your answer');
+  });
+
+  it('passes target turnId into ask when clicking Make It Simpler on an earlier turn', () => {
+    const askMock = vi.fn(async () => {});
+    const capturedAnswers: Array<{ text: string; onExplainSimpler?: () => void }> = [];
+    const RealTutorAnswer = tutorAnswerModule.default;
+    vi.spyOn(tutorAnswerModule, 'default').mockImplementation((props) => {
+      capturedAnswers.push({ text: props.text, onExplainSimpler: props.onExplainSimpler });
+      return <RealTutorAnswer {...props} />;
+    });
+
+    const multiTurnChat = {
+      id: 'session-simpler',
+      profileId: 'profile-1',
+      title: 'Physics',
+      titled: true,
+      messages: [
+        { id: 'm1', role: 'student' as const, text: 'What is inertia?', at: 1000 },
+        {
+          id: 'm2',
+          turnId: 'turn-1',
+          role: 'tutor' as const,
+          text: 'Inertia resists changes in motion.',
+          at: 1001,
+        },
+        { id: 'm3', role: 'student' as const, text: 'What is friction?', at: 1002 },
+        {
+          id: 'm4',
+          turnId: 'turn-2',
+          role: 'tutor' as const,
+          text: 'Friction opposes motion between surfaces.',
+          at: 1003,
+        },
+        { id: 'm5', role: 'student' as const, text: 'What is momentum?', at: 1004 },
+        {
+          id: 'm6',
+          turnId: 'turn-3',
+          role: 'tutor' as const,
+          text: 'Momentum is mass times velocity.',
+          at: 1005,
+        },
+      ],
+      createdAt: 1000,
+      updatedAt: 1005,
+    };
+
+    mockChatStore({
+      chats: [multiTurnChat],
+      activeChatId: 'session-simpler',
+      activeChat: multiTurnChat,
+      ask: askMock,
+    });
+    mockProfileStore({
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+
+    const turn1Answer = capturedAnswers.find((a) => a.text.includes('Inertia resists'));
+    expect(turn1Answer?.onExplainSimpler).toBeDefined();
+    turn1Answer!.onExplainSimpler!();
+
+    expect(askMock).toHaveBeenCalledWith('Can you explain this simpler?', 'text', {
+      keepPages: true,
+      simplifyTurnId: 'turn-1',
+    });
+  });
+
+  it('passes answered turnId to ask on fallback, renders inline explanation, and saves self-check', async () => {
+    const askMock = vi.fn(async () => {});
+    const answerMock = vi.spyOn(sessionsApi, 'answerPractice').mockResolvedValue({ right: false, answer: null, attempt_id: 'att-1' });
+    const selfCheckMock = vi.spyOn(sessionsApi, 'selfCheckPractice').mockResolvedValue();
+    const cards: Array<{ question: string; onAnswer: (r: string) => Promise<unknown>; onExplain: (r: string, id: string | null) => void; onSelfCheck: (id: string, ok: boolean) => void }> = [];
+    const RealCard = practiceCardModule.default;
+    vi.spyOn(practiceCardModule, 'default').mockImplementation((p) => { cards.push(p); return <RealCard {...p} />; });
+
+    const chat = {
+      id: 'session-multi', profileId: 'profile-1', title: 'Combustion', titled: true, createdAt: 1000, updatedAt: 1005,
+      messages: [
+        { id: 'm1', role: 'student' as const, text: 'What is combustion?', at: 1000 },
+        { id: 'm2', turnId: 'turn-1', role: 'tutor' as const, text: 'Burning.\n\nPractice question: Needs oxygen?', practiceAttempt: { attemptId: 'att-1', selfCheck: null }, at: 1001 },
+        { id: 'm3', role: 'student' as const, text: 'Fast?', at: 1002 },
+        { id: 'm4', turnId: 'turn-2', role: 'tutor' as const, text: 'Candle.\n\nPractice question: Candle fast?', at: 1003 },
+        { id: 'm5', role: 'student' as const, text: 'My answer: yes', practiceTurnId: 'turn-1', at: 1004 },
+        { id: 'm6', turnId: 'turn-3', role: 'tutor' as const, text: 'Yes, oxygen supports combustion.', practiceTurnId: 'turn-1', at: 1005 },
+      ],
+    };
+    mockChatStore({ chats: [chat], activeChatId: 'session-multi', activeChat: chat, ask: askMock });
+    mockProfileStore({ activeProfile: mockProfile, profiles: [mockProfile], hasProfiles: true });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    const turn1 = cards.find((c) => c.question === 'Needs oxygen?')!;
+    await turn1.onAnswer('yes');
+    expect(answerMock).toHaveBeenCalledWith('profile-1', 'session-multi', 'turn-1', 'Needs oxygen?', 'yes');
+    turn1.onExplain('yes', 'att-1');
+    expect(askMock).toHaveBeenCalledWith('My answer: yes', 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: 'turn-1' });
+    turn1.onSelfCheck('att-1', true);
+    expect(selfCheckMock).toHaveBeenCalledWith('profile-1', 'att-1', true);
+    expect(html).not.toContain('My answer: yes');
+    expect(html).toContain('Answered');
+    const cardHtml = (explanation: practiceCardModule.PracticeExplanation) => renderToStaticMarkup(
+      <RealCard question="Needs oxygen?" explanation={explanation} onAnswer={async () => ({ right: false, answer: null, attempt_id: null })} onExplain={vi.fn()} onSelfCheck={vi.fn()} onHint={async () => ({ hint: null, source: null })} />,
+    );
+    const completed = cardHtml({ reply: 'yes', text: 'Yes, oxygen supports combustion.', streaming: false, attemptId: 'att-1', selfCheck: null });
+    expect(completed.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')).toContain('Yes, oxygen supports combustion.');
+    expect(completed).toContain('aria-label="Did you have it?"');
+    expect(cardHtml({ reply: 'yes', text: '', streaming: true })).toContain('Your answer is saved. Writing the right answer here...');
+  });
+
+  it('preserves practice options when retrying a failed practice explanation and keeps normal retries plain', () => {
+    const askMock = vi.fn(async () => {});
+    const retries: Array<(() => void) | undefined> = [];
+    const RealList = messageListModule.default;
+    vi.spyOn(messageListModule, 'default').mockImplementation((p) => { retries.push(p.onRetry); return <RealList {...p} />; });
+    mockProfileStore({ activeProfile: mockProfile, profiles: [mockProfile], hasProfiles: true });
+    const base = { id: 's1', profileId: 'profile-1', title: 'T', titled: true, createdAt: 1, updatedAt: 2 };
+    const practiceFail = { ...base, messages: [{ id: 'm1', turnId: 'turn-1', role: 'tutor' as const, text: 'Q\n\nPractice question: Why?', at: 1 }, { id: 'm2', role: 'student' as const, text: 'My answer: yes', practiceTurnId: 'turn-1', at: 2 }] };
+    mockChatStore({ chats: [practiceFail], activeChatId: 's1', activeChat: practiceFail, retryAllowed: true, ask: askMock });
+    renderToStaticMarkup(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    retries.at(-1)?.();
+    expect(askMock).toHaveBeenCalledWith('My answer: yes', 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: 'turn-1' });
+    const normalFail = { ...base, messages: [{ id: 'm3', role: 'student' as const, text: 'What is force?', at: 3 }] };
+    mockChatStore({ chats: [normalFail], activeChatId: 's1', activeChat: normalFail, retryAllowed: true, ask: askMock });
+    renderToStaticMarkup(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    retries.at(-1)?.();
+    expect(askMock).toHaveBeenLastCalledWith('What is force?');
+  });
+});
+
+describe('ChatPage after switching to "I\'m in" (#34)', () => {
+  const render = (state: unknown) => {
+    mockChatStore();
+    mockProfileStore({ activeProfile: mockProfile, profiles: [mockProfile], hasProfiles: true });
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state }]}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+  };
+
+  it('opens My Preferences when the Privacy page sends the student here to be asked', () => {
+    expect(render(OPEN_ABOUT_ME)).toContain('id="my-preferences"');
+  });
+
+  it('opens the chat as usual otherwise', () => {
+    expect(render(null)).not.toContain('id="my-preferences"');
   });
 });

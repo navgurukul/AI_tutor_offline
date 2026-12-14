@@ -90,7 +90,7 @@
   z-index: 3;
 }
 
-.brand svg {
+.brand img {
   width: var(--icon-24);
   height: var(--icon-24);
 }

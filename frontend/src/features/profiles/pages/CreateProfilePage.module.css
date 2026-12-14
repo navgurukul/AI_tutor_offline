@@ -1,6 +1,6 @@
 /* The profile steps (MOTION.md 5.2): no card. The mascot rises from the
-   bottom of the window with Next on its body; the step's furniture sits
-   above it. Positions on the mascot use the stage's fit, the size the
+   bottom of the window; each step's choice sits above it, with Next under
+   the choice. Positions on the mascot use the stage's fit, the size the
    design frame (1366 × 768) is drawn at, so they follow the mascot. */
 .onboarding {
   --stage-fit: clamp(0.75, min(100vw / 1366, 100vh / 768), 1.25);
@@ -64,6 +64,8 @@
   flex-direction: column;
   align-items: center;
   flex-shrink: 0;
+  /* Level with the middle of the back button beside it. */
+  margin-top: calc((var(--size-48) - var(--space-s)) / 2);
 }
 
 .pips {
@@ -143,12 +145,20 @@
   /* Notice: no position: relative so .next anchors to .onboarding */
 }
 
+/* A step's choice with Next under it. */
+.stepColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 3;
+}
+
 /* Step 1: five by two, each avatar popping in */
 .animals {
   display: grid;
   grid-template-columns: repeat(5, calc(var(--size-96) + var(--space-s)));
   gap: var(--space-xl) var(--space-3xl);
-  margin-top: var(--space-5xl);
+  margin-top: var(--space-2xl);
   z-index: 3;
 }
 
@@ -167,14 +177,12 @@
   visibility: hidden;
 }
 
-/* Step 2: Name Input */
+/* Step 2: Name Input, with Next under the box and centred on it */
 .nameStep {
   display: flex;
-  flex: 1;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  margin-bottom: calc(323px * var(--stage-fit, 1));
+  margin-top: var(--space-6xl);
   z-index: 3;
 }
 
@@ -208,6 +216,11 @@
   animation: appear var(--t-fade) var(--ease-ui) 120ms both;
 }
 
+/* 40px under the caption, less the step's own gap. */
+.classStep .next {
+  margin-top: calc(var(--space-4xl) - var(--space-l));
+}
+
 .classes {
   display: flex;
   justify-content: center;
@@ -217,83 +230,84 @@
   flex-wrap: nowrap;
 }
 
-/* Step 4: Personalization preferences - scrollable container with bottom mascot clearance */
-/* Before we start: the privacy points scroll in their box; the choice under them stays in view,
-   and the whole step ends above the mascot and the seated avatar, as the other steps do. */
+/* Before we start: the four points two by two, the full policy in a modal, and the choice,
+   which goes on by itself. Nothing scrolls: the mascot sinks out of the way instead. */
+/* Kept clear of the mascot at its lowest. On a short screen or a big zoom the points scroll, with
+   no bar, fading out above the choice, which always shows. */
 .privacyStep {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
-  gap: var(--space-s);
-  flex: 1;
+  gap: var(--space-m);
   width: 100%;
-  max-width: 672px;
+  max-width: 880px;
   min-height: 0;
-  margin-bottom: calc(300px * var(--stage-fit, 1));
+  margin-bottom: var(--sink-floor, 0px);
   z-index: 3;
   text-align: left;
+  animation: appear var(--t-fade) var(--ease-ui) 120ms both;
 }
 
 .privacyScroll {
-  flex: 1 1 auto;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-m);
   min-height: 0;
+  padding: var(--space-xs) var(--space-xs) var(--space-l);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding-right: var(--space-xs);
-  /* The bottom edge fades, so it is clear there is more to scroll. */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
-  padding-bottom: 32px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-l)), transparent);
 }
 
-/* Compact points in the wizard: all four fit on most screens. */
-.privacyScroll ul {
-  gap: var(--space-s);
-}
-
-.privacyScroll li {
-  padding: var(--space-s) var(--space-m);
-}
-
-.privacyChoices {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-s);
-  flex: none;
-}
-
-.privacyNote {
-  flex: none;
-  margin: 0;
-  text-align: center;
-}
-
-.preferencesStep {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  flex: 1;
-  width: 100%;
-  max-width: 672px;
-  min-height: 0;
-  overflow: hidden;
-  z-index: 3;
-  animation: appear var(--t-fade) var(--ease-ui) 120ms both;
-}
-
-/* What they enjoy, how to explain: chips that wrap, above the mascot. */
+/* Tell me about you: how to explain, then what they enjoy, two groups to a row, with Skip and
+   Start Learning 40px under the last line. Only on a short screen does the list scroll, with no
+   bar, fading out above the buttons; the margin keeps it clear of the mascot at its lowest. */
 .aboutStep {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-l);
-  width: min(100%, 720px);
-  margin-top: var(--space-2xl);
-  margin-bottom: calc(300px * var(--stage-fit, 1));
+  align-items: stretch;
+  width: 100%;
+  max-width: 960px;
+  min-height: 0;
+  margin-bottom: var(--sink-floor, 0px);
   z-index: 3;
   animation: appear var(--t-fade) var(--ease-ui) 120ms both;
+}
+
+.aboutScroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-xl);
+  min-height: 0;
+  /* The 40px at the bottom is the gap to the buttons, and where a scrolling list fades out. */
+  padding: var(--space-l) var(--space-xs) 40px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-l), #000 calc(100% - 40px), transparent);
+}
+
+.privacyScroll::-webkit-scrollbar,
+.aboutScroll::-webkit-scrollbar {
+  display: none;
+}
+
+.aboutGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: var(--space-xl) var(--space-3xl);
+}
+
+.aboutActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-l);
 }
 
 .helper {
@@ -303,31 +317,28 @@
   font-size: var(--caption-size);
 }
 
-/* ---------- Next, on the mascot's body ---------- */
+/* ---------- Next, under the step's choice ---------- */
 .next {
-  position: absolute;
-  bottom: calc(40px * var(--stage-fit, 1));
-  left: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-s);
-  min-width: calc(var(--size-112) * 1.8);
+  min-width: calc(var(--size-112) * 1.6);
   height: var(--size-48);
+  margin-top: var(--space-4xl);
   padding: 0 var(--space-2xl);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--on-dark-faint);
-  color: var(--on-dark-strong);
+  background: var(--purple);
+  color: var(--white);
   font-family: var(--font-text);
   font-size: var(--body-strong-size, 16px);
   line-height: 1.15;
   font-weight: var(--weight-bold);
-  translate: -50% 0;
-  transform: scale(0.94);
+  opacity: 0.4;
+  transform: scale(0.96);
   animation: rise 300ms var(--ease-ui) var(--next-delay, 0ms) backwards;
-  transition: transform 380ms var(--spring-pop), background-color 150ms var(--ease-ui), color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
-  z-index: 11;
+  transition: transform 380ms var(--spring-pop), opacity 150ms var(--ease-ui), background-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
   cursor: pointer;
 }
 
@@ -337,14 +348,13 @@
 }
 
 .nextOn {
-  background: var(--white);
-  color: var(--purple-deep);
-  box-shadow: var(--shadow-3);
+  opacity: 1;
+  box-shadow: var(--shadow-2);
   transform: none;
 }
 
 .nextOn:hover {
-  background: var(--purple-tint);
+  background: var(--purple-dark);
 }
 
 .nextOn:active {
@@ -353,10 +363,6 @@
 
 .next:disabled {
   cursor: default;
-}
-
-.next:focus-visible {
-  outline-color: var(--white);
 }
 
 /* Speech bubble */
@@ -380,6 +386,17 @@
   pointer-events: none;
   overflow: visible;
   z-index: 10;
+  transition: transform 650ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
+}
+
+/* The avatar step: a little lower, as no avatar sits on it yet, so Next stays clear of its tufts. */
+.mascotDown {
+  transform: translate(-50%, 18%);
+}
+
+/* Before we start and Tell me about you: sunk by --mascot-sink, measured to clear the step. */
+.mascotSunk {
+  transform: translate(-50%, var(--mascot-sink, 0px));
 }
 
 .mascotImg {
@@ -508,7 +525,7 @@
   }
   .animals {
     gap: var(--space-m) var(--space-xl);
-    margin-top: var(--space-3xl);
+    margin-top: var(--space-l);
   }
   .classStep {
     margin-top: var(--space-2xl);

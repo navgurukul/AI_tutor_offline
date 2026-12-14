@@ -1,13 +1,13 @@
-; AI Tutor: the Windows installer for test builds. Needs Inno Setup 6.6 or later.
+; MITRA: the Windows installer. Needs Inno Setup 6.6 or later.
 ;
 ; It installs for the signed-in Windows user only, and never asks for administrator rights: the
 ; program goes in %LOCALAPPDATA%\Programs\AITutor-Test, and the students' data, the logs and the
 ; models in %LOCALAPPDATA%\AITutor-Test. It carries the program and the textbook library, not the
-; models: the AI Tutor downloads those (about 2.5 GB) the first time it starts, and carries on
+; models: MITRA downloads those (about 2.5 GB) the first time it starts, and carries on
 ; where it stopped if the download is interrupted (launcher\aitutor_models.py).
 ;
 ; One screen: what this laptop has, an optional school ID, and Install. Setup then copies the
-; program, checks that the bundled Python and Ollama really run, and opens the AI Tutor. A script
+; program, checks that the bundled Python and Ollama really run, and opens MITRA. A script
 ; can run it with no screens at all, and no UAC prompt:
 ;   AITutor-Setup-<version>-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 ;     [/SITEID=MH-PUNE-042] [/DOWNLOADMODELS=yes] [/LOG=C:\path\setup.log]
@@ -15,8 +15,8 @@
 ; code is 0 when the install and its check passed, 9 when the check failed, and Inno's own
 ; otherwise (1 to 8).
 ;
-; Test builds install beside the earlier AI Tutor (the POC), which owns C:\Program Files\AITutor,
-; C:\ProgramData\AITutor and the "AI Tutor" shortcuts, and never touch them. /DLite builds the
+; It installs beside the earlier AI Tutor (the POC), which owns C:\Program Files\AITutor,
+; C:\ProgramData\AITutor and the "AI Tutor" shortcuts, and never touches them. /DLite builds the
 ; lite variant: no Ollama or chat model of its own. It uses the POC's, or wherever the tester
 ; browses to, and copies in an E5 it finds rather than downloading it.
 ;
@@ -76,12 +76,14 @@
 #endif
 
 #define InstallName "AITutor-Test"
-#define ShortcutName "AI Tutor (test build)"
+; What students see. InstallName, and so the folders, stays, so upgrades keep their data.
+#define ShortcutName "MITRA"
+#define AppTitle "MITRA: My Interactive Tutor, Runs Anywhere"
 #ifdef Lite
-  #define DisplayName "AI Tutor (test build, lite)"
+  #define DisplayName AppTitle + " (lite)"
   #define VariantSuffix "-lite"
 #else
-  #define DisplayName "AI Tutor (test build)"
+  #define DisplayName AppTitle
   #define VariantSuffix ""
 #endif
 
@@ -121,7 +123,7 @@ RestartApplications=no
 ShowLanguageDialog=no
 
 [Dirs]
-; Everything the AI Tutor writes: the students' books, profiles and chats, the logs, and the
+; Everything MITRA writes: the students' books, profiles and chats, the logs, and the
 ; models the first start downloads. Kept when the program is replaced or removed.
 Name: "{localappdata}\{#InstallName}"; Flags: uninsneveruninstall
 Name: "{localappdata}\{#InstallName}\data"; Flags: uninsneveruninstall
@@ -131,6 +133,10 @@ Name: "{localappdata}\{#InstallName}\models"; Flags: uninsneveruninstall
 Name: "{localappdata}\{#InstallName}\config"; Flags: uninsneveruninstall
 
 [InstallDelete]
+; The shortcuts builds before MITRA made: Setup makes its own, under the new name.
+Type: files; Name: "{autoprograms}\AI Tutor (test build).lnk"
+Type: files; Name: "{autoprograms}\AI Tutor (test build) Logs.lnk"
+Type: files; Name: "{autodesktop}\AI Tutor (test build).lnk"
 ; An upgrade replaces the program whole, so no file from an older build lingers.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\ollama"
@@ -159,7 +165,7 @@ Source: "{#Payload}\library\user-library.db"; DestDir: "{localappdata}\{#Install
 [Icons]
 Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
 Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
-Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: "-m ai_tutor.api.telemetry.viewer --log-dir ""{localappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Open the AI Tutor's logs, for support"
+Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: "-m ai_tutor.api.telemetry.viewer --log-dir ""{localappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Open MITRA's logs, for support"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -203,7 +209,7 @@ var
   OllamaExeNote, OllamaModelsNote, E5DirNote: TNewStaticText;
 #endif
 
-{ Where everything the AI Tutor writes lives, the models it downloads among it. }
+{ Where everything MITRA writes lives, the models it downloads among it. }
 function DataDir: String;
 begin
   Result := ExpandConstant('{localappdata}\{#InstallName}');
@@ -298,7 +304,7 @@ begin
   Result := CompareText(Clean(A), Clean(B)) = 0;
 end;
 
-{ Setup replaces the test build's own folder, so the Ollama a lite install uses cannot live there. }
+{ Setup replaces its own folder, so the Ollama a lite install uses cannot live there. }
 function InsideApp(Path: String): Boolean;
 begin
   Result := Pos(Lowercase(AddBackslash(ExpandConstant('{userpf}\{#InstallName}'))),
@@ -358,7 +364,7 @@ begin
     Result := 'A different E5 model';
 end;
 
-{ Where the AI Tutor looks for E5, and so where Setup copies the tester's. }
+{ Where MITRA looks for E5, and so where Setup copies the tester's. }
 function E5Target: String;
 begin
   Result := DataDir + '\models\embeddings\e5-small';
@@ -396,7 +402,7 @@ begin
   begin
     E5DirMark.Caption := #$2193;
     E5DirMark.Font.Color := $808080;
-    E5DirNote.Caption := Problem + '. The AI Tutor downloads it the first time it starts.';
+    E5DirNote.Caption := Problem + '. MITRA downloads it the first time it starts.';
   end;
 end;
 
@@ -503,7 +509,7 @@ begin
     Result := Name + ': ' + Problem + #13#10;
 end;
 
-{ Copies the tester's E5 to where the AI Tutor looks for it. The first start checks each file's
+{ Copies the tester's E5 to where MITRA looks for it. The first start checks each file's
   SHA-256 and keeps it, so it is not downloaded; a copy cut short is downloaded instead. }
 procedure CopyE5;
 var
@@ -580,7 +586,7 @@ begin
 #else
   StartPage := CreateCustomPage(AfterID, 'Install {#DisplayName}',
     'Ask questions about your textbooks, by voice or text. Everything runs on this laptop: ' +
-    'after its first start, the AI Tutor works without internet.');
+    'after its first start, MITRA works without internet.');
 #endif
 
   Heading := AddLabel(StartPage, 0, 'This laptop');
@@ -596,12 +602,12 @@ begin
   Top := AddLibraryChoice(Top);
 #endif
   Top := AddCheck(Top, True, 'AI models: ' + GB({#ModelsMB}) + ' to download, once, the first ' +
-    'time the AI Tutor starts. It needs internet then, and carries on if it is interrupted.');
+    'time MITRA starts. It needs internet then, and carries on if it is interrupted.');
 #if LlmGateway != ""
   { Privacy: say before installing where questions go when there is internet (D2). }
   Top := AddNotice(Top, 'Online answers: when this laptop has internet, students'' questions, ' +
     'with the textbook passages they need, go through NavGurukul''s server to DeepSeek, an AI ' +
-    'service. Without internet, the AI Tutor answers on this laptop.');
+    'service. Without internet, MITRA answers on this laptop.');
 #endif
 
   SiteLabel := AddLabel(StartPage, Top + ScaleY(10), 'School or site ID (optional)');
@@ -612,9 +618,9 @@ begin
   SiteIdEdit.MaxLength := 40;
   SiteIdEdit.Text := ExpandConstant('{param:SITEID|' + GetPreviousData('SiteId', '') + '}');
   Note := AddLabel(StartPage, SiteIdEdit.Top + SiteIdEdit.Height + ScaleY(18),
-    'Test build {#AppVersion} ({#BuildId}), for internal testing. It installs for this Windows ' +
+    'Version {#AppVersion} ({#BuildId}). It installs for this Windows ' +
     'user only, beside the earlier AI Tutor, and leaves that unchanged. When Setup finishes, ' +
-    'the AI Tutor opens by itself.');
+    'MITRA opens by itself.');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -675,13 +681,13 @@ begin
   end
   else if (FreeMB >= 0) and (FreeMB < NeededMB) then
   begin
-    SuppressibleMsgBox('The AI Tutor and its models need ' + GB(NeededMB) + ' free on drive ' +
+    SuppressibleMsgBox('MITRA and its models need ' + GB(NeededMB) + ' free on drive ' +
       ExtractFileDrive(DataDir) + ', and this laptop has ' + GB(FreeMB) +
       '. Free some space, then run Setup again.', mbError, MB_OK, IDOK);
     Result := False;
   end
   else if (RamMB > 0) and (RamMB < RecommendedRamMB) then
-    Result := SuppressibleMsgBox('This laptop has ' + GB(RamMB) + ' of memory. The AI Tutor ' +
+    Result := SuppressibleMsgBox('This laptop has ' + GB(RamMB) + ' of memory. MITRA ' +
       'needs 8 GB and will be very slow, or fail, with less.' + #13#10#13#10 + 'Install anyway?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
 end;
@@ -751,20 +757,20 @@ begin
     Log('register exit code ' + IntToStr(ResultCode));
 #endif
 
-    WizardForm.StatusLabel.Caption := 'Checking that the AI Tutor runs. This can take a minute...';
+    WizardForm.StatusLabel.Caption := 'Checking that MITRA runs. This can take a minute...';
     CheckPassed := Exec(App + '\python\python.exe',
       AddQuotes(App + '\launcher\aitutor_launcher.py') + ' --check', App, SW_HIDE,
       ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
     Log('install check exit code ' + IntToStr(ResultCode));
     if not CheckPassed then
-      SuppressibleMsgBox('The AI Tutor was installed, but its check failed, so it may not ' +
+      SuppressibleMsgBox('MITRA was installed, but its check failed, so it may not ' +
         'start.' + #13#10#13#10 + 'Send this file to support: ' +
         DataDir + '\logs\launcher.log', mbError, MB_OK, IDOK);
   end
   else if (CurStep = ssDone) and CheckPassed then
   begin
     if not WizardSilent then
-      { The AI Tutor downloads its models itself, with a window that shows how far it got. }
+      { MITRA downloads its models itself, with a window that shows how far it got. }
       ExecAsOriginalUser(App + '\python\pythonw.exe',
         AddQuotes(App + '\launcher\aitutor_launcher.py'), App, SW_SHOWNORMAL, ewNoWait, ResultCode)
     else if CompareText(ExpandConstant('{param:DOWNLOADMODELS|no}'), 'yes') = 0 then
@@ -791,7 +797,7 @@ begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
     if MsgBox('Also delete the books students added, their profiles and chat history, the logs, ' +
       'and the downloaded AI models?' + #13#10#13#10 +
-      'Keep them if the AI Tutor will be installed again: it then needs no download.',
+      'Keep them if MITRA will be installed again: it then needs no download.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{localappdata}\{#InstallName}'), True, True, True);
 end;

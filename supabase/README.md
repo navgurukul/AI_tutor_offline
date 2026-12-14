@@ -16,7 +16,8 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 |---|---|
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, and the `tutor_usage_last_30_days` view |
+| `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set and contract (`tutor_prompt_active`), 304 when the laptop already has it, `{"version": null}` when none is live |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -40,6 +41,7 @@ supabase db push                                    # creates the tables
 supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
 supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
 supabase functions deploy tutor-llm
+supabase functions deploy tutor-prompt
 ```
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
@@ -52,13 +54,14 @@ The same, without the CLI:
 1. **Tables.** SQL Editor → New query → paste all of
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
    `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
-   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`).
+   `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`, then
+   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
-   for `tutor-llm` with `functions/tutor-llm/index.ts`. The names must be exactly these: they
-   are the laptops' URLs.
-4. **JWT verification off, for both functions.** Open each function → Details → turn off
+   for `tutor-llm` with `functions/tutor-llm/index.ts`, and for `tutor-prompt` with
+   `functions/tutor-prompt/index.ts`. The names must be exactly these: they are the laptops' URLs.
+4. **JWT verification off, for all three functions.** Open each function → Details → turn off
    "Enforce JWT verification" (or "Verify JWT") → save. Laptops send their own token, not a
    Supabase JWT, so with it on every request is refused with 401.
 
@@ -87,8 +90,8 @@ The limits are in the Table Editor, and take effect on the next question; no red
 | `tutor_settings` | `global_daily_token_limit` | 5,000,000 | All laptops together, per UTC day |
 | `tutor_settings` | `max_new_devices_per_hour` | 30 | New registrations per hour |
 | `tutor_settings` | `default_daily_token_limit` | 200,000 | A new laptop's daily limit |
-| `tutor_settings` | `max_questions_per_minute` | 6 | Questions one laptop may ask per minute |
-| `tutor_settings` | `max_open_answers_per_device` | 2 | Answers of one laptop streaming at once |
+| `tutor_settings` | `max_questions_per_minute` | 20 | Calls one laptop may make per minute. A question makes up to 5 (answer, two for its answer key, Ask next, memory), so 3 questions a minute fit |
+| `tutor_settings` | `max_open_answers_per_device` | 5 | Calls of one laptop streaming at once: a question's extras start together as its answer ends |
 | `tutor_settings` | `open_answer_seconds` | 120 | How long an answer whose end was never heard counts as streaming |
 | `tutor_devices` | `daily_token_limit` | from the above | One laptop's daily limit |
 
@@ -137,6 +140,90 @@ order by day desc, event;
 `output_refused` counts answers DeepSeek stopped part-way (`finish_reason` of `content_filter`).
 DeepSeek has default checks of its own, so it can happen with `safety_check_level` off, and more
 often with it on.
+
+## Online prompt
+
+The fixed text of the online (DeepSeek) prompt lives in `tutor_prompt_versions`, so its wording
+can change without a new installer. Laptops fetch the live version from `tutor-prompt` when the
+backend starts and every 6 hours (15 minutes after a failure), in the background, so no question
+waits for it (`backend/src/ai_tutor/tutor/remote_prompts.py`).
+
+**What is stored:** every file of the online template set
+(`backend/src/ai_tutor/tutor/templates/deepseek-v2/`). That is the order of the parts
+(`modules.txt`), the parts (`core`, `guardrails`, `teaching`, `app_block`, `class`), the six reply
+types (`interactions/*.txt`) and the per-question layout (`context.txt`). What fills it for each
+question (class, excerpts, conversation, the student's profile) stays on the laptop. The offline
+(Ollama) prompt is never here: without internet there is nothing to fetch. `safety_preamble` in
+`tutor_settings` stays as it is, put first by `tutor-llm` whatever the laptop sends.
+
+**Which prompt an online answer uses:** the fetched version once it passes every check, else the
+last one that did (kept in the laptop's data folder as `prompts/deepseek-v2.json`), else the set
+bundled in the app, as before. A laptop refuses a version, and keeps what it has, when:
+- its `sha256` does not match its text, for example after the row was edited by hand;
+- it is for another contract or template set;
+- it names a `{field}` the app does not fill, or has a brace that breaks a prompt;
+- it lacks a reply type, or a marker the app reads from replies (`<<<APP`, `<<<SUPPORT>>>`).
+`template_set` in the laptop's turn log shows the version used, such as `deepseek-v2@v3`.
+
+**Contract.** `PROMPT_CONTRACT` in `remote_prompts.py` (now 1) is what the app can fill and read.
+A wording change keeps the contract and reaches every laptop. A change that needs new app code
+(a new field, reply type or marker) is published under the next contract, which only laptops
+with that app get. Older laptops keep the newest version of their own contract.
+
+### Publishing a version
+
+Version 1 is the text bundled in the app (`templates/deepseek-v2/`). Change the text in Git first,
+so the repository and this table hold the same words, run the evals, then publish it with the
+service role key (Dashboard > Project Settings > API keys), kept in your shell only:
+
+```bash
+export SUPABASE_URL=https://<project-ref>.supabase.co
+export SUPABASE_SERVICE_ROLE_KEY=...
+cd backend
+
+uv run python -m ai_tutor.tools.publish_prompt status       # versions, and which one is live
+uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "Shorter teaching rules"
+uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # make it live
+```
+
+`publish` adds the folder's text as the next version number, and adds nothing when the newest
+version already holds the same text. `publish ... --activate` adds it and makes it live in one
+step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+
+Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
+
+```bash
+uv run python -m ai_tutor.tools.prompt_to_sql deepseek-v2 --version 2 --activate \
+    --notes "Shorter teaching rules" > /tmp/prompt-v2.sql
+```
+
+It is safe to run twice. Using a version number that already holds other text stops with an
+error.
+
+A version is never edited (a trigger refuses it; only `notes` may change). To change the
+wording, add the next version.
+
+### Switching versions and going back
+
+`publish_prompt activate deepseek-v2 1` goes back to version 1, and `publish_prompt off
+deepseek-v2` sends laptops back to the prompt bundled in their app. The same in SQL:
+
+```sql
+-- Which version is live, and what exists
+select * from tutor_prompt_active;
+select template_set, version, contract, sha256, notes, created_at
+  from tutor_prompt_versions order by template_set, version;
+
+-- Make another stored version live, such as going back to 1
+update tutor_prompt_active set version = 1
+  where template_set = 'deepseek-v2' and contract = 1;
+
+-- Back to the prompt bundled in each laptop's app
+delete from tutor_prompt_active where template_set = 'deepseek-v2' and contract = 1;
+```
+
+`tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
+urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.
 
 ## Usage
 

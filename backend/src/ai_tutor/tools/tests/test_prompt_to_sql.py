@@ -1,0 +1,55 @@
+"""The seed SQL holds exactly the bundled text, under the sha256 the laptop checks."""
+
+import json
+import re
+
+import pytest
+
+from ai_tutor.common.profile import ProfileError
+from ai_tutor.tools.prompt_to_sql import _dollar_tag, build_sql, main
+from ai_tutor.tutor.prompts import PromptParts
+
+
+def _quoted(sql: str) -> list[str]:
+    return [m.group(2) for m in re.finditer(r"(\$prompt\d*\$)(.*?)\1", sql, re.DOTALL)]
+
+
+def test_the_sql_holds_the_bundled_text_and_its_sha256() -> None:
+    sql = build_sql("deepseek-v2", 1, notes="First version")
+    parts = PromptParts.read("deepseek-v2")
+
+    parts_json, context, interactions_json, notes = _quoted(sql)
+    stored = PromptParts.from_json({
+        "modules": list(parts.modules),
+        "parts": json.loads(parts_json),
+        "context": context,
+        "interactions": json.loads(interactions_json),
+    })
+    assert stored == parts
+    assert f"'{parts.sha256()}'" in sql
+    assert notes == "First version"
+    assert "on conflict (template_set, version) do nothing" in sql
+    assert "tutor_prompt_active" not in sql
+
+
+def test_activate_points_laptops_at_the_version() -> None:
+    sql = build_sql("deepseek-v2", 7, activate=True)
+    assert "insert into public.tutor_prompt_active" in sql
+    assert "values ('deepseek-v2', 1, 7)" in sql
+
+
+def test_a_set_without_modules_is_not_written() -> None:
+    with pytest.raises(ProfileError):
+        build_sql("poc-v1", 1)
+
+
+def test_the_dollar_tag_never_appears_in_the_text() -> None:
+    assert _dollar_tag("plain") == "$prompt$"
+    assert _dollar_tag("has $prompt$ and $prompt1$") == "$prompt2$"
+
+
+def test_the_command_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["deepseek-v2", "--version", "1", "--activate"]) == 0
+    assert capsys.readouterr().out.startswith("-- Online prompt deepseek-v2 version 1")
+    assert main(["no-such-set", "--version", "1"]) == 1
+    assert "Not written" in capsys.readouterr().err

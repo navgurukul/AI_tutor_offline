@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.tutor-enroll]
 verify_jwt = false
+
+[functions.tutor-prompt]
+verify_jwt = false

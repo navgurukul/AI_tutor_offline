@@ -8,15 +8,22 @@ never stored:
     export SUPABASE_SERVICE_ROLE_KEY=...        # Dashboard > Project Settings > API keys
     cd backend
 
-    uv run python -m ai_tutor.tools.publish_prompt status
-    uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "..."  # adds it
+    uv run python -m ai_tutor.tools.publish_prompt status   # is templates/ the live dev text?
     uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "..." --activate
     uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 1   # live, or roll back
     uv run python -m ai_tutor.tools.publish_prompt off deepseek-v2          # bundled prompt again
 
-Each version belongs to a channel (#79): `dev`, stored by a developer to try a change, or `prod`,
-which laptops get unless they ask for dev. `publish` and `off` take --channel (default prod);
-`activate` uses the version's own channel.
+Each version belongs to a channel (#79). `dev` is a developer's: `publish` and `off` use it
+unless told --channel prod, and a developer's checkout asks for it. `prod` is what installed apps
+get, and is written by GitHub Actions from main; anywhere else it needs --allow-prod, for an
+urgent roll back. `activate` uses the version's own channel.
+
+Is the prompt in this checkout the live dev text? `check` answers with a laptop's gateway token
+(tut_..., from tutor-enroll) instead of the service role key, as laptops fetch it:
+
+    export SUPABASE_URL=https://<project-ref>.supabase.co
+    export AITUTOR_GATEWAY_TOKEN=tut_...
+    uv run python -m ai_tutor.tools.publish_prompt check     # exit 3: publish needed
 
 `publish` reads backend/src/ai_tutor/tutor/templates/<set>/ through the app's own loader and
 checks, and adds it as the next version. When the newest stored version already holds the same
@@ -35,12 +42,19 @@ import httpx
 
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.tutor.prompts import PromptParts, TemplateSet
-from ai_tutor.tutor.remote_prompts import PROMPT_CONTRACT, PromptRejected, check_buildable
+from ai_tutor.tutor.remote_prompts import (
+    PROMPT_CONTRACT,
+    PromptRejected,
+    check_buildable,
+    prompt_url,
+)
 
 VERSIONS = "tutor_prompt_versions"
 ACTIVE = "tutor_prompt_active"
 CHANNELS = ("dev", "prod")
-DEFAULT_CHANNEL = "prod"
+DEFAULT_CHANNEL = "dev"
+PUBLISH_NEEDED = 3  # check's and status's exit code when the live dev text is not the folder's
+COMPARED_WITH = "Compared with templates/ in this checkout: pull the latest dev first."
 
 
 class PublishError(RuntimeError):
@@ -143,8 +157,10 @@ def publish(
     contract: int = PROMPT_CONTRACT,
     channel: str = DEFAULT_CHANNEL,
     dry_run: bool = False,
+    allow_prod: bool = False,
 ) -> str:
     _check_channel(channel)
+    _check_prod(channel, allow_prod)
     parts = bundled_parts(template_set)
     sha = parts.sha256()
     stored = gateway.versions(template_set)
@@ -184,11 +200,13 @@ def publish(
 
 
 def activate(
-    gateway: Gateway, template_set: str, version: int, *, dry_run: bool = False
+    gateway: Gateway, template_set: str, version: int, *, dry_run: bool = False,
+    allow_prod: bool = False,
 ) -> str:
     rows = [row for row in gateway.versions(template_set) if row["version"] == version]
     if not rows:
         raise PublishError(f"{template_set} has no version {version}; see `status`.")
+    _check_prod(_channel(rows[0]), allow_prod)
     contract = int(rows[0]["contract"])
     return ("[dry run] " if dry_run else "") + _activate(
         gateway, template_set, contract, version, _channel(rows[0]), dry_run=dry_run
@@ -209,9 +227,10 @@ def _activate(
 
 def off(
     gateway: Gateway, template_set: str, contract: int, channel: str = DEFAULT_CHANNEL,
-    *, dry_run: bool = False,
+    *, dry_run: bool = False, allow_prod: bool = False,
 ) -> str:
     _check_channel(channel)
+    _check_prod(channel, allow_prod)
     if not dry_run:
         gateway.clear_active(template_set, contract, channel)
     return ("[dry run] " if dry_run else "") + (
@@ -221,21 +240,154 @@ def off(
 
 
 def status(gateway: Gateway) -> str:
+    """The verdict for each set live on dev for this app's contract, then every stored version."""
+    return status_report(gateway)[0]
+
+
+def status_report(gateway: Gateway) -> tuple[str, bool]:
+    """status()'s text, and whether the live dev text is behind templates/ in this checkout."""
+    active = gateway.active()
     live = {
-        (row["template_set"], row["contract"], _channel(row)): row["version"]
-        for row in gateway.active()
+        (row["template_set"], row["contract"], _channel(row)): row["version"] for row in active
     }
-    lines = ["set           version  contract  channel  live  sha256        created     notes"]
-    for row in gateway.versions():
+    rows = gateway.versions()
+    shas = {(r["template_set"], r["version"]): r["sha256"] for r in rows}
+    sets = sorted({r["template_set"] for r in rows if r["contract"] == PROMPT_CONTRACT})
+    verdicts = [
+        verdict(name, live.get((name, PROMPT_CONTRACT, "dev")),
+                shas.get((name, live.get((name, PROMPT_CONTRACT, "dev")) or 0)))
+        for name in sets
+    ]
+    lines = [v.text for v in verdicts] or [
+        "NOTHING STORED: laptops use the prompt bundled in their app. Nothing to compare."
+    ]
+    for name in sets:
+        prod = live.get((name, PROMPT_CONTRACT, "prod"))
+        lines.append(
+            f"  prod: live v{prod}." if prod is not None
+            else "  prod: nothing live; installed apps use the prompt bundled in them."
+        )
+    lines += ["", "Versions in the gateway:"]
+    lines.append("set           version  contract  channel  live  sha256        created     notes")
+    for row in rows:
         is_live = live.get((row["template_set"], row["contract"], _channel(row))) == row["version"]
         lines.append(
             f"{row['template_set']:<13} {row['version']:>7}  {row['contract']:>8}  "
             f"{_channel(row):<7}  {'yes' if is_live else '':<4}  {row['sha256'][:12]}  "
             f"{str(row['created_at'])[:10]}  {row['notes']}"
         )
-    if len(lines) == 1:
-        lines.append("(no versions yet: laptops use the prompt bundled in their app)")
-    return "\n".join(lines)
+    if not rows:
+        lines.append("(no versions yet)")
+    return "\n".join(lines), any(v.publish_needed for v in verdicts)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    text: str
+    publish_needed: bool
+    asked: str = ""  # check(): which gateway it asked
+
+
+def verdict(template_set: str, version: int | None, live_sha: str | None) -> Verdict:
+    """Whether templates/<set>/ in this checkout is the live dev text (#79). A change to the
+    folder is tried on dev before it is merged: until then the dev version is behind."""
+    publish = (
+        f"  Run: uv run python -m ai_tutor.tools.publish_prompt publish {template_set} "
+        '--notes "what changed" --activate\n'
+        "  (needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY; --dry-run shows what it would do)"
+    )
+    try:
+        folder = PromptParts.read(template_set).sha256()
+    except OSError:
+        return Verdict(
+            f"NOT CHECKED: templates/{template_set} is not in this checkout "
+            f"(live dev is {'v' + str(version) if version else 'none'}).",
+            False,
+        )
+    if version is None:
+        return Verdict(
+            f"PUBLISH NEEDED: no dev version of {template_set} is live, so this code's online "
+            f"prompt can't be tried through the gateway.\n{publish}",
+            True,
+        )
+    if folder == live_sha:
+        return Verdict(
+            f"UP TO DATE: the online prompt ({template_set}) in this code is live dev "
+            f"v{version}. Nothing to publish.",
+            False,
+        )
+    return Verdict(
+        f"PUBLISH NEEDED: templates/{template_set} differs from live dev v{version}, so a "
+        f"checkout through the gateway still gets v{version}.\n{publish}",
+        True,
+    )
+
+
+def check(
+    template_set: str,
+    *,
+    url: str | None = None,
+    token: str | None = None,
+    client: httpx.Client | None = None,
+) -> Verdict:
+    """The verdict from the gateway's tutor-prompt function for dev, with a laptop's own gateway
+    token, as a developer's checkout fetches it: no service role key needed just to look."""
+    asked = "the gateway given"
+    if not (url and token):
+        url, token, asked = _gateway_access()
+    client = client or httpx.Client(timeout=30.0)
+    try:
+        response = client.get(
+            url,
+            params={"set": template_set, "contract": str(PROMPT_CONTRACT), "channel": "dev"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.HTTPError as error:
+        reason = type(error).__name__
+        raise PublishError(f"Could not reach the gateway ({reason}): {url}") from error
+    if response.status_code == 401:
+        raise PublishError(
+            "The gateway refused the token: AITUTOR_GATEWAY_TOKEN must be a laptop's gateway "
+            "token (tut_...) from tutor-enroll for this project, not a DeepSeek key."
+        )
+    if response.status_code >= 400:
+        raise PublishError(f"The gateway said {response.status_code}: {response.text[:200]}")
+    body = response.json()
+    found = verdict(template_set, body.get("version"), body.get("sha256"))
+    return Verdict(found.text, found.publish_needed, asked)
+
+
+def _gateway_access() -> tuple[str, str, str]:
+    """The tutor-prompt URL, a gateway token, and where they came from. Only the environment:
+    an installed app's own token asks for prod, which a developer's change is not compared with."""
+    url, token = _prompt_endpoint(), _gateway_token()
+    if url and token:
+        return url, token, f"{url} (from the environment)"
+    raise PublishError(
+        "No gateway to ask. Set both:\n"
+        "  export SUPABASE_URL=https://<project-ref>.supabase.co\n"
+        "  export AITUTOR_GATEWAY_TOKEN=tut_...   # from: curl -s "
+        "$SUPABASE_URL/functions/v1/tutor-enroll "
+        "-d '{\"install_id\":\"dev-<your-name>\",\"label\":\"Dev laptop\"}'"
+    )
+
+
+def _prompt_endpoint() -> str | None:
+    base = os.environ.get("AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL")
+    if base and prompt_url(base):
+        return prompt_url(base)
+    project = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+    return f"{project}/functions/v1/tutor-prompt" if project else None
+
+
+def _gateway_token() -> str | None:
+    """AITUTOR_GATEWAY_TOKEN, else the app's own key when it is a gateway token (on a developer's
+    computer AITUTOR_LLM_API_KEY is often a DeepSeek key, which the gateway refuses)."""
+    token = os.environ.get("AITUTOR_GATEWAY_TOKEN")
+    if token:
+        return token
+    key = os.environ.get("AITUTOR_LLM_API_KEY") or ""
+    return key if key.startswith("tut_") else None
 
 
 def _channel(row: dict[str, Any]) -> str:
@@ -248,11 +400,34 @@ def _check_channel(channel: str) -> None:
         raise PublishError(f"channel: expected dev or prod, not {channel!r}")
 
 
-def main(argv: Sequence[str] | None = None, gateway: Gateway | None = None) -> int:
+def _check_prod(channel: str, allow_prod: bool) -> None:
+    """Prod is written by GitHub Actions from main (#79); by hand only with --allow-prod, for an
+    urgent roll back, so nobody changes what students get by mistake."""
+    if channel == "prod" and not allow_prod and os.environ.get("GITHUB_ACTIONS") != "true":
+        raise PublishError(
+            "prod is written by GitHub Actions from main. To change it by hand (an urgent roll "
+            "back), add --allow-prod."
+        )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    gateway: Gateway | None = None,
+    prompt_client: httpx.Client | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--dry-run", action="store_true", help="show what it would do")
+    parser.add_argument(
+        "--allow-prod", action="store_true",
+        help="change prod by hand (GitHub Actions writes it from main): an urgent roll back",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("status", help="list the versions and which one is live")
+    chk = commands.add_parser(
+        "check",
+        help="is the prompt in this code the live dev text? (a gateway token is enough)",
+    )
+    chk.add_argument("template_set", nargs="?", default="deepseek-v2")
+    commands.add_parser("status", help="the same answer, and every stored version")
     pub = commands.add_parser("publish", help="add the template folder as the next version")
     pub.add_argument("template_set")
     pub.add_argument("--notes", required=True, help="what changed, kept with the version")
@@ -269,19 +444,30 @@ def main(argv: Sequence[str] | None = None, gateway: Gateway | None = None) -> i
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "check":
+            found = check(args.template_set, client=prompt_client)
+            print(f"{found.text}\n\nAsked: {found.asked}\n{COMPARED_WITH}")
+            return PUBLISH_NEEDED if found.publish_needed else 0
         gateway = gateway or Gateway.from_env()
         if args.command == "status":
-            print(status(gateway))
+            text, needed = status_report(gateway)
+            print(f"{text}\n\n{COMPARED_WITH}")
+            return PUBLISH_NEEDED if needed else 0
         elif args.command == "publish":
             print(publish(
                 gateway, args.template_set, notes=args.notes, activate=args.activate,
                 contract=args.contract, channel=args.channel, dry_run=args.dry_run,
+                allow_prod=args.allow_prod,
             ))
         elif args.command == "activate":
-            print(activate(gateway, args.template_set, args.version, dry_run=args.dry_run))
+            print(activate(
+                gateway, args.template_set, args.version, dry_run=args.dry_run,
+                allow_prod=args.allow_prod,
+            ))
         else:
             print(off(
-                gateway, args.template_set, args.contract, args.channel, dry_run=args.dry_run
+                gateway, args.template_set, args.contract, args.channel, dry_run=args.dry_run,
+                allow_prod=args.allow_prod,
             ))
     except (PublishError, ProfileError, PromptRejected, OSError, httpx.HTTPError) as error:
         print(f"Not done: {error}", file=sys.stderr)

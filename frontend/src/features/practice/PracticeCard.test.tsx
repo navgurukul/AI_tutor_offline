@@ -1,7 +1,7 @@
 import { act, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import PracticeCard from './PracticeCard';
+import PracticeCard, { selfCheckNote } from './PracticeCard';
 
 type Listener = (event: unknown) => void;
 
@@ -359,9 +359,8 @@ describe('PracticeCard', () => {
     });
 
     expect(onExplain).toHaveBeenCalledWith('Yes, burning needs oxygen', 'attempt-1');
-    expect(dom.container.textContent).toContain(
-      'Your answer is saved. The tutor is writing the right answer below: compare it with yours.',
-    );
+    // The explanation is written inside the card now (#85), not below it.
+    expect(dom.container.textContent).toContain('Your answer is saved. Writing the right answer here...');
 
     // Even when onExplain appends a follow-up turn and marks this turn non-active, keep it expanded.
     await dom.render(<PracticeCard {...props} isActiveTurn={false} busy={true} />);
@@ -370,11 +369,9 @@ describe('PracticeCard', () => {
     );
     expect(collapseButtonWhilePending).toHaveLength(1);
     expect(collapseButtonWhilePending[0]!.getAttribute('aria-expanded')).toBe('true');
-    expect(dom.container.textContent).toContain(
-      'Your answer is saved. The tutor is writing the right answer below: compare it with yours.',
-    );
+    expect(dom.container.textContent).toContain('Your answer is saved. Writing the right answer here...');
 
-    // Once the explanation finishes below, the card still remains expanded with the student's answer.
+    // Once the explanation finishes, the card still remains expanded with the student's answer.
     await dom.render(<PracticeCard {...props} isActiveTurn={false} busy={false} />);
     expect(dom.container.textContent).toContain('Yes, burning needs oxygen');
     expect(
@@ -383,5 +380,14 @@ describe('PracticeCard', () => {
       )[0]!.getAttribute('aria-expanded'),
     ).toBe('true');
     await dom.unmount();
+  });
+});
+
+describe('selfCheckNote', () => {
+  it('says the answer is saved in My practice only when the attempt was saved', () => {
+    expect(selfCheckNote(true, true)).toContain('saved in My practice');
+    expect(selfCheckNote(false, true)).toContain('Saved in My practice');
+    expect(selfCheckNote(true, false)).not.toMatch(/saved/i);
+    expect(selfCheckNote(false, false)).not.toMatch(/saved/i);
   });
 });

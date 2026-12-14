@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -46,7 +46,8 @@ def _completed_turn(
     turn = PastTurn(
         turn_id=new_id(), session_id=session_id, profile_id=profile_id, seq=0,
         question=question, input_mode="text", subject=session.subject,
-        class_level=session.class_level, model="openai_compat:test", created_at=NOW,
+        class_level=session.class_level, model="openai_compat:test",
+        created_at=datetime.now(UTC) + timedelta(minutes=1),  # after "I'm in"
         status="completed", answer="A tutor answer.",
     )
     SessionService(store).add_turn(turn)

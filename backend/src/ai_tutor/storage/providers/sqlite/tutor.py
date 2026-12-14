@@ -478,6 +478,8 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("turns", "guardrail", "TEXT"),
     # The chunk ids of the pages the answer cites, as JSON (PastTurn.cited); NULL: all of them.
     ("turns", "cited", "TEXT"),
+    # Target practice card turn id when a turn explains a practice answer (PastTurn.practice_turn_id).
+    ("turns", "practice_turn_id", "TEXT"),
     # The privacy points the student answered (StudentProfile.privacy): all three, or none.
     ("profiles", "privacy_version", "TEXT"),
     ("profiles", "privacy_choice", "TEXT"),
@@ -500,7 +502,7 @@ _TURN_COLUMNS = (
     "turn_id, session_id, profile_id, seq, question, input_mode, subject, class_level, status, "
     "answer, finish_reason, error_code, sources, model, prompt_tokens, completion_tokens, "
     "retrieval_ms, prefill_ms, ttft_ms, total_ms, created_at, completed_at, concept_id, "
-    "practice_item_id, guardrail, cited"
+    "practice_item_id, guardrail, cited, practice_turn_id"
 )
 
 
@@ -1257,7 +1259,7 @@ class SqliteTutorStore:
             seq = cast(int, row["turn_count"]) + 1
             turn.seq = seq
             conn.execute(
-                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 26)})",
+                f"INSERT INTO turns ({_TURN_COLUMNS}) VALUES ({', '.join('?' * 27)})",
                 _turn_values(turn),
             )
             conn.execute(
@@ -1822,6 +1824,7 @@ def _turn(row: sqlite3.Row) -> PastTurn:
         practice_item_id=row["practice_item_id"],
         guardrail=row["guardrail"],
         cited=None if row["cited"] is None else tuple(json.loads(row["cited"])),
+        practice_turn_id=row["practice_turn_id"],
     )
 
 
@@ -1833,6 +1836,7 @@ def _turn_values(turn: PastTurn) -> tuple[object, ...]:
         turn.prompt_tokens, turn.completion_tokens, turn.retrieval_ms, turn.prefill_ms,
         turn.ttft_ms, turn.total_ms, _iso(turn.created_at), _iso_or_none(turn.completed_at),
         turn.concept_id, turn.practice_item_id, turn.guardrail, _cited_json(turn.cited),
+        turn.practice_turn_id,
     )
 
 

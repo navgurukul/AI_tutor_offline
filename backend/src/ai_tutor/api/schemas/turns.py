@@ -50,6 +50,11 @@ class TurnCreate(BaseModel):
         description="The student's answer to the practice question of the last answer. The tutor "
         "explains the right answer for them to compare, without saying right or wrong.",
     )
+    practice_turn_id: HexId | None = Field(
+        default=None,
+        description="Turn id of the assistant answer whose practice question the student answered. "
+        "When set with practice_answer, explains that turn's practice question from its pages.",
+    )
 
 
 class Source(BaseModel):
@@ -130,6 +135,10 @@ class Turn(BaseModel):
         default=None,
         description="With guardrail crisis_card, the card to show in place of the answer; with "
         "distress_card, the card to show under it.",
+    )
+    practice_turn_id: HexId | None = Field(
+        default=None,
+        description="Turn id of the answered practice card when this turn explains a practice answer.",
     )
 
 

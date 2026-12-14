@@ -13,6 +13,9 @@ down, a refused token, a row edited by hand, a version this app cannot fill) is 
 current set is kept. Only the gateway saying there is no live version (version null) goes back to
 the bundled set, so removing the row in tutor_prompt_active switches every laptop back.
 
+Each version belongs to a channel (#79): a developer's checkout asks for `dev`, to try a change
+it stored there; an installed app asks for `prod` ([prompts.online] channel in its profile).
+
 The offline (Ollama) prompt never comes from here: without internet there is nothing to fetch.
 """
 
@@ -42,6 +45,8 @@ logger = logging.getLogger(__name__)
 # <<<SUPPORT>>>). Raise it with any change to those, and publish the prompt that needs the change
 # under the new number: laptops with this app keep getting this contract's live version.
 PROMPT_CONTRACT = 1
+
+CHANNELS = ("dev", "prod")
 
 REFRESH_S = 6 * 3600.0  # how often a running backend asks for a newer version
 RETRY_S = 15 * 60.0  # after a failed fetch
@@ -80,15 +85,22 @@ class OnlinePrompts:
         url: str,
         token: str,
         cache_dir: Path,
+        channel: str = "prod",
         client: httpx.AsyncClient | None = None,
         refresh_s: float = REFRESH_S,
         retry_s: float = RETRY_S,
     ) -> None:
+        if channel not in CHANNELS:
+            raise ProfileError(f"prompts.online.channel: expected dev or prod, not {channel!r}")
         self._bundled = bundled
         self._current = bundled
         self._version: int | None = None
         self._url = url
-        self._cache = cache_dir / f"{bundled.name}.json"
+        self._channel = channel
+        # Each channel keeps its own copy, so switching a checkout to prod never starts on dev's.
+        # Prod keeps the name it had before channels, so installed laptops keep their copy.
+        suffix = "" if channel == "prod" else f".{channel}"
+        self._cache = cache_dir / f"{bundled.name}{suffix}.json"
         self._client = client or httpx.AsyncClient(
             timeout=FETCH_TIMEOUT_S,
             headers={"Authorization": f"Bearer {token}", "X-Tutor-App-Version": _APP_VERSION},
@@ -130,6 +142,7 @@ class OnlinePrompts:
                 params={
                     "set": self._bundled.name,
                     "contract": str(PROMPT_CONTRACT),
+                    "channel": self._channel,
                     **({"have": str(self._version)} if self._version is not None else {}),
                 },
             )

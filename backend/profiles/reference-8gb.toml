@@ -84,6 +84,7 @@ template_set = "poc-v1"
 # Ollama keeps poc-v1, short enough for a 2B model on the laptop's CPU to answer quickly.
 [prompts.online]
 template_set = "deepseek-v2"
+channel      = "prod"           # installed apps get the prod version (#79)
 
 [logging]
 level           = "INFO"

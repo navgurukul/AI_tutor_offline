@@ -221,6 +221,13 @@ class ContextSettings:
 @dataclass(frozen=True)
 class PromptSettings:
     template_set: str = "poc-v1"
+    # Which gateway versions an online prompt is fetched from (#79): dev in a developer's
+    # checkout, prod in an installed app. Only [prompts.online] uses it.
+    channel: str = "prod"
+
+    def __post_init__(self) -> None:
+        if self.channel not in ("dev", "prod"):
+            raise ProfileError(f"prompts.channel: expected dev or prod, not {self.channel!r}")
 
 
 @dataclass(frozen=True)

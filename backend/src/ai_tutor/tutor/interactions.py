@@ -95,12 +95,16 @@ def asks_to_revise(message: str) -> bool:
 # …?" and "How do I check myself for anaemia?" are questions (#98), as are "test myself for …"
 # and "examine myself".
 _QUIZ = re.compile(
-    r"\bquiz\s+(?:me|myself|us)\b"
-    # "Test me for my exams", not "test myself for anaemia"
-    r"|\btest\s+(?:me|myself|us)\b"
+    r"\bquiz\s+(?:me|myself)\b"
+    # "Test me for my exams", not "test myself for anaemia". Not "us": "Why do teachers test
+    # us so often?" (review of #104).
+    r"|\btest\s+(?:me|myself)\b"
     r"(?!\s+for\s+(?!(?:my|the|our|an?)\s+(?:exams?|tests?|boards?)\b))"
     r"|\b(?:quiz|test|check|examine)\s+(?:my|our)\s+(?:understanding|knowledge|learning)\b"
-    r"|\bcheck\s+(?:if|whether|how\s+much|how\s+well)\s+i\s+(?:have\s+)?"
+    # Not "check if I know": "Can you check if I know the formula for power is P = VI?" asks for
+    # the check (review of #104). "How much I know" asks for a quiz.
+    r"|\bcheck\s+(?:if|whether)\s+i\s+(?:have\s+)?(?:understood|understand|learnt|learned)\b"
+    r"|\bcheck\s+how\s+(?:much|well)\s+i\s+(?:have\s+)?"
     r"(?:understood|understand|know|learnt|learned)\b"
     r"|\bexamine\s+me\s+on\b"
     r"|\b(?:ask|give|set|provide|send)\s+(?:me|us)\s+(?:with\s+)?"
@@ -123,15 +127,29 @@ _ONE_MORE_WORDS = frozenset(_stems("another one more practice question quiz me p
 # Not a request whatever follows: "Don't quiz me, just explain", "How can I test myself for
 # diabetes?", "How do I check my understanding?" asks for a way, not a quiz.
 _NOT_QUIZ = re.compile(
-    r"\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
+    r"(?<!why\s)\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
     r"(?:(?:you|please|just|ever|again|to)\s+)*(?:quiz|test|check|ask|give)\w*\s+(?:me|us|my)\b"
-    r"|^\s*how\s+(?:do|can|should|would|could|to)\b",
+    r"|^\s*how\s+(?:do|can|should|would|could|to)\b"
+    # "Why do teachers test us so often?", "When will you quiz me?" ask about quizzes.
+    r"|^\s*(?:why(?!\s+(?:don'?t|don’t|not)\s+you)|when|where|who|whom|whose)\b",
     re.IGNORECASE,
 )
 # A claim for the tutor to check: "Check if I understood: light bends towards the normal?",
-# "Test my understanding, is the image virtual?" The student wants it answered.
+# "Test my understanding, is the image virtual?" The student wants it answered. A colon,
+# semicolon, dash or spaced hyphen counts anywhere after the request; a comma only right after
+# it, so a list ("my understanding of acids, bases and salts") and a hyphenated word
+# ("non-renewable") stay in the topic (#105).
+_CHECK_REQUEST = (
+    r"\b(?:check|test)\s+(?:(?:if|whether)\s+i\s+(?:have\s+)?"
+    r"(?:understood|understand|know|got|learnt|learned)"
+    r"|my\s+(?:understanding|knowledge|learning|answer))"
+)
+_CLAIM_WORDS = r"\s*(?:\S+\s+){2,}\S+"
 _CHECK_CLAIM = re.compile(
-    r"\b(?:check|test)\s+(?:if|whether|my)\b[^:,;–-]*[:,;–-]\s*(?:\S+\s+){2,}\S+",
+    rf"{_CHECK_REQUEST}\b[^:;–—]*?(?:[:;–—]|\s-\s){_CLAIM_WORDS}"
+    rf"|{_CHECK_REQUEST}(?:\s+(?:it|this|that|correctly|properly|well|right|fully))*\s*,"
+    # Not what the student says about themselves: "Test my knowledge, I have exams tomorrow".
+    rf"(?!\s*(?:i|i'm|im|i've|my|we|because|since|as|so|please|pls)\b){_CLAIM_WORDS}",
     re.IGNORECASE,
 )
 

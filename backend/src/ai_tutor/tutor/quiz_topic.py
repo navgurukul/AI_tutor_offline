@@ -36,23 +36,28 @@ _REQUEST = re.compile(
 _SENTENCE_END = re.compile(r"[.?!](?=\s|$)|[?!]")
 # A second clause: "on refraction, I have a test tomorrow", "on light and then explain it".
 _CLAUSE = re.compile(
-    r",\s*(?:i|i'm|im|i've|my|we|it|because|since|as|so|then|and\s+then|but|please|pls|plz)\b"
+    r",\s*(?:i|i'm|im|i've|my|we|it|because|since|as|so|then|and\s+then|but|please|pls|plz|"
+    r"is|are|can|could|will|would|ok|okay|right|thanks)\b"
     r"|\s+(?:and\s+then|because|since|so\s+that|but)\b"
     r"|\s+and\s+(?:then\s+)?(?:tell|give|explain|show|check|ask|correct|mark)\b",
     re.IGNORECASE,
 )
-# Words after the topic that are not part of it: "photosynthesis in detail please".
+# Words after the topic that are not part of it: "photosynthesis in detail please", and how
+# well the student understood: "Check if I understood correctly" names no topic (#105).
 _FILLER = re.compile(
     r"(?:\s+(?:in\s+detail|in\s+short|please|pls|plz|now|again|once\s+more|too|as\s+well|"
+    r"correctly|properly|well|right|fully|clearly|completely|enough|"
     r"quickly|thanks|thank\s+you|for\s+me|for\s+(?:my|the|our)\s+(?:exams?|tests?|boards?)|"
     r"for\s+(?:the\s+)?(?:exams?|tests?|boards?)|for\s+class\s+\d+|class\s+\d+|"
     r"(?:from|in|of)\s+(?:the\s+|my\s+|our\s+)?(?:ncert\s+)?(?:text\s*book|book|chapter|lesson)"
     r"(?:\s+\d+)?))+\s*$",
     re.IGNORECASE,
 )
-# A book or chapter in front of the topic: "chapter 10 on light" → "light".
+# A book or chapter in front of the topic: "chapter 10 on light", "the whole chapter of
+# light" → "light" (#105).
 _BOOK = re.compile(
-    r"^(?:the\s+|my\s+|our\s+)?(?:ncert\s+)?(?:text\s*book|book|chapter|lesson|unit)"
+    r"^(?:the\s+|my\s+|our\s+)?(?:(?:whole|entire|full|complete)\s+)?(?:ncert\s+)?"
+    r"(?:text\s*book|book|chapter|lesson|unit)"
     r"(?:\s+(?:no\.?\s*)?\d+)?(?:\s+(?:on|about|of|called|named))?\s*",
     re.IGNORECASE,
 )
@@ -117,10 +122,16 @@ def named_topic(request: str) -> str | None:
     if book and book.end():
         rest = text[book.end():].strip(" ,;:-–")
         if not rest:  # "from the textbook", "on chapter 5"
-            bare = re.fullmatch(r"(?:the\s+)?(?:chapter|lesson)", text, re.IGNORECASE)
+            bare = re.fullmatch(
+                r"(?:the\s+)?(?:(?:whole|entire|full|complete)\s+)?(?:chapter|lesson)",
+                text,
+                re.IGNORECASE,
+            )
             return NO_TOPIC if bare else UNREADABLE
         text = rest
     text = _KIND.sub("", text)
+    if re.fullmatch(r"the|a|an", text, re.IGNORECASE):  # "on the well": "well" was cut
+        return UNREADABLE
     if not text or _POINTS_AT_LESSON.match(text):
         return NO_TOPIC
     text = re.sub(r"^(?:the\s+|a\s+|an\s+|\d+(?:\.\d+)+\s+)", "", text, flags=re.IGNORECASE)

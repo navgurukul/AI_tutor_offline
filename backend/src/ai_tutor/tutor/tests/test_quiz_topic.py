@@ -37,6 +37,24 @@ from ai_tutor.tutor.quiz_topic import NO_TOPIC, UNREADABLE, named_topic
         ("Quiz me on light. I have a test tomorrow.", "light"),
         ("I'm tired of reading, quiz me on light", "light"),
         ("Quizz me on Ohm's law", "ohm's law"),  # misspelt
+        # Issue #105: the chapter is not the topic; a list and a hyphen stay in it.
+        ("Quiz me on the whole chapter of light", "light"),
+        ("Quiz me on the full chapter on electricity", "electricity"),
+        ("Quiz me on the complete chapter of carbon and its compounds", "carbon and its compounds"),
+        ("Quiz me on the whole chapter of life processes in detail", "life processes"),
+        ("Test my understanding of acids, bases and salts", "acids, bases and salts"),
+        (
+            "Can you test my understanding of refraction, reflection and dispersion?",
+            "refraction, reflection and dispersion",
+        ),
+        (
+            "Test my understanding of non-renewable sources of energy",
+            "non-renewable sources of energy",
+        ),
+        ("Check if I understood refraction correctly", "refraction"),
+        ("Check if I understood the chapter on light properly", "light"),
+        ("Quiz me on light, is that ok?", "light"),
+        ("Test me on the right hand thumb rule", "right hand thumb rule"),
     ],
 )
 def test_the_topic_the_student_names(request_: str, topic: str) -> None:
@@ -56,6 +74,14 @@ def test_the_topic_the_student_names(request_: str, topic: str) -> None:
         "Quiz me on the chapter",
         "Quiz me on the whole chapter",
         "Check if I understood",
+        # Issue #105: how well, not what.
+        "Check if I understood correctly.",
+        "Check if I have understood properly?",
+        "Check if I understood well",
+        "Check if I understood right",
+        "Check if I understood it correctly",
+        "Quiz me on the entire lesson",
+        "Quiz me on today's lesson",
     ],
 )
 def test_no_topic_named_or_the_lesson_open(request_: str) -> None:
@@ -75,6 +101,7 @@ def test_no_topic_named_or_the_lesson_open(request_: str) -> None:
         "Quiz me on science",
         "Quiz me on 2nd law",
         "Quiz me on light; I mean refraction",
+        "Quiz me on the well",  # "well" read as how well
         "Quiz me on a very long topic name that goes on and on and on forever here",
     ],
 )

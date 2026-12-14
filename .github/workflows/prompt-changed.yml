@@ -1,0 +1,63 @@
+# Comments on a pull request that changes an online prompt (backend/src/ai_tutor/tutor/templates/),
+# so the change is tried on dev before it is merged (#79, supabase/README.md "Online prompt").
+# Laptops online through the gateway answer with the version stored there, not the folder: a
+# merged change reaches no one until it is stored. It needs no Supabase key: it only comments.
+#
+# One comment per pull request, updated on each push, so new commits do not pile up comments.
+name: Online prompt changed
+
+on:
+  pull_request:
+    paths:
+      - "backend/src/ai_tutor/tutor/templates/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = "<!-- online-prompt-changed -->";
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number, per_page: 100,
+            });
+            const sets = [...new Set(
+              files
+                .map((f) => f.filename.match(/^backend\/src\/ai_tutor\/tutor\/templates\/([^/]+)\//))
+                .filter(Boolean)
+                .map((m) => m[1]),
+            )].sort();
+            if (sets.length === 0) return;
+            const body = [
+              marker,
+              `**This changes the online prompt** (${sets.map((s) => `\`${s}\``).join(", ")}).`,
+              "",
+              "Laptops online through the gateway use the version stored there, not this folder. Before merging, try it on dev:",
+              "",
+              "```bash",
+              "cd backend",
+              "uv run python -m ai_tutor.tools.publish_prompt status        # PUBLISH NEEDED: dev is behind",
+              ...sets.map((s) => `uv run python -m ai_tutor.tools.publish_prompt publish ${s} --notes "what changed" --activate`),
+              "```",
+              "",
+              `Then ask a few questions from a checkout through the gateway: the turn log's \`template_set\` shows the new version. Steps: [supabase/README.md, Online prompt](https://github.com/${owner}/${repo}/blob/dev/supabase/README.md#online-prompt).`,
+            ].join("\n");
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pull_number, per_page: 100,
+            });
+            const mine = comments.find((c) => c.body && c.body.includes(marker));
+            if (mine) {
+              if (mine.body !== body) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+              }
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pull_number, body });
+            }

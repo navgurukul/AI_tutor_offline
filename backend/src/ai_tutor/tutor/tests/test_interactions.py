@@ -9,6 +9,7 @@ from ai_tutor.llm import ChatEvent, ChatRequest
 from ai_tutor.tutor import AnswerFinished, ContextSettings, SourcesFound, TurnPolicy
 from ai_tutor.tutor.interactions import (
     asks_for_more,
+    asks_to_be_quizzed,
     asks_to_revise,
     choose_interaction,
     ends_with_question,
@@ -44,6 +45,57 @@ def test_a_reply_or_a_question_is_not_a_greeting(message: str) -> None:
 )
 def test_revision_requests(message: str) -> None:
     assert asks_to_revise(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Quiz me.",
+        "Quiz me on refraction",
+        "Test me on refraction of light.",
+        "Test my understanding of refraction.",
+        "I want to test myself on refraction",
+        "Check if I understood refraction of light.",
+        "Ask me a question on refraction.",
+        "Give me 3 practice questions on refraction of light",
+        "Can you provide me some question for that?",
+        "Give me one more question",
+        "Another question please",
+        "One more question",
+        "Make a quiz on this",
+        # Manual test of #92: Ollama wrote five questions for this one.
+        "Can you provide the various questions?",
+        "Give some questions on light",
+        "Can you give us some practice questions?",
+    ],
+)
+def test_quiz_requests(message: str) -> None:
+    assert asks_to_be_quizzed(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Review of #92: each was taken for a request to be quizzed.
+        "One more question: why does a pencil look bent in water?",
+        "Another question: why does the bottom of a pond look raised?",
+        "My teacher will give us a test tomorrow",
+        "Give me a test for starch",
+        "I have to take a test tomorrow, how should I prepare?",
+        "What is a test tube?",
+        "How do we test for starch?",
+        "I have another question about light",
+        "Why do we have quizzes?",
+        "What questions come in the exam?",
+        "Provide answers to the questions",
+        "I have a question about light",
+        "Why do scientists ask questions?",
+    ],
+)
+def test_a_question_that_mentions_a_test_or_another_question_is_not_a_quiz_request(
+    message: str,
+) -> None:
+    assert not asks_to_be_quizzed(message)
 
 
 @pytest.mark.parametrize(

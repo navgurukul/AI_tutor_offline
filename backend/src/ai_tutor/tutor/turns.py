@@ -19,6 +19,7 @@ import contextlib
 import contextvars
 import logging
 import math
+import re
 import time
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
@@ -70,6 +71,7 @@ from ai_tutor.tutor.interactions import (
     STYLED,
     ReplyTo,
     asks_for_more,
+    asks_to_be_quizzed,
     choose_interaction,
     ends_with_question,
     is_greeting,
@@ -109,6 +111,27 @@ CUT_SHORT = ("The answer stopped before it was finished.", "Please ask again.")
 NOT_IN_BOOKS = (
     "I couldn’t find this in your Class {grade} books. "
     "Try asking it another way, or ask your teacher."
+)
+# Offline, to a request to be quizzed, written by code with no model call (#89). The laptop's
+# 2B asked "which of the following…?" with its options cut, and repeated the question just
+# answered (review of #92), so offline quizzes wait for a question code builds from the book.
+QUIZ_OFFLINE = (
+    "I can't make quiz questions offline yet. Ask me anything from your lessons and I'll "
+    "explain it."
+)
+# The same, naming what the chat's last answer was about: "from your lessons" left the student
+# with nothing to ask, and "Can you explain the various questions?" found unrelated pages.
+QUIZ_OFFLINE_ON = (
+    "I can't make quiz questions offline yet. Ask me anything about {topic} and I'll explain it."
+)
+# Page headings that name a box, not a topic: "More to Know!", "Activity 6.2", "Do You Know?".
+_NAMED_TOPIC = re.compile(  # "Quiz me on metals" → "metals"; not "on this" or "on it"
+    r"\b(?:on|about|from)\s+(?:the\s+)?(?!(?:this|that|it|these|those|them|what)\b)"
+    r"([a-z][a-z\s-]{2,50}?)\s*(?:please)?\s*[?.!]*$", re.IGNORECASE)
+_NOT_A_TOPIC = re.compile(
+    r"^(?:more to know|activity|do you|question|questions|think|what you have learnt|"
+    r"exercises?|chapter|revise|meet a|ready to|the quest|the journey|none|table|figure|fig)\b",
+    re.IGNORECASE,
 )
 # How a reply ends when its practice question, only the last one with new numbers, is dropped.
 REPEAT_OFFER = "Would you like a harder question on this, or shall we go to the next idea?"
@@ -627,6 +650,17 @@ class TurnService:
                 )
                 meter.interaction = interaction
                 log_event(logger, "turn.interaction", interaction=interaction)
+                # "Quiz me", offline: the fixed reply. Not for a student who may be struggling
+                # ("I am so stressed, quiz me"): the care reply comes first. Online: as before.
+                quiz_offline = (
+                    not turn.practice_answer
+                    and replies_to != "practice"
+                    and turn.check.crisis is None
+                    and asks_to_be_quizzed(turn.question)
+                    and not await self._chat.online_ready()
+                )
+                if quiz_offline:
+                    log_event(logger, "turn.quiz_offline")
                 search = (
                     f"{practice_target.question} {target_question or ''}".strip()
                     if practice_target is not None
@@ -649,7 +683,8 @@ class TurnService:
                     found = (
                         # A greeting needs no textbook: searched, "hi" finds some page.
                         RetrievalResult((), 0)
-                        if interaction == "greeting" or _nothing_to_follow(turn.question, topic)
+                        if interaction == "greeting" or quiz_offline
+                        or _nothing_to_follow(turn.question, topic)
                         else await self._knowledge.retrieve(
                             RetrievalQuery(
                                 search, past.class_level,
@@ -657,7 +692,7 @@ class TurnService:
                             )
                         )
                     )
-                if topic is not None and not found.passages and topic.sources:
+                if topic is not None and not quiz_offline and not found.passages and topic.sources:
                     # "Give me an example from cricket", "a short recap": the follow-up's own
                     # words can pull the search off the pages, but it is about the answer before,
                     # so it keeps to the pages that answer was written from.
@@ -690,8 +725,14 @@ class TurnService:
 
                 # A crisis-list match is answered with the card and kind words whatever the
                 # books hold: "I am so stressed" finds no page, and needs none.
-                if not sent and interaction != "greeting" and turn.check.crisis != "weak":
-                    answer = NOT_IN_BOOKS.format(grade=past.class_level)
+                if quiz_offline or (
+                    not sent and interaction != "greeting" and turn.check.crisis != "weak"
+                ):
+                    answer = (
+                        _quiz_offline_reply(turn.question, self._earlier(turn, at_least=_TOPIC_LOOKBACK))
+                        if quiz_offline
+                        else NOT_IN_BOOKS.format(grade=past.class_level)
+                    )
                     meter.token()
                     parts.append(answer)
                     yield AnswerDelta(answer)
@@ -1165,9 +1206,9 @@ class TurnService:
             reuse=reuse,
         )
 
-    def _earlier(self, turn: AcceptedTurn) -> list[PastTurn]:
+    def _earlier(self, turn: AcceptedTurn, at_least: int = 0) -> list[PastTurn]:
         """The turns before this one, oldest first, as many as the longer history needs."""
-        wanted = self._policy.context.history_turns
+        wanted = max(at_least, self._policy.context.history_turns)
         if self._policy.online is not None:
             wanted = max(wanted, self._policy.online.context.history_turns)
         if turn.seq <= 1 or not wanted:
@@ -1667,6 +1708,39 @@ def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> boo
     return any(
         t.turn_id == topic.turn_id and t.status == "completed" and t.answer for t in shown
     )
+
+
+def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
+    """The reply to "Quiz me" offline, naming a topic: the one the student names ("Quiz me on
+    metals"), else that of the chat's last answer from a page: its section ("5.2.1 Autotrophic
+    Nutrition"), else its chapter ("Life Processes"). The page is the one sharing most words
+    with that turn: after "Why does a pencil look bent in water?" the search ranked "What happens
+    when Metals react with Water?" first."""
+    if (named := _NAMED_TOPIC.search(question)) and (topic := _topic_name(named[1])):
+        return QUIZ_OFFLINE_ON.format(topic=topic)
+    for past in reversed(earlier):
+        if not past.sources:
+            continue
+        said = _stems(f"{past.question} {past.answer or ''}")
+        page = max(past.sources, key=lambda p: len(_stems(f"{p.heading} {p.chapter or ''} {p.text}") & said))
+        # A heading that is a question ("How do Organisms obtain their Nutrition?") reads badly.
+        headings = () if page.heading.rstrip().endswith("?") else (page.heading,)
+        names = [n for n in (*headings, page.chapter or "") if _topic_name(n)]
+        # A page the turn never talks about came from a poor search ("Excuse me." found Heredity
+        # after an answer on refraction): an earlier turn names the topic instead.
+        if fitting := [n for n in names if _stems(n) & said]:
+            return QUIZ_OFFLINE_ON.format(topic=_topic_name(fitting[0]))
+    return QUIZ_OFFLINE
+
+
+def _topic_name(text: str) -> str | None:
+    """A heading or chapter as a topic a sentence can name ("9.3 REFRACTION OF LIGHT" →
+    "refraction of light"); None for a box ("More to Know!") or a scrap of one ("13")."""
+    name = re.sub(r"^[\d.\s]+", "", " ".join(text.split())).strip(" .:!?–-")
+    words = re.findall(r"[A-Za-z]+", name)
+    if len(words) < 1 or len(name) < 4 or _NOT_A_TOPIC.match(name) or not name[:1].isalpha():
+        return None
+    return name.lower()
 
 
 def _with_reminders(question: str, reminder: str, concept: Any) -> str:

@@ -85,6 +85,37 @@ def asks_to_revise(message: str) -> bool:
     return bool(_REVISION.search(message))
 
 
+# A request to be quizzed: "Quiz me on refraction", "Test me", "Test my understanding", "Check
+# if I understood", "Ask me a question on it", "Give me 3 practice questions", "Can you provide
+# me some questions?", "Make a quiz on this". "Test" counts only with "me", "my" or "myself":
+# "Give me a test for starch", "My teacher will give us a test", "I have to take a test
+# tomorrow" are not requests (review of #92).
+_QUIZ = re.compile(
+    r"\b(?:quiz|test|check|examine)\s+(?:me|myself|my\s+(?:understanding|knowledge))\b"
+    r"|\bcheck\s+(?:if|whether)\s+i\s+(?:have\s+)?(?:understood|understand|got)\b"
+    r"|\b(?:ask|give|set|provide|send)\s+(?:me|us)\s+(?:with\s+)?"
+    r"(?:a|an|one|one\s+more|some|some\s+more|a\s+few|few|more|another|the|various|any|\d+|two|three|four|five)?\s*"
+    r"(?:(?:quick|short|small|practice|quiz|important|extra)\s+)*(?:questions?|quiz|quizzes|problems?)\b"
+    # "Can you provide the various questions?": no "me", so a word saying how many is needed.
+    r"|\b(?:give|set|provide|send|share)\s+(?:with\s+)?"
+    r"(?:some|some\s+more|a\s+few|few|more|the|various|any|\d+|two|three|four|five)\s+"
+    r"(?:(?:quick|short|small|practice|quiz|important|extra|various)\s+)*(?:questions|quiz|quizzes|problems)\b"
+    r"|\b(?:make|create|prepare)\s+(?:me\s+)?(?:a|an|one|some|\d+)?\s*"
+    r"(?:(?:quick|short|small|practice)\s+)*(?:questions?|quiz)\b",
+    re.IGNORECASE,
+)
+# "Another question please", "One more question": a request only when it asks nothing else.
+# "One more question: why does a pencil look bent in water?" asks its own (review of #92).
+_ONE_MORE = re.compile(r"\b(?:another|one\s+more)\s+(?:practice\s+)?(?:question|quiz)\b", re.I)
+_ONE_MORE_WORDS = frozenset(_stems("another one more practice question quiz me please can you give ask"))
+
+
+def asks_to_be_quizzed(message: str) -> bool:
+    if _QUIZ.search(message):
+        return True
+    return bool(_ONE_MORE.search(message)) and not (_stems(message) - _ASKING - _ONE_MORE_WORDS)
+
+
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:
     """Short enough to be an answer to the tutor's question rather than a question of its own."""
     return 0 < len(message.split()) <= max_words

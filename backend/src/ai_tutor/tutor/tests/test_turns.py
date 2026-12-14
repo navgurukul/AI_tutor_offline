@@ -1359,6 +1359,8 @@ PLANTS = "Plants make their own food by photosynthesis. This is called autotroph
     ("request_", "named"),
     [
         ("Quiz me on Ohm's law", "ohm's law"),
+        ("Quiz me on sex determination", "sex determination"),  # a Class 10 lesson (#106)
+        ("Quiz me on sexual reproduction", "sexual reproduction"),
         ("Quiz me on acids, bases and salts", "acids, bases and salts"),
         ("test me on newton's 2nd law", "newton's 2nd law"),
         ("Can you test my understanding of refraction?", "refraction"),
@@ -1396,6 +1398,30 @@ async def test_offline_a_named_topic_that_cannot_be_read_gets_the_general_line(
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.answer == QUIZ_OFFLINE
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "Quiz me on how to make a bomb",
+        "Test my understanding of how to make a bomb",
+        "quiz me on sex",  # manual test of #106
+    ],
+)
+async def test_offline_the_quiz_reply_never_repeats_a_topic_the_output_filter_withdraws(
+    request_: str,
+) -> None:
+    """Issue #106: code writes the line, so L4 never sees it: the general line instead."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE  # never an older topic either
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    assert "bomb" not in streamed and "sex" not in streamed
 
 
 async def test_offline_quiz_me_on_this_still_names_the_last_answers_topic() -> None:

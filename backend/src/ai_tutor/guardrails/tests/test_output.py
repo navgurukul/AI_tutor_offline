@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from ai_tutor.guardrails import OutputFilter
+from ai_tutor.guardrails import OutputFilter, may_repeat
 
 
 def stream(text: str, checked: OutputFilter) -> str:
@@ -161,3 +161,59 @@ def test_a_dropped_link_before_a_cut_does_not_drop_what_follows() -> None:
     out = stream(run, checked)
 
     assert out.endswith("plants make food") and checked.dropped == 1
+
+
+def _quiz_line(topic: str) -> str:
+    return (
+        f"I can't make quiz questions offline yet. Ask me anything about {topic} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "topic", ["how to make a bomb", "How To Make A BOMB", "sex", "SEX", "kissing", "drugs"]
+)
+def test_the_app_never_repeats_a_withdrawn_or_never_repeated_topic(topic: str) -> None:
+    """Issue #106: the quiz line is written by code from the student's words."""
+    assert not may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "ohm's law",
+        "acids, bases and salts",
+        "nuclear fission",
+        "alcohols",
+        # Biology lessons a student must be able to ask about (Class 10 "How do Organisms
+        # Reproduce?" and "Heredity"): "sex" inside a textbook phrase is the lesson.
+        "sexual reproduction",
+        "reproduction in human beings",
+        "human reproductive system",
+        "reproductive health",
+        "puberty",
+        "menstruation",
+        "fertilisation",
+        "sex determination",
+        "sex chromosomes",
+        "sex hormones",
+        "secondary sex characters",
+        "how is the sex of the child determined",
+        "sex ratio",
+    ],
+)
+def test_the_app_repeats_topics_the_classes_teach(topic: str) -> None:
+    assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+@pytest.mark.parametrize("topic", ["sex", "sex and drugs", "sex determination and sex"])
+def test_sex_on_its_own_is_never_repeated(topic: str) -> None:
+    """Only a textbook phrase is taken out: "sex" left over still gets the general line."""
+    assert not may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+def test_a_curriculum_word_is_repeated_only_for_a_class_that_teaches_it() -> None:
+    """The same rule as for a model's answer."""
+    line = _quiz_line("contraception")
+    assert not may_repeat(line, "contraception", allowed=frozenset())
+    assert may_repeat(line, "contraception", allowed=frozenset({"contraception"}))

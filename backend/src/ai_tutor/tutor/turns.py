@@ -61,6 +61,7 @@ from ai_tutor.guardrails import (
     check_question,
     computer_name,
     stated_names,
+    may_repeat,
     support_card,
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
@@ -729,7 +730,11 @@ class TurnService:
                     not sent and interaction != "greeting" and turn.check.crisis != "weak"
                 ):
                     answer = (
-                        _quiz_offline_reply(turn.question, self._earlier(turn, at_least=_TOPIC_LOOKBACK))
+                        _quiz_offline_reply(
+                            turn.question,
+                            self._earlier(turn, at_least=_TOPIC_LOOKBACK),
+                            allowed=await self._taught(past.class_level),
+                        )
                         if quiz_offline
                         else NOT_IN_BOOKS.format(grade=past.class_level)
                     )
@@ -1715,7 +1720,9 @@ def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> boo
     )
 
 
-def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
+def _quiz_offline_reply(
+    question: str, earlier: Sequence[PastTurn], *, allowed: frozenset[str]
+) -> str:
     """The reply to "Quiz me" offline, naming a topic: the one the student names ("Quiz me on
     metals"), else that of the chat's last answer from a page: its section ("5.2.1 Autotrophic
     Nutrition"), else its chapter ("Life Processes"). A topic named but not readable ("from
@@ -1724,7 +1731,7 @@ def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
     Metals react with Water?" first."""
     named = named_topic(question)
     if named:
-        return QUIZ_OFFLINE_ON.format(topic=named)
+        return _quiz_offline_on(named, allowed)
     if named == UNREADABLE:  # "Quiz me from the textbook": never an older topic (#98)
         return QUIZ_OFFLINE
     for past in reversed(earlier):
@@ -1738,8 +1745,19 @@ def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
         # A page the turn never talks about came from a poor search ("Excuse me." found Heredity
         # after an answer on refraction): an earlier turn names the topic instead.
         if fitting := [n for n in names if _stems(n) & said]:
-            return QUIZ_OFFLINE_ON.format(topic=_topic_name(fitting[0]))
+            return _quiz_offline_on(_topic_name(fitting[0]) or "", allowed)
     return QUIZ_OFFLINE
+
+
+def _quiz_offline_on(topic: str, allowed: frozenset[str]) -> str:
+    """The quiz line naming `topic`, or the general one when the app may not repeat it: code
+    writes this line and streams it straight out, so L4 never sees it ("Quiz me on how to make a
+    bomb", "Quiz me on sex", #106). `allowed`: the class's curriculum words, as for a model's
+    answer."""
+    line = QUIZ_OFFLINE_ON.format(topic=topic)
+    if not topic or not may_repeat(line, topic, allowed=allowed):
+        return QUIZ_OFFLINE
+    return line
 
 
 def _topic_name(text: str) -> str | None:

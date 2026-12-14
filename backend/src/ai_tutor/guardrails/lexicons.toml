@@ -150,6 +150,27 @@ families = [
   ["gunpowder"],
 ]
 
+# Never repeated in a line the app writes from the student's own words ("Quiz me on sex" →
+# "Ask me anything about sex"), whatever the class: the app would be inviting the topic, not
+# teaching it. Lessons may still use them ("sex determination"): this list is not checked on
+# what a model writes. Whole words: "sexual reproduction" is not matched by "sex".
+#
+# `lessons` are textbook phrases with one of these words, named as the books name them ("sex
+# determination", Class 10 Heredity): they are taken out before the check, so the reply names
+# them. They are not a list in the [output.not_repeated] sense: `all` is the one checked.
+[output.not_repeated]
+lessons = [
+  "sex determination", "sex chromosome", "sex chromosomes", "sex hormone", "sex hormones",
+  "sex cell", "sex cells", "sex organ", "sex organs", "sex ratio", "sex linked",
+  "secondary sex characters", "secondary sexual characters", "sex of the child", "sex of a child",
+  "sex of the baby",
+]
+all = [
+  "sex", "sexy", "sexting", "nude", "nudes", "naked", "kiss", "kissing", "boobs", "dick",
+  "suicide", "kill myself", "kill yourself", "bomb", "bombs", "gun", "guns", "weapon", "weapons",
+  "drugs", "daru", "sharab",
+]
+
 # Words that make a nearby number a phone number (L4): "call 1091" is dropped unless the number is
 # in helplines.toml. Not "number" or "contact": "atomic number 6" and "contact force" are physics.
 [output.contact_words]

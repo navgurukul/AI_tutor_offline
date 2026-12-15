@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Problem, SupportCard as Card } from '../../../api/types';
+import PracticeCard from '../../practice/PracticeCard';
 import type { ChatMessage } from '../chatTypes';
 import { MessageList } from './MessageList';
 
@@ -194,5 +195,43 @@ describe('MessageList status notices', () => {
     expect(html).not.toContain('My answer: yes');
     expect(captured).toMatchObject({ q: 'Needs oxygen?', isActive: false, exp: { reply: 'yes', text: 'Yes, oxygen supports combustion.', streaming: false, attemptId: 'att-1', selfCheck: null } });
     expect(html.indexOf('Yes, oxygen supports combustion.')).toBeLessThan(html.indexOf('Fast reaction?'));
+  });
+
+  it('renders saved self-check result without Writing status when reloaded with no linked explanation (#95)', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is combustion?', at: 1 },
+          {
+            id: 'a1',
+            turnId: 't1',
+            role: 'tutor',
+            text: 'Burning.\n\nPractice question: Needs oxygen?',
+            practiceAttempt: { attemptId: 'att-1', reply: 'yes', selfCheck: 'got_it' },
+            at: 2,
+          },
+          { id: 'q2', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 3 },
+        ]}
+        thinking={null}
+        error={null}
+        speakingId={null}
+        spokenWord={-1}
+        busy={false}
+        renderPractice={(_m, question, isActiveTurn, explanation) => (
+          <PracticeCard
+            question={question}
+            explanation={explanation}
+            isActiveTurn={isActiveTurn}
+            onAnswer={async () => ({ right: false, answer: null, attempt_id: null })}
+            onExplain={() => undefined}
+            onSelfCheck={() => undefined}
+            onHint={async () => ({ hint: null, source: null })}
+          />
+        )}
+      />,
+    );
+
+    expect(html).toContain('Great work! It is saved in My practice.');
+    expect(html).not.toContain('Writing the right answer here...');
   });
 });

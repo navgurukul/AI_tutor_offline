@@ -1,9 +1,14 @@
 // The online (DeepSeek) prompt's live version, for laptops to fetch (supabase/README.md, "Online
 // prompt"). A laptop asks with its own token from tutor-enroll:
 //
-//   GET /tutor-prompt?set=deepseek-v2&contract=1&have=3
+//   GET /tutor-prompt?set=deepseek-v2&contract=1&channel=prod&min_version=7&have=3
 //
-// and gets the version tutor_prompt_active names for that set and contract:
+// and gets the version tutor_prompt_active names for that set, contract and channel (#79):
+//   channel      dev (a developer trying a change) or prod; none is prod, as every laptop
+//                installed before channels asks
+//   min_version  the prod version a release installer was built with: until a newer one is
+//                live, the laptop gets that one, so a prompt reaches students with its release
+//                and older laptops keep the live one
 //   200 {template_set, version, contract, sha256, content: {modules, parts, context, interactions}}
 //   304 when it is the version the laptop already has (have)
 //   200 {version: null} when none is live: the laptop goes back to the prompt bundled in its app
@@ -25,8 +30,9 @@ interface PromptVersion {
   sha256: string;
 }
 
-// Read at most once a minute per set and contract: a new active version reaches laptops within a
-// minute of their next check, and thousands of laptops starting at 9 am read the table rarely.
+// Read at most once a minute per set, contract, channel and min_version: a new active version
+// reaches laptops within a minute of their next check, and thousands of laptops starting at 9 am
+// read the table rarely.
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; value: PromptVersion | null }>();
 
@@ -68,12 +74,20 @@ async function knownDevice(db: SupabaseClient, tokenHash: string): Promise<boole
   return data !== null;
 }
 
-async function activeVersion(
+const VERSION_COLUMNS =
+  "template_set, version, contract, modules, parts, context, interactions, sha256";
+
+// The version a laptop gets: the live one, or the release's own (minVersion) while it is newer.
+// A minVersion that is not a version of this set, contract and channel is ignored, so a wrong
+// number leaves the laptop on the live version rather than without a prompt.
+async function servedVersion(
   db: SupabaseClient,
   set: string,
   contract: number,
+  channel: string,
+  minVersion: number | null,
 ): Promise<PromptVersion | null | "error"> {
-  const key = `${set}\u0000${contract}`;
+  const key = `${set}\u0000${contract}\u0000${channel}\u0000${minVersion ?? ""}`;
   const hit = cache.get(key);
   if (hit && performance.now() - hit.at < CACHE_TTL_MS) return hit.value;
 
@@ -82,24 +96,36 @@ async function activeVersion(
     .select("version")
     .eq("template_set", set)
     .eq("contract", contract)
+    .eq("channel", channel)
     .maybeSingle<{ version: number }>();
   if (activeError) {
     console.error("tutor-prompt: reading the active version failed", activeError.message);
     return hit?.value ?? "error";
   }
   let value: PromptVersion | null = null;
-  if (active) {
+  const wanted = [minVersion, active?.version]
+    .filter((v): v is number => typeof v === "number")
+    .sort((a, b) => b - a);
+  for (const version of wanted) {
     const { data, error } = await db
       .from("tutor_prompt_versions")
-      .select("template_set, version, contract, modules, parts, context, interactions, sha256")
+      .select(VERSION_COLUMNS)
       .eq("template_set", set)
-      .eq("version", active.version)
-      .single<PromptVersion>();
-    if (error || !data) {
-      console.error("tutor-prompt: reading the version failed", error?.message);
+      .eq("version", version)
+      .eq("contract", contract)
+      .eq("channel", channel)
+      .maybeSingle<PromptVersion>();
+    if (error) {
+      console.error("tutor-prompt: reading the version failed", error.message);
       return hit?.value ?? "error";
     }
-    value = data;
+    if (data) {
+      value = data;
+      break;
+    }
+    console.warn(
+      `tutor-prompt: ${set} v${version} is not a ${channel} version for contract ${contract}`,
+    );
   }
   cache.set(key, { at: performance.now(), value });
   return value;
@@ -118,13 +144,22 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const set = url.searchParams.get("set") ?? "";
   const contract = Number(url.searchParams.get("contract"));
+  const channel = url.searchParams.get("channel") || "prod";
+  const minParam = url.searchParams.get("min_version");
+  const minVersion = minParam === null || minParam === "" ? null : Number(minParam);
   const have = url.searchParams.get("have");
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(set)) return errorReply(400, "set: expected a name");
   if (!Number.isInteger(contract) || contract < 1) {
     return errorReply(400, "contract: expected a positive number");
   }
+  if (channel !== "dev" && channel !== "prod") {
+    return errorReply(400, "channel: expected dev or prod");
+  }
+  if (minVersion !== null && (!Number.isInteger(minVersion) || minVersion < 1)) {
+    return errorReply(400, "min_version: expected a positive number");
+  }
 
-  const found = await activeVersion(db, set, contract);
+  const found = await servedVersion(db, set, contract, channel, minVersion);
   if (found === "error") return errorReply(503, "the gateway could not read the prompt");
   if (found === null) return Response.json({ version: null });
   if (have !== null && have === String(found.version)) return new Response(null, { status: 304 });

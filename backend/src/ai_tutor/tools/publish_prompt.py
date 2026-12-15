@@ -19,8 +19,10 @@ which laptops get unless they ask for dev. `publish` and `off` take --channel (d
 `activate` uses the version's own channel.
 
 `publish` reads backend/src/ai_tutor/tutor/templates/<set>/ through the app's own loader and
-checks, and adds it as the next version. When the newest stored version already holds the same
-text, it adds nothing (and with --activate makes that one live). Add --dry-run to any command to
+checks, and adds it as the next version. When the channel's newest version already holds the
+same text, it adds nothing (and with --activate makes that one live). An older version with the
+same text is not reused: going back to an earlier wording adds it again as the next version, so
+a release that asks for its own version never gets a newer one. Add --dry-run to any command to
 see what it would do without changing anything.
 """
 
@@ -148,12 +150,15 @@ def publish(
     parts = bundled_parts(template_set)
     sha = parts.sha256()
     stored = gateway.versions(template_set)
-    same = [
-        row for row in stored
-        if row["sha256"] == sha and row["contract"] == contract and _channel(row) == channel
+    # Only the channel's newest version is reused. An older one with the same text is not: when
+    # the wording goes back to it (v1 A, v3 B live, then A again), a release that asked for v1
+    # would get v3, the wording just reverted (review of #100). The text is added again instead.
+    on_channel = [
+        row for row in stored if row["contract"] == contract and _channel(row) == channel
     ]
-    if same:
-        version = same[-1]["version"]
+    newest = max(on_channel, key=lambda row: row["version"], default=None)
+    if newest is not None and newest["sha256"] == sha:
+        version = newest["version"]
         message = (
             f"{template_set}: this text is already {channel} version {version}; nothing added."
         )

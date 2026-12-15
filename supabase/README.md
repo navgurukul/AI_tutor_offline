@@ -47,6 +47,12 @@ supabase functions deploy tutor-prompt
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.
 
+For the prompt channels (#79), keep this order: `supabase db push`, then `supabase functions
+deploy tutor-prompt`, and only then publish to dev. Once a dev version is live, the old
+`tutor-prompt` finds two live rows and answers 503; the new function before `db push` answers 503
+too. Laptops keep their saved prompt meanwhile, so students see no change, but every check fails
+until both are in.
+
 ## First setup in the dashboard
 
 The same, without the CLI:
@@ -201,8 +207,10 @@ uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # liv
 ```
 
 `publish` adds the folder's text as the next version number on the channel given (`--channel`,
-prod when left out), and adds nothing when that channel already holds the same text. `publish ... --activate` adds it and makes it live in one
-step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+prod when left out), and adds nothing when that channel's newest version already holds the same
+text. Going back to an older wording adds it again as the next number, so a release built with it
+never gets the newer wording it replaced. `publish ... --activate` adds it and makes it live in
+one step. `--dry-run` before any command shows what it would do. Publish on the test project first.
 
 Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
 
@@ -237,6 +245,10 @@ update tutor_prompt_active set version = 1
 delete from tutor_prompt_active
   where template_set = 'deepseek-v2' and contract = 1 and channel = 'prod';
 ```
+
+Neither reaches a laptop whose release asked for a newer `min_version`: it keeps its release's
+version until a newer prod version is live. A rollback reaches only laptops with no
+`min_version`, or one older than the version made live.
 
 `tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
 urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.

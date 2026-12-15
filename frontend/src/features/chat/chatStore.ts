@@ -16,7 +16,7 @@ import { useOnline } from './useOnline';
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
 
-const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
+const OFFLINE_WORD_REVEAL_INTERVAL_MS = 100;
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
@@ -559,9 +559,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
     let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let displayedText = '';
-    // Removable provisional-release UI: only verified deltas enter displayedText and speech.
-    let provisional = '';
-    let provisionalCommitted = false;
+    let previewMode = false;
+    let preview = '';
+    let previewVerified = 0;
+    let previewPending = false;
+    let matchingDeltas = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
@@ -581,10 +583,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         turnId,
         ...(practiceTurnId ? { practiceTurnId } : {}),
         role: 'tutor',
-        text: displayedText,
-        provisional: provisionalCommitted && provisional.startsWith(displayedText)
-          ? provisional.slice(displayedText.length) || undefined
-          : provisional || undefined,
+        text: previewPending ? displayedText.slice(0, previewVerified) : displayedText,
+        provisional: previewPending ? displayedText.slice(previewVerified) || undefined : undefined,
+        previewMode: previewMode || undefined,
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
@@ -606,18 +607,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     const reveal = new AnswerReveal((text) => {
       displayedText += text;
-      if (provisionalCommitted && !provisional.startsWith(displayedText)) {
-        provisional = '';
-        provisionalCommitted = false;
-      }
       // Commit before the next frame so React cannot batch the whole burst into one paint.
       flushSync(showAnswer);
     }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
     revealRef.current = reveal;
     const clearProvisional = () => {
-      if (!provisional) return;
-      provisional = '';
-      provisionalCommitted = false;
+      if (!previewPending) return;
+      reveal.clear();
+      displayedText = displayedText.slice(0, previewVerified);
+      previewPending = false;
+      preview = '';
+      matchingDeltas = '';
       if (
         profileIdRef.current === profileId &&
         requestGenerationRef.current === requestGeneration
@@ -769,19 +769,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             }));
           }
         } else if (event.type === 'answer.provisional') {
-          provisional = event.data.text;
-          provisionalCommitted = false;
+          previewMode = true;
+          preview = event.data.text;
+          previewVerified = 0;
+          previewPending = true;
           setPhase('answering');
           setThinking(null);
-          flushSync(showAnswer);
+          for (const word of preview.match(/\s*\S+|\s+/g) ?? []) reveal.push(word, true);
         } else if (event.type === 'answer.retract') {
           clearProvisional();
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
-          if (provisional) provisionalCommitted = true;
-          reveal.push(event.data.text);
+          if (previewPending) {
+            matchingDeltas += event.data.text;
+            const comparable = matchingDeltas.trimStart();
+            if (preview.startsWith(comparable)) {
+              previewVerified = comparable.length;
+              showAnswer();
+            } else if (comparable.startsWith(preview)) {
+              previewVerified = preview.length;
+            } else {
+              console.warn('Verified answer did not match the provisional preview.');
+              const verified = matchingDeltas;
+              const shown = displayedText.slice(0, previewVerified);
+              clearProvisional();
+              for (const word of verified.trimStart().slice(shown.length).match(/\s*\S+|\s+/g) ?? []) {
+                reveal.push(word);
+              }
+            }
+            if (previewPending && comparable.length >= preview.length) {
+              const remainder = comparable.slice(preview.length);
+              previewPending = false;
+              reveal.verifyProvisional();
+              showAnswer();
+              for (const word of remainder.match(/\s*\S+|\s+/g) ?? []) reveal.push(word);
+              matchingDeltas = '';
+            }
+          } else {
+            reveal.push(event.data.text);
+          }
           await speech?.push(event.data.text);
         } else if (event.type === 'answer.completed') {
           await reveal.finish();
@@ -840,9 +868,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } finally {
       clearTimeout(slowTimer);
       controller.signal.removeEventListener('abort', clearProvisional);
-      if (!provisionalCommitted) clearProvisional();
-      await reveal.finish();
       clearProvisional();
+      await reveal.finish();
       reveal.dispose();
       if (revealRef.current === reveal) revealRef.current = null;
       // Speech is optional and drains independently after the response UI becomes idle.

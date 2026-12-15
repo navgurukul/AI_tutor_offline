@@ -11,6 +11,7 @@ type Props = {
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
   provisional?: string
+  previewMode?: boolean
   source?: { label: string; detail: string }
   // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
   model?: string
@@ -39,6 +40,7 @@ type Props = {
 export default function TutorAnswer({
   text,
   provisional,
+  previewMode,
   source,
   model,
   speaking = false,
@@ -77,10 +79,17 @@ export default function TutorAnswer({
       {withdrawn && <span className="visually-hidden" role="status">The answer was replaced.</span>}
 
       <div className={body}>
-        {provisional ? (
+        {previewMode || provisional ? (
           <>
-            <div aria-hidden="true"><MarkdownRenderer content={text + provisional} /></div>
-            <span className="visually-hidden">{text}</span>
+            <div aria-hidden={provisional ? 'true' : undefined}>
+              <MarkdownRenderer
+                content={text + (provisional ?? '')}
+                className={styles.previewWords}
+                activeWordIndex={speaking ? spokenWord : undefined}
+                spokenWord={speaking ? spokenWord : undefined}
+              />
+            </div>
+            {provisional && <span className="visually-hidden">{text}</span>}
           </>
         ) : (
           <MarkdownRenderer

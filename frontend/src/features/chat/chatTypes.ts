@@ -14,6 +14,7 @@ export interface ChatMessage {
   text: string;
   // Removable provisional-release UI: never included in speech or history.
   provisional?: string;
+  previewMode?: boolean;
   source?: ChatSource;
   rawSources?: Source[];
   // The backend's id for the turn a tutor answer belongs to: what Your turn answers.

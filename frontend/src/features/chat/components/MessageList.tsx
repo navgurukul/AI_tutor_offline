@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
@@ -88,6 +88,7 @@ export function MessageList({
   const autoScrollAllowedRef = useRef(true);
   const previousConversationId = useRef(conversationId);
   const previousMessageCount = useRef(messages.length);
+  const previousAnswer = useRef({ id: '', length: 0 });
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
@@ -110,6 +111,8 @@ export function MessageList({
     if (!container) return;
     if (performance.now() < followingScrollUntilRef.current) return;
     if (ttsScrollAnimatorRef.current?.isAnimating()) return;
+    const isAtBottom = container.scrollHeight - container.scrollTop <= container.clientHeight + 50;
+    autoScrollAllowedRef.current = isAtBottom;
     if (speakingId) {
       const wasFollowing = ttsFollowEnabledRef.current;
       ttsFollowEnabledRef.current = false;
@@ -128,12 +131,6 @@ export function MessageList({
         if (!wasFollowing && !decision.shouldScroll) ttsFollowEnabledRef.current = true;
       }
       return;
-    }
-    const isAtBottom = container.scrollHeight - container.scrollTop <= container.clientHeight + 50;
-    if (!isAtBottom) {
-      autoScrollAllowedRef.current = false;
-    } else {
-      autoScrollAllowedRef.current = true;
     }
   };
 
@@ -190,6 +187,19 @@ export function MessageList({
 
   useEffect(() => () => ttsScrollAnimatorRef.current?.cancel(), []);
 
+  useLayoutEffect(() => {
+    const id = lastMessage?.role === 'tutor' ? lastMessage.id : '';
+    const length = id ? lastMessage!.text.length + (lastMessage!.provisional?.length ?? 0) : 0;
+    const previous = previousAnswer.current;
+    if (
+      id && length > (previous.id === id ? previous.length : 0) &&
+      autoScrollAllowedRef.current && chatContainerRef.current
+    ) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+    previousAnswer.current = { id, length };
+  }, [lastMessage?.id, lastMessage?.role, lastMessage?.text, lastMessage?.provisional]);
+
   useEffect(() => {
     const container = chatContainerRef.current;
     if (!container) return;
@@ -211,7 +221,8 @@ export function MessageList({
       ? Array.from(container.querySelectorAll<HTMLElement>('[data-inspect="SupportCard"]')).at(-1)
       : undefined;
     if (target === 'answer-start') {
-      (cardAbove ?? container.querySelector('[data-answer-start="true"]'))?.scrollIntoView({ block: 'start' });
+      if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
+      else container.scrollTop = container.scrollHeight;
     } else if (target === 'bottom') {
       if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
       else container.scrollTop = container.scrollHeight;
@@ -318,6 +329,7 @@ export function MessageList({
               <TutorAnswer
                 text={split?.question ? split.body : message.text}
                 provisional={message.provisional}
+                previewMode={message.previewMode}
                 source={message.source}
                 fresh={!known.has(message.id)}
                 model={message.model}

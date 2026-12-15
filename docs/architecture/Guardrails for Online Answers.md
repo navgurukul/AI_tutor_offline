@@ -138,7 +138,7 @@ model follows on a best-effort basis).
    └─ offline or network failure ─▶ Ollama (LLM)                               │
    │                                                                           │
    ▼                                                                           │
- L4 Output filter ── laptop, code, per sentence, before screen and voice       │
+ L4 Output filter ── laptop, code, per sentence, before verified text and voice │
     support marker ─▶ stripped; the support card under the answer ─────────────┤
     blocked ─▶ answer withdrawn, safe reply ───────────────────────────────────┤
    │                                                                           ▼
@@ -208,10 +208,13 @@ Add, all in code:
 
 ### 4.4 L4 · The output filter (laptop, code, both models)
 
-It works like `tutor/openers.py`: it holds the current sentence until it ends, checks it, then
-releases it to the screen and the voice. The UI already speaks whole sentences, so the voice
-waits no longer than it does today. Text on screen trails by up to one sentence; section 6 sets
-a budget for that.
+It holds the current sentence until it ends and checks it before normal streaming and speech.
+For lower text latency, up to four complete initial words may be displayed after a partial check
+and a conservative gate. They remain hidden from speech and screen readers until the full
+segment passes. A later match can retract them, but cannot undo their brief visual exposure.
+`EARLY_RELEASE_WORDS = 0` disables this preview.
+`turn.filter_timing` logs each filter's processing time and, for streaming filters, the elapsed
+time from its first input to its first output. It does not include question or answer text.
 
 | Check | Action |
 |---|---|

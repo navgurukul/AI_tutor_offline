@@ -9,6 +9,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from dataclasses import replace
 from typing import assert_never, get_args
 
 from fastapi import APIRouter, Request, Response
@@ -24,6 +25,8 @@ from ai_tutor.api.schemas.profiles import LearnedItem, LearnResult
 from ai_tutor.api.schemas.turns import (
     AnswerCompletedEvent,
     AnswerDeltaEvent,
+    AnswerProvisionalEvent,
+    AnswerRetractEvent,
     AnswerWithdrawnEvent,
     Guardrail,
     Helpline,
@@ -350,6 +353,8 @@ async def _ask(
     )
     if _wants_json(request.headers.get("accept", "")):
         return JSONResponse((await _run_to_end(turns, turn)).model_dump(mode="json"))
+    if request.headers.get("x-ai-tutor-provisional") == "1":
+        turn = replace(turn, allow_provisional=True)
     return StreamingResponse(_answer_stream(turns, turn), media_type="text/event-stream")
 
 
@@ -421,6 +426,10 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
             )
         case tutor.AnswerDelta():
             return "answer.delta", AnswerDeltaEvent(text=event.text)
+        case tutor.AnswerProvisional():
+            return "answer.provisional", AnswerProvisionalEvent(text=event.text)
+        case tutor.AnswerRetract():
+            return "answer.retract", AnswerRetractEvent(reason=event.reason)
         case tutor.SupportCardShown():
             return "support.card", SupportCardEvent(
                 card=_card(event.card), after_answer=event.after_answer

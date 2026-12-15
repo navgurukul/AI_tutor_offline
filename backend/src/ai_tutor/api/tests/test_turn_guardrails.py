@@ -223,3 +223,29 @@ def test_a_name_given_earlier_in_the_chat_never_reaches_deepseek_after_the_answe
     sent = [request.messages[1].content for request in online.requests]
     assert len(sent) == 7  # Ask next, then each practice call's key, written and solved
     assert all("Amit" not in text and "[name]" in text for text in sent)
+
+
+def test_provisional_events_are_opt_in_and_verified_deltas_stay_complete(
+    client_with: Callable[..., TestClient],
+) -> None:
+    reply = (
+        "Inertia is the tendency of an object to keep doing what it is already doing "
+        "until a force acts on it."
+    )
+    client = client_with(reply=reply)
+    profile_id = new_profile(client)
+    session_id = start_session(client, profile_id)
+
+    response = client.post(
+        turns_url(profile_id, session_id),
+        json={"question": QUESTION},
+        headers={"Accept": "text/event-stream", "X-AI-Tutor-Provisional": "1"},
+    )
+    events = parse_events(response.text)
+
+    assert [data["text"] for _, name, data in events if name == "answer.provisional"] == [
+        "Inertia is the tendency"
+    ]
+    assert "".join(data["text"] for _, name, data in events if name == "answer.delta") == reply
+    old_events = parse_events(ask(client, profile_id, session_id, QUESTION).text)
+    assert not any(name.startswith("answer.provisional") for _, name, _ in old_events)

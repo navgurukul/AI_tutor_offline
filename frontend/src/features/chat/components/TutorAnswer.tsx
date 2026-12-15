@@ -10,6 +10,7 @@ type Props = {
   // Plain text with blank lines between blocks. "## " starts a heading,
   // "### " a sub-heading, "- " a list item, and **two stars** mark a key term.
   text: string
+  provisional?: string
   source?: { label: string; detail: string }
   // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
   model?: string
@@ -37,6 +38,7 @@ type Props = {
 // No bubble: the answer is the page.
 export default function TutorAnswer({
   text,
+  provisional,
   source,
   model,
   speaking = false,
@@ -75,11 +77,18 @@ export default function TutorAnswer({
       {withdrawn && <span className="visually-hidden" role="status">The answer was replaced.</span>}
 
       <div className={body}>
-        <MarkdownRenderer
-          content={text}
-          activeWordIndex={speaking ? spokenWord : undefined}
-          spokenWord={speaking ? spokenWord : undefined}
-        />
+        {provisional ? (
+          <>
+            <div aria-hidden="true"><MarkdownRenderer content={text + provisional} /></div>
+            <span className="visually-hidden">{text}</span>
+          </>
+        ) : (
+          <MarkdownRenderer
+            content={text}
+            activeWordIndex={speaking ? spokenWord : undefined}
+            spokenWord={speaking ? spokenWord : undefined}
+          />
+        )}
       </div>
 
       {(source || writer) && (

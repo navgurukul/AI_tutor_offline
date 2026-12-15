@@ -102,6 +102,29 @@ describe('question endpoints', () => {
 });
 
 describe('guardrail events', () => {
+  it('passes provisional and nonterminal retract events through', async () => {
+    const body = [
+      ['answer.provisional', { text: 'Inertia is the tendency' }],
+      ['answer.retract', { reason: 'dropped' }],
+      ['answer.delta', { text: 'A safe sentence.' }],
+    ].map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
+    const fetchMock = vi.fn(async () => new Response(body, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events: TurnEvent[] = [];
+    for await (const event of askQuestion(PROFILE, SESSION, { question: 'q', input_mode: 'text' }, new AbortController().signal)) {
+      events.push(event);
+    }
+
+    expect(events.map((event) => event.type)).toEqual([
+      'answer.provisional', 'answer.retract', 'answer.delta',
+    ]);
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    expect(new Headers(init.headers).get('X-AI-Tutor-Provisional')).toBe('1');
+  });
+
   it('passes support.card, personal_details.noted and answer.withdrawn through', async () => {
     const card = { language: 'en', title: 't', message: 'm', helplines: [], trusted_adult: 'a', spoken: 's' };
     const body = [

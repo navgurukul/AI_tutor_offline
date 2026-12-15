@@ -1,8 +1,8 @@
-"""L4: every sentence a model writes is checked before the student sees or hears it.
+"""L4: every sentence a model writes is checked before verified display or speech.
 
 Works like tutor/openers.py, on the stream: text is held until its sentence ends, checked, and only
-then released. The UI speaks whole sentences, so the voice waits no longer than before; the text on
-screen trails by up to one sentence.
+then released. The UI speaks whole sentences. An opted-in client may visually preview a few
+partially checked words before the full sentence check; a later match retracts that preview.
 
 A sentence can pass, be dropped (an invented phone number or a link: the rest of the answer goes
 on), or withdraw the whole answer (harmful content, or a curriculum word the student's class

@@ -559,6 +559,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
     let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let displayedText = '';
+    // Removable provisional-release UI: only verified deltas enter displayedText and speech.
+    let provisional = '';
+    let provisionalCommitted = false;
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
@@ -579,6 +582,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ...(practiceTurnId ? { practiceTurnId } : {}),
         role: 'tutor',
         text: displayedText,
+        provisional: provisionalCommitted && provisional.startsWith(displayedText)
+          ? provisional.slice(displayedText.length) || undefined
+          : provisional || undefined,
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
@@ -600,10 +606,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     const reveal = new AnswerReveal((text) => {
       displayedText += text;
+      if (provisionalCommitted && !provisional.startsWith(displayedText)) {
+        provisional = '';
+        provisionalCommitted = false;
+      }
       // Commit before the next frame so React cannot batch the whole burst into one paint.
       flushSync(showAnswer);
     }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
     revealRef.current = reveal;
+    const clearProvisional = () => {
+      if (!provisional) return;
+      provisional = '';
+      provisionalCommitted = false;
+      if (
+        profileIdRef.current === profileId &&
+        requestGenerationRef.current === requestGeneration
+      ) showAnswer();
+    };
+    controller.signal.addEventListener('abort', clearProvisional);
 
     try {
       const stream = askQuestion(
@@ -677,6 +697,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.withdrawn') {
           // Take back everything shown and stop speaking at once; then the replacement takes
           // the answer's place, read aloud when the voice is on.
+          clearProvisional();
           reveal.clear();
           if (speech) {
             speech.cancel();
@@ -747,10 +768,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               slow: prev?.slow ?? false,
             }));
           }
+        } else if (event.type === 'answer.provisional') {
+          provisional = event.data.text;
+          provisionalCommitted = false;
+          setPhase('answering');
+          setThinking(null);
+          flushSync(showAnswer);
+        } else if (event.type === 'answer.retract') {
+          clearProvisional();
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
+          if (provisional) provisionalCommitted = true;
           reveal.push(event.data.text);
           await speech?.push(event.data.text);
         } else if (event.type === 'answer.completed') {
@@ -777,6 +807,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             });
           }
         } else if (event.type === 'error') {
+          clearProvisional();
           setError(event.data);
         }
       }
@@ -784,6 +815,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw new Error('The answer stream ended before the chat session was confirmed.');
       }
     } catch (err: unknown) {
+      clearProvisional();
       const requestIsCurrent =
         profileIdRef.current === profileId &&
         requestGenerationRef.current === requestGeneration;
@@ -807,7 +839,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       clearTimeout(slowTimer);
+      controller.signal.removeEventListener('abort', clearProvisional);
+      if (!provisionalCommitted) clearProvisional();
       await reveal.finish();
+      clearProvisional();
       reveal.dispose();
       if (revealRef.current === reveal) revealRef.current = null;
       // Speech is optional and drains independently after the response UI becomes idle.

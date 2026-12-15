@@ -47,6 +47,12 @@ supabase functions deploy tutor-prompt
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.
 
+For the prompt channels (#79), keep this order: `supabase db push`, then `supabase functions
+deploy tutor-prompt`, and only then publish to dev. Once a dev version is live, the old
+`tutor-prompt` finds two live rows and answers 503; the new function before `db push` answers 503
+too. Laptops keep their saved prompt meanwhile, so students see no change, but every check fails
+until both are in.
+
 ## First setup in the dashboard
 
 The same, without the CLI:
@@ -221,10 +227,13 @@ when a release is tagged (below), and `publish_prompt` refuses prod elsewhere un
 1. Merge dev into main. Every prompt change in it was published to dev and tried (above).
 2. On main: `git tag installer-0.4.0 && git push origin installer-0.4.0`.
 3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, nothing after
-   it, on a commit on main) and runs `prompt-prod`, which waits for a reviewer to approve it.
+   it, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
+   `prompt-prod` environment exists, below).
    It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
    copies the dev version holding that text to a new prod version, **not live**, and the run
-   summary says which: `stored as prod v9 from dev v7`. Run again, it stores nothing new.
+   summary says which: `stored as prod v9 from dev v7`. Run again, it stores nothing new. Only
+   prod's newest version is reused: a release that goes back to an older wording gets it copied
+   again as the next number, so its installers never get the newer wording it replaced.
 4. The installers are built only after that, with `"prompt_min_version": 9` in their
    `launcher.json`. If `prompt-prod` fails or is not approved, no installer is built.
 5. Push the installers through RMS.
@@ -236,7 +245,8 @@ version. Activating a prod version still reaches every laptop, but a release's l
 newer of it and their own v9, so a roll back below v9 needs a new release. A test build has no
 `prompt_min_version` and gets the live version.
 
-The job fails, and stores nothing, when that text was never published to dev: publish it from
+The job fails, and stores nothing, when that text was never published to dev, or the secret or
+the gateway variable is missing: publish it from
 the tagged commit, try it, and re-run the job. A dev version counts live or not, so someone trying
 another change on dev at release time neither blocks the release nor gets into it. Test tags
 (`installer-0.4.0-test1`) and tags off main build installers without touching the prompt.
@@ -255,12 +265,19 @@ supabase secrets set PROMPT_PUBLISH_SECRET=<the secret> --project-ref <project-r
 supabase functions deploy tutor-prompt-publish --project-ref <project-ref>
 ```
 
-On GitHub, Settings > Environments > New environment `prompt-prod`:
-- Deployment branches and tags: Selected, add the tag rule `installer-*`.
-- Required reviewers: the people who release.
-- Environment secret `PROMPT_PUBLISH_SECRET`: the same secret.
+On GitHub, Settings > Secrets and variables > Actions > **Secrets** > New repository secret
+`PROMPT_PUBLISH_SECRET`: the same secret. It must be a secret: a repository *variable* of that
+name is not read, and the job fails.
 
-The project comes from the repository variable `AITUTOR_LLM_GATEWAY` the installers already use.
+Where the GitHub plan offers environments (a private repository needs Team or Enterprise), a
+stricter setup is Settings > Environments > New environment `prompt-prod`, with deployment tags
+`installer-*`, required reviewers (the people who release) and the environment secret
+`PROMPT_PUBLISH_SECRET` in place of the repository one. Without it, `prompt-prod` runs with no
+approval step; the release rule, the dev-first check and a function that cannot make anything
+live still hold.
+
+The project comes from the repository variable `AITUTOR_LLM_GATEWAY` the installers already use
+(`https://<project-ref>.supabase.co/functions/v1`; a `.../tutor-llm` URL works too).
 A tag ruleset limiting who can create `installer-*` tags keeps releases to the same people.
 
 ### Publishing a version
@@ -280,9 +297,11 @@ uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # liv
 ```
 
 `publish` adds the folder's text as the next version number on the channel given (`--channel`,
-dev when left out; prod needs `--allow-prod`), and adds nothing when that
-channel already holds the same text. `publish ... --activate` adds it and makes it live in one
-step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+dev when left out; prod needs `--allow-prod`), and adds nothing when that channel's newest
+version already holds the same text. Going back to an older wording adds it again as the next
+number, so a release built with it never gets the newer wording it replaced. `publish ...
+--activate` adds it and makes it live in one step. `--dry-run` before any command shows what it
+would do. Publish on the test project first.
 
 Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
 
@@ -317,6 +336,10 @@ update tutor_prompt_active set version = 1
 delete from tutor_prompt_active
   where template_set = 'deepseek-v2' and contract = 1 and channel = 'prod';
 ```
+
+Neither reaches a laptop whose release asked for a newer `min_version`: it keeps its release's
+version until a newer prod version is live. A rollback reaches only laptops with no
+`min_version`, or one older than the version made live.
 
 `tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
 urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.

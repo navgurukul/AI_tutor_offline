@@ -26,8 +26,10 @@ Is the prompt in this checkout the live dev text? `check` answers with a laptop'
     uv run python -m ai_tutor.tools.publish_prompt check     # exit 3: publish needed
 
 `publish` reads backend/src/ai_tutor/tutor/templates/<set>/ through the app's own loader and
-checks, and adds it as the next version. When the newest stored version already holds the same
-text, it adds nothing (and with --activate makes that one live). Add --dry-run to any command to
+checks, and adds it as the next version. When the channel's newest version already holds the
+same text, it adds nothing (and with --activate makes that one live). An older version with the
+same text is not reused: going back to an earlier wording adds it again as the next version, so
+a release that asks for its own version never gets a newer one. Add --dry-run to any command to
 see what it would do without changing anything.
 
 `release` is for GitHub Actions on a release tag (.github/workflows/installers.yml): it asks the
@@ -170,12 +172,15 @@ def publish(
     parts = bundled_parts(template_set)
     sha = parts.sha256()
     stored = gateway.versions(template_set)
-    same = [
-        row for row in stored
-        if row["sha256"] == sha and row["contract"] == contract and _channel(row) == channel
+    # Only the channel's newest version is reused. An older one with the same text is not: when
+    # the wording goes back to it (v1 A, v3 B live, then A again), a release that asked for v1
+    # would get v3, the wording just reverted (review of #100). The text is added again instead.
+    on_channel = [
+        row for row in stored if row["contract"] == contract and _channel(row) == channel
     ]
-    if same:
-        version = same[-1]["version"]
+    newest = max(on_channel, key=lambda row: row["version"], default=None)
+    if newest is not None and newest["sha256"] == sha:
+        version = newest["version"]
         message = (
             f"{template_set}: this text is already {channel} version {version}; nothing added."
         )
@@ -380,10 +385,11 @@ def release(
     secret = secret or os.environ.get(PUBLISH_SECRET)
     if not url:
         raise PublishError(
-            "No gateway to publish to: set AITUTOR_LLM_GATEWAY (the tutor-llm URL) or SUPABASE_URL."
+            "No gateway to publish to: set AITUTOR_LLM_GATEWAY (https://<ref>.supabase.co/functions/v1) "
+            "or SUPABASE_URL."
         )
     if not secret:
-        raise PublishError(f"{PUBLISH_SECRET} is not set (GitHub environment prompt-prod).")
+        raise PublishError(f"{PUBLISH_SECRET} is not set (a GitHub repository secret, not a variable).")
     client = client or httpx.Client(timeout=60.0)
     try:
         response = client.post(
@@ -398,7 +404,7 @@ def release(
     if response.status_code == 401:
         raise PublishError(
             f"The gateway refused the secret: {PUBLISH_SECRET} must be the same in GitHub's "
-            "prompt-prod environment and in the project's Edge Function secrets."
+            "secrets and in the project's Edge Function secrets."
         )
     if response.status_code >= 400:
         try:
@@ -414,17 +420,23 @@ def release(
             f"(sha {sha[:12]}), not live."
         )
     else:
-        message = f"{template_set}: prod v{version} already holds this text (sha {sha[:12]})."
+        message = (
+            f"{template_set}: prod's newest version, v{version}, already holds this text "
+            f"(sha {sha[:12]})."
+        )
     return version, message + " Installers built from this commit ask for it."
 
 
 def _publish_endpoint() -> str | None:
-    """tutor-prompt-publish beside the gateway's tutor-llm (the AITUTOR_LLM_GATEWAY variable the
-    installers are built with), else in the project SUPABASE_URL names."""
+    """tutor-prompt-publish in the gateway's project: from the AITUTOR_LLM_GATEWAY variable the
+    installers are built with (the functions base, https://<ref>.supabase.co/functions/v1, as the
+    launcher reads it), from a tutor-llm URL, else from the project SUPABASE_URL names."""
     for name in ("AITUTOR_LLM_GATEWAY", "AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL"):
-        base = (os.environ.get(name) or "").rstrip("/")
+        base = (os.environ.get(name) or "").strip().rstrip("/")
         if base.endswith("/tutor-llm"):
             return base[: -len("tutor-llm")] + "tutor-prompt-publish"
+        if base.endswith("/functions/v1"):
+            return base + "/tutor-prompt-publish"
     project = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
     return f"{project}/functions/v1/tutor-prompt-publish" if project else None
 

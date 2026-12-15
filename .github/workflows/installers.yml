@@ -13,10 +13,11 @@
 # A release tag (installer-<major>.<minor>.<patch>, nothing after it, on a commit on main) also
 # stores the commit's online prompt as a prod version, not live (#79, supabase/README.md "Online
 # prompt"): the gateway copies the dev version with the same text, and refuses a text nobody
-# published to dev. Test tags and other branches skip it. The secret is in the prompt-prod
-# environment, limited to installer-* tags, and a reviewer approves each use. The installers are
-# then built with that version (prompt_min_version in launcher.json): laptops they are installed
-# on get it at once, and laptops not yet updated stay on the live version.
+# published to dev. Test tags and other branches skip it. PROMPT_PUBLISH_SECRET is a repository
+# secret (a prompt-prod environment with a reviewer, where the GitHub plan offers one, takes
+# precedence). The job fails when nothing is stored, and then no installer is built. The
+# installers are built with that version (prompt_min_version in launcher.json): laptops they are
+# installed on get it at once, and laptops not yet updated stay on the live version.
 name: Installers
 
 on:
@@ -81,9 +82,15 @@ jobs:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           PROMPT_PUBLISH_SECRET: ${{ secrets.PROMPT_PUBLISH_SECRET }}
           NOTES: ${{ github.ref_name }} (${{ github.sha }})
+        # bash runs with pipefail, so a refusal fails the job instead of hiding behind tee.
+        shell: bash
         run: |
           uv run --frozen python -m ai_tutor.tools.publish_prompt release deepseek-v2 \
             --notes "$NOTES" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! grep -q '^version=[0-9]' "$GITHUB_OUTPUT"; then
+            echo "::error::No prod prompt version was stored; the installers would not be pinned."
+            exit 1
+          fi
 
   windows:
     # A release waits for its prompt to be stored and is built with that version; a failed or

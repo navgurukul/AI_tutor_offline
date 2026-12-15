@@ -111,6 +111,48 @@ def test_the_same_text_adds_nothing() -> None:
     assert rest.writes == ["POST tutor_prompt_active"]
 
 
+def test_going_back_to_an_older_wording_adds_it_again_as_the_next_version() -> None:
+    """Review of #100: prod v1 is text A, v3 is text B and live, then the wording goes back to
+    A. Reusing v1 would build an installer with min_version 1, whose laptops get v3 (B), the
+    wording just reverted. A is added again as v4."""
+    rest = FakeRest([
+        _row(1, SHA, channel="prod"), _row(2, "c" * 64, channel="dev"),
+        _row(3, "b" * 64, channel="prod"),
+    ])
+    rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
+
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=False,
+        channel="prod", allow_prod=True,
+    )
+
+    assert "added prod version 4" in message
+    assert rest.versions[-1]["sha256"] == SHA and rest.versions[-1]["channel"] == "prod"
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 3}  # not live yet
+
+
+def test_going_back_to_an_older_wording_with_activate_makes_the_new_version_live() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(3, "b" * 64, channel="prod")])
+    rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
+
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=True,
+        channel="prod", allow_prod=True,
+    )
+
+    assert "added prod version 4" in message
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 4}
+
+
+def test_the_newest_version_of_another_channel_does_not_count() -> None:
+    """Prod's newest is A, dev's newest is B: publishing A to prod adds nothing."""
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(2, "b" * 64, channel="dev")])
+
+    assert "already prod version 1" in publish(
+        rest.gateway(), "deepseek-v2", notes="x", activate=False, channel="prod", allow_prod=True
+    )
+
+
 def test_a_dry_run_changes_nothing() -> None:
     rest = FakeRest()
     assert publish(rest.gateway(), "deepseek-v2", notes="x", activate=True, dry_run=True)
@@ -458,9 +500,29 @@ def test_release_is_refused_when_dev_never_had_the_text_or_the_secret_is_wrong()
     with pytest.raises(PublishError, match="never published to dev"):
         release("deepseek-v2", notes="x", url=PUBLISH_URL, secret="s" * 64,
                 client=FakePublishFunction({"a" * 64: 1}).client())
-    with pytest.raises(PublishError, match="prompt-prod environment"):
+    with pytest.raises(PublishError, match="Edge Function secrets"):
         release("deepseek-v2", notes="x", url=PUBLISH_URL, secret="wrong",
                 client=FakePublishFunction({SHA: 1}).client())
+
+
+@pytest.mark.parametrize("gateway_variable", [
+    "https://y.supabase.co/functions/v1",
+    "https://y.supabase.co/functions/v1/",
+    " https://y.supabase.co/functions/v1\n",
+    "https://y.supabase.co/functions/v1/tutor-llm",
+])
+def test_release_finds_the_publish_function_from_the_gateway_variable_the_installers_use(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, gateway_variable: str,
+) -> None:
+    # The repository variable is the functions base the launcher adds tutor-llm to.
+    monkeypatch.setenv("AITUTOR_LLM_GATEWAY", gateway_variable)
+    monkeypatch.setenv("PROMPT_PUBLISH_SECRET", "s" * 64)
+    gateway = FakePublishFunction({SHA: 3})
+
+    assert main(["release", "--notes", "x"], prompt_client=gateway.client()) == 0
+    assert str(gateway.asked[-1].url) == (
+        "https://y.supabase.co/functions/v1/tutor-prompt-publish"
+    )
 
 
 def test_release_on_the_command_line_finds_the_gateway_and_writes_the_version_for_the_next_job(

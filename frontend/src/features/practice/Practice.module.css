@@ -66,6 +66,96 @@
   color: var(--purple-deep);
 }
 
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.cardHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.collapseBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs) var(--space-s);
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--body-s-size);
+  line-height: var(--body-s-line);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion), color var(--motion);
+}
+
+.collapseBtn:hover {
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+}
+
+.collapseBtn svg,
+.expandIcon svg {
+  width: var(--icon-16);
+  height: var(--icon-16);
+}
+
+.collapsedCard {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  width: 100%;
+  max-width: var(--answer-max);
+  padding: var(--space-s) var(--space-m);
+  border: var(--border-2) solid var(--purple-tint);
+  border-radius: var(--radius-l);
+  background: var(--white);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion), background-color var(--motion);
+}
+
+.collapsedCard:hover {
+  border-color: var(--purple);
+  background: var(--paper);
+}
+
+.collapsedLabel {
+  flex: none;
+}
+
+.collapsedPreview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.statusBadge {
+  flex: none;
+  padding: var(--space-2xs) var(--space-s);
+  border-radius: var(--radius-pill);
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+  font-weight: var(--weight-medium);
+}
+
+.expandIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
 .answerForm {
   display: flex;
   flex-direction: column;
@@ -211,25 +301,11 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--purple-tint) transparent;
+  scrollbar-width: none;
 }
 
 .aboutPageScroller::-webkit-scrollbar {
-  width: 6px;
-}
-
-.aboutPageScroller::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.aboutPageScroller::-webkit-scrollbar-thumb {
-  background: var(--purple-tint);
-  border-radius: var(--radius-pill);
-}
-
-.aboutPageScroller::-webkit-scrollbar-thumb:hover {
-  background: var(--purple);
+  display: none;
 }
 
 .aboutPageContent {
@@ -342,6 +418,87 @@
   background: var(--white);
   color: var(--ink);
   font: inherit;
+}
+
+/* "+ Add your own": a dashed chip at the end of a group that opens into a box in the row. */
+.addChip {
+  border-style: dashed;
+  border-color: var(--gray-300);
+  color: var(--purple-deep);
+}
+
+.addChip svg {
+  width: var(--icon-16, 16px);
+  height: var(--icon-16, 16px);
+}
+
+.addBox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--size-40);
+  padding: 0 var(--space-xs) 0 var(--space-l);
+  border: var(--border-2) solid var(--purple);
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  animation: rise 200ms var(--ease-ui, ease-out) both;
+}
+
+.addInput {
+  width: 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+}
+
+.addConfirm {
+  height: var(--size-32);
+  padding: 0 var(--space-m);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--purple);
+  color: var(--white);
+  font-family: var(--font-text);
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.addConfirm:disabled {
+  background: var(--gray-200);
+  color: var(--gray-400);
+  cursor: default;
+}
+
+/* My preferences: a page heading, with the tutor's line under it. */
+.aboutHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.aboutTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--h3-size);
+  line-height: var(--h3-line);
+  font-weight: var(--weight-bold);
+  color: var(--ink);
+}
+
+.aboutLead {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.notesHint {
+  margin: 0;
+  color: var(--text-secondary);
 }
 
 /* About me: what the tutor learned from the chats, each one the student can take back. */

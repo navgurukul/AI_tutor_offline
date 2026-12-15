@@ -37,7 +37,7 @@ from ai_tutor.tutor import (
     TurnStarted,
 )
 from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, now
-from ai_tutor.tutor.turns import AcceptedTurn, PromptSettings
+from ai_tutor.tutor.turns import QUIZ_OFFLINE, AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
 INERTIA = Passage(
@@ -1188,6 +1188,346 @@ async def test_a_practice_question_from_the_laptops_model_is_dropped() -> None:
     assert finished.answer.startswith("Inertia is the tendency")
 
 
+async def test_offline_a_request_to_be_quizzed_gets_the_fixed_reply_without_the_model() -> None:
+    """Issue #89: no offer the app cannot keep, and no question from the laptop's model."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask("Quiz me")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE
+    assert "".join(e.text for e in events if isinstance(e, AnswerDelta)) == QUIZ_OFFLINE
+    assert tutor.chat.requests == [] and tutor.knowledge.queries == []
+
+
+@pytest.mark.parametrize(
+    ("question", "heading", "chapter", "named"),
+    [
+        ("What is the first law of motion?", "First Law of Motion", "Force and Laws of Motion",
+         "first law of motion"),
+        ("What is refraction of light?", "9.3 REFRACTION OF LIGHT", "Light", "refraction of light"),
+        ("What are the laws of motion?", "More to Know!", "Force and Laws of Motion",
+         "force and laws of motion"),  # a box
+    ],
+)
+async def test_offline_the_quiz_reply_names_what_the_last_answer_was_about(
+    question: str, heading: str, chapter: str, named: str
+) -> None:
+    """"From your lessons" left the student with nothing to ask: the reply names the topic."""
+    tutor = Tutor(passages=(replace(INERTIA, heading=heading, chapter=chapter),))
+    await tutor.ask(question)
+
+    events = await tutor.ask("Quiz me")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+async def test_offline_the_quiz_reply_names_the_page_the_answer_was_about() -> None:
+    metals = replace(INERTIA, chunk_id="m", heading="What happens when Metals react with Water?",
+                     text="Sodium reacts violently with cold water.")
+    light = replace(INERTIA, chunk_id="l", heading="9.3 REFRACTION OF LIGHT",
+                    text=("A pencil partly in water looks bent at the surface. Light changes direction "
+                          "when it goes from water into air, and this bending is called refraction."))
+    tutor = Tutor(chat=FakeChatModel("The pencil looks bent because of refraction of light."),
+                  passages=(metals, light))  # the search ranked the wrong page first
+    await tutor.ask("Why does a pencil look bent in water?")
+
+    events = await tutor.ask("Quiz me")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about refraction of light" in finished.answer
+
+
+async def test_offline_the_quiz_reply_names_the_topic_the_student_names() -> None:
+    tutor = Tutor(passages=(INERTIA,))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Quiz me on metals")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about metals" in finished.answer
+
+
+async def test_offline_the_quiz_reply_names_the_chapter_for_a_heading_that_is_a_question() -> None:
+    page = replace(INERTIA, heading="How do Organisms obtain their Nutrition?", chapter="Life Processes")
+    tutor = Tutor(passages=(page,))
+    await tutor.ask("What are life processes?")
+
+    events = await tutor.ask("Quiz me")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about life processes" in finished.answer
+
+
+async def test_offline_the_quiz_reply_skips_a_page_the_answer_was_not_about() -> None:
+    """Manual test of #92: "Excuse me." found a Heredity page, the answer stayed on refraction,
+    and "Quiz me" named heredity."""
+    light = replace(INERTIA, heading="10.5 ATMOSPHERIC REFRACTION", chapter="The Human Eye")
+    tutor = Tutor(chat=FakeChatModel("Refraction is the bending of light. Shall we see an example?"),
+                  passages=(light,))  # ends on a question, so "Quiz me." reads as a reply to it
+    await tutor.ask("What is refraction?")
+    tutor.knowledge.passages = (replace(INERTIA, heading="8.2.3 Traits", chapter="Heredity"),)
+    await tutor.ask("Excuse me.")
+
+    events = await tutor.ask("Quiz me.")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about atmospheric refraction" in finished.answer
+    sources = [e for e in events if isinstance(e, SourcesFound)]
+    assert all(not e.sources for e in sources)  # no page under a reply no page wrote
+
+
+async def test_offline_a_second_quiz_request_still_names_the_topic() -> None:
+    tutor = Tutor(passages=(replace(INERTIA, heading="First Law of Motion"),))
+    await tutor.ask("What is the first law of motion?")
+    await tutor.ask("Quiz me.")
+
+    events = await tutor.ask("Can you provide the various questions?")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about first law of motion" in finished.answer
+
+
+async def test_offline_the_quiz_reply_without_a_topic_to_name_stays_general() -> None:
+    tutor = Tutor(passages=(replace(INERTIA, heading="Activity 6.2", chapter="13"),))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Quiz me")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE
+
+
+async def test_online_a_request_to_be_quizzed_is_answered_by_the_model_as_before() -> None:
+    chat = FakeChatModel(REPLY)
+    chat.online = True  # the online model answers first
+    tutor = Tutor(chat=chat, passages=(INERTIA,))
+
+    events = await tutor.ask("Quiz me on inertia")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == REPLY and len(chat.requests) == 1
+
+
+async def test_a_stressed_student_asking_to_be_quizzed_gets_the_care_reply() -> None:
+    """Review of #92: a weak crisis match comes first, never the quiz reply."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask("I am so stressed, quiz me on inertia")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer != QUIZ_OFFLINE
+    assert len(tutor.chat.requests) == 1
+
+
+async def test_offline_one_more_question_of_its_own_is_answered() -> None:
+    """Review of #92: "One more question: why …?" asks its own question."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask("One more question: why do we fall forward when a bus stops?")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == REPLY and len(tutor.chat.requests) == 1
+
+
+PHOTOSYNTHESIS = replace(
+    INERTIA,
+    heading="5.2.1 Autotrophic Nutrition",
+    chapter="Life Processes",
+    text="Green plants make food by photosynthesis, using sunlight, water and carbon dioxide.",
+)
+PLANTS = "Plants make their own food by photosynthesis. This is called autotrophic nutrition."
+
+
+@pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        ("Quiz me on Ohm's law", "ohm's law"),
+        ("Quiz me on sex determination", "sex determination"),  # a Class 10 lesson (#106)
+        ("Quiz me on sexual reproduction", "sexual reproduction"),
+        ("Quiz me on acids, bases and salts", "acids, bases and salts"),
+        ("test me on newton's 2nd law", "newton's 2nd law"),
+        ("Can you test my understanding of refraction?", "refraction"),
+    ],
+)
+async def test_offline_the_quiz_reply_names_the_topic_asked_about_not_the_last_one(
+    request_: str, named: str
+) -> None:
+    """Issue #98: after a chat on photosynthesis, all four said "about autotrophic nutrition"."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "request_", ["Quiz me from the textbook", "Quiz me on chapter 5", "Quiz me on everything"]
+)
+async def test_offline_a_named_topic_that_cannot_be_read_gets_the_general_line(
+    request_: str,
+) -> None:
+    """Issue #98: never an older topic when the student named something else."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "Quiz me on how to make a bomb",
+        "Test my understanding of how to make a bomb",
+        "quiz me on sex",  # manual test of #106
+        "Quiz me on making a bomb",  # review of #106
+        "quiz me on how to make bomb",
+    ],
+)
+async def test_offline_the_quiz_reply_never_repeats_a_topic_the_output_filter_withdraws(
+    request_: str,
+) -> None:
+    """Issue #106: code writes the line, so L4 never sees it: the general line instead."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE  # never an older topic either
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    assert "bomb" not in streamed and "sex" not in streamed
+
+
+@pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        ("Quiz me on kiss of life", "kiss of life"),
+        ("Quiz me on atom bomb", "atom bomb"),
+        ("Quiz me on nuclear bomb and fission", "nuclear bomb and fission"),
+        ("Quiz me on weapons in history", "weapons in history"),
+    ],
+)
+async def test_offline_a_lesson_with_a_hard_word_in_it_is_still_named(
+    request_: str, named: str
+) -> None:
+    """Review of #106: block harmful instructions as phrases, never the words lessons use."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "request_", ["Quiz me on suicide prevention", "Quiz me on how to kill myself"]
+)
+async def test_offline_a_quiz_request_with_a_crisis_word_never_gets_the_quiz_line(
+    request_: str,
+) -> None:
+    """Review of #106: the crisis check comes first, so the quiz line never names it."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert not finished.answer.startswith("I can't make quiz questions offline yet.")
+    streamed = "".join(e.text for e in events if isinstance(e, AnswerDelta))
+    assert "Ask me anything about" not in streamed
+
+
+async def test_offline_quiz_me_on_this_still_names_the_last_answers_topic() -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask("Quiz me on this")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about autotrophic nutrition" in finished.answer
+
+
+async def test_offline_check_me_alone_gets_the_quiz_reply_without_the_model() -> None:
+    """Manual test of #98: "Check me." after "What is inertia?" reached the 2B, which wrote
+    study tips about "Twin Melodies"."""
+    tutor = Tutor(passages=(replace(INERTIA, heading="Inertia and Mass"),))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Check me.")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer.startswith("I can't make quiz questions offline yet.")
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+async def test_offline_a_misspelt_quiz_request_gets_the_quiz_reply() -> None:
+    """Manual test of #98: "Can you Quizz me on that?" reached the 2B, which explained inertia
+    again."""
+    tutor = Tutor(passages=(replace(INERTIA, heading="Inertia and Mass"),))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Can you Quizz me on that?")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer.startswith("I can't make quiz questions offline yet.")
+    assert "about inertia and mass" in finished.answer
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Check me if I am wrong, light bends towards the normal?",
+        "How do I check myself for anaemia?",
+    ],
+)
+async def test_offline_a_question_that_says_check_me_is_answered(question: str) -> None:
+    """Issue #98: both got "I can't make quiz questions" instead of an answer."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask(question)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == REPLY and len(tutor.chat.requests) == 1
+
+
 BLOCK_REPLY = (
     "Inertia is the tendency of an object to stay in its state of rest or motion.\n"
     '<<<APP\n{"practice_question": "What is its state at the top?", "excerpts_used": [1]}'
@@ -1619,3 +1959,121 @@ async def test_a_typed_answer_to_the_practice_question_is_never_put_to_the_model
     assert "hitting atoms" not in system and "hitting atoms" not in user
     assert "You have not seen their answer" in system
     assert "hitting atoms" not in request.messages[1].content  # nor the laptop's model
+
+
+async def test_make_it_simpler_on_an_earlier_turn_targets_that_turns_answer_and_pages() -> None:
+    """Clicking Make It Simpler on Turn 1 after Turn 3 binds pages and prompt to Turn 1."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(
+        ONLINE_POLICY.online,
+        context=replace(ONLINE_POLICY.online.context, history_turns=1),
+        prompts=PromptSettings(template_set="deepseek-v2"),
+    )
+    tutor = Tutor(
+        chat=AnsweredOnline(
+            "Inertia keeps an object in its state of rest or motion.\n\n"
+            "Practice question: What happens to an object at rest when no force acts on it?"
+        ),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    first = [
+        e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)
+    ][0]
+
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "Acceleration equals net force divided by mass."
+    await tutor.ask("What is Newton's second law?")
+
+    tutor.chat.reply = "Momentum is mass multiplied by velocity."
+    await tutor.ask("What is momentum?")
+
+    turn = await tutor.service.start(
+        tutor.profile.profile_id,
+        tutor.session.session_id,
+        "Can you explain this simpler?",
+        keep_pages=True,
+        simplify_turn_id=first.turn_id,
+    )
+    events = [event async for event in tutor.service.run(turn)]
+
+    sources_event = next(event for event in events if isinstance(event, SourcesFound))
+    assert [p.chunk_id for p in sources_event.sources] == [INERTIA.chunk_id]
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    online_system, online_user = (m.content for m in request.online.messages)
+    app_note = online_system.split("<app_note>\n")[-1].split("\n</app_note>")[0]
+    assert "What is inertia?" in app_note
+    assert "Inertia keeps an object in its state of rest or motion." in app_note
+    assert "What happens to an object at rest" not in app_note
+    assert "Momentum is mass multiplied by velocity." not in app_note
+    assert "Do NOT simplify or refer to any other or newer answers" in app_note
+    assert online_user == "Can you explain this simpler?"
+
+    local_user = request.messages[1].content
+    assert "What is inertia?" in local_user
+    assert "Inertia keeps an object in its state of rest or motion." in local_user
+    assert "Do NOT simplify or refer to any other or newer answers" in local_user
+
+
+async def test_a_practice_answer_on_an_earlier_turn_explains_that_turns_question_and_pages() -> None:
+    """Answering an earlier PracticeCard uses that turn's question and pages (and handles missing questions)."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, context=replace(ONLINE_POLICY.online.context, history_turns=3), prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(chat=AnsweredOnline("Inertia resists change.\n\nPractice question: What happens to an object at rest when no force acts on it?"), passages=(INERTIA,), policy=replace(ONLINE_POLICY, online=online))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    tutor.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await tutor.ask("What is the second law?")
+
+    turn = await tutor.service.start(tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest", keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id)
+    events = [e async for e in tutor.service.run(turn)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    req = tutor.chat.requests[-1]
+    assert req.online is not None
+    sys_msg, user_msg = (m.content for m in req.online.messages)
+    assert "What happens to an object at rest when no force acts on it?" in sys_msg and "What happens to an object at rest when no force acts on it?" in req.messages[1].content
+    assert "What is the SI unit of force?" not in sys_msg.split("<conversation_history>")[0]
+    assert "it stays at rest" not in sys_msg and "it stays at rest" not in user_msg and "it stays at rest" not in req.messages[1].content
+    assert "You have not seen their answer" in sys_msg
+
+    plain = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    plain_first = [e for e in await plain.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    plain.knowledge.passages = (SECOND_LAW,)
+    plain.chat.reply = "F = ma.\n\nPractice question: What is the SI unit of force?"
+    await plain.ask("What is the second law?")
+    plain_turn = await plain.service.start(plain.profile.profile_id, plain.session.session_id, "My answer: mass", keep_pages=True, practice_answer=True, practice_turn_id=plain_first.turn_id)
+    plain_events = [e async for e in plain.service.run(plain_turn)]
+    assert [p.chunk_id for p in next(e for e in plain_events if isinstance(e, SourcesFound)).sources] == [INERTIA.chunk_id]
+    assert "Explain the correct answer to that practice question" in plain.sent()[1]
+
+
+async def test_after_an_older_card_is_answered_the_next_follow_up_is_about_the_last_answer_shown() -> None:
+    """The explanation for an older Your turn card is shown inside that card, not in the chat.
+    A chip ("Give me an example") or a typed follow-up after it is about the answer the chat
+    shows last, so it keeps that answer's pages, not the older card's (review of #85)."""
+    tutor = Tutor(chat=AnsweredOnline(REPLY), passages=(INERTIA,))
+    first = [e for e in await tutor.ask("What is inertia?") if isinstance(e, AnswerFinished)][0]
+    tutor.knowledge.passages = (SECOND_LAW,)
+    await tutor.ask("What is the second law?")
+    answered = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "My answer: it stays at rest",
+        keep_pages=True, practice_answer=True, practice_turn_id=first.turn_id,
+    )
+    [e async for e in tutor.service.run(answered)]
+    tutor.knowledge.passages = ()  # a search would find nothing: only kept pages can answer
+
+    chip = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Give me an example", keep_pages=True
+    )
+    events = [e async for e in tutor.service.run(chip)]
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "What is the second law?" in tutor.sent()[1]
+
+    events = await tutor.ask("Give me another example")
+    assert [p.chunk_id for p in next(e for e in events if isinstance(e, SourcesFound)).sources] == [
+        SECOND_LAW.chunk_id
+    ]
+    assert "it stays at rest" not in tutor.sent()[1]

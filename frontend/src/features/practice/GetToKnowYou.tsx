@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import Button from '../../shared/components/Button';
 import { useSay } from '../../shared/hooks/useSay';
 import type { AboutMeInput, ExplainStyle } from '../profiles/profileTypes';
-import { PersonalizationChoices, StyleChoices } from './AboutChoices';
+import { ExplainGroup, PersonalizationChoices } from './AboutChoices';
 import styles from './Practice.module.css';
 
 type Props = {
@@ -16,9 +16,9 @@ type Props = {
   voiceOn?: boolean;
 };
 
-// About me: what the student enjoys across the 4 personalization categories (interests,
-// hobbies, favourite games, movie preferences), how they like things explained, and what the
-// tutor has learned about them from their questions, each one theirs to change or take back.
+// My preferences: how the student likes things explained, what they enjoy across the 4
+// personalization categories (interests, hobbies, favourite games, movie preferences), and what
+// the tutor has learned about them from their questions, each one theirs to change or take back.
 export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn = true }: Props) {
   const [interests, setInterests] = useState<string[]>(initial.interests ?? []);
   const [hobbies, setHobbies] = useState<string[]>(initial.hobbies ?? []);
@@ -55,12 +55,18 @@ export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn 
     }
   };
 
-  const tutor = (text: string) => <p className={`text weight-medium ${styles.tutorLine}`}>{text}</p>;
-
   return (
     <div className={styles.aboutPageScroller}>
-      <div className={styles.aboutPageContent} role="form" aria-label="About me">
-        {tutor(hello)}
+      <div className={styles.aboutPageContent} role="form" aria-labelledby="my-preferences">
+        <header className={styles.aboutHeader}>
+          <h1 id="my-preferences" className={styles.aboutTitle}>
+            My Preferences
+          </h1>
+          <p className={`text ${styles.aboutLead}`}>{hello}</p>
+        </header>
+
+        <ExplainGroup value={style} onPick={(s) => setStyle(s === style ? null : s)} />
+
         <PersonalizationChoices
           interests={interests}
           hobbies={hobbies}
@@ -73,14 +79,14 @@ export default function GetToKnowYou({ name, initial, onDone, onCancel, voiceOn 
           className={styles.aboutCategories}
         />
 
-        <div className={styles.styleSection}>
-          {tutor('How do you like things explained?')}
-          <StyleChoices value={style} onPick={(s) => setStyle(s === style ? null : s)} />
-        </div>
-
         {notes.length > 0 && (
           <div className={styles.notesSection}>
-            {tutor('What I remember from our chats. Tap ✕ to make me forget one.')}
+            <h3 className={styles.categoryTitle}>
+              <span aria-hidden="true">🧠</span> What I Remember
+            </h3>
+            <p className={`text-sm ${styles.notesHint}`}>
+              From our chats. Tap ✕ to make me forget one.
+            </p>
             <ul className={styles.notes} aria-label="What the tutor remembers">
               {notes.map((note) => (
                 <li key={note} className={styles.note}>

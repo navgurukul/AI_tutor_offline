@@ -118,3 +118,104 @@ async def test_without_online_sections_there_is_no_online_policy() -> None:
         assert services.turns._policy.online is None
     finally:
         await services.aclose()
+
+
+# The online prompt is fetched only from NavGurukul's gateway, with this laptop's token, for a
+# modular set; anything else keeps the bundled set (tutor/remote_prompts.py).
+def _gateway_profile(base_url: str) -> Profile:
+    return Profile("t", {"chat_model": {
+        "provider": "hybrid",
+        "primary": {
+            "provider": "openai_compat", "base_url": base_url, "api_key_env": "TEST_GATEWAY_TOKEN",
+        },
+        "fallback": {"provider": "fake"},
+    }})
+
+
+@pytest.mark.parametrize(
+    ("base_url", "token", "template_set", "fetches"),
+    [
+        ("https://x.supabase.co/functions/v1/tutor-llm", "tok", "deepseek-v2", True),
+        ("https://x.supabase.co/functions/v1/tutor-llm", None, "deepseek-v2", False),
+        ("https://api.deepseek.com", "tok", "deepseek-v2", False),
+        ("https://x.supabase.co/functions/v1/tutor-llm", "tok", "deepseek-v1", False),
+    ],
+)
+async def test_the_online_prompt_is_fetched_only_from_the_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    base_url: str,
+    token: str | None,
+    template_set: str,
+    fetches: bool,
+) -> None:
+    from ai_tutor.composition.build import _online_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    if token is None:
+        monkeypatch.delenv("TEST_GATEWAY_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("TEST_GATEWAY_TOKEN", token)
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    policy = TurnPolicy(online=TurnPolicy(prompts=PromptSettings(template_set)))
+
+    prompts = _online_prompts(_gateway_profile(base_url), policy, None)
+
+    assert (prompts is not None) is fetches
+    if prompts is not None:
+        assert prompts._url == "https://x.supabase.co/functions/v1/tutor-prompt"
+        assert prompts._cache == tmp_path / "prompts" / "deepseek-v2.json"
+        await prompts.aclose()
+    assert _online_prompts(_gateway_profile(base_url), TurnPolicy(), None) is None
+
+
+@pytest.mark.parametrize(
+    ("profile", "channel"), [("dev.toml", "dev"), ("reference-8gb.toml", "prod")]
+)
+async def test_a_checkout_fetches_dev_and_an_installed_app_prod(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str, channel: str
+) -> None:
+    """#79: the profile decides the channel; dev keeps its copy apart from prod's."""
+    from ai_tutor.common.profile import load_profile
+    from ai_tutor.composition.build import _online_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    online = load_profile(Path(__file__).resolve().parents[4] / "profiles" / profile).section(
+        "prompts"
+    )["online"]
+    assert online["channel"] == channel
+
+    monkeypatch.setenv("TEST_GATEWAY_TOKEN", "tok")
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    policy = TurnPolicy(online=TurnPolicy(prompts=PromptSettings(**online)))
+    prompts = _online_prompts(
+        _gateway_profile("https://x.supabase.co/functions/v1/tutor-llm"), policy, None
+    )
+    assert prompts is not None and prompts._channel == channel
+    suffix = "" if channel == "prod" else ".dev"
+    assert prompts._cache == tmp_path / "prompts" / f"deepseek-v2{suffix}.json"
+    await prompts.aclose()
+
+
+async def test_a_release_installers_launcher_pins_the_prompt_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#79: the launcher's AITUTOR__PROMPTS__ONLINE__MIN_VERSION reaches the prompt fetcher."""
+    from ai_tutor.common.profile import load_profile
+    from ai_tutor.composition.build import _online_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    profile = Path(__file__).resolve().parents[4] / "profiles" / "reference-8gb.toml"
+    online = load_profile(profile, {"AITUTOR__PROMPTS__ONLINE__MIN_VERSION": "9"}).section(
+        "prompts"
+    )["online"]
+    assert online["min_version"] == 9
+
+    monkeypatch.setenv("TEST_GATEWAY_TOKEN", "tok")
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    policy = TurnPolicy(online=TurnPolicy(prompts=PromptSettings(**online)))
+    prompts = _online_prompts(
+        _gateway_profile("https://x.supabase.co/functions/v1/tutor-llm"), policy, None
+    )
+    assert prompts is not None and prompts._min_version == 9
+    await prompts.aclose()

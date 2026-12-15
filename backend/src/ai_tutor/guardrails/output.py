@@ -45,6 +45,20 @@ def _lists() -> tuple[PhraseList, re.Pattern[str]]:
     return phrases("output", "withdraw"), contact
 
 
+def may_repeat(sentence: str, words: str, *, allowed: Iterable[str]) -> bool:
+    """Whether the app may say `sentence`, which it writes from the student's own `words`
+    ("Ask me anything about {topic}"). No model wrote it, so the stream filter never sees it
+    (#106): it gets the same check as a model's sentence, with the class's curriculum words
+    `allowed`, and the student's words must hold none of the never-repeated list."""
+    said = normalize(words)
+    # "Sex determination" is a lesson: only what is left after its phrases is checked.
+    for lesson in sorted(lexicons()["output"]["not_repeated"]["lessons"], key=len, reverse=True):
+        said = said.replace(normalize(lesson), " ")
+    if PhraseList(lexicons()["output"]["not_repeated"]["all"]).find(f" {' '.join(said.split())} "):
+        return False
+    return OutputFilter(allowed=allowed).check(sentence) == "ok"
+
+
 @cache
 def _overlap_words() -> int:
     """How many words from the end of a long run cut without a sentence end are checked again

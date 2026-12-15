@@ -1,6 +1,7 @@
 import pytest
 
 from ai_tutor.speech import AudioClip, SpeechUnavailable, TextChunker, TtsService, Voice
+from ai_tutor.speech.math_speech import _safe_latex_fallback
 from ai_tutor.speech.tts import normalize_speech_segments, normalize_speech_text
 
 
@@ -467,12 +468,22 @@ def test_service_synthesizes_and_returns_monotonic_timing() -> None:
     assert result.duration_ms >= 0
 
 
-@pytest.mark.parametrize("text", ["", "   ", "\n\t", "✨🌬️🇮🇳👩🏽‍🔬"])
+@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
 def test_service_rejects_empty_text(text: str) -> None:
     provider = FakeTextToSpeech()
 
     with pytest.raises(ValueError, match="must not be empty"):
         TtsService(provider).synthesize(text)
+    assert provider.call_count == 0
+
+
+def test_service_returns_short_silence_for_emoji_only_input() -> None:
+    provider = FakeTextToSpeech()
+
+    result = TtsService(provider).synthesize("🎯")
+
+    assert result.audio.sample_rate == 22050
+    assert result.audio.data == b"\x00\x00" * 220
     assert provider.call_count == 0
 
 
@@ -565,6 +576,82 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("alpha (α)", "alpha"),
+        ("beta (β)", "beta"),
+        ("gamma (γ)", "gamma"),
+        ("α = 30°", "alpha equals thirty degrees"),
+        ("∠A = 60°", "angle A equals sixty degrees"),
+        (
+            "∠A = 60° and ∠B = 60°",
+            "angle A equals sixty degrees and angle B equals sixty degrees",
+        ),
+        (
+            "∠A = 60° and ∠B = 60° and ∠C = 60°",
+            "angle A equals sixty degrees and angle B equals sixty degrees and angle C equals sixty degrees",
+        ),
+        ("∠1 and ∠2 form a linear pair.", "angle one and angle two form a linear pair."),
+        (
+            "∠A and ∠B form supplementary angles.",
+            "angle A and angle B form supplementary angles.",
+        ),
+        ("∠1 + ∠2 = 180°", "angle one plus angle two equals one hundred eighty degrees"),
+        (
+            "Light reflects at an angle of 45°.",
+            "Light reflects at an angle of forty-five degrees.",
+        ),
+        ("α - x", "alpha minus x"),
+        ("α - β", "alpha minus beta"),
+        ("α particles", "alpha particles"),
+        ("β-decay", "beta decay"),
+        ("γ-rays", "gamma rays"),
+        ("α particles are positive.", "alpha particles are positive."),
+        ("α particles are positively charged.", "alpha particles are positively charged."),
+        ("γ-rays are electromagnetic waves.", "gamma rays are electromagnetic waves."),
+        (
+            "β-decay changes a neutron into a proton.",
+            "beta decay changes a neutron into a proton.",
+        ),
+        (r"$\alpha + \beta = \gamma$ particles", "alpha plus beta equals gamma particles"),
+        (r"\times means multiply", "times means multiply"),
+        (r"\alpha means alpha", "alpha means alpha"),
+        (r"\beta means beta", "beta means beta"),
+        (r"\times is the multiplication operator", "times is the multiplication operator"),
+        (r"5 \times 4 = 20", "five times four equals twenty"),
+        ("α + β", "alpha plus beta"),
+        ("α+β+γ=180∘", "alpha plus beta plus gamma equals one hundred eighty degrees"),
+        (
+            "180∘−50∘−60∘=70∘",
+            "one hundred eighty degrees minus fifty degrees minus sixty degrees equals seventy degrees",
+        ),
+        (
+            r"$α+β+γ=180∘$",
+            "alpha plus beta plus gamma equals one hundred eighty degrees",
+        ),
+        (
+            "`α+β+γ=180∘`",
+            "alpha plus beta plus gamma equals one hundred eighty degrees",
+        ),
+        (r"$180^\circ$", "one hundred eighty degrees"),
+        (r"$180^{\circ}$", "one hundred eighty degrees"),
+        (r"$180\degree$", "one hundred eighty degrees"),
+        (r"90^\circ", "ninety degrees"),
+        (r"90^{\circ}", "ninety degrees"),
+        (r"$\sin(90^\circ) = 1$", "sin(ninety degrees) equals one"),
+        (r"$\tan(45^{\circ}) = 1$", "tan(forty-five degrees) equals one"),
+        (r"$\sin(90 ^ \circ) = 1$", "sin(ninety degrees) equals one"),
+        (r"$\tan(45 ^ { \circ }) = 1$", "tan(forty-five degrees) equals one"),
+        (
+            "Alpha is an angle. α = 30°.",
+            "Alpha is an angle. alpha equals thirty degrees.",
+        ),
+        (
+            "α = 50° and β = 60°",
+            "alpha equals fifty degrees and beta equals sixty degrees",
+        ),
+        ("1°", "one degree"),
+        ("2°", "two degrees"),
+        ("30°", "thirty degrees"),
+        ("180°", "one hundred eighty degrees"),
         (r"$$B = \frac{\mu_0 I}{2r}$$", "B equals mu naught I divided by two r"),
         (r"The field is $B=2r$.", "The field is B equals two r."),
         (r"\(\theta + \alpha = \beta\)", "theta plus alpha equals beta"),
@@ -596,6 +683,22 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
         (r"5 \div 6", "five divided by six"),
         (r"$10 / 2 = 5$", "ten divided by two equals five"),
         ("The ratio is 10/2.", "The ratio is ten divided by two."),
+        ("1:1", "one to one"),
+        ("2:1", "two to one"),
+        ("3:2", "three to two"),
+        ("1:2", "one to two"),
+        ("10:5", "ten to five"),
+        (
+            "The ratio of these two lengths is 1:1.",
+            "The ratio of these two lengths is one to one.",
+        ),
+        (
+            "The ratio is 1:1, and class begins at 10:30.",
+            "The ratio is one to one, and class begins at ten:thirty.",
+        ),
+        ("The time is 10:30.", "The time is ten:thirty."),
+        ("Visit https://example.com/a:1", "Visit https://example.com/a:1"),
+        ("Answer: 1:1", "Answer: one:one"),
         ("The fraction 5/6 is one possible amount.", "The fraction five sixths is one possible amount."),
         (r"$\sqrt{x} + \sqrt[3]{y}$", "square root of x plus third root of y"),
         (r"$F=ma$ and $$E=mc^2$$", "F equals m times a and E equals m c squared"),
@@ -611,6 +714,32 @@ def test_calculation_is_preserved_across_fragmented_stream_chunks() -> None:
 )
 def test_normalize_latex_for_speech(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"\alpha", "alpha"),
+        (r"\beta", "beta"),
+        (r"\times", "times"),
+        (r"\sqrt", "sqrt"),
+        (r"\text{example}", "example"),
+        (r"\alpha + \times", "alpha + times"),
+        (r"\unknown{x}", "x"),
+        (r"\alpha + \beta + \times", "alpha + beta + times"),
+    ],
+)
+def test_safe_latex_fallback_handles_bare_braced_and_unsupported_commands(
+    source: str, expected: str
+) -> None:
+    assert _safe_latex_fallback(source) == expected
+
+
+def test_ring_operator_is_not_mistaken_for_degrees_in_composition() -> None:
+    assert normalize_speech_text("f∘g") == "f∘g"
+    assert normalize_speech_text("180∘") == "one hundred eighty∘"
+    assert normalize_speech_text("2∘3 = x") == "two∘three = x"
+    assert "degrees" not in normalize_speech_text(r"$f\circ g$")
 
 
 def test_water_tank_fraction_solution_and_multiplication_steps_reach_tts_and_segments() -> None:

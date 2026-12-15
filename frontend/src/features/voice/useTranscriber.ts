@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { cancelSpeech } from '../../shared/utils/ttsHelper';
 import { recordEngine } from './lastEngine';
 import { openMicCapture, type MicCapture, type SttMessage } from './micCapture';
+import { watchLeave } from './leaveWatch';
 import { claimMic, micHeldByOther, releaseMic, subscribeMic } from './oneMic';
 import { onDeviceSpeech, type EngineChoice, type SpeechEngine } from './onDeviceSpeech';
 import { openWebSpeechCapture, WEB_SPEECH_FAILED, WebSpeechUnavailable } from './webSpeechCapture';
@@ -141,6 +142,8 @@ export function useTranscriber(onTranscript: (text: string) => void) {
       return;
     }
     if (status === 'listening') {
+      // Blur and a hidden page can both call this before the next render: stop once.
+      if (isStopping.current) return;
       setStatus('stopping');
       isStopping.current = true;
       capture.current?.stop();
@@ -172,6 +175,13 @@ export function useTranscriber(onTranscript: (text: string) => void) {
     capture.current = null;
     toIdle();
   }, [toIdle]);
+
+  // Switching to another app ends the dictation like a second tap: what was heard so far stays,
+  // and the mic closes, so nothing said elsewhere is heard.
+  useEffect(() => {
+    if (status !== 'starting' && status !== 'listening') return;
+    return watchLeave(stop);
+  }, [status, stop]);
 
   const start = useCallback(async () => {
     if (!mounted.current || status !== 'idle' || startupAbort.current || capture.current) return;

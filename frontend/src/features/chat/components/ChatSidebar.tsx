@@ -1,4 +1,4 @@
-import { PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
+import { PanelLeftOpen, Plus, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
@@ -8,6 +8,7 @@ import type { Animal } from '../../../shared/utils/animals';
 import Button from '../../../shared/components/Button';
 import IconButton from '../../../shared/components/IconButton';
 import ChatHistoryList from './ChatHistoryList';
+import PreferencesNudge from './PreferencesNudge';
 import styles from './Sidebar.module.css';
 
 interface ChatSidebarProps {
@@ -24,6 +25,9 @@ interface ChatSidebarProps {
   // Opens My practice: every practice answer and how it went.
   onPractice?: () => void;
   isPreferencesOpen?: boolean;
+  // The mascot's ask over My Preferences, and putting it away.
+  nudge?: boolean;
+  onDismissNudge?: () => void;
 }
 
 export function ChatSidebar({
@@ -37,6 +41,8 @@ export function ChatSidebar({
   onExpand,
   onAboutMe,
   isPreferencesOpen = false,
+  nudge = false,
+  onDismissNudge,
 }: ChatSidebarProps) {
   const labelId = useId();
   const navigate = useNavigate();
@@ -75,7 +81,7 @@ export function ChatSidebar({
             />
           </span>
         </IconButton>
-        <IconButton label="Privacy" onClick={() => navigate('/privacy')}>
+        <IconButton label="Account and Privacy" onClick={() => navigate('/privacy')}>
           <ShieldCheck aria-hidden="true" />
         </IconButton>
         <button
@@ -124,37 +130,50 @@ export function ChatSidebar({
         />
       </nav>
 
-      {onAboutMe && (
+      {/* The student's own: preferences, account and privacy, and who is using the app. */}
+      {nudge && onAboutMe && !isPreferencesOpen && (
+        <PreferencesNudge onDismiss={() => onDismissNudge?.()} />
+      )}
+
+      <div className={styles.footer}>
+        {onAboutMe && (
+          <Button
+            variant="text"
+            className={[
+              styles.footerLink,
+              styles.preferencesLink,
+              isPreferencesOpen && styles.footerLinkActive,
+              nudge && !isPreferencesOpen && styles.footerLinkNudged,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            icon={<SlidersHorizontal aria-hidden="true" />}
+            onClick={onAboutMe}
+          >
+            My Preferences
+          </Button>
+        )}
         <Button
           variant="text"
-          className={[styles.aboutMe, isPreferencesOpen && styles.aboutMeActive]
-            .filter(Boolean)
-            .join(' ')}
-          onClick={onAboutMe}
+          className={`${styles.footerLink} ${styles.privacyLink}`}
+          icon={<ShieldCheck aria-hidden="true" />}
+          onClick={() => navigate('/privacy')}
         >
-          ✏️ What I enjoy
+          Account &amp; Privacy
         </Button>
-      )}
-      <Button
-        variant="text"
-        className={styles.privacyLink}
-        icon={<ShieldCheck aria-hidden="true" />}
-        onClick={() => navigate('/privacy')}
-      >
-        Privacy
-      </Button>
 
-      <div className={styles.profile}>
-        <Avatar animal={profile.animal} size="sm" />
-        <div className={styles.profileInfo}>
-          <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
-          {profile.classNum && (
-            <span className={`caption ${styles.classLabel}`}>Class {profile.classNum}</span>
-          )}
+        <div className={styles.profile}>
+          <Avatar animal={profile.animal} size="sm" />
+          <div className={styles.profileInfo}>
+            <p className={`text-sm weight-bold ${styles.name}`}>{profile.name}</p>
+            {profile.classNum && (
+              <span className={`caption ${styles.classLabel}`}>Class {profile.classNum}</span>
+            )}
+          </div>
+          <Button variant="ghost" onClick={handleSwitch}>
+            Switch
+          </Button>
         </div>
-        <Button variant="ghost" onClick={handleSwitch}>
-          Switch
-        </Button>
       </div>
     </aside>
   );

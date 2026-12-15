@@ -1,6 +1,6 @@
 """Students on this device. A profile is a name and a class, and what the student told the tutor:
-their interests and how they like things explained (asked as the profile is made, or in the
-first chat), and study notes the online tutor learned from their own words. The class decides
+their interests and how they like things explained (asked as the profile is made, or in
+My Preferences), and study notes the online tutor learned from their own words. The class decides
 how every answer is pitched, and its sessions and turns belong to it."""
 
 from collections.abc import Sequence
@@ -39,8 +39,8 @@ class ProfileService:
     ) -> StudentProfile:
         """Raises ProfileNameTaken if another profile has the name, in any case.
 
-        Both the interests and the style given: nothing is left for the first chat to ask, so
-        the profile is onboarded at once. Either one skipped: the first chat asks it.
+        Both the interests and the style given: nothing is left to ask, so the profile is
+        onboarded at once. Either one skipped: the sidebar mascot asks it over My Preferences.
         """
         created = now()
         kept_interests = clean_interests((*interests, *hobbies))
@@ -82,8 +82,8 @@ class ProfileService:
     ) -> StudentProfile:
         """Changes only what is given. A new class applies to sessions started afterwards.
 
-        `onboarded=True` records that the first chat's questions are done (or were skipped), so
-        they are not asked again; False asks them again. `notes` replaces the study notes: the
+        `onboarded=True` records that the preferences nudge was answered or put away, so
+        it is not shown again; False shows it again. `notes` replaces the study notes: the
         app sends them with one taken out when the student removes it.
         """
         if isinstance(name, str):

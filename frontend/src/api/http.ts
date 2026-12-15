@@ -17,7 +17,7 @@ const UNREACHABLE: Problem = {
   status: 0,
   code: 'UNREACHABLE',
   detail: "The tutor isn't responding.",
-  hint: 'Make sure the AI Tutor app is running, then try again.',
+  hint: 'Make sure the MITRA app is running, then try again.',
 };
 
 const INTERNAL: Problem = {

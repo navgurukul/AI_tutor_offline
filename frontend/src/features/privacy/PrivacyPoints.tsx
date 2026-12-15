@@ -1,14 +1,15 @@
-import { Globe, Laptop, ShieldCheck, Users } from 'lucide-react';
+import { ChevronRight, FileText, Globe, Laptop, ShieldCheck, Users } from 'lucide-react';
 import { useState } from 'react';
-import PolicyText from './PolicyText';
+import PolicyModal from './PolicyModal';
 import { POLICY_POINTS } from './policy';
 import styles from './Privacy.module.css';
 
 const ICONS = [Laptop, Globe, Users, ShieldCheck];
 
-// The privacy points, with the full policy one tap away: on "Before we start" and in the
-// profile wizard, so both say the same thing.
-export default function PrivacyPoints() {
+// The privacy points, two by two, with the full policy one tap away in a modal: in the profile
+// wizard, on "Before we start" and on Account & privacy, so all three say the same thing. The
+// wizard centres the policy link; Account & Privacy keeps it at the start of its card.
+export default function PrivacyPoints({ centered = false }: { centered?: boolean }) {
   const [showPolicy, setShowPolicy] = useState(false);
   return (
     <>
@@ -29,18 +30,15 @@ export default function PrivacyPoints() {
 
       <button
         type="button"
-        className={styles.more}
-        aria-expanded={showPolicy}
-        aria-controls="full-policy"
-        onClick={() => setShowPolicy((open) => !open)}
+        className={centered ? `${styles.policyLink} ${styles.policyLinkCentered}` : styles.policyLink}
+        aria-haspopup="dialog"
+        onClick={() => setShowPolicy(true)}
       >
-        {showPolicy ? 'Hide the full policy' : 'Read the full policy'}
+        <FileText aria-hidden="true" />
+        Read Full Policy
+        <ChevronRight aria-hidden="true" />
       </button>
-      {showPolicy && (
-        <div id="full-policy" className={styles.policyBox}>
-          <PolicyText />
-        </div>
-      )}
+      <PolicyModal open={showPolicy} onClose={() => setShowPolicy(false)} />
     </>
   );
 }

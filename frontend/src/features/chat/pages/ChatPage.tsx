@@ -1,7 +1,6 @@
 import { PanelLeftOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { readAboutReply } from '../../../api/endpoints/profiles';
 import {
   answerPractice,
   learnFromTurn,
@@ -13,7 +12,6 @@ import type { LearnedItem } from '../../../api/types';
 import Drawer from '../../../shared/components/Drawer';
 import IconButton from '../../../shared/components/IconButton';
 import { animalOf } from '../../../shared/utils/animals';
-import FirstChat, { firstChatAsks } from '../../practice/FirstChat';
 import GetToKnowYou from '../../practice/GetToKnowYou';
 import LearnedLine from '../../practice/LearnedLine';
 import AskNext from '../../practice/AskNext';
@@ -24,7 +22,9 @@ import { splitPractice } from '../../practice/practiceText';
 import WelcomeBack from '../../practice/WelcomeBack';
 import { WELCOME_BACK_AFTER_MS, placeIn } from '../../practice/learnText';
 import { useProfileStore } from '../../profiles/profileStore';
+import { opensAboutMe } from '../../privacy/switchChoice';
 import ChatSidebar from '../components/ChatSidebar';
+import { asksForPreferences } from '../components/PreferencesNudge';
 import MessageComposer from '../components/MessageComposer';
 import MessageList from '../components/MessageList';
 import OnlineStatus from '../components/OnlineStatus';
@@ -55,6 +55,7 @@ export default function ChatPage() {
     speak,
     stopSpeaking,
     setVoiceSettings,
+    setPracticeAttempt,
   } = useChatStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -69,8 +70,20 @@ export default function ChatPage() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // About me, opened from the sidebar to change the answers and what the tutor remembers.
-  const [editingAbout, setEditingAbout] = useState(false);
+  // About me, opened from the sidebar to change the answers and what the tutor remembers, or
+  // straight away after switching to "I'm in" on the Privacy page with nothing told yet (#34).
+  const [editingAbout, setEditingAbout] = useState(() => opensAboutMe(location.state));
+
+  // Opened that way, it answers the nudge as the sidebar link does, and the route state is
+  // cleared so going back or reloading does not open it again.
+  useEffect(() => {
+    if (!opensAboutMe(location.state)) return;
+    if (activeProfile && !activeProfile.onboarded && asksForPreferences(activeProfile)) {
+      void updateActive({ onboarded: true }).catch(() => {});
+    }
+    navigate(location.pathname, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
   // What the online tutor learned from each answer's question, by answer, with an undo.
   const [learned, setLearned] = useState<Record<string, LearnedItem[]>>({});
   const learnAsked = useRef(new Set<string>());
@@ -78,7 +91,8 @@ export default function ChatPage() {
   const [next, setNext] = useState<Record<string, string[]>>({});
   const nextAsked = useRef(new Set<string>());
 
-  const shown = activeChat?.messages ?? [];
+  const messages = activeChat?.messages ?? [];
+  const shown = messages.filter((message) => !message.practiceTurnId);
   const lastMessage = shown.at(-1);
   const lastAnswer = lastMessage?.role === 'tutor' ? lastMessage : undefined;
   // An answer from no textbook page ("not in your books") has nothing to build on.
@@ -90,11 +104,6 @@ export default function ChatPage() {
     !lastAnswer.supportCard && !lastAnswer.supportCardAfter
       ? splitPractice(lastAnswer.text).question
       : null;
-  // The student's practice answer the tutor is explaining (no verdict): after that answer,
-  // the student says whether they had it. `at` is the number of answers it appears at.
-  const [selfCheckFor, setSelfCheckFor] = useState<
-    { attemptId: string | null; at: number; reply: string } | null
-  >(null);
   // My practice, opened from the sidebar or after a practice answer.
   const [showPractice, setShowPractice] = useState(false);
   // The Your turn card is waiting for an answer: the dock steps back so the card leads.
@@ -157,6 +166,7 @@ export default function ChatPage() {
     navigate('/profiles', { state: { from: 'chat' } });
   };
 
+  const nudge = !activeProfile.onboarded && asksForPreferences(activeProfile);
   const sidebarProps = {
     profile: {
       name: activeProfile.name,
@@ -180,24 +190,22 @@ export default function ChatPage() {
     },
     onSwitch: handleSwitch,
     onPractice: undefined,
-    onAboutMe: activeProfile.onboarded
-      ? () => {
-          setEditingAbout(true);
-          setDrawerOpen(false);
-        }
-      : undefined,
+    onAboutMe: () => {
+      setEditingAbout(true);
+      setDrawerOpen(false);
+      // Opening My Preferences answers the nudge.
+      if (nudge) void updateActive({ onboarded: true }).catch(() => {});
+    },
+    // Said "I'm in" and then skipped "Tell me about you": the mascot points at My Preferences
+    // until it is opened or closed (#32: never for a student who chose to explore first).
+    nudge,
+    onDismissNudge: () => void updateActive({ onboarded: true }).catch(() => {}),
   };
 
-  const messages = activeChat?.messages ?? [];
-  const isEmpty = messages.length === 0;
+  const isEmpty = shown.length === 0;
 
   const arrive = (location.state as { arrive?: string } | null)?.arrive;
 
-  // The first chat asks what the student skipped as the profile was made, once, and only if
-  // they agreed to the personal questions: a student who did not is asked neither (#32).
-  const firstChat = !activeProfile.onboarded && !editingAbout;
-  const toAsk = firstChatAsks(activeProfile);
-  const gettingToKnow = firstChat || editingAbout;
   const undoLearned = async (items: LearnedItem[]) => {
     const said = (kind: LearnedItem['kind'], text: string) =>
       items.some((item) => item.kind === kind && item.text.toLowerCase() === text.toLowerCase());
@@ -211,14 +219,6 @@ export default function ChatPage() {
   const lastAt = lastMessage?.at ?? 0;
   const welcomeBack =
     activeChat && activeChatId && lastAt > 0 && Date.now() - lastAt > WELCOME_BACK_AFTER_MS;
-  const selfCheck =
-    selfCheckFor && selfCheckFor.at === answerCount
-      ? (gotIt: boolean) => {
-          if (selfCheckFor.attemptId) {
-            selfCheckPractice(activeProfile.id, selfCheckFor.attemptId, gotIt).catch(() => {});
-          }
-        }
-      : undefined;
   const openPractice = () => setShowPractice(true);
   const learnedHere = lastAnswer ? learned[lastAnswer.id] : undefined;
   const footer = (
@@ -231,50 +231,10 @@ export default function ChatPage() {
           onUndo={() => undoLearned(learnedHere)}
         />
       )}
-      {practice && lastAnswer?.turnId && activeChatId && (
-        <PracticeCard
-          // Each footer part has its own key: siblings sharing one are told apart by nothing,
-          // and React then adds a copy on every re-render (the card repeated, 20 Nov 2026).
-          key={`practice:${lastAnswer.id}`}
-          question={practice}
-          busy={phase !== 'idle'}
-          onStopSpeaking={stopSpeaking}
-          onWaiting={setPracticeWaiting}
-          onAnswer={(reply) =>
-            answerPractice(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice, reply)
-          }
-          onExplain={(reply, attemptId) => {
-            // Shown in the chat as the student's answer, and stored; the backend never puts it
-            // to the model (asked to, a small model calls a wrong answer right). The tutor only
-            // explains the right answer, and the student compares.
-            setSelfCheckFor({ attemptId, at: answerCount + 1, reply });
-            void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true });
-          }}
-          onSelfCheck={(attemptId, gotIt) => {
-            selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
-          }}
-          onHint={() =>
-            practiceHint(activeProfile.id, activeChatId, lastAnswer.turnId ?? '', practice)
-          }
-          onProgress={openPractice}
-        />
-      )}
-      {lastAnswer && fromBooks && (
-        <LearnActions
-          key={`actions:${lastAnswer.id}`}
-          interests={[
-            ...activeProfile.interests,
-            ...activeProfile.favouriteGames,
-            ...activeProfile.hobbies,
-            ...activeProfile.moviePreferences,
-          ]}
-          answerCount={answerCount - 1}
-          onAsk={askNext}
-          onSelfCheck={selfCheck}
-          reply={selfCheck ? selfCheckFor?.reply : undefined}
-          onProgress={openPractice}
-          hasPractice={Boolean(practice)}
-          offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
+      {lastAnswer && next[lastAnswer.id] && (
+        <AskNext
+          questions={next[lastAnswer.id] ?? []}
+          onAsk={(question) => askNext(question)}
           busy={phase !== 'idle'}
         />
       )}
@@ -323,7 +283,7 @@ export default function ChatPage() {
           <OnlineStatus state={online.state} onToggle={online.setEnabled} />
         </div>
 
-        {showPractice && !gettingToKnow ? (
+        {showPractice && !editingAbout ? (
           <MyPractice
             profileId={activeProfile.id}
             name={activeProfile.name}
@@ -347,29 +307,6 @@ export default function ChatPage() {
               setEditingAbout(false);
             }}
           />
-        ) : firstChat ? (
-          <FirstChat
-            key={activeProfile.id}
-            name={activeProfile.name}
-            animal={animalOf(activeProfile.animalId)}
-            ask={toAsk}
-            classNum={activeProfile.classNum}
-            voiceOn={voiceSettings.voiceOn}
-            isSpeaking={Boolean(speakingId)}
-            onStopSpeaking={stopSpeaking}
-            onRead={async (asked, reply) => {
-              const read = await readAboutReply(activeProfile.id, asked, reply);
-              applyProfile(read.profile);
-              return read;
-            }}
-            onDone={async () => {
-              await updateActive({ onboarded: true });
-            }}
-            onQuestion={async (text, inputMode) => {
-              await updateActive({ onboarded: true });
-              void ask(text, inputMode);
-            }}
-          />
         ) : isRestoringChat ? (
           <div className={styles.loading} aria-busy="true" aria-label="Loading chat" />
         ) : (
@@ -386,21 +323,66 @@ export default function ChatPage() {
           animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
-          onExplainSimpler={() => void ask('Can you explain this simpler?', 'text', { keepPages: true })}
+          onExplainSimpler={(_about, turnId) =>
+            void ask('Can you explain this simpler?', 'text', {
+              keepPages: true,
+              ...(turnId ? { simplifyTurnId: turnId } : {}),
+            })
+          }
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
-              void ask(last.text);
+              void (last.practiceTurnId
+                ? ask(last.text, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: last.practiceTurnId })
+                : ask(last.text));
             }
           } : undefined}
           footer={footer}
-          practiceFor={practice ? lastAnswer?.id : undefined}
+          renderPractice={(message, question, isActiveTurn, explanation) =>
+            activeChatId && message.turnId ? (
+              <PracticeCard
+                key={`practice:${message.id}`}
+                question={question}
+                explanation={explanation}
+                isActiveTurn={isActiveTurn}
+                offline={!(online.state?.online ?? message.model?.startsWith('openai_compat:'))}
+                busy={phase !== 'idle'}
+                onStopSpeaking={stopSpeaking}
+                onWaiting={isActiveTurn ? setPracticeWaiting : undefined}
+                onAnswer={(reply) =>
+                  answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
+                }
+                onExplain={(reply, attemptId) => {
+                  if (attemptId && message.turnId) setPracticeAttempt?.(message.turnId, { attemptId, selfCheck: null });
+                  void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: message.turnId });
+                }}
+                onSelfCheck={(attemptId, gotIt) => {
+                  if (message.turnId) setPracticeAttempt?.(message.turnId, { attemptId, selfCheck: gotIt ? 'got_it' : 'missed' });
+                  selfCheckPractice(activeProfile.id, attemptId, gotIt).catch(() => {});
+                }}
+                onHint={() =>
+                  practiceHint(activeProfile.id, activeChatId, message.turnId ?? '', question)
+                }
+                onProgress={openPractice}
+              />
+            ) : null
+          }
           beforeActionsFor={lastAnswer?.id}
           beforeActions={
-            lastAnswer && next[lastAnswer.id] ? (
-              <AskNext
-                questions={next[lastAnswer.id] ?? []}
-                onAsk={(question) => askNext(question)}
+            lastAnswer && fromBooks ? (
+              <LearnActions
+                key={`actions:${lastAnswer.id}`}
+                interests={[
+                  ...activeProfile.interests,
+                  ...activeProfile.favouriteGames,
+                  ...activeProfile.hobbies,
+                  ...activeProfile.moviePreferences,
+                ]}
+                answerCount={answerCount - 1}
+                onAsk={askNext}
+                onProgress={openPractice}
+                hasPractice={Boolean(practice)}
+                offline={!(online.state?.online ?? lastAnswer.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
               />
             ) : undefined

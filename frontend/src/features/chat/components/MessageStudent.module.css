@@ -20,6 +20,18 @@
   white-space: pre-wrap;
 }
 
+.bubble::selection,
+.bubble *::selection {
+  background: var(--purple-deep, #7c3aed);
+  color: var(--white, #ffffff);
+}
+
+.bubble::-moz-selection,
+.bubble *::-moz-selection {
+  background: var(--purple-deep, #7c3aed);
+  color: var(--white, #ffffff);
+}
+
 .small {
   padding: var(--space-s) var(--space-l);
   font-size: var(--body-s-size);

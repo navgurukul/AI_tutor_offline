@@ -1,18 +1,18 @@
 > **Draft for review, 25 November 2026.** Not yet approved by NavGurukul. Items marked
 > *[to be confirmed]* still need an answer.
 
-# AI Tutor privacy policy
+# MITRA privacy policy
 
 **Version 2026-11-25-draft** · NavGurukul Foundation for Social Welfare
 
 ## 1. Who we are
 
-NavGurukul Foundation for Social Welfare ("NavGurukul", "we") makes the AI Tutor, an app that
+NavGurukul Foundation for Social Welfare ("NavGurukul", "we") makes MITRA, an app that
 helps students in Classes 8 to 12 learn from their NCERT textbooks. This policy explains what
-the AI Tutor keeps, what it sends over the internet, and the choices you have. We follow the
+MITRA keeps, what it sends over the internet, and the choices you have. We follow the
 Digital Personal Data Protection Act, 2023 (DPDP Act).
 
-The AI Tutor runs on the school's laptop. Most of what it does never leaves that laptop.
+MITRA runs on the school's laptop. Most of what it does never leaves that laptop.
 
 ## 2. What stays on this laptop
 
@@ -21,7 +21,7 @@ These are kept only on this laptop. NavGurukul does not receive them:
 - **Your profile:** the name you chose, your animal picture and your class. The app suggests a
   made-up name, such as "Lucky Penguin". We recommend you keep it rather than type your real name.
 - **Your chats:** your questions and the tutor's answers, so you can open them again.
-- **About me:** what you enjoy, how you like things explained, and short study notes the tutor
+- **My Preferences:** what you enjoy, how you like things explained, and short study notes the tutor
   has learned from your questions, such as "finds fractions hard". You can see, change and
   remove each one.
 - **Your voice:** when you speak, your voice is turned into text on this laptop. Recordings are
@@ -94,25 +94,25 @@ These records are kept for *[to be confirmed]*.
 - **Speech recognition:** Google Chrome downloads its speech pack from Google once. Your voice
   itself stays on the laptop.
 
-The AI Tutor has no advertising and no tracking. We do not sell or rent your data.
+MITRA has no advertising and no tracking. We do not sell or rent your data.
 
 ## 5. Children
 
-The AI Tutor is made for students under 18. So:
+MITRA is made for students under 18. So:
 
 - we collect the least we can, and no profile field asks for your real name, school, address or
   phone number;
 - there is no advertising and no behavioural tracking for advertising;
-- schools that use the AI Tutor agree to it on behalf of their students and tell parents about
+- schools that use MITRA agree to it on behalf of their students and tell parents about
   it *[how schools give consent and inform parents: to be confirmed]*.
 
 ## 6. Your choices
 
 - **Skip the personal questions.** You can use the tutor without telling it what you enjoy or
   how you like things explained. Your answers are then not personalised.
-- **About me.** See, change or remove what the tutor remembers about you.
+- **My Preferences.** See, change or remove what the tutor remembers about you.
 - **Delete chats.** Delete any chat from your chat list.
-- **Delete your profile.** On the Privacy page. This deletes your profile, your chats and
+- **Delete your profile.** On the Account & Privacy page. This deletes your profile, your chats and
   everything the tutor remembers about you from this laptop. It cannot be undone.
 - **Ask us.** You can ask NavGurukul what it holds, ask for corrections or deletion, name
   someone to act for you, or complain, by writing to the address below. We reply within 7

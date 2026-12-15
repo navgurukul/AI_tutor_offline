@@ -8,6 +8,9 @@
 # guardrails: the safety rules the model must follow (guardrails.txt). Change the rules there;
 # what code already enforces (crisis card, redaction, the sentence check) is not repeated. Its
 # <<<SUPPORT>>> line is guardrails/marker.py's SUPPORT_MARKER: code strips it and shows the card.
+# Online laptops may use a newer version of this set from the gateway's database (supabase/
+# README.md, "Online prompt"): after changing any file here, publish it there with
+# ai_tutor.tools.prompt_to_sql. This folder stays the fallback when no version can be fetched.
 core
 guardrails
 teaching

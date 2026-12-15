@@ -35,6 +35,8 @@ from ai_tutor.tutor.learning import ProfileLearner
 from ai_tutor.tutor.memory.service import MemoryService, MemorySettings
 from ai_tutor.tutor.memory.store import MemoryStore
 from ai_tutor.tutor.practice import PracticeService
+from ai_tutor.tutor.prompts import TemplateSet
+from ai_tutor.tutor.remote_prompts import OnlinePrompts, prompt_url
 from ai_tutor.tutor.suggestions import SuggestionService
 
 logger = logging.getLogger(__name__)
@@ -62,11 +64,14 @@ class Services:
     learner: ProfileLearner | None = None
     memory: MemoryService | None = None
     suggestions: SuggestionService | None = None
+    online_prompts: OnlinePrompts | None = None
 
     async def aclose(self) -> None:
         try:
             self.turns.close()
         finally:
+            if self.online_prompts is not None:
+                await self.online_prompts.aclose()
             try:
                 if self.memory is not None:
                     await self.memory.aclose()
@@ -167,6 +172,7 @@ async def build(
         if memory_settings.enabled else None
     )
     rag: RagComponents | None = None
+    remote_prompts: OnlinePrompts | None = None
     try:
         knowledge_base: KnowledgeBase
         if local_settings is not None:
@@ -183,12 +189,17 @@ async def build(
                 logger.warning("Memory startup failed: %s", type(error).__name__)
                 await memory.aclose()
                 memory = None
+        remote_prompts = _online_prompts(profile, policy, tutor_db)
         turns = TurnService(
             chat_model, knowledge_base, sessions, policy, turn_log, curriculum=curriculum,
-            memory=memory,
+            memory=memory, online_prompts=remote_prompts,
         )
+        if remote_prompts is not None:
+            remote_prompts.start()
     except BaseException:
         try:
+            if remote_prompts is not None:
+                await remote_prompts.aclose()
             if memory is not None:
                 await memory.aclose()
             await chat_model.aclose()
@@ -203,8 +214,39 @@ async def build(
     return Services(
         profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
         ProfileLearner(chat_model, profiles), memory,
-        SuggestionService(chat_model, knowledge_base),
+        SuggestionService(chat_model, knowledge_base), remote_prompts,
     )
+
+
+def _online_prompts(
+    profile: Profile, policy: TurnPolicy, tutor_db: Path | str | None
+) -> OnlinePrompts | None:
+    """The online prompt fetched from the gateway (tutor/remote_prompts.py), when the online
+    model is NavGurukul's gateway with this laptop's token and its set is a modular one; None
+    otherwise, and the bundled set is used as before. Never fails the build: any problem here
+    leaves the bundled set."""
+    if policy.online is None or tutor_db is not None:  # tests pass their own database
+        return None
+    chat = profile.section("chat_model")
+    primary = chat.get("primary") if chat.get("provider") == "hybrid" else chat
+    if not isinstance(primary, Mapping) or primary.get("provider") != "openai_compat":
+        return None
+    url = prompt_url(str(primary.get("base_url") or ""))
+    token = os.environ.get(str(primary.get("api_key_env") or "AITUTOR_LLM_API_KEY"))
+    if url is None or not token:
+        return None
+    try:
+        bundled = TemplateSet.load(policy.online.prompts.template_set)
+        if not bundled.interactions:  # an older, single-file set: never in the database
+            return None
+        return OnlinePrompts(
+            bundled, url=url, token=token, cache_dir=tutor_db_path().parent / "prompts",
+            channel=policy.online.prompts.channel,
+            min_version=policy.online.prompts.min_version,
+        )
+    except Exception as error:  # noqa: BLE001 - the bundled set is used, as before
+        logger.warning("Online prompt fetching is off: %s", error)
+        return None
 
 
 def build_speech_service() -> SpeechService | None:

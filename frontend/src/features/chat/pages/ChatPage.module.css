@@ -13,7 +13,10 @@
   background: var(--paper);
 }
 
+/* Relative, so the listening scrim covers this column only: the heard question centres over the
+   mascot whether or not the column faded in. */
 .main {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

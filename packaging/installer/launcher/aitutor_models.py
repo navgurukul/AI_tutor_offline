@@ -287,7 +287,7 @@ def _check_room(root: Path, work: list[ModelFile]) -> None:
     free = shutil.disk_usage(root).free
     if free < needed + DISK_MARGIN:
         raise DownloadError("disk", (
-            f"The AI Tutor needs {_gb(needed + DISK_MARGIN)} free on {root.anchor or root} to "
+            f"MITRA needs {_gb(needed + DISK_MARGIN)} free on {root.anchor or root} to "
             f"download its models, and there is {_gb(free)}. Free some space, then try again."))
 
 

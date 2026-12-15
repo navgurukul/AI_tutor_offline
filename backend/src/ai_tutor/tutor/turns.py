@@ -78,6 +78,7 @@ from ai_tutor.tutor.interactions import (
     is_new_request,
     is_question,
     is_short_reply,
+    tells_feelings,
 )
 from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
@@ -91,6 +92,7 @@ from ai_tutor.tutor.practice import (
     marked_open_practice,
     practice_question,
 )
+from ai_tutor.tutor.quiz_topic import UNREADABLE, named_topic
 from ai_tutor.tutor.prompts import (
     StudentContext,
     TemplateSet,
@@ -125,12 +127,10 @@ QUIZ_OFFLINE_ON = (
     "I can't make quiz questions offline yet. Ask me anything about {topic} and I'll explain it."
 )
 # Page headings that name a box, not a topic: "More to Know!", "Activity 6.2", "Do You Know?".
-_NAMED_TOPIC = re.compile(  # "Quiz me on metals" → "metals"; not "on this" or "on it"
-    r"\b(?:on|about|from)\s+(?:the\s+)?(?!(?:this|that|it|these|those|them|what)\b)"
-    r"([a-z][a-z\s-]{2,50}?)\s*(?:please)?\s*[?.!]*$", re.IGNORECASE)
 _NOT_A_TOPIC = re.compile(
     r"^(?:more to know|activity|do you|question|questions|think|what you have learnt|"
-    r"exercises?|chapter|revise|meet a|ready to|the quest|the journey|none|table|figure|fig)\b",
+    r"exercises?|chapter|revise|meet a|ready to|the quest|the journey|none|table|figure|fig|"
+    r"text\s*book|book)\b",
     re.IGNORECASE,
 )
 # How a reply ends when its practice question, only the last one with new numbers, is dropped.
@@ -1389,12 +1389,17 @@ class TurnService:
     def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
         """What the message answers, when it answers the question the last answer ended with:
         its practice question ("practice") or a check-in question ("check_in"). None for a
-        greeting, a new question or request, an app button, or a long message."""
+        greeting, a new question or request, an app button, or a long message. None too for a
+        message that says how the student feels ("I feel so alone", a crisis match): sent as a
+        reply, the model would get the practice note instead of their words, and could not
+        flag distress for the support card (issue #96)."""
         question = turn.question
         if (
             turn.seq <= 1
             or turn.practice_answer
             or turn.keep_pages
+            or turn.check.crisis is not None
+            or tells_feelings(question)
             or is_greeting(question)
             or is_new_request(question)
             or is_question(question)
@@ -1720,11 +1725,15 @@ def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> boo
 def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
     """The reply to "Quiz me" offline, naming a topic: the one the student names ("Quiz me on
     metals"), else that of the chat's last answer from a page: its section ("5.2.1 Autotrophic
-    Nutrition"), else its chapter ("Life Processes"). The page is the one sharing most words
-    with that turn: after "Why does a pencil look bent in water?" the search ranked "What happens
-    when Metals react with Water?" first."""
-    if (named := _NAMED_TOPIC.search(question)) and (topic := _topic_name(named[1])):
-        return QUIZ_OFFLINE_ON.format(topic=topic)
+    Nutrition"), else its chapter ("Life Processes"). A topic named but not readable ("from
+    the textbook") gets the general line. The page is the one sharing most words with that
+    turn: after "Why does a pencil look bent in water?" the search ranked "What happens when
+    Metals react with Water?" first."""
+    named = named_topic(question)
+    if named:
+        return QUIZ_OFFLINE_ON.format(topic=named)
+    if named == UNREADABLE:  # "Quiz me from the textbook": never an older topic (#98)
+        return QUIZ_OFFLINE
     for past in reversed(earlier):
         if not past.sources:
             continue

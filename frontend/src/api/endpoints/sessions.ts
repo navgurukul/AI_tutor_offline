@@ -82,8 +82,8 @@ export function nextQuestions(
 }
 
 /** My practice: every practice answer, newest first, with totals. */
-export function listPractice(profileId: string, limit = 50): Promise<PracticeHistory> {
-  return getJson<PracticeHistory>(`/api/v2/profiles/${profileId}/practice?limit=${limit}`);
+export function listPractice(profileId: string, limit = 50, offset = 0): Promise<PracticeHistory> {
+  return getJson<PracticeHistory>(`/api/v2/profiles/${profileId}/practice?limit=${limit}&offset=${offset}`);
 }
 
 /** What the tutor learned about the student from this question (online only), now in the

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Source, SupportCard, Turn } from '../../api/types';
-import { turnMessages } from './chatStore';
+import { hydrateChatHistory, turnMessages } from './chatStore';
 
 const SOURCE = {
   chunk_id: 'c1',
@@ -75,5 +75,69 @@ describe('turnMessages', () => {
     });
     expect(msgs[0]?.practiceTurnId).toBe('t1');
     expect(msgs[1]?.practiceTurnId).toBe('t1');
+  });
+});
+
+describe('hydrateChatHistory', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('paginates listPractice past 100 attempts so older cards keep their saved self-check result', async () => {
+    const page1Attempts = Array.from({ length: 100 }, (_, i) => ({
+      attempt_id: `att-recent-${i}`,
+      session_id: 'other-session',
+      turn_id: `other-turn-${i}`,
+      question: 'Q',
+      reply: 'R',
+      outcome: 'shown',
+      self_check: null,
+      attempt: 1,
+      created_at: '2026-12-10T00:00:00Z',
+    }));
+    const olderAttempt = {
+      attempt_id: 'att-older-101',
+      session_id: 's1',
+      turn_id: 't1',
+      question: 'Needs oxygen?',
+      reply: 'yes',
+      outcome: 'shown',
+      self_check: 'missed',
+      attempt: 1,
+      created_at: '2026-12-01T00:00:00Z',
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/practice?limit=100&offset=0')) {
+        return new Response(JSON.stringify({ attempts: page1Attempts, has_more: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/practice?limit=100&offset=100')) {
+        return new Response(JSON.stringify({ attempts: [olderAttempt], has_more: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/turns?limit=100&offset=0')) {
+        return new Response(JSON.stringify({ turns: [{ ...turn(null), answer: 'Inertia.\n\nPractice question: Needs oxygen?' }], has_more: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const hydrated = await hydrateChatHistory('p1', 's1');
+    const tutorMsg = hydrated.find((m) => m.role === 'tutor');
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/practice?limit=100&offset=100'), expect.any(Object));
+    expect(tutorMsg?.practiceAttempt).toEqual({
+      attemptId: 'att-older-101',
+      reply: 'yes',
+      selfCheck: 'missed',
+    });
   });
 });

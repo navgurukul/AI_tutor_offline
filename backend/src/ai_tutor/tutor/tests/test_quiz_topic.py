@@ -61,6 +61,11 @@ from ai_tutor.tutor.quiz_topic import NO_TOPIC, UNREADABLE, named_topic
         ("Quiz me on the right angle", "right angle"),
         ("Check if I understood refraction well", "refraction"),
         ("Check if I understood refraction right", "refraction"),
+        ("Check if I understood refraction well enough", "refraction"),
+        (
+            "Test my understanding of mitosis, meiosis, and cell division",
+            "mitosis, meiosis, and cell division",
+        ),
         ("Check if I learnt tube well properly", "tube well"),
         ("Quiz us on light", "light"),
         ("Who can quiz me on electricity?", "electricity"),

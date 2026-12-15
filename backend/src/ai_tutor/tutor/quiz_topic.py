@@ -53,7 +53,8 @@ _FILLER = re.compile(
     r"(?:\s+\d+)?))+\s*$",
     re.IGNORECASE,
 )
-_HOW_WELL = re.compile(r"\b(?:correctly|properly|fully|clearly|completely|enough)\b", re.IGNORECASE)
+# Not "enough": "Check if I understood refraction well enough".
+_HOW_WELL = re.compile(r"\b(?:correctly|properly|fully|clearly|completely)\b", re.IGNORECASE)
 # A book or chapter in front of the topic: "chapter 10 on light", "the whole chapter of
 # light" → "light" (#105).
 _BOOK = re.compile(

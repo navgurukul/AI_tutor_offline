@@ -150,9 +150,13 @@ _CHECK_REQUEST = re.compile(
 )
 _CLAIM_MARK = re.compile(r"[:;–—]|\s-\s")
 _CLAIM_WORDS = re.compile(r"\s*(?:\S+\s+){2,}\S+")
+# "so" and "as" only with the student: "…of refraction, so light bends …?" is a claim. Thanks
+# and "is that ok?" only at the end: "…of light, okay so is the image virtual?" is a claim.
 _ABOUT_THEMSELVES = re.compile(
-    r"\s*(?:i|i'm|im|i've|my|we|because|since|as|so|please|pls|thanks|ok|okay"
-    r"|is\s+(?:that|it)\s+(?:ok|okay|fine|alright))\b",
+    r"\s*(?:(?:i|i'm|im|i've|my|we)\b"
+    r"|(?:because|since|as|so)\s+(?:i|i'm|im|i've|my|we)\b"
+    r"|(?:please|pls|thanks|thank\s+you|ok|okay|(?:is\s+(?:that|it)\s+)?(?:ok|okay|fine|alright))"
+    r"\s*[?.!]*\s*$)",
     re.IGNORECASE,
 )
 # The end of a list: "bases and salts", "reflection, and dispersion?". Items of up to three
@@ -175,7 +179,9 @@ def _states_a_claim(message: str) -> bool:
         return True
     for comma in re.finditer(",", rest):
         after = rest[comma.end():]
-        if _ABOUT_THEMSELVES.match(after) or _LIST_END.match(after):
+        if _LIST_END.match(after):  # the rest is the list: "…, meiosis, and cell division"
+            return False
+        if _ABOUT_THEMSELVES.match(after):
             continue
         if _CLAIM_WORDS.match(after):
             return True

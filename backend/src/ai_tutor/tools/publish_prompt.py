@@ -375,21 +375,29 @@ def release(
     url: str | None = None,
     secret: str | None = None,
     client: httpx.Client | None = None,
-) -> tuple[int, str]:
+    dry_run: bool = False,
+) -> tuple[int | None, str]:
     """Stores this checkout's text of `template_set` as a prod version, not live, through the
     gateway's tutor-prompt-publish function (#79): the prod version a release installer is built
     with, and what happened. The function copies the dev version with the same text, so a text
-    nobody published to dev is refused."""
+    nobody published to dev is refused. A dry run sends nothing and has no version."""
     sha = bundled_parts(template_set).sha256()
     url = url or _publish_endpoint()
     secret = secret or os.environ.get(PUBLISH_SECRET)
     if not url:
         raise PublishError(
-            "No gateway to publish to: set AITUTOR_LLM_GATEWAY (https://<ref>.supabase.co/functions/v1) "
-            "or SUPABASE_URL."
+            "No gateway to publish to: set AITUTOR_LLM_GATEWAY "
+            "(https://<ref>.supabase.co/functions/v1) or SUPABASE_URL."
+        )
+    if dry_run:
+        return None, (
+            f"[dry run] {template_set}: would ask {url} to store this text (sha {sha[:12]}) as "
+            "prod, copied from the dev version that holds it, not live."
         )
     if not secret:
-        raise PublishError(f"{PUBLISH_SECRET} is not set (a GitHub repository secret, not a variable).")
+        raise PublishError(
+            f"{PUBLISH_SECRET} is not set (a GitHub repository secret, not a variable)."
+        )
     client = client or httpx.Client(timeout=60.0)
     try:
         response = client.post(
@@ -540,6 +548,21 @@ def main(
     stop.add_argument("template_set")
     stop.add_argument("--contract", type=int, default=PROMPT_CONTRACT)
     stop.add_argument("--channel", choices=CHANNELS, default=DEFAULT_CHANNEL)
+    # Also taken after the command (`publish ... --dry-run`), where people type them. SUPPRESS
+    # keeps the value given before the command when they are left out here.
+    for command in (pub, act, stop):
+        command.add_argument(
+            "--dry-run", action="store_true", default=argparse.SUPPRESS,
+            help="show what it would do",
+        )
+        command.add_argument(
+            "--allow-prod", action="store_true", default=argparse.SUPPRESS,
+            help="change prod by hand: an urgent roll back",
+        )
+    rel.add_argument(
+        "--dry-run", action="store_true", default=argparse.SUPPRESS,
+        help="show what it would send, and send nothing",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -548,9 +571,12 @@ def main(
             print(f"{found.text}\n\nAsked: {found.asked}\n{COMPARED_WITH}")
             return PUBLISH_NEEDED if found.publish_needed else 0
         if args.command == "release":
-            version, message = release(args.template_set, notes=args.notes, client=prompt_client)
+            version, message = release(
+                args.template_set, notes=args.notes, client=prompt_client, dry_run=args.dry_run
+            )
             print(message)
-            _github_output("version", str(version))
+            if version is not None:
+                _github_output("version", str(version))
             return 0
         gateway = gateway or Gateway.from_env()
         if args.command == "status":

@@ -10,8 +10,8 @@ The text is read from backend/src/ai_tutor/tutor/templates/<set>/ through the ap
 and checks, so a set the app would refuse is never written. Running the output twice does
 nothing the second time; it stops with an error if that version already holds other text.
 Without --activate the version is only added: laptops get it once tutor_prompt_active points at it.
---channel says whose version it is (#79): dev (the default) to try a change, or prod, which
-GitHub Actions writes from main.
+--channel says whose version it is (#79): dev (the default) to try a change, or prod, which a
+release tag normally stores; by hand only for an urgent roll back.
 """
 
 import argparse

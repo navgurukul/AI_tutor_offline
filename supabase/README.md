@@ -16,7 +16,7 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 |---|---|
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
-| `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set and contract (`tutor_prompt_active`), 304 when the laptop already has it, `{"version": null}` when none is live |
+| `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
 | `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
@@ -46,6 +46,12 @@ supabase functions deploy tutor-prompt
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.
+
+For the prompt channels (#79), keep this order: `supabase db push`, then `supabase functions
+deploy tutor-prompt`, and only then publish to dev. Once a dev version is live, the old
+`tutor-prompt` finds two live rows and answers 503; the new function before `db push` answers 503
+too. Laptops keep their saved prompt meanwhile, so students see no change, but every check fails
+until both are in.
 
 ## First setup in the dashboard
 
@@ -165,6 +171,20 @@ bundled in the app, as before. A laptop refuses a version, and keeps what it has
 - it lacks a reply type, or a marker the app reads from replies (`<<<APP`, `<<<SUPPORT>>>`).
 `template_set` in the laptop's turn log shows the version used, such as `deepseek-v2@v3`.
 
+**Channels: dev and prod** (#79, `migrations/20261214120000_tutor_prompt_channels.sql`). Every
+version belongs to a channel, and each channel has its own live version:
+- `dev`: stored by a developer with `--channel dev` to try a change. A developer's checkout asks
+  for dev.
+- `prod`: stored from main. Installed apps ask for prod, and so does any laptop that sends no
+  channel (every one installed before channels). Version 1 became prod's live version, so they
+  saw no change.
+
+Versions share one numbering across both channels, so a number always names one row. A version
+only goes live on its own channel (a trigger refuses a dev version for prod). A release installer
+can also ask for `min_version`, the prod version it was built with: until a newer prod version is
+live it gets that one, so a prompt reaches students with its release while older laptops keep the
+live one.
+
 **Contract.** `PROMPT_CONTRACT` in `remote_prompts.py` (now 1) is what the app can fill and read.
 A wording change keeps the contract and reaches every laptop. A change that needs new app code
 (a new field, reply type or marker) is published under the next contract, which only laptops
@@ -181,19 +201,21 @@ export SUPABASE_URL=https://<project-ref>.supabase.co
 export SUPABASE_SERVICE_ROLE_KEY=...
 cd backend
 
-uv run python -m ai_tutor.tools.publish_prompt status       # versions, and which one is live
-uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "Shorter teaching rules"
-uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # make it live
+uv run python -m ai_tutor.tools.publish_prompt status       # versions, channels, and what is live
+uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --channel dev --notes "Shorter teaching rules"
+uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # live on its own channel
 ```
 
-`publish` adds the folder's text as the next version number, and adds nothing when the newest
-version already holds the same text. `publish ... --activate` adds it and makes it live in one
-step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+`publish` adds the folder's text as the next version number on the channel given (`--channel`,
+prod when left out), and adds nothing when that channel's newest version already holds the same
+text. Going back to an older wording adds it again as the next number, so a release built with it
+never gets the newer wording it replaced. `publish ... --activate` adds it and makes it live in
+one step. `--dry-run` before any command shows what it would do. Publish on the test project first.
 
 Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
 
 ```bash
-uv run python -m ai_tutor.tools.prompt_to_sql deepseek-v2 --version 2 --activate \
+uv run python -m ai_tutor.tools.prompt_to_sql deepseek-v2 --version 2 --channel dev --activate \
     --notes "Shorter teaching rules" > /tmp/prompt-v2.sql
 ```
 
@@ -205,22 +227,28 @@ wording, add the next version.
 
 ### Switching versions and going back
 
-`publish_prompt activate deepseek-v2 1` goes back to version 1, and `publish_prompt off
-deepseek-v2` sends laptops back to the prompt bundled in their app. The same in SQL:
+`publish_prompt activate deepseek-v2 1` goes back to version 1 on its channel, and
+`publish_prompt off deepseek-v2 --channel prod` sends laptops on prod back to the prompt bundled in
+their app. The same in SQL:
 
 ```sql
 -- Which version is live, and what exists
 select * from tutor_prompt_active;
-select template_set, version, contract, sha256, notes, created_at
+select template_set, version, contract, channel, sha256, notes, created_at
   from tutor_prompt_versions order by template_set, version;
 
--- Make another stored version live, such as going back to 1
+-- Make another stored prod version live, such as going back to 1
 update tutor_prompt_active set version = 1
-  where template_set = 'deepseek-v2' and contract = 1;
+  where template_set = 'deepseek-v2' and contract = 1 and channel = 'prod';
 
--- Back to the prompt bundled in each laptop's app
-delete from tutor_prompt_active where template_set = 'deepseek-v2' and contract = 1;
+-- Back to the prompt bundled in each laptop's app, for prod
+delete from tutor_prompt_active
+  where template_set = 'deepseek-v2' and contract = 1 and channel = 'prod';
 ```
+
+Neither reaches a laptop whose release asked for a newer `min_version`: it keeps its release's
+version until a newer prod version is live. A rollback reaches only laptops with no
+`min_version`, or one older than the version made live.
 
 `tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
 urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.

@@ -43,9 +43,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
         run: |
-          git fetch --quiet origin main
-          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-              && git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+          # TEST ONLY (#79 testing, never merge): a tag installer-79test-<n> on test/79-main
+          # counts as a release, instead of installer-<x.y.z> on main.
+          git fetch --quiet origin test/79-main
+          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-79test-[0-9]+$ ]] \
+              && git merge-base --is-ancestor "$GITHUB_SHA" origin/test/79-main; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "Release $TAG: its online prompt is stored as prod."
           else

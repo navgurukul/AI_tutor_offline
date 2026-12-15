@@ -1056,11 +1056,18 @@ class _ExpressionParser:
         # In formulas like "2 m v" and "2 m a", m is a variable in a
         # product rather than a unit attached to the preceding number.
         following = self.source[match.end():].lstrip()
-        if match["unit"] == "m" and following[:1] in {"v", "a"}:
+        if len(match["unit"]) == 1 and following[:1].isalpha():
             return None
         self.index = match.end()
         unit = match["unit"]
-        return _speak_latex_unit(_UNIT_NAME_TO_SYMBOL.get(unit, unit), number)
+        spoken = _speak_latex_unit(_UNIT_NAME_TO_SYMBOL.get(unit, unit), number)
+        # Keep the common mass-rate sequence together after the mass unit.
+        if unit == "kg":
+            rate = re.match(r"\s+(?P<unit>m/s)(?![A-Za-z])", self.source[self.index:])
+            if rate is not None:
+                self.index += rate.end()
+                spoken = _join([spoken, _speak_latex_unit(rate["unit"], number)])
+        return spoken
 
     def _group(self) -> str:
         if self.source[self.index] != "{":

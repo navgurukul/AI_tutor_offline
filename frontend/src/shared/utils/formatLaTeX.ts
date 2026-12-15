@@ -33,6 +33,10 @@ function formatDollarAmounts(text: string): string {
 
     const nextDollar = afterAmount.indexOf('$');
     if (nextDollar >= 0) {
+      const afterNextDollar = afterAmount.slice(nextDollar + 1);
+      // A new numeric amount starts a currency item, rather than closing math.
+      if (/^\d/.test(afterNextDollar)) return currencyWords(amount);
+
       const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
       if (!containsOrdinaryMathProse(between)) return match;
     }
@@ -42,9 +46,6 @@ function formatDollarAmounts(text: string): string {
 }
 
 function containsOrdinaryMathProse(expression: string): boolean {
-  // A number touching a variable, group, or LaTeX command is a numeric-first
-  // formula even when the rest of the expression contains ordinary words.
-  if (/^\d+(?:,\d{3})*(?:\.\d+)?(?:[A-Za-z(\\])/.test(expression)) return false;
   const prose = expression
     .replace(/\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}/g, ' ')
     .replace(/\\[A-Za-z]+/g, ' ')
@@ -53,7 +54,7 @@ function containsOrdinaryMathProse(expression: string): boolean {
       /\b(?:kg|mg|g|km|cm|mm|m|ms|s|min|h|ml|l|n|kn|j|kj|w|kw|pa|kpa|mpa|v|a|hz|mol|k|c|f|ev|t|wb|ohm|ohms|newtons?|meters?|metres?|seconds?|grams?|joules?|watts?|volts?|amperes?|kilograms?|milligrams?|kelvins?)\b/giu,
       ' ',
     );
-  return /[A-Za-z]{2,}/.test(prose);
+  return (prose.match(/\b[A-Za-z]{2,}\b/g) ?? []).length >= 2;
 }
 
 function currencyWords(amount: string): string {

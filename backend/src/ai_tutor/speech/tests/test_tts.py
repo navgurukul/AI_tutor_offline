@@ -576,6 +576,37 @@ def test_formula_variables_are_not_spoken_as_spaced_units(source: str, expected:
     assert normalize_speech_text(source) == expected
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$p = 2 m u$", "p equals two m u"),
+        (r"$E = 2 m c^2$", "E equals two m c squared"),
+        (r"$W = 5 m g h$", "W equals five m g h"),
+        (r"$F = 2 m g$", "F equals two m g"),
+        (r"$d = 3 s t$", "d equals three s t"),
+        (r"$5 m/s$", "five meters per second"),
+        (r"$2 m$", "two meters"),
+        (r"$2 kg m/s$", "two kilograms meters per second"),
+    ],
+)
+def test_spaced_variables_do_not_become_units_and_legitimate_units_remain(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_units_and_variables_can_appear_in_the_same_formula() -> None:
+    assert normalize_speech_text(r"$x = 2 m/s + 3 t$") == (
+        "x equals two meters per second plus three t"
+    )
+
+
+def test_currency_followed_by_formula_is_spoken_in_order() -> None:
+    assert normalize_speech_text("It costs $5, and the formula is $E = mc^2$.") == (
+        "It costs five dollars, and the formula is E equals m c squared."
+    )
+
+
 def test_calculation_steps_and_explanations_have_sentence_pauses() -> None:
     source = (
         "Let's use your numbers.\n\n"

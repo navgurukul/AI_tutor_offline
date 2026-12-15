@@ -35,6 +35,26 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('mfrac');
   });
 
+  it('renders numeric-first unknown units as math and resumes across consecutive formulas', () => {
+    const formulas = ['$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$'];
+    const raw = `${formulas.join(', ')}; then $E = mc^2$ and $F = ma$.`;
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html.match(/class="katex"/g)?.length).toBe(8);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('dollars');
+  });
+
+  it('renders currency as prose before separate consecutive formulas', () => {
+    const raw = 'It costs $5, and $10 more. Then $E = mc^2$ and $F = ma$.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('It costs 5 dollars, and 10 dollars more.');
+    expect(html.match(/class="katex"/g)?.length).toBe(2);
+    expect(html).not.toContain('katex-error');
+  });
+
   it('converts contextual angle rings in inline code and rendered math only', () => {
     const content = 'Code: `α+β+γ=180∘`. Math: $α+β+γ=180∘$. Composition: $f∘g$.';
     const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);

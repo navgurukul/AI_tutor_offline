@@ -21,9 +21,13 @@ describe('formatLaTeXDelimiters', () => {
   });
 
   it('preserves numeric-first formulas rather than formatting them as currency', () => {
-    for (const input of ['$2ab$', '$2xy = 6$', '$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$', '$45°$', '$2\\lambda = 1$']) {
+    for (const input of [
+      '$2ab$', '$2xy = 6$', '$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$',
+      '$45°$', '$2\\lambda = 1$', '$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$',
+    ]) {
       expect(formatLaTeXDelimiters(input)).toBe(input);
     }
+    expect(formatLaTeXDelimiters('$60 rpm$ and $E = mc^2$')).toBe('$60 rpm$ and $E = mc^2$');
   });
 
   it('preserves currency amounts in ordinary prose', () => {
@@ -31,6 +35,10 @@ describe('formatLaTeXDelimiters', () => {
     expect(formatLaTeXDelimiters('**$7.50** left')).toBe('**7 dollars and 50 cents** left');
     expect(formatLaTeXDelimiters('$1')).toBe('1 dollar');
     expect(formatLaTeXDelimiters('$5 + tax')).toBe('5 dollars + tax');
+    expect(formatLaTeXDelimiters('$20, but $5 was refunded'))
+      .toBe('20 dollars, but 5 dollars was refunded');
+    expect(formatLaTeXDelimiters('It costs $5, and the formula is $E = mc^2$.'))
+      .toBe('It costs 5 dollars, and the formula is $E = mc^2$.');
   });
 
   it('converts currency amounts while keeping the following math expression intact', () => {

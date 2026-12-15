@@ -153,6 +153,25 @@ def test_the_newest_version_of_another_channel_does_not_count() -> None:
     )
 
 
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "publish", "deepseek-v2", "--notes", "x", "--activate"],
+    ["publish", "deepseek-v2", "--notes", "x", "--activate", "--dry-run"],
+    ["--dry-run", "--allow-prod", "activate", "deepseek-v2", "1"],
+    ["activate", "deepseek-v2", "1", "--dry-run", "--allow-prod"],
+    ["off", "deepseek-v2", "--channel", "prod", "--allow-prod", "--dry-run"],
+])
+def test_dry_run_and_allow_prod_work_before_or_after_the_command(argv: list[str]) -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(argv, rest.gateway()) == 0
+    assert rest.writes == []
+
+
+def test_prod_by_hand_still_needs_allow_prod_after_the_command() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(["activate", "deepseek-v2", "1", "--dry-run"], rest.gateway()) == 1
+    assert main(["--allow-prod", "activate", "deepseek-v2", "1"], rest.gateway()) == 0
+
+
 def test_a_dry_run_changes_nothing() -> None:
     rest = FakeRest()
     assert publish(rest.gateway(), "deepseek-v2", notes="x", activate=True, dry_run=True)
@@ -503,6 +522,24 @@ def test_release_is_refused_when_dev_never_had_the_text_or_the_secret_is_wrong()
     with pytest.raises(PublishError, match="Edge Function secrets"):
         release("deepseek-v2", notes="x", url=PUBLISH_URL, secret="wrong",
                 client=FakePublishFunction({SHA: 1}).client())
+
+
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "release", "--notes", "x"],
+    ["release", "--notes", "x", "--dry-run"],
+])
+def test_a_dry_run_release_sends_nothing_and_gives_no_version(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+    capsys: pytest.CaptureFixture[str], argv: list[str],
+) -> None:
+    monkeypatch.setenv("AITUTOR_LLM_GATEWAY", "https://y.supabase.co/functions/v1")
+    outputs = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    gateway = FakePublishFunction({SHA: 3})
+
+    assert main(argv, prompt_client=gateway.client()) == 0  # no secret needed to look
+    assert gateway.asked == [] and not outputs.exists()
+    assert "[dry run]" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("gateway_variable", [

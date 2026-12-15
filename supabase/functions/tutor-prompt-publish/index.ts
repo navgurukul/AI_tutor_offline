@@ -172,7 +172,8 @@ Deno.serve(async (req) => {
       context: onDev.context,
       interactions: onDev.interactions,
       sha256: onDev.sha256,
-      notes: notes || `from dev v${onDev.version}`,
+      // Which dev version it came from stays with it, beside the release's own notes.
+      notes: notes ? `${notes}; from dev v${onDev.version}` : `from dev v${onDev.version}`,
     });
     if (!insertError) {
       return Response.json({ version, added: true, from_dev_version: onDev.version });

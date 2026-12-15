@@ -1,10 +1,11 @@
 -- Dev and prod versions of the online prompt, in the same tables (#79).
 --
--- Developers store and try a changed prompt on the `dev` channel. GitHub Actions stores the text
--- merged into main on the `prod` channel, and a release installer asks for the prod version it was
--- built with (tutor-prompt's min_version), so a prompt reaches students with its release. Every
--- row written before this migration is prod, and the live v1 stays prod's live version: laptops
--- that send no channel, which is every laptop installed before this, get prod and see no change.
+-- Developers store and try a changed prompt on the `dev` channel. A release tag on main has
+-- GitHub Actions copy the dev version with the release's text to a new `prod` version, not live,
+-- and the release installer asks for that version (tutor-prompt's min_version), so a prompt
+-- reaches students with its release. Every row written before this migration is prod, and the
+-- live v1 stays prod's live version: laptops that send no channel, which is every laptop installed
+-- before this, get prod and see no change.
 
 alter table public.tutor_prompt_versions
   add column channel text not null default 'prod' check (channel in ('dev', 'prod'));

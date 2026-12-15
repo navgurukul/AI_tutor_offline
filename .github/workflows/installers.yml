@@ -9,6 +9,15 @@
 #
 # Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
 # the Actions tab once this file is on the default branch.
+#
+# A release tag (installer-<major>.<minor>.<patch>, nothing after it, on a commit on main) also
+# stores the commit's online prompt as a prod version, not live (#79, supabase/README.md "Online
+# prompt"): the gateway copies the dev version with the same text, and refuses a text nobody
+# published to dev. Test tags and other branches skip it. PROMPT_PUBLISH_SECRET is a repository
+# secret (a prompt-prod environment with a reviewer, where the GitHub plan offers one, takes
+# precedence). The job fails when nothing is stored, and then no installer is built. The
+# installers are built with that version (prompt_min_version in launcher.json): laptops they are
+# installed on get it at once, and laptops not yet updated stay on the live version.
 name: Installers
 
 on:
@@ -20,7 +29,77 @@ permissions:
   contents: read
 
 jobs:
+  # A release, or a test build? Uses no secret, so it decides before any secret is handed out.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      is_release: ${{ steps.decide.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --quiet origin main
+          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              && git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG: its online prompt is stored as prod."
+          else
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "Test build ($REF_TYPE $TAG): the online prompt is not touched."
+          fi
+
+  # Stores this commit's online prompt as prod, not live, and says which version for the
+  # installers to ask for.
+  prompt-prod:
+    needs: release
+    if: needs.release.outputs.is_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: prompt-prod
+    outputs:
+      version: ${{ steps.store.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - id: store
+        working-directory: backend
+        env:
+          AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          PROMPT_PUBLISH_SECRET: ${{ secrets.PROMPT_PUBLISH_SECRET }}
+          NOTES: ${{ github.ref_name }} (${{ github.sha }})
+        # bash runs with pipefail, so a refusal fails the job instead of hiding behind tee.
+        shell: bash
+        run: |
+          uv run --frozen python -m ai_tutor.tools.publish_prompt release deepseek-v2 \
+            --notes "$NOTES" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! grep -q '^version=[0-9]' "$GITHUB_OUTPUT"; then
+            echo "::error::No prod prompt version was stored; the installers would not be pinned."
+            exit 1
+          fi
+
   windows:
+    # A release waits for its prompt to be stored and is built with that version; a failed or
+    # unapproved prompt-prod builds nothing. A test build (prompt-prod skipped) pins none.
+    needs: [release, prompt-prod]
+    if: >-
+      always() && needs.release.result == 'success'
+      && (needs.prompt-prod.result == 'success'
+          || (needs.prompt-prod.result == 'skipped' && needs.release.outputs.is_release != 'true'))
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -92,6 +171,7 @@ jobs:
         # Ollama only.
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
@@ -102,6 +182,7 @@ jobs:
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant",
               "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
+            if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
             } else {
@@ -127,6 +208,13 @@ jobs:
           compression-level: 0
 
   macos:
+    # A release waits for its prompt to be stored and is built with that version; a failed or
+    # unapproved prompt-prod builds nothing. A test build (prompt-prod skipped) pins none.
+    needs: [release, prompt-prod]
+    if: >-
+      always() && needs.release.result == 'success'
+      && (needs.prompt-prod.result == 'success'
+          || (needs.prompt-prod.result == 'skipped' && needs.release.outputs.is_release != 'true'))
     strategy:
       fail-fast: false  # one Mac's build failing still leaves the other's installer
       matrix:
@@ -175,6 +263,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          AITUTOR_PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: python backend/tools/payload/build_payload.py --target ${{ matrix.target }} --out build/payload
 
       - uses: actions/cache/save@v4

@@ -625,7 +625,18 @@ def step_app(payload: Path, cache: Path) -> None:
         # Windows Setup writes this at install time; a Mac's .pkg has no such step. The name
         # gives the data folder, ~/Library/Application Support/AITutor-Test, for whoever
         # installed it. The gateway is public (see the Windows workflow).
-        settings = {"name": "AITutor-Test", "llm_gateway": os.environ.get("AITUTOR_LLM_GATEWAY", "")}
+        settings: dict[str, object] = {
+            "name": "AITutor-Test", "llm_gateway": os.environ.get("AITUTOR_LLM_GATEWAY", ""),
+        }
+        # The prod prompt a release was built with (#79), set by the Installers workflow on a
+        # release tag only; a test build has none and gets the live version.
+        min_version = os.environ.get("AITUTOR_PROMPT_MIN_VERSION", "")
+        if min_version:
+            if not min_version.isdigit() or int(min_version) < 1:
+                raise SystemExit(
+                    f"AITUTOR_PROMPT_MIN_VERSION: expected a version number, not {min_version!r}"
+                )
+            settings["prompt_min_version"] = int(min_version)
         (config / "launcher.json").write_text(json.dumps(settings, indent=2) + "\n",
                                               encoding="utf-8")
     else:

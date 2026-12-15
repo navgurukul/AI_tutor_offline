@@ -10,6 +10,8 @@ The text is read from backend/src/ai_tutor/tutor/templates/<set>/ through the ap
 and checks, so a set the app would refuse is never written. Running the output twice does
 nothing the second time; it stops with an error if that version already holds other text.
 Without --activate the version is only added: laptops get it once tutor_prompt_active points at it.
+--channel says whose version it is (#79): dev (the default) to try a change, or prod, which a
+release tag normally stores; by hand only for an urgent roll back.
 """
 
 import argparse
@@ -28,8 +30,11 @@ def build_sql(
     contract: int = PROMPT_CONTRACT,
     activate: bool = False,
     notes: str = "",
+    channel: str = "dev",
 ) -> str:
     """Raises ProfileError, OSError or PromptRejected for a set the app would not use."""
+    if channel not in ("dev", "prod"):
+        raise ProfileError(f"channel: expected dev or prod, not {channel!r}")
     bundled = TemplateSet.load(template_set)  # the app's own checks
     if not bundled.interactions:
         raise ProfileError(f"{template_set!r} has no modules.txt: only a modular set goes online")
@@ -51,15 +56,16 @@ def build_sql(
     modules = ", ".join(_literal(m) for m in parts.modules)
     name = _literal(template_set)
     lines = [
-        f"-- Online prompt {template_set} version {version}, contract {contract}.",
+        f"-- Online prompt {template_set} version {version}, contract {contract}, {channel}.",
         f"-- sha256 {sha}",
         "-- Written by ai_tutor.tools.prompt_to_sql from the repository's template folder.",
         "begin;",
         "",
         "insert into public.tutor_prompt_versions",
-        "  (template_set, version, contract, modules, parts, context, interactions, sha256, notes)",
+        "  (template_set, version, contract, channel, modules, parts, context, interactions,",
+        "   sha256, notes)",
         "values (",
-        f"  {name}, {version}, {contract},",
+        f"  {name}, {version}, {contract}, {_literal(channel)},",
         f"  array[{modules}]::text[],",
         f"  {quoted(json.dumps(content['parts'], ensure_ascii=False, indent=2))}::jsonb,",
         f"  {quoted(str(content['context']))},",
@@ -72,11 +78,12 @@ def build_sql(
         "-- The same version number with other text is a mistake: stop rather than leave it.",
         "do $check$",
         "begin",
-        "  if (select sha256 from public.tutor_prompt_versions",
-        f"      where template_set = {name} and version = {version}) <> {_literal(sha)} then",
+        "  if (select (sha256, channel) from public.tutor_prompt_versions",
+        f"      where template_set = {name} and version = {version})",
+        f"     is distinct from ({_literal(sha)}::text, {_literal(channel)}::text) then",
         (
             f"    raise exception 'version {version} of {template_set} already holds other "
-            "text: use the next version number';"
+            "text or another channel: use the next version number';"
         ),
         "  end if;",
         "end",
@@ -85,10 +92,11 @@ def build_sql(
     if activate:
         lines += [
             "",
-            "-- Laptops with this contract get this version at their next check.",
-            "insert into public.tutor_prompt_active (template_set, contract, version)",
-            f"values ({name}, {contract}, {version})",
-            "on conflict (template_set, contract) do update set version = excluded.version;",
+            f"-- Laptops with this contract on {channel} get this version at their next check.",
+            "insert into public.tutor_prompt_active (template_set, contract, channel, version)",
+            f"values ({name}, {contract}, {_literal(channel)}, {version})",
+            "on conflict (template_set, contract, channel)",
+            "  do update set version = excluded.version;",
         ]
     lines += ["", "commit;", ""]
     return "\n".join(lines)
@@ -121,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
         "--activate", action="store_true", help="also make it the version laptops get"
     )
     parser.add_argument("--notes", default="", help="what changed, kept with the version")
+    parser.add_argument(
+        "--channel", choices=("dev", "prod"), default="dev",
+        help="dev to try a change; prod is what laptops get unless they ask for dev",
+    )
     args = parser.parse_args(argv)
     if args.version < 1 or args.contract < 1:
         parser.error("--version and --contract must be at least 1")
@@ -133,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         sql = build_sql(
             args.template_set, args.version, contract=args.contract, activate=args.activate,
-            notes=args.notes,
+            notes=args.notes, channel=args.channel,
         )
     except (ProfileError, OSError, PromptRejected) as error:
         print(f"Not written: {error}", file=sys.stderr)

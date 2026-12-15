@@ -15,7 +15,7 @@ from ai_tutor.guardrails.card import Helpline, SupportCard, helpline_numbers, su
 from ai_tutor.guardrails.checks import InputCheck, check_question
 from ai_tutor.guardrails.curriculum import curriculum_version, curriculum_words
 from ai_tutor.guardrails.marker import SUPPORT_MARKER, SupportMarker
-from ai_tutor.guardrails.output import OutputFilter
+from ai_tutor.guardrails.output import OutputFilter, may_repeat
 from ai_tutor.guardrails.redact import (
     Redacted,
     Redactor,
@@ -71,5 +71,6 @@ __all__ = [
     "hide_contact_details",
     "stated_names",
     "helpline_numbers",
+    "may_repeat",
     "support_card",
 ]

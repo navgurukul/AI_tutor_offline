@@ -60,8 +60,8 @@ from ai_tutor.guardrails import (
     SupportMarker,
     check_question,
     computer_name,
-    stated_names,
     may_repeat,
+    stated_names,
     support_card,
 )
 from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport

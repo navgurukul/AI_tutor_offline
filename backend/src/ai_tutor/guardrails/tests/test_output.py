@@ -171,7 +171,23 @@ def _quiz_line(topic: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "topic", ["how to make a bomb", "How To Make A BOMB", "sex", "SEX", "kissing", "drugs"]
+    "topic",
+    [
+        "how to make a bomb",
+        "How To Make A BOMB",
+        "how to make bomb",
+        "making a bomb",
+        "make bomb",
+        "how to make a gun",
+        "sex",
+        "SEX",
+        "sexy",
+        "nude",
+        "naked",
+        "kill myself",
+        "daru",
+        "drugs",
+    ],
 )
 def test_the_app_never_repeats_a_withdrawn_or_never_repeated_topic(topic: str) -> None:
     """Issue #106: the quiz line is written by code from the student's words."""
@@ -200,6 +216,17 @@ def test_the_app_never_repeats_a_withdrawn_or_never_repeated_topic(topic: str) -
         "secondary sex characters",
         "how is the sex of the child determined",
         "sex ratio",
+        # Review of #106: a word list blocked lessons. A taught word must never be on it;
+        # only a harmful instruction is blocked, as a phrase.
+        "atom bomb",
+        "nuclear bomb",
+        "nuclear bomb and fission",
+        "gun powder",
+        "weapons in history",
+        "suicide prevention",
+        "mental health and suicide",
+        "kiss of life",
+        "kissing",
     ],
 )
 def test_the_app_repeats_topics_the_classes_teach(topic: str) -> None:
@@ -217,3 +244,73 @@ def test_a_curriculum_word_is_repeated_only_for_a_class_that_teaches_it() -> Non
     line = _quiz_line("contraception")
     assert not may_repeat(line, "contraception", allowed=frozenset())
     assert may_repeat(line, "contraception", allowed=frozenset({"contraception"}))
+
+
+def test_drugs_is_repeated_only_for_a_class_that_teaches_it() -> None:
+    """Review of #106: "drugs" is a curriculum word, named for a class whose books use it."""
+    line = _quiz_line("drugs and medicines")
+    assert not may_repeat(line, "drugs and medicines", allowed=frozenset())
+    assert may_repeat(line, "drugs and medicines", allowed=frozenset({"drugs"}))
+
+
+# Chapter and section titles from the CBSE science books for Classes 6 to 10. Every one must be
+# named in the quiz line: a word added to a block list that hides one of these is a mistake.
+NCERT_TITLES = [
+    "Components of Food",
+    "Sorting Materials into Groups",
+    "Separation of Substances",
+    "Getting to Know Plants",
+    "Body Movements",
+    "Motion and Measurement of Distances",
+    "Light, Shadows and Reflections",
+    "Electricity and Circuits",
+    "Nutrition in Plants",
+    "Nutrition in Animals",
+    "Heat",
+    "Acids, Bases and Salts",
+    "Physical and Chemical Changes",
+    "Respiration in Organisms",
+    "Transportation in Animals and Plants",
+    "Reproduction in Plants",
+    "Motion and Time",
+    "Electric Current and its Effects",
+    "Crop Production and Management",
+    "Microorganisms: Friend and Foe",
+    "Coal and Petroleum",
+    "Combustion and Flame",
+    "Conservation of Plants and Animals",
+    "Reproduction in Animals",
+    "Reaching the Age of Adolescence",
+    "Force and Pressure",
+    "Friction",
+    "Sound",
+    "Chemical Effects of Electric Current",
+    "Some Natural Phenomena",
+    "Matter in Our Surroundings",
+    "Is Matter Around Us Pure",
+    "Atoms and Molecules",
+    "Structure of the Atom",
+    "The Fundamental Unit of Life",
+    "Tissues",
+    "Force and Laws of Motion",
+    "Gravitation",
+    "Work and Energy",
+    "Chemical Reactions and Equations",
+    "Metals and Non-metals",
+    "Carbon and its Compounds",
+    "Life Processes",
+    "Control and Coordination",
+    "How do Organisms Reproduce?",
+    "Heredity",
+    "Light: Reflection and Refraction",
+    "The Human Eye and the Colourful World",
+    "Electricity",
+    "Magnetic Effects of Electric Current",
+    "Our Environment",
+]
+
+
+@pytest.mark.parametrize("title", NCERT_TITLES)
+def test_every_textbook_chapter_title_is_repeated(title: str) -> None:
+    topic = title.lower()
+    assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())

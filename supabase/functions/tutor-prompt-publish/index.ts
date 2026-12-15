@@ -8,13 +8,17 @@
 //    "notes": "installer-0.4.0 (abc1234)"}
 //
 //   200 {"version": 9, "added": true, "from_dev_version": 7}   stored as prod v9, not live
-//   200 {"version": 9, "added": false}                          prod already holds this text
+//   200 {"version": 9, "added": false}                          prod's newest already holds it
 //   409 the text was never published to dev: nobody tried it through the gateway
 //
 // So the secret, held only by GitHub's prompt-prod environment, can copy a dev version that
 // someone with the service role key published into prod storage, and nothing else: it cannot
 // write text of its own, make anything live, or read any other table. A release installer asks
 // for the version it was built with (min_version), so it reaches students with that release.
+//
+// Only prod's newest version is reused. An older one with the same text is not: when the
+// wording goes back to it (v1 A, v3 B live, then A again), an installer that asked for v1 would
+// get v3, the wording just reverted (review of #100). The text is copied again instead.
 //
 // Any dev version with the text counts, live or not: a developer trying another change on dev
 // at release time does not block the release, and their text cannot slip into it.
@@ -100,22 +104,24 @@ Deno.serve(async (req) => {
   const { set, contract, sha256, notes } = asked;
   const db = database();
 
-  // Already stored on prod: the same release run again, or another release with the same text.
-  const { data: onProd, error: prodError } = await db
+  // Prod's newest version already holds it: the same release run again, or another release with
+  // the same text. An older prod version with it does not count (see above).
+  const { data: newestProd, error: prodError } = await db
     .from("tutor_prompt_versions")
-    .select("version")
+    .select("version, sha256")
     .eq("template_set", set)
     .eq("contract", contract)
     .eq("channel", "prod")
-    .eq("sha256", sha256)
     .order("version", { ascending: false })
     .limit(1)
-    .maybeSingle<{ version: number }>();
+    .maybeSingle<{ version: number; sha256: string }>();
   if (prodError) {
     console.error("tutor-prompt-publish: reading prod failed", prodError.message);
     return errorReply(503, "could not read the prompt versions");
   }
-  if (onProd) return Response.json({ version: onProd.version, added: false });
+  if (newestProd?.sha256 === sha256) {
+    return Response.json({ version: newestProd.version, added: false });
+  }
 
   const { data: onDev, error: devError } = await db
     .from("tutor_prompt_versions")

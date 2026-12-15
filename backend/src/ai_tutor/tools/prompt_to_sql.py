@@ -10,7 +10,8 @@ The text is read from backend/src/ai_tutor/tutor/templates/<set>/ through the ap
 and checks, so a set the app would refuse is never written. Running the output twice does
 nothing the second time; it stops with an error if that version already holds other text.
 Without --activate the version is only added: laptops get it once tutor_prompt_active points at it.
---channel says whose version it is (#79): prod (the default), or dev to try a change.
+--channel says whose version it is (#79): dev (the default) to try a change, or prod, which a
+release tag normally stores; by hand only for an urgent roll back.
 """
 
 import argparse
@@ -29,7 +30,7 @@ def build_sql(
     contract: int = PROMPT_CONTRACT,
     activate: bool = False,
     notes: str = "",
-    channel: str = "prod",
+    channel: str = "dev",
 ) -> str:
     """Raises ProfileError, OSError or PromptRejected for a set the app would not use."""
     if channel not in ("dev", "prod"):
@@ -129,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--notes", default="", help="what changed, kept with the version")
     parser.add_argument(
-        "--channel", choices=("dev", "prod"), default="prod",
+        "--channel", choices=("dev", "prod"), default="dev",
         help="dev to try a change; prod is what laptops get unless they ask for dev",
     )
     args = parser.parse_args(argv)

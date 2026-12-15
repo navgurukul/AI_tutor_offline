@@ -8,13 +8,16 @@ import httpx
 import pytest
 
 from ai_tutor.tools.publish_prompt import (
+    PUBLISH_NEEDED,
     Gateway,
     PublishError,
     activate,
+    check,
     main,
     off,
     publish,
     status,
+    status_report,
 )
 from ai_tutor.tutor.prompts import PromptParts
 from ai_tutor.tutor.remote_prompts import PROMPT_CONTRACT
@@ -70,7 +73,7 @@ class FakeRest:
         ))
 
 
-def _row(version: int, sha: str = "a" * 64, channel: str = "prod") -> dict[str, Any]:
+def _row(version: int, sha: str = "a" * 64, channel: str = "dev") -> dict[str, Any]:
     return {
         "template_set": "deepseek-v2", "version": version, "contract": PROMPT_CONTRACT,
         "channel": channel, "sha256": sha, "notes": "", "created_at": "2026-12-01T00:00:00Z",
@@ -82,11 +85,11 @@ def test_the_first_publish_is_version_1_and_holds_the_bundled_text() -> None:
 
     message = publish(rest.gateway(), "deepseek-v2", notes="First", activate=True)
 
-    assert "added prod version 1" in message
+    assert "added dev version 1" in message  # a developer's, unless told prod
     stored = rest.versions[0]
-    assert stored["sha256"] == SHA and stored["notes"] == "First" and stored["channel"] == "prod"
+    assert stored["sha256"] == SHA and stored["notes"] == "First" and stored["channel"] == "dev"
     assert PromptParts.from_json(stored).sha256() == SHA  # what the laptop will check
-    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 1}
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "dev"): 1}
 
 
 def test_new_text_is_the_next_version_and_not_live_without_activate() -> None:
@@ -94,7 +97,7 @@ def test_new_text_is_the_next_version_and_not_live_without_activate() -> None:
 
     message = publish(rest.gateway(), "deepseek-v2", notes="Shorter", activate=False)
 
-    assert "added prod version 3" in message and "Not live yet" in message
+    assert "added dev version 3" in message and "Not live yet" in message
     assert rest.active == {}
 
 
@@ -103,7 +106,7 @@ def test_the_same_text_adds_nothing() -> None:
 
     message = publish(rest.gateway(), "deepseek-v2", notes="again", activate=True)
 
-    assert "already prod version 1" in message
+    assert "already dev version 1" in message
     assert rest.writes == ["POST tutor_prompt_active"]
 
 
@@ -111,10 +114,16 @@ def test_going_back_to_an_older_wording_adds_it_again_as_the_next_version() -> N
     """Review of #100: prod v1 is text A, v3 is text B and live, then the wording goes back to
     A. Reusing v1 would build an installer with min_version 1, whose laptops get v3 (B), the
     wording just reverted. A is added again as v4."""
-    rest = FakeRest([_row(1, SHA), _row(2, "c" * 64, channel="dev"), _row(3, "b" * 64)])
+    rest = FakeRest([
+        _row(1, SHA, channel="prod"), _row(2, "c" * 64, channel="dev"),
+        _row(3, "b" * 64, channel="prod"),
+    ])
     rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
 
-    message = publish(rest.gateway(), "deepseek-v2", notes="Back to A", activate=False)
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=False,
+        channel="prod", allow_prod=True,
+    )
 
     assert "added prod version 4" in message
     assert rest.versions[-1]["sha256"] == SHA and rest.versions[-1]["channel"] == "prod"
@@ -122,10 +131,13 @@ def test_going_back_to_an_older_wording_adds_it_again_as_the_next_version() -> N
 
 
 def test_going_back_to_an_older_wording_with_activate_makes_the_new_version_live() -> None:
-    rest = FakeRest([_row(1, SHA), _row(3, "b" * 64)])
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(3, "b" * 64, channel="prod")])
     rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
 
-    message = publish(rest.gateway(), "deepseek-v2", notes="Back to A", activate=True)
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=True,
+        channel="prod", allow_prod=True,
+    )
 
     assert "added prod version 4" in message
     assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 4}
@@ -133,11 +145,30 @@ def test_going_back_to_an_older_wording_with_activate_makes_the_new_version_live
 
 def test_the_newest_version_of_another_channel_does_not_count() -> None:
     """Prod's newest is A, dev's newest is B: publishing A to prod adds nothing."""
-    rest = FakeRest([_row(1, SHA), _row(2, "b" * 64, channel="dev")])
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(2, "b" * 64, channel="dev")])
 
     assert "already prod version 1" in publish(
-        rest.gateway(), "deepseek-v2", notes="x", activate=False
+        rest.gateway(), "deepseek-v2", notes="x", activate=False, channel="prod", allow_prod=True
     )
+
+
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "publish", "deepseek-v2", "--notes", "x", "--activate"],
+    ["publish", "deepseek-v2", "--notes", "x", "--activate", "--dry-run"],
+    ["--dry-run", "--allow-prod", "activate", "deepseek-v2", "1"],
+    ["activate", "deepseek-v2", "1", "--dry-run", "--allow-prod"],
+    ["off", "deepseek-v2", "--channel", "prod", "--allow-prod", "--dry-run"],
+])
+def test_dry_run_and_allow_prod_work_before_or_after_the_command(argv: list[str]) -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(argv, rest.gateway()) == 0
+    assert rest.writes == []
+
+
+def test_prod_by_hand_still_needs_allow_prod_after_the_command() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(["activate", "deepseek-v2", "1", "--dry-run"], rest.gateway()) == 1
+    assert main(["--allow-prod", "activate", "deepseek-v2", "1"], rest.gateway()) == 0
 
 
 def test_a_dry_run_changes_nothing() -> None:
@@ -151,9 +182,10 @@ def test_activate_rolls_back_and_off_returns_to_the_bundled_prompt() -> None:
     gateway = rest.gateway()
 
     activate(gateway, "deepseek-v2", 1)
-    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 1}
-    assert "live" in status(gateway).splitlines()[0]
-    assert status(gateway).splitlines()[1].split()[3:5] == ["prod", "yes"]
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "dev"): 1}
+    table = status(gateway).split("Versions in the gateway:\n")[1].splitlines()
+    assert "live" in table[0]
+    assert table[1].split()[3:5] == ["dev", "yes"]
 
     off(gateway, "deepseek-v2", PROMPT_CONTRACT)
     assert rest.active == {}
@@ -181,7 +213,7 @@ def test_the_command_line_needs_the_projects_url_and_key(
 
     rest = FakeRest()
     assert main(["publish", "deepseek-v2", "--notes", "First", "--activate"], rest.gateway()) == 0
-    assert "added prod version 1" in capsys.readouterr().out
+    assert "added dev version 1" in capsys.readouterr().out
 
 
 def test_dev_and_prod_keep_their_own_versions_with_one_numbering() -> None:
@@ -194,7 +226,7 @@ def test_dev_and_prod_keep_their_own_versions_with_one_numbering() -> None:
         gateway, "deepseek-v2", notes="Try", activate=True, channel="dev"
     )
     assert "added prod version 2" in publish(
-        gateway, "deepseek-v2", notes="Release", activate=False, channel="prod"
+        gateway, "deepseek-v2", notes="Release", activate=False, channel="prod", allow_prod=True
     )
     assert "already dev version 1" in publish(
         gateway, "deepseek-v2", notes="Again", activate=False, channel="dev"
@@ -209,12 +241,13 @@ def test_a_version_goes_live_on_its_own_channel_and_off_clears_only_that_one() -
     gateway = rest.gateway()
 
     assert "live on dev" in activate(gateway, "deepseek-v2", 2)
-    activate(gateway, "deepseek-v2", 1)
+    activate(gateway, "deepseek-v2", 1, allow_prod=True)
     assert rest.active == {
         ("deepseek-v2", PROMPT_CONTRACT, "dev"): 2,
         ("deepseek-v2", PROMPT_CONTRACT, "prod"): 1,
     }
-    live = [line.split()[1:5] for line in status(gateway).splitlines()[1:]]
+    table = status(gateway).split("Versions in the gateway:\n")[1].splitlines()
+    live = [line.split()[1:5] for line in table[1:]]
     contract = str(PROMPT_CONTRACT)
     assert live == [["1", contract, "prod", "yes"], ["2", contract, "dev", "yes"]]
 
@@ -227,7 +260,7 @@ def test_rows_from_before_channels_count_as_prod() -> None:
     rest = FakeRest([old])
 
     assert "already prod version 1" in publish(
-        rest.gateway(), "deepseek-v2", notes="x", activate=False
+        rest.gateway(), "deepseek-v2", notes="x", activate=False, channel="prod", allow_prod=True
     )
 
 
@@ -238,3 +271,199 @@ def test_an_unknown_channel_is_refused(capsys: pytest.CaptureFixture[str]) -> No
     with pytest.raises(SystemExit):
         main(["publish", "deepseek-v2", "--notes", "x", "--channel", "staging"], rest.gateway())
     assert rest.writes == []
+
+
+@pytest.fixture
+def outside_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
+def test_prod_is_refused_by_hand_unless_allowed(
+    outside_actions: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#79: prod is what installed apps get, written by GitHub Actions from main."""
+    rest = FakeRest([_row(1, channel="prod")])
+    gateway = rest.gateway()
+
+    for change in (
+        lambda: publish(gateway, "deepseek-v2", notes="x", activate=True, channel="prod"),
+        lambda: activate(gateway, "deepseek-v2", 1),
+        lambda: off(gateway, "deepseek-v2", PROMPT_CONTRACT, "prod"),
+    ):
+        with pytest.raises(PublishError, match="--allow-prod"):
+            change()
+    assert rest.writes == []
+
+    assert main(["--allow-prod", "activate", "deepseek-v2", "1"], gateway) == 0
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert "added prod version 2" in publish(
+        gateway, "deepseek-v2", notes="From main", activate=False, channel="prod"
+    )
+
+
+def _live(rest: FakeRest, version: int, channel: str = "dev") -> None:
+    rest.active[("deepseek-v2", PROMPT_CONTRACT, channel)] = version
+
+
+def test_status_says_publish_needed_when_the_folder_differs_from_live_dev() -> None:
+    """#79: a change to templates/deepseek-v2/ is tried on dev; status says when it is not."""
+    rest = FakeRest([_row(1)])  # stored text that is not the folder's
+    _live(rest, 1)
+
+    text, needed = status_report(rest.gateway())
+
+    assert needed
+    assert text.startswith("PUBLISH NEEDED: templates/deepseek-v2 differs from live dev v1")
+    assert 'publish_prompt publish deepseek-v2 --notes "what changed" --activate' in text
+    assert "Versions in the gateway:" in text
+
+
+def test_status_says_up_to_date_when_the_folder_is_live_dev_and_shows_prod() -> None:
+    rest = FakeRest([_row(1, channel="prod"), _row(2, SHA)])
+    _live(rest, 2)
+    _live(rest, 1, "prod")
+
+    text, needed = status_report(rest.gateway())
+
+    assert not needed
+    assert text.splitlines()[0] == (
+        "UP TO DATE: the online prompt (deepseek-v2) in this code is live dev v2. "
+        "Nothing to publish."
+    )
+    assert text.splitlines()[1] == "  prod: live v1."
+
+
+def test_status_says_publish_needed_when_nothing_is_live_on_dev() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    _live(rest, 1, "prod")  # prod's text is the folder's, but dev has nothing to try
+
+    text, needed = status_report(rest.gateway())
+
+    assert needed and text.startswith("PUBLISH NEEDED: no dev version of deepseek-v2 is live")
+
+
+def test_status_compares_only_this_apps_contract_and_sets_in_the_checkout() -> None:
+    old = {**_row(1), "contract": PROMPT_CONTRACT + 1}
+    gone = {**_row(2), "template_set": "deepseek-v0"}
+    rest = FakeRest([old, gone])
+    rest.active = {
+        ("deepseek-v2", PROMPT_CONTRACT + 1, "dev"): 1,  # another app's contract
+        ("deepseek-v0", PROMPT_CONTRACT, "dev"): 2,
+    }
+
+    text, needed = status_report(rest.gateway())
+
+    assert not needed and "deepseek-v2" not in text.split("\n\n")[0]
+    assert text.splitlines()[0] == (
+        "NOT CHECKED: templates/deepseek-v0 is not in this checkout (live dev is v2)."
+    )
+
+
+def test_status_on_the_command_line_exits_3_when_publish_is_needed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rest = FakeRest([_row(1)])
+    _live(rest, 1)
+    assert main(["status"], rest.gateway()) == PUBLISH_NEEDED
+    assert "pull the latest dev first" in capsys.readouterr().out
+
+
+class FakePromptFunction:
+    """The gateway's tutor-prompt function, as a laptop's token sees it."""
+
+    def __init__(self, live: dict[str, Any] | None, *, status: int = 200) -> None:
+        self.live, self.status = live, status
+        self.asked: list[httpx.Request] = []
+
+    def client(self) -> httpx.Client:
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.asked.append(request)
+            if self.status != 200:
+                return httpx.Response(self.status, json={"error": {"message": "token refused"}})
+            return httpx.Response(200, json=self.live or {"version": None})
+
+        return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+URL = "https://x.supabase.co/functions/v1/tutor-prompt"
+
+
+def test_check_asks_for_dev_with_a_laptops_token_not_the_service_key() -> None:
+    gateway = FakePromptFunction({"version": 2, "sha256": SHA})
+
+    found = check("deepseek-v2", url=URL, token="tut_abc", client=gateway.client())
+
+    assert not found.publish_needed and found.text.startswith("UP TO DATE")
+    [request] = gateway.asked
+    assert request.headers["Authorization"] == "Bearer tut_abc"
+    assert dict(request.url.params) == {
+        "set": "deepseek-v2", "contract": str(PROMPT_CONTRACT), "channel": "dev"
+    }
+
+
+def test_check_says_publish_needed_when_live_dev_is_not_the_folders_text() -> None:
+    gateway = FakePromptFunction({"version": 1, "sha256": "a" * 64})
+    found = check("deepseek-v2", url=URL, token="tut_abc", client=gateway.client())
+    assert found.publish_needed and found.text.startswith("PUBLISH NEEDED")
+
+    nothing = FakePromptFunction(None)
+    found = check("deepseek-v2", url=URL, token="tut_abc", client=nothing.client())
+    assert found.publish_needed and "no dev version" in found.text
+
+
+def test_check_explains_a_refused_token() -> None:
+    with pytest.raises(PublishError, match="not a DeepSeek key"):
+        refused = FakePromptFunction(None, status=401).client()
+        check("deepseek-v2", url=URL, token="sk-x", client=refused)
+
+
+@pytest.fixture
+def bare_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "AITUTOR_GATEWAY_TOKEN", "AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL", "SUPABASE_URL",
+        "AITUTOR_LLM_API_KEY", "SUPABASE_SERVICE_ROLE_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_check_finds_the_gateway_and_token_in_the_environment_only(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(PublishError, match="tutor-enroll"):
+        check("deepseek-v2", client=FakePromptFunction(None).client())
+
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co/")
+    monkeypatch.setenv("AITUTOR_LLM_API_KEY", "sk-deepseek")  # a DeepSeek key is not a token
+    with pytest.raises(PublishError, match="tutor-enroll"):
+        check("deepseek-v2", client=FakePromptFunction(None).client())
+
+    monkeypatch.setenv("AITUTOR_LLM_API_KEY", "tut_from_the_app")
+    gateway = FakePromptFunction(None)
+    found = check("deepseek-v2", client=gateway.client())
+    assert str(gateway.asked[0].url).startswith(URL) and "from the environment" in found.asked
+    assert gateway.asked[0].headers["Authorization"] == "Bearer tut_from_the_app"
+
+    monkeypatch.setenv(
+        "AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL", "https://y.supabase.co/functions/v1/tutor-llm"
+    )
+    monkeypatch.setenv("AITUTOR_GATEWAY_TOKEN", "tut_own")
+    gateway = FakePromptFunction(None)
+    check("deepseek-v2", client=gateway.client())
+    assert str(gateway.asked[0].url).startswith("https://y.supabase.co/functions/v1/tutor-prompt")
+    assert gateway.asked[0].headers["Authorization"] == "Bearer tut_own"
+
+
+def test_check_on_the_command_line_needs_no_service_key_and_exits_3_when_behind(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("AITUTOR_GATEWAY_TOKEN", "tut_abc")
+
+    behind = FakePromptFunction({"version": 1, "sha256": "a" * 64})
+    assert main(["check"], prompt_client=behind.client()) == PUBLISH_NEEDED
+    out = capsys.readouterr().out
+    assert out.startswith("PUBLISH NEEDED") and "pull the latest dev first" in out
+
+    live = FakePromptFunction({"version": 2, "sha256": SHA})
+    assert main(["check"], prompt_client=live.client()) == 0
+    assert capsys.readouterr().out.startswith("UP TO DATE")

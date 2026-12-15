@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from ai_tutor.common.profile import ProfileError
 from ai_tutor.tutor.prompts import PromptParts, TemplateSet
 from ai_tutor.tutor.remote_prompts import PROMPT_CONTRACT, OnlinePrompts, prompt_url
 from ai_tutor.tutor.tests.test_turns import ONLINE_POLICY, AnsweredOnline, Tutor
@@ -61,9 +62,11 @@ class Gateway:
         status, body = reply
         return httpx.Response(status, json=body) if body is not None else httpx.Response(status)
 
-    def prompts(self, cache_dir: Path) -> OnlinePrompts:
+    def prompts(self, cache_dir: Path, channel: str = "prod") -> OnlinePrompts:
         client = httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
-        return OnlinePrompts(BUNDLED, url=URL, token="t", cache_dir=cache_dir, client=client)
+        return OnlinePrompts(
+            BUNDLED, url=URL, token="t", cache_dir=cache_dir, client=client, channel=channel
+        )
 
 
 def test_the_prompt_url_is_beside_the_gateways_tutor_llm() -> None:
@@ -85,7 +88,9 @@ async def test_the_bundled_set_until_a_version_is_fetched(tmp_path: Path) -> Non
     assert prompts.current().name == "deepseek-v2@v2"
     assert prompts.current().system == BUNDLED.system
     sent = gateway.requests[0]
-    assert dict(sent.url.params) == {"set": SET, "contract": str(PROMPT_CONTRACT)}
+    assert dict(sent.url.params) == {
+        "set": SET, "contract": str(PROMPT_CONTRACT), "channel": "prod"
+    }
     await prompts.aclose()
 
 
@@ -238,3 +243,26 @@ async def test_an_online_turn_uses_the_fetched_set_and_records_its_version(
     assert second.messages[0].content.startswith("FETCHED CORE.")
     assert tutor.log.records[-1].template_set == "deepseek-v2@v4"
     await prompts.aclose()
+
+
+async def test_a_dev_checkout_asks_for_dev_and_keeps_its_own_copy(tmp_path: Path) -> None:
+    """#79: a developer's checkout tries the dev version; its copy never stands in for prod's."""
+    dev = Gateway((200, _body(5, change=_with_core("Dev wording."))))
+    prompts = dev.prompts(tmp_path, channel="dev")
+    assert await prompts.refresh()
+    assert dev.requests[0].url.params["channel"] == "dev"
+    assert prompts.current().system.startswith("Dev wording.")
+    await prompts.aclose()
+    assert (tmp_path / f"{SET}.dev.json").exists() and not (tmp_path / f"{SET}.json").exists()
+
+    # The same folder on prod, offline: dev's copy is not used.
+    prod = Gateway(httpx.ConnectError("no internet")).prompts(tmp_path, channel="prod")
+    assert prod.version is None and prod.current() is BUNDLED
+    await prod.aclose()
+
+
+def test_an_unknown_channel_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ProfileError, match="dev or prod"):
+        OnlinePrompts(BUNDLED, url=URL, token="t", cache_dir=tmp_path, channel="staging")
+    with pytest.raises(ProfileError, match="dev or prod"):
+        PromptSettings(template_set=SET, channel="staging")

@@ -190,6 +190,38 @@ A wording change keeps the contract and reaches every laptop. A change that need
 (a new field, reply type or marker) is published under the next contract, which only laptops
 with that app get. Older laptops keep the newest version of their own contract.
 
+### Changing the prompt: try it on dev first
+
+A pull request that changes `backend/src/ai_tutor/tutor/templates/` gets a comment saying so
+(`.github/workflows/prompt-changed.yml`). Laptops online through the gateway use the stored
+version, not the folder, so before merging:
+
+1. **Status.** With the service role key in your shell (below), from your branch:
+   ```bash
+   cd backend
+   uv run python -m ai_tutor.tools.publish_prompt status
+   ```
+   It starts with `PUBLISH NEEDED: templates/deepseek-v2 differs from live dev v2` (exit 3), or
+   `UP TO DATE` (exit 0). `check` gives the same answer with only a laptop's gateway token.
+2. **Store it on dev and make it live there:**
+   ```bash
+   uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "what changed" --activate
+   ```
+3. **Try it from your checkout through the gateway.** `dev.toml` asks for the dev version
+   (`[prompts.online] channel = "dev"`), but only through the gateway: with a DeepSeek key it uses
+   the folder as it is. For one run:
+   ```bash
+   export AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL=https://<project-ref>.supabase.co/functions/v1/tutor-llm
+   export AITUTOR_LLM_API_KEY=tut_...   # a laptop's token: curl -s $SUPABASE_URL/functions/v1/tutor-enroll -d '{"install_id":"dev-<name>","label":"Dev laptop"}'
+   ```
+   Start the backend and ask a few questions online: `template_set` in the turn log shows the
+   new version, such as `deepseek-v2@v3`.
+
+One dev channel is shared by everyone: say on the team channel before making a version live on
+dev while someone else is trying theirs. Prod is not written by hand: GitHub Actions stores it
+from main, and `publish_prompt` refuses prod elsewhere unless given `--allow-prod`, kept for an
+urgent roll back.
+
 ### Publishing a version
 
 Version 1 is the text bundled in the app (`templates/deepseek-v2/`). Change the text in Git first,
@@ -207,10 +239,11 @@ uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # liv
 ```
 
 `publish` adds the folder's text as the next version number on the channel given (`--channel`,
-prod when left out), and adds nothing when that channel's newest version already holds the same
-text. Going back to an older wording adds it again as the next number, so a release built with it
-never gets the newer wording it replaced. `publish ... --activate` adds it and makes it live in
-one step. `--dry-run` before any command shows what it would do. Publish on the test project first.
+dev when left out; prod needs `--allow-prod` outside GitHub Actions), and adds nothing when that
+channel's newest version already holds the same text. Going back to an older wording adds it again
+as the next number, so a release built with it never gets the newer wording it replaced.
+`publish ... --activate` adds it and makes it live in one step. `--dry-run` before any command
+shows what it would do. Publish on the test project first.
 
 Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
 

@@ -261,19 +261,28 @@ export function MessageList({
           const practiceQuestion =
             message.supportCard || message.supportCardAfter ? null : (split?.question ?? null);
           const linked = message.turnId && practiceQuestion ? explanationsByTurnId.get(message.turnId) : undefined;
+          const attempt = message.practiceAttempt;
           const explanation: PracticeExplanation | undefined =
             linked && (linked.student || linked.tutor)
               ? {
-                  reply: linked.student?.text.replace(/^My answer:\s*/i, ''),
+                  reply: linked.student?.text.replace(/^My answer:\s*/i, '') ?? attempt?.reply,
                   text: linked.tutor?.text ?? '',
                   source: linked.tutor?.source,
                   streaming: Boolean(busy && (!linked.tutor || linked.tutor.id === lastRawMessage?.id)),
                   speaking: linked.tutor?.id === speakingId,
                   spokenWord: linked.tutor?.id === speakingId ? spokenWord : undefined,
-                  attemptId: message.practiceAttempt?.attemptId,
-                  selfCheck: message.practiceAttempt?.selfCheck,
+                  attemptId: attempt?.attemptId,
+                  selfCheck: attempt?.selfCheck,
                 }
-              : undefined;
+              : attempt
+                ? {
+                    reply: attempt.reply,
+                    text: '',
+                    streaming: false,
+                    attemptId: attempt.attemptId,
+                    selfCheck: attempt.selfCheck,
+                  }
+                : undefined;
 
           return message.role === 'student' ? (
             <MessageStudent

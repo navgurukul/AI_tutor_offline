@@ -110,6 +110,48 @@ def test_the_same_text_adds_nothing() -> None:
     assert rest.writes == ["POST tutor_prompt_active"]
 
 
+def test_going_back_to_an_older_wording_adds_it_again_as_the_next_version() -> None:
+    """Review of #100: prod v1 is text A, v3 is text B and live, then the wording goes back to
+    A. Reusing v1 would build an installer with min_version 1, whose laptops get v3 (B), the
+    wording just reverted. A is added again as v4."""
+    rest = FakeRest([
+        _row(1, SHA, channel="prod"), _row(2, "c" * 64, channel="dev"),
+        _row(3, "b" * 64, channel="prod"),
+    ])
+    rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
+
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=False,
+        channel="prod", allow_prod=True,
+    )
+
+    assert "added prod version 4" in message
+    assert rest.versions[-1]["sha256"] == SHA and rest.versions[-1]["channel"] == "prod"
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 3}  # not live yet
+
+
+def test_going_back_to_an_older_wording_with_activate_makes_the_new_version_live() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(3, "b" * 64, channel="prod")])
+    rest.active[("deepseek-v2", PROMPT_CONTRACT, "prod")] = 3
+
+    message = publish(
+        rest.gateway(), "deepseek-v2", notes="Back to A", activate=True,
+        channel="prod", allow_prod=True,
+    )
+
+    assert "added prod version 4" in message
+    assert rest.active == {("deepseek-v2", PROMPT_CONTRACT, "prod"): 4}
+
+
+def test_the_newest_version_of_another_channel_does_not_count() -> None:
+    """Prod's newest is A, dev's newest is B: publishing A to prod adds nothing."""
+    rest = FakeRest([_row(1, SHA, channel="prod"), _row(2, "b" * 64, channel="dev")])
+
+    assert "already prod version 1" in publish(
+        rest.gateway(), "deepseek-v2", notes="x", activate=False, channel="prod", allow_prod=True
+    )
+
+
 def test_a_dry_run_changes_nothing() -> None:
     rest = FakeRest()
     assert publish(rest.gateway(), "deepseek-v2", notes="x", activate=True, dry_run=True)

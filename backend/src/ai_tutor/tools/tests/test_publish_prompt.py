@@ -16,6 +16,7 @@ from ai_tutor.tools.publish_prompt import (
     main,
     off,
     publish,
+    release,
     status,
     status_report,
 )
@@ -273,15 +274,9 @@ def test_an_unknown_channel_is_refused(capsys: pytest.CaptureFixture[str]) -> No
     assert rest.writes == []
 
 
-@pytest.fixture
-def outside_actions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-
-
-def test_prod_is_refused_by_hand_unless_allowed(
-    outside_actions: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#79: prod is what installed apps get, written by GitHub Actions from main."""
+def test_prod_is_refused_by_hand_unless_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#79: prod is what installed apps get, stored when a release is tagged (`release`), even
+    in GitHub Actions: no workflow holds the service role key."""
     rest = FakeRest([_row(1, channel="prod")])
     gateway = rest.gateway()
 
@@ -296,9 +291,8 @@ def test_prod_is_refused_by_hand_unless_allowed(
 
     assert main(["--allow-prod", "activate", "deepseek-v2", "1"], gateway) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert "added prod version 2" in publish(
-        gateway, "deepseek-v2", notes="From main", activate=False, channel="prod"
-    )
+    with pytest.raises(PublishError, match="--allow-prod"):
+        publish(gateway, "deepseek-v2", notes="From main", activate=False, channel="prod")
 
 
 def _live(rest: FakeRest, version: int, channel: str = "dev") -> None:
@@ -421,7 +415,8 @@ def test_check_explains_a_refused_token() -> None:
 def bare_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "AITUTOR_GATEWAY_TOKEN", "AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL", "SUPABASE_URL",
-        "AITUTOR_LLM_API_KEY", "SUPABASE_SERVICE_ROLE_KEY",
+        "AITUTOR_LLM_API_KEY", "SUPABASE_SERVICE_ROLE_KEY", "AITUTOR_LLM_GATEWAY",
+        "PROMPT_PUBLISH_SECRET", "GITHUB_OUTPUT",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -467,3 +462,124 @@ def test_check_on_the_command_line_needs_no_service_key_and_exits_3_when_behind(
     live = FakePromptFunction({"version": 2, "sha256": SHA})
     assert main(["check"], prompt_client=live.client()) == 0
     assert capsys.readouterr().out.startswith("UP TO DATE")
+
+
+class FakePublishFunction:
+    """The gateway's tutor-prompt-publish function: it copies a dev version with the same text."""
+
+    def __init__(self, dev_shas: dict[str, int], *, secret: str = "s" * 64) -> None:
+        self.dev, self.secret = dev_shas, secret
+        self.prod: dict[str, int] = {}
+        self.newest = max(dev_shas.values(), default=0)
+        self.asked: list[httpx.Request] = []
+
+    def client(self) -> httpx.Client:
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.asked.append(request)
+            if request.headers.get("Authorization") != f"Bearer {self.secret}":
+                return httpx.Response(401, json={"error": {"message": "secret refused"}})
+            body = json.loads(request.content)
+            if body["sha256"] in self.prod:
+                return httpx.Response(200, json={"version": self.prod[body["sha256"]],
+                                                 "added": False})
+            if body["sha256"] not in self.dev:
+                return httpx.Response(409, json={"error": {"message": "never published to dev"}})
+            self.newest += 1
+            self.prod[body["sha256"]] = self.newest
+            return httpx.Response(200, json={
+                "version": self.newest, "added": True,
+                "from_dev_version": self.dev[body["sha256"]],
+            })
+
+        return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+PUBLISH_URL = "https://x.supabase.co/functions/v1/tutor-prompt-publish"
+
+
+def test_release_stores_the_folders_text_as_prod_from_its_dev_version_once() -> None:
+    gateway = FakePublishFunction({SHA: 7, "b" * 64: 8})  # 8: someone else trying a change
+
+    version, message = release(
+        "deepseek-v2", notes="installer-0.4.0", url=PUBLISH_URL, secret="s" * 64,
+        client=gateway.client(),
+    )
+    assert version == 9 and "prod v9 from dev v7" in message and "not live" in message
+    body = json.loads(gateway.asked[0].content)
+    assert body == {"set": "deepseek-v2", "contract": PROMPT_CONTRACT, "sha256": SHA,
+                    "notes": "installer-0.4.0"}  # a hash, never text of its own
+
+    again, message = release(
+        "deepseek-v2", notes="re-run", url=PUBLISH_URL, secret="s" * 64, client=gateway.client()
+    )
+    assert again == 9 and "already holds" in message
+
+
+def test_release_is_refused_when_dev_never_had_the_text_or_the_secret_is_wrong() -> None:
+    with pytest.raises(PublishError, match="never published to dev"):
+        release("deepseek-v2", notes="x", url=PUBLISH_URL, secret="s" * 64,
+                client=FakePublishFunction({"a" * 64: 1}).client())
+    with pytest.raises(PublishError, match="Edge Function secrets"):
+        release("deepseek-v2", notes="x", url=PUBLISH_URL, secret="wrong",
+                client=FakePublishFunction({SHA: 1}).client())
+
+
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "release", "--notes", "x"],
+    ["release", "--notes", "x", "--dry-run"],
+])
+def test_a_dry_run_release_sends_nothing_and_gives_no_version(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+    capsys: pytest.CaptureFixture[str], argv: list[str],
+) -> None:
+    monkeypatch.setenv("AITUTOR_LLM_GATEWAY", "https://y.supabase.co/functions/v1")
+    outputs = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    gateway = FakePublishFunction({SHA: 3})
+
+    assert main(argv, prompt_client=gateway.client()) == 0  # no secret needed to look
+    assert gateway.asked == [] and not outputs.exists()
+    assert "[dry run]" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("gateway_variable", [
+    "https://y.supabase.co/functions/v1",
+    "https://y.supabase.co/functions/v1/",
+    " https://y.supabase.co/functions/v1\n",
+    "https://y.supabase.co/functions/v1/tutor-llm",
+])
+def test_release_finds_the_publish_function_from_the_gateway_variable_the_installers_use(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, gateway_variable: str,
+) -> None:
+    # The repository variable is the functions base the launcher adds tutor-llm to.
+    monkeypatch.setenv("AITUTOR_LLM_GATEWAY", gateway_variable)
+    monkeypatch.setenv("PROMPT_PUBLISH_SECRET", "s" * 64)
+    gateway = FakePublishFunction({SHA: 3})
+
+    assert main(["release", "--notes", "x"], prompt_client=gateway.client()) == 0
+    assert str(gateway.asked[-1].url) == (
+        "https://y.supabase.co/functions/v1/tutor-prompt-publish"
+    )
+
+
+def test_release_on_the_command_line_finds_the_gateway_and_writes_the_version_for_the_next_job(
+    bare_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway = FakePublishFunction({SHA: 3})
+    assert main(["release", "--notes", "x"], prompt_client=gateway.client()) == 1
+    assert "AITUTOR_LLM_GATEWAY" in capsys.readouterr().err
+
+    monkeypatch.setenv(
+        "AITUTOR_LLM_GATEWAY", "https://y.supabase.co/functions/v1/tutor-llm"
+    )
+    monkeypatch.setenv("PROMPT_PUBLISH_SECRET", "s" * 64)
+    outputs = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+
+    assert main(["release", "--notes", "installer-0.4.0"], prompt_client=gateway.client()) == 0
+    assert str(gateway.asked[-1].url) == (
+        "https://y.supabase.co/functions/v1/tutor-prompt-publish"
+    )
+    assert outputs.read_text() == "version=4\n"
+    assert "prod v4" in capsys.readouterr().out

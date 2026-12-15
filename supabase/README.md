@@ -175,7 +175,7 @@ bundled in the app, as before. A laptop refuses a version, and keeps what it has
 version belongs to a channel, and each channel has its own live version:
 - `dev`: stored by a developer with `--channel dev` to try a change. A developer's checkout asks
   for dev.
-- `prod`: stored from main. Installed apps ask for prod, and so does any laptop that sends no
+- `prod`: stored when a release is tagged. Installed apps ask for prod, and so does any laptop that sends no
   channel (every one installed before channels). Version 1 became prod's live version, so they
   saw no change.
 
@@ -219,8 +219,57 @@ version, not the folder, so before merging:
 
 One dev channel is shared by everyone: say on the team channel before making a version live on
 dev while someone else is trying theirs. Prod is not written by hand: GitHub Actions stores it
-from main, and `publish_prompt` refuses prod elsewhere unless given `--allow-prod`, kept for an
-urgent roll back.
+when a release is tagged (below), and `publish_prompt` refuses prod elsewhere unless given
+`--allow-prod`, kept for an urgent roll back.
+
+### A release brings its own prompt
+
+1. Merge dev into main. Every prompt change in it was published to dev and tried (above).
+2. On main: `git tag installer-0.4.0 && git push origin installer-0.4.0`.
+3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, nothing after
+   it, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
+   `prompt-prod` environment exists, below).
+   It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
+   copies the dev version holding that text to a new prod version, **not live**, and the run
+   summary says which: `stored as prod v9 from dev v7`. Run again, it stores nothing new. Only
+   prod's newest version is reused: a release that goes back to an older wording gets it copied
+   again as the next number, so its installers never get the newer wording it replaced.
+4. Push the installers through RMS.
+
+The job fails, and stores nothing, when that text was never published to dev, or the secret or
+the gateway variable is missing: publish it from
+the tagged commit, try it, and re-run the job. A dev version counts live or not, so someone trying
+another change on dev at release time neither blocks the release nor gets into it. Test tags
+(`installer-0.4.0-test1`) and tags off main build installers without touching the prompt.
+
+`tutor-prompt-publish` takes no prompt text and makes nothing live: with its secret, the most
+anyone can do is copy a stored dev version to prod. The service role key never leaves Supabase.
+
+One-time setup (an admin of the repository and of the Supabase project):
+
+From the repository root (if the CLI stops at "failed to parse environment file: .env", move the
+app's `.env` aside while it runs):
+
+```bash
+openssl rand -hex 32                                   # the secret: copy it
+supabase secrets set PROMPT_PUBLISH_SECRET=<the secret> --project-ref <project-ref>
+supabase functions deploy tutor-prompt-publish --project-ref <project-ref>
+```
+
+On GitHub, Settings > Secrets and variables > Actions > **Secrets** > New repository secret
+`PROMPT_PUBLISH_SECRET`: the same secret. It must be a secret: a repository *variable* of that
+name is not read, and the job fails.
+
+Where the GitHub plan offers environments (a private repository needs Team or Enterprise), a
+stricter setup is Settings > Environments > New environment `prompt-prod`, with deployment tags
+`installer-*`, required reviewers (the people who release) and the environment secret
+`PROMPT_PUBLISH_SECRET` in place of the repository one. Without it, `prompt-prod` runs with no
+approval step; the release rule, the dev-first check and a function that cannot make anything
+live still hold.
+
+The project comes from the repository variable `AITUTOR_LLM_GATEWAY` the installers already use
+(`https://<project-ref>.supabase.co/functions/v1`; a `.../tutor-llm` URL works too).
+A tag ruleset limiting who can create `installer-*` tags keeps releases to the same people.
 
 ### Publishing a version
 
@@ -239,11 +288,11 @@ uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 2      # liv
 ```
 
 `publish` adds the folder's text as the next version number on the channel given (`--channel`,
-dev when left out; prod needs `--allow-prod` outside GitHub Actions), and adds nothing when that
-channel's newest version already holds the same text. Going back to an older wording adds it again
-as the next number, so a release built with it never gets the newer wording it replaced.
-`publish ... --activate` adds it and makes it live in one step. `--dry-run` before any command
-shows what it would do. Publish on the test project first.
+dev when left out; prod needs `--allow-prod`), and adds nothing when that channel's newest
+version already holds the same text. Going back to an older wording adds it again as the next
+number, so a release built with it never gets the newer wording it replaced. `publish ...
+--activate` adds it and makes it live in one step. `--dry-run` before any command shows what it
+would do. Publish on the test project first.
 
 Without the key, `ai_tutor.tools.prompt_to_sql` prints the same as SQL to paste into the SQL editor:
 

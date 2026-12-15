@@ -1346,6 +1346,116 @@ async def test_offline_one_more_question_of_its_own_is_answered() -> None:
     assert finished.answer == REPLY and len(tutor.chat.requests) == 1
 
 
+PHOTOSYNTHESIS = replace(
+    INERTIA,
+    heading="5.2.1 Autotrophic Nutrition",
+    chapter="Life Processes",
+    text="Green plants make food by photosynthesis, using sunlight, water and carbon dioxide.",
+)
+PLANTS = "Plants make their own food by photosynthesis. This is called autotrophic nutrition."
+
+
+@pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        ("Quiz me on Ohm's law", "ohm's law"),
+        ("Quiz me on acids, bases and salts", "acids, bases and salts"),
+        ("test me on newton's 2nd law", "newton's 2nd law"),
+        ("Can you test my understanding of refraction?", "refraction"),
+    ],
+)
+async def test_offline_the_quiz_reply_names_the_topic_asked_about_not_the_last_one(
+    request_: str, named: str
+) -> None:
+    """Issue #98: after a chat on photosynthesis, all four said "about autotrophic nutrition"."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "request_", ["Quiz me from the textbook", "Quiz me on chapter 5", "Quiz me on everything"]
+)
+async def test_offline_a_named_topic_that_cannot_be_read_gets_the_general_line(
+    request_: str,
+) -> None:
+    """Issue #98: never an older topic when the student named something else."""
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == QUIZ_OFFLINE
+
+
+async def test_offline_quiz_me_on_this_still_names_the_last_answers_topic() -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask("Quiz me on this")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert "about autotrophic nutrition" in finished.answer
+
+
+async def test_offline_check_me_alone_gets_the_quiz_reply_without_the_model() -> None:
+    """Manual test of #98: "Check me." after "What is inertia?" reached the 2B, which wrote
+    study tips about "Twin Melodies"."""
+    tutor = Tutor(passages=(replace(INERTIA, heading="Inertia and Mass"),))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Check me.")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer.startswith("I can't make quiz questions offline yet.")
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+async def test_offline_a_misspelt_quiz_request_gets_the_quiz_reply() -> None:
+    """Manual test of #98: "Can you Quizz me on that?" reached the 2B, which explained inertia
+    again."""
+    tutor = Tutor(passages=(replace(INERTIA, heading="Inertia and Mass"),))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask("Can you Quizz me on that?")
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer.startswith("I can't make quiz questions offline yet.")
+    assert "about inertia and mass" in finished.answer
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Check me if I am wrong, light bends towards the normal?",
+        "How do I check myself for anaemia?",
+    ],
+)
+async def test_offline_a_question_that_says_check_me_is_answered(question: str) -> None:
+    """Issue #98: both got "I can't make quiz questions" instead of an answer."""
+    tutor = Tutor(passages=(INERTIA,))
+
+    events = await tutor.ask(question)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == REPLY and len(tutor.chat.requests) == 1
+
+
 BLOCK_REPLY = (
     "Inertia is the tendency of an object to stay in its state of rest or motion.\n"
     '<<<APP\n{"practice_question": "What is its state at the top?", "excerpts_used": [1]}'

@@ -19,7 +19,7 @@ export interface ChatMessage {
   // Set on student/tutor messages created when answering a PracticeCard inline.
   practiceTurnId?: string;
   // Latest saved practice attempt for a tutor turn with a PracticeCard.
-  practiceAttempt?: { attemptId: string; selfCheck: 'got_it' | 'missed' | null };
+  practiceAttempt?: { attemptId: string; reply?: string; selfCheck: 'got_it' | 'missed' | null };
   // The model that wrote a tutor answer, such as "ollama:qwen3.5:2b-q4_K_M".
   model?: string;
   // Answered in this sitting, not loaded from the history: what the tutor may learn from.

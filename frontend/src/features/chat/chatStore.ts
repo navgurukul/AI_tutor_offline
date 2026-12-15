@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { listPractice, listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Session, Source, SupportCard, Turn } from '../../api/types';
+import type { PracticeHistory, Problem, Session, Source, SupportCard, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
@@ -153,6 +153,52 @@ export interface ChatStoreContextType {
 
 const ChatContext = createContext<ChatStoreContextType | null>(null);
 
+type PracticeAttemptItem = PracticeHistory['attempts'][number];
+
+/** Loads every saved practice attempt for a profile, newest first, across all pages. */
+export async function loadAllPractice(profileId: string): Promise<PracticeAttemptItem[]> {
+  const all: PracticeAttemptItem[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    try {
+      const page = await listPractice(profileId, 100, offset);
+      all.push(...page.attempts);
+      hasMore = page.has_more && page.attempts.length > 0;
+      offset += page.attempts.length;
+    } catch {
+      break;
+    }
+  }
+  return all;
+}
+
+/** Loads a chat's turns and attaches all saved practice attempts for that session. */
+export async function hydrateChatHistory(profileId: string, sessionId: string): Promise<ChatMessage[]> {
+  const practicePromise = loadAllPractice(profileId);
+  const turns: Turn[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    const page = await listTurns(profileId, sessionId, 100, offset);
+    turns.push(...page.turns);
+    hasMore = page.has_more && page.turns.length > 0;
+    offset += page.turns.length;
+  }
+  const practiceAttempts = await practicePromise;
+  const attempts = new Map<string, { attemptId: string; reply?: string; selfCheck: 'got_it' | 'missed' | null }>();
+  for (const a of practiceAttempts) {
+    if (a.session_id === sessionId && !attempts.has(a.turn_id)) {
+      attempts.set(a.turn_id, { attemptId: a.attempt_id, reply: a.reply, selfCheck: a.self_check ?? null });
+    }
+  }
+  return turns.flatMap(turnMessages).map((msg) =>
+    msg.role === 'tutor' && msg.turnId && attempts.has(msg.turnId)
+      ? { ...msg, practiceAttempt: attempts.get(msg.turnId) }
+      : msg,
+  );
+}
+
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfileStore();
   // The profile's chats, most recently active first, as the API lists them.
@@ -246,29 +292,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /** Loads a chat's questions and answers from its history, oldest first. */
   const loadHistory = async (profileId: string, sessionId: string) => {
     try {
-      const practicePromise = listPractice(profileId, 100).catch(() => null);
-      const turns: Turn[] = [];
-      let offset = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const page = await listTurns(profileId, sessionId, 100, offset);
-        turns.push(...page.turns);
-        hasMore = page.has_more;
-        offset += page.turns.length;
-      }
-      const practiceHistory = await practicePromise;
+      const hydrated = await hydrateChatHistory(profileId, sessionId);
       if (profileIdRef.current !== profileId) return;
-      const attempts = new Map<string, { attemptId: string; selfCheck: 'got_it' | 'missed' | null }>();
-      for (const a of practiceHistory?.attempts ?? []) {
-        if (a.session_id === sessionId && !attempts.has(a.turn_id)) {
-          attempts.set(a.turn_id, { attemptId: a.attempt_id, selfCheck: a.self_check ?? null });
-        }
-      }
-      const hydrated = turns.flatMap(turnMessages).map((msg) =>
-        msg.role === 'tutor' && msg.turnId && attempts.has(msg.turnId)
-          ? { ...msg, practiceAttempt: attempts.get(msg.turnId) }
-          : msg,
-      );
       setMessages((prev) => ({ ...prev, [sessionId]: hydrated }));
     } catch (err) {
       if (profileIdRef.current === profileId) setError(toProblem(err));

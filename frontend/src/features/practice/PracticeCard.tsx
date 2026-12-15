@@ -41,6 +41,7 @@ type Props = {
   explanation?: PracticeExplanation;
   // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
   isActiveTurn?: boolean;
+  offline?: boolean;
   busy?: boolean;
 };
 
@@ -65,6 +66,7 @@ export default function PracticeCard({
   onWaiting,
   explanation,
   isActiveTurn = true,
+  offline = false,
   busy = false,
 }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: 'answering' });
@@ -144,7 +146,26 @@ export default function PracticeCard({
   const prevMicRef = useRef(`${transcriber.status}:${transcriber.error ?? ''}`);
   const hasScrolledOnMountRef = useRef(false);
 
-  const explanationPending = stage.kind === 'checking' || stage.kind === 'explaining';
+  const [explainSettled, setExplainSettled] = useState(false);
+  const wasBusyInExplainRef = useRef(false);
+  useEffect(() => {
+    if (stage.kind !== 'explaining') {
+      wasBusyInExplainRef.current = false;
+      setExplainSettled(false);
+      return;
+    }
+    if (busy) {
+      wasBusyInExplainRef.current = true;
+      setExplainSettled(false);
+    } else if (wasBusyInExplainRef.current) {
+      setExplainSettled(true);
+    }
+  }, [stage.kind, busy]);
+
+  const isWriting = explanation
+    ? explanation.streaming
+    : stage.kind === 'explaining' && (busy || !explainSettled);
+  const explanationPending = stage.kind === 'checking' || (stage.kind === 'explaining' && isWriting);
 
   useEffect(() => {
     if (prevActiveTurnRef.current && !isActiveTurn) {
@@ -406,7 +427,7 @@ export default function PracticeCard({
           {yours(stage.reply)}
           <p className={`text ${styles.modelAnswer}`}>{stage.answer}</p>
           <p className={`text-sm ${styles.status}`} role="status">
-            {selfCheckNote(stage.gotIt, stage.attemptId !== null)}
+            {selfCheckNote(stage.gotIt, stage.attemptId !== null, offline)}
           </p>
           {onProgress && (
             <Button variant="text" onClick={onProgress}>
@@ -416,14 +437,17 @@ export default function PracticeCard({
         </>
       )}
 
-      {(stage.kind === 'explaining' || hasExplanation) && (
+      {(stage.kind === 'explaining' || (hasExplanation && stage.kind === 'answering')) && (
         <>
           {submittedReply && yours(submittedReply)}
-          {(!explanation?.text || explanation.streaming || resolvedSelfCheck === null) && (
+          {isWriting && (
             <p className={`text-sm ${styles.status}`} role="status">
-              {!explanation?.text || explanation.streaming
-                ? 'Your answer is saved. Writing the right answer here...'
-                : 'Here is the answer. Compare it with yours:'}
+              Your answer is saved. Writing the right answer here...
+            </p>
+          )}
+          {!isWriting && explanation?.text && resolvedSelfCheck === null && (
+            <p className={`text-sm ${styles.status}`} role="status">
+              Here is the answer. Compare it with yours:
             </p>
           )}
           {explanation?.text && (
@@ -432,20 +456,22 @@ export default function PracticeCard({
                 <MarkdownRenderer content={explanation.text} activeWordIndex={explanation.speaking ? explanation.spokenWord : undefined} spokenWord={explanation.speaking ? explanation.spokenWord : undefined} />
               </div>
               {!explanation.streaming && explanation.source && <SourceLine label={explanation.source.label} detail={explanation.source.detail} />}
-              {!explanation.streaming && (resolvedSelfCheck === null ? (
-                <div className={styles.row} role="group" aria-label="Did you have it?">
-                  <Chip className={styles.primaryChip} onClick={() => { if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, true); setInlineSelfCheck('got_it'); }}>👍 I had it</Chip>
-                  <Chip onClick={() => { if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, false); setInlineSelfCheck('missed'); }}>🤔 I missed something</Chip>
-                </div>
-              ) : (
-                <>
-                  <p className={`text-sm ${styles.status}`} role="status">
-                    {selfCheckNote(resolvedSelfCheck === 'got_it', resolvedAttemptId !== null)}
-                  </p>
-                  {onProgress && <Button variant="text" onClick={onProgress}>📈 See my practice</Button>}
-                </>
-              ))}
             </>
+          )}
+          {!isWriting && (Boolean(explanation?.text) || resolvedSelfCheck !== null || resolvedAttemptId !== null) && (
+            resolvedSelfCheck === null ? (
+              <div className={styles.row} role="group" aria-label="Did you have it?">
+                <Chip className={styles.primaryChip} onClick={() => { if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, true); setInlineSelfCheck('got_it'); }}>👍 I had it</Chip>
+                <Chip onClick={() => { if (resolvedAttemptId) onSelfCheck(resolvedAttemptId, false); setInlineSelfCheck('missed'); }}>🤔 I missed something</Chip>
+              </div>
+            ) : (
+              <>
+                <p className={`text-sm ${styles.status}`} role="status">
+                  {selfCheckNote(resolvedSelfCheck === 'got_it', resolvedAttemptId !== null, offline)}
+                </p>
+                {onProgress && <Button variant="text" onClick={onProgress}>📈 See my practice</Button>}
+              </>
+            )
           )}
         </>
       )}
@@ -455,9 +481,10 @@ export default function PracticeCard({
 
 /** What the card says after "I had it" or "I missed something". It says the answer is saved in
  *  My practice only when the attempt was saved: with no attempt id nothing was (review of #85). */
-export function selfCheckNote(gotIt: boolean, saved: boolean): string {
+export function selfCheckNote(gotIt: boolean, saved: boolean, offline = false): string {
   if (gotIt) return saved ? '🌟 Great work! It is saved in My practice.' : '🌟 Great work!';
+  const next = offline ? 'Make It Simpler' : 'Explain another way';
   return saved
-    ? 'Saved in My practice to revise. Tap “Explain another way” to see it differently.'
-    : 'Tap “Explain another way” to see it differently.';
+    ? `Saved in My practice to revise. Tap “${next}” to see it differently.`
+    : `Tap “${next}” to see it differently.`;
 }

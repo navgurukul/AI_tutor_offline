@@ -86,6 +86,7 @@ class OnlinePrompts:
         token: str,
         cache_dir: Path,
         channel: str = "prod",
+        min_version: int | None = None,
         client: httpx.AsyncClient | None = None,
         refresh_s: float = REFRESH_S,
         retry_s: float = RETRY_S,
@@ -97,6 +98,10 @@ class OnlinePrompts:
         self._version: int | None = None
         self._url = url
         self._channel = channel
+        # A release installer's own prod version (#79): the gateway serves at least this one,
+        # and an older one, cached or fetched, is never used: the bundled set is this release's
+        # text. Only prod has release versions, so a dev checkout ignores it.
+        self._min_version = min_version if channel == "prod" else None
         # Each channel keeps its own copy, so switching a checkout to prod never starts on dev's.
         # Prod keeps the name it had before channels, so installed laptops keep their copy.
         suffix = "" if channel == "prod" else f".{channel}"
@@ -143,6 +148,8 @@ class OnlinePrompts:
                     "set": self._bundled.name,
                     "contract": str(PROMPT_CONTRACT),
                     "channel": self._channel,
+                    **({"min_version": str(self._min_version)}
+                       if self._min_version is not None else {}),
                     **({"have": str(self._version)} if self._version is not None else {}),
                 },
             )
@@ -197,6 +204,11 @@ class OnlinePrompts:
         version = body.get("version")
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             raise PromptRejected("version: expected a positive number")
+        if self._min_version is not None and version < self._min_version:
+            raise PromptRejected(
+                f"version {version} is older than v{self._min_version}, which this release was "
+                "built with: its bundled prompt is that text"
+            )
         if body.get("template_set") != self._bundled.name:
             raise PromptRejected(f"template_set: expected {self._bundled.name!r}")
         if body.get("contract") != PROMPT_CONTRACT:

@@ -1662,6 +1662,44 @@ async def test_the_laptop_hears_the_style_again_after_the_question_deepseek_does
     assert stored[-1].question == "What is inertia?"  # the reminder is not stored
 
 
+WITH_PRACTICE = (
+    "A proton has a positive charge, and a neutron has none.\n\n"
+    "Practice question: Which one has no charge, the proton or the neutron?"
+)
+
+
+@pytest.mark.parametrize("answered_in_card", [False, True])
+async def test_a_short_message_answers_the_practice_question_unless_its_card_did(
+    answered_in_card: bool,
+) -> None:
+    """Manual test of #55: after "electron" in the Your turn card, a short message in the chat
+    box was marked as a second answer, and the reply explained the practice question."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(WITH_PRACTICE),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+    if answered_in_card:
+        first = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 1).items[0]
+        tutor.sessions.add_attempt(
+            tutor.profile.profile_id, tutor.session.session_id, first.turn_id,
+            "Which one has no charge, the proton or the neutron?", "the proton", "shown",
+        )
+
+    await tutor.ask("the neutron I think")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    sent = request.online.messages[-1].content
+    if answered_in_card:
+        assert sent == "the neutron I think"  # a message of its own
+    else:
+        assert sent == "Show me the right answer to the practice question."
+
+
 async def test_the_students_practice_reply_is_never_put_to_the_model() -> None:
     tutor = Tutor(passages=(INERTIA,))
     await tutor.ask("What is inertia?")

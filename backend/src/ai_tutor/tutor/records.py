@@ -291,6 +291,10 @@ class TutorStore(Protocol):
         """The profile's attempts, newest first."""
         ...
 
+    def has_attempt(self, profile_id: str, turn_id: str) -> bool:
+        """Whether the student answered this turn's practice question in its card."""
+        ...
+
     def close(self) -> None: ...
 
 

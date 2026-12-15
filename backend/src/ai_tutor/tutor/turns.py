@@ -1426,6 +1426,12 @@ class TurnService:
         answer = last[0].answer if last else None
         if not answer:
             return None
+        if practice_question(answer) and self._sessions.has_attempt(
+            turn.session.profile_id, last[0].turn_id
+        ):
+            # Answered in its Your turn card already: this message is something new, never a
+            # second answer to the same question (manual test of #55).
+            return None
         if practice_question(answer) and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
             return "practice"
         if ends_with_question(answer) and is_short_reply(question):

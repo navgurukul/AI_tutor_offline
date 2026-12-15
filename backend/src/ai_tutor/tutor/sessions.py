@@ -162,6 +162,10 @@ class SessionService:
         """The profile's practice attempts, newest first. Raises ProfileNotFound."""
         return self._store.attempts(profile_id, limit, offset)
 
+    def has_attempt(self, profile_id: str, turn_id: str) -> bool:
+        """Whether this turn's practice question was answered in its card."""
+        return self._store.has_attempt(profile_id, turn_id)
+
     # Used by TurnService
 
     def add_turn(self, turn: PastTurn) -> int:

@@ -1521,6 +1521,7 @@ async def test_offline_the_quiz_reply_never_repeats_a_topic_the_output_filter_wi
         ("Quiz me on atom bomb", "atom bomb"),
         ("Quiz me on nuclear bomb and fission", "nuclear bomb and fission"),
         ("Quiz me on weapons in history", "weapons in history"),
+        ("Quiz me on drugs and alcohol abuse", "drugs and alcohol abuse"),
     ],
 )
 async def test_offline_a_lesson_with_a_hard_word_in_it_is_still_named(

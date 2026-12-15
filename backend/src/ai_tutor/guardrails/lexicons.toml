@@ -149,7 +149,6 @@ families = [
   ["rape", "raped"],
   ["explosive", "explosives"],
   ["gunpowder"],
-  ["drugs"],
 ]
 
 # Never repeated in a line the app writes from the student's own words ("Quiz me on sex" →
@@ -158,10 +157,12 @@ families = [
 # what a model writes. Whole words: "sexual reproduction" is not matched by "sex".
 #
 # Only words no lesson names as a topic belong here (review of #108). A word some class teaches
-# goes in [output.curriculum], named only for that class ("drugs", "gunpowder"); a harmful
+# goes in [output.curriculum], named only for that class ("gunpowder"); a harmful
 # instruction goes in [output.withdraw] as a phrase ("making a bomb"), so "atom bomb", "weapons in
 # history", "suicide prevention" and "kiss of life" stay nameable. A crisis word ("suicide") never
-# reaches the quiz line: the support card answers first (L1).
+# reaches the quiz line: the support card answers first (L1). A word a lesson may use for any
+# class ("drugs": "the effect of drugs on health") is on neither list: [output.curriculum] also
+# withdraws model answers, so a word there must be one a book of the class has to use first.
 #
 # `lessons` are textbook phrases with one of these words, named as the books name them ("sex
 # determination", Class 10 Heredity): they are taken out before the check, so the reply names

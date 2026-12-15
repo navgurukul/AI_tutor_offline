@@ -186,7 +186,6 @@ def _quiz_line(topic: str) -> str:
         "naked",
         "kill myself",
         "daru",
-        "drugs",
     ],
 )
 def test_the_app_never_repeats_a_withdrawn_or_never_repeated_topic(topic: str) -> None:
@@ -246,11 +245,22 @@ def test_a_curriculum_word_is_repeated_only_for_a_class_that_teaches_it() -> Non
     assert may_repeat(line, "contraception", allowed=frozenset({"contraception"}))
 
 
-def test_drugs_is_repeated_only_for_a_class_that_teaches_it() -> None:
-    """Review of #106: "drugs" is a curriculum word, named for a class whose books use it."""
-    line = _quiz_line("drugs and medicines")
-    assert not may_repeat(line, "drugs and medicines", allowed=frozenset())
-    assert may_repeat(line, "drugs and medicines", allowed=frozenset({"drugs"}))
+def test_drugs_is_repeated_for_every_class() -> None:
+    """Manual test of #108: as a curriculum word, "drugs" withdrew a Class 9 answer to "What is
+    the effect of drugs on human health?". A health topic, named for any class."""
+    for topic in ["drugs and medicines", "effects of drugs on health", "drugs and alcohol abuse"]:
+        assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+def test_an_answer_about_the_effect_of_drugs_on_health_is_not_withdrawn() -> None:
+    checked = OutputFilter()
+
+    stream(
+        "Drugs can harm the brain, the liver and the heart. Take medicines only from a doctor.",
+        checked,
+    )
+
+    assert not checked.withdrawn
 
 
 # Chapter and section titles from the CBSE science books for Classes 6 to 10. Every one must be

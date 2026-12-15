@@ -1422,6 +1422,54 @@ async def test_offline_the_quiz_reply_after_photosynthesis_names_the_right_topic
 
 
 @pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        # Review of #109: dev's requests that #105 stopped counting.
+        ("Why not quiz me on light?", "light"),
+        ("When you are free, quiz me on light", "light"),
+        ("Who can quiz me on electricity?", "electricity"),
+        ("Quiz us on light", "light"),
+        ("Can you quiz us on electricity?", "electricity"),
+        ("Quiz me on tube well", "tube well"),
+        ("Check if I understood refraction well", "refraction"),
+    ],
+)
+async def test_offline_these_requests_still_get_the_quiz_line(request_: str, named: str) -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        # Review of #109: a claim after the topic and a comma is answered, as on dev.
+        "Check if I understood refraction, light bends towards the normal in glass?",
+        "Test my understanding of refraction, is the image virtual?",
+        "Check my understanding of lenses, a concave lens always forms a virtual image?",
+        "Why do teachers test us so often?",
+    ],
+)
+async def test_offline_a_claim_or_a_question_about_tests_is_answered(request_: str) -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == PLANTS and len(tutor.chat.requests) == 2
+
+
+@pytest.mark.parametrize(
     "request_", ["Quiz me from the textbook", "Quiz me on chapter 5", "Quiz me on everything"]
 )
 async def test_offline_a_named_topic_that_cannot_be_read_gets_the_general_line(

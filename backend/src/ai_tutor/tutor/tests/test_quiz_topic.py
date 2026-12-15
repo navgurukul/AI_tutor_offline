@@ -55,6 +55,15 @@ from ai_tutor.tutor.quiz_topic import NO_TOPIC, UNREADABLE, named_topic
         ("Check if I understood the chapter on light properly", "light"),
         ("Quiz me on light, is that ok?", "light"),
         ("Test me on the right hand thumb rule", "right hand thumb rule"),
+        # Review of #109: "well" and "right" say how well only after "understood".
+        ("Quiz me on tube well", "tube well"),
+        ("Quiz me on the well", "well"),
+        ("Quiz me on the right angle", "right angle"),
+        ("Check if I understood refraction well", "refraction"),
+        ("Check if I understood refraction right", "refraction"),
+        ("Check if I learnt tube well properly", "tube well"),
+        ("Quiz us on light", "light"),
+        ("Who can quiz me on electricity?", "electricity"),
     ],
 )
 def test_the_topic_the_student_names(request_: str, topic: str) -> None:
@@ -101,7 +110,6 @@ def test_no_topic_named_or_the_lesson_open(request_: str) -> None:
         "Quiz me on science",
         "Quiz me on 2nd law",
         "Quiz me on light; I mean refraction",
-        "Quiz me on the well",  # "well" read as how well
         "Quiz me on a very long topic name that goes on and on and on forever here",
     ],
 )

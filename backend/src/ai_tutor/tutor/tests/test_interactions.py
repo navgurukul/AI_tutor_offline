@@ -90,6 +90,15 @@ def test_revision_requests(message: str) -> None:
         "Test my understanding of light, please",
         "Test my knowledge, I have exams tomorrow",
         "Why don't you quiz me on light?",
+        # Review of #109: dev's requests that #105 stopped counting.
+        "Why not quiz me on light?",
+        "When you are free, quiz me on light",
+        "Who can quiz me on electricity?",
+        "When will you quiz me?",
+        "Quiz us on light",
+        "Can you quiz us on electricity?",
+        "Test my understanding of refraction, reflection, and dispersion",
+        "Test my understanding of light, is that ok?",
         "Check how much I know about light",
         "Examine me on refraction",
         "Test me for my exams",
@@ -131,10 +140,16 @@ def test_quiz_requests(message: str) -> None:
         "Why do scientists ask questions?",
         # Review of #104: about tests, or a claim to check.
         "Why do teachers test us so often?",
-        "When will you quiz me?",
+        "Why does the teacher test us every week?",
+        "Test us on light",
         "Can you check if I know the formula for power is P = VI?",
         "Check if I understood correctly, light bends towards the normal?",
         "Test my understanding of light - is it a wave?",
+        # Review of #109: a claim after the topic and a comma.
+        "Check if I understood refraction, light bends towards the normal in glass?",
+        "Test my understanding of refraction, is the image virtual?",
+        "Check my understanding of lenses, a concave lens always forms a virtual image?",
+        "Check my understanding of light, it travels faster in glass than in air?",
         # Issue #98: a question that says "check me" is answered.
         "Check me if I am wrong, light bends towards the normal?",
         "How do I check myself for anaemia?",

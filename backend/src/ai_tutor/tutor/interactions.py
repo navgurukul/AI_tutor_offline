@@ -95,9 +95,9 @@ def asks_to_revise(message: str) -> bool:
 # …?" and "How do I check myself for anaemia?" are questions (#98), as are "test myself for …"
 # and "examine myself".
 _QUIZ = re.compile(
-    r"\bquiz\s+(?:me|myself)\b"
-    # "Test me for my exams", not "test myself for anaemia". Not "us": "Why do teachers test
-    # us so often?" (review of #104).
+    r"\bquiz\s+(?:me|myself|us)\b"
+    # "Test me for my exams", not "test myself for anaemia". Not "test us": "Why do teachers
+    # test us so often?" (review of #104). "Quiz us on light" still asks (review of #109).
     r"|\btest\s+(?:me|myself)\b"
     r"(?!\s+for\s+(?!(?:my|the|our|an?)\s+(?:exams?|tests?|boards?)\b))"
     r"|\b(?:quiz|test|check|examine)\s+(?:my|our)\s+(?:understanding|knowledge|learning)\b"
@@ -130,28 +130,56 @@ _NOT_QUIZ = re.compile(
     r"(?<!why\s)\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
     r"(?:(?:you|please|just|ever|again|to)\s+)*(?:quiz|test|check|ask|give)\w*\s+(?:me|us|my)\b"
     r"|^\s*how\s+(?:do|can|should|would|could|to)\b"
-    # "Why do teachers test us so often?", "When will you quiz me?" ask about quizzes.
-    r"|^\s*(?:why(?!\s+(?:don'?t|don’t|not)\s+you)|when|where|who|whom|whose)\b",
+    # "Why do teachers test us so often?" asks about tests. Only "why" with someone other than
+    # "you": "Why not quiz me on light?", "When you are free, quiz me on light" and "Who can
+    # quiz me on electricity?" ask for a quiz (review of #109).
+    r"|^\s*why\s+(?:do|does|did|is|are|was|were)\s+(?!you\b)",
     re.IGNORECASE,
 )
 # A claim for the tutor to check: "Check if I understood: light bends towards the normal?",
-# "Test my understanding, is the image virtual?" The student wants it answered. A colon,
-# semicolon, dash or spaced hyphen counts anywhere after the request; a comma only right after
-# it, so a list ("my understanding of acids, bases and salts") and a hyphenated word
-# ("non-renewable") stay in the topic (#105).
-_CHECK_REQUEST = (
+# "Test my understanding of refraction, is the image virtual?" The student wants it answered.
+# A colon, semicolon, dash or spaced hyphen after the request marks one, and so does a comma
+# followed by three words or more, unless those words finish a list ("my understanding of acids,
+# bases and salts") or say something about the student ("Test my knowledge, I have exams
+# tomorrow"). A hyphenated word ("non-renewable") is no mark (#105, review of #109).
+_CHECK_REQUEST = re.compile(
     r"\b(?:check|test)\s+(?:(?:if|whether)\s+i\s+(?:have\s+)?"
     r"(?:understood|understand|know|got|learnt|learned)"
-    r"|my\s+(?:understanding|knowledge|learning|answer))"
-)
-_CLAIM_WORDS = r"\s*(?:\S+\s+){2,}\S+"
-_CHECK_CLAIM = re.compile(
-    rf"{_CHECK_REQUEST}\b[^:;–—]*?(?:[:;–—]|\s-\s){_CLAIM_WORDS}"
-    rf"|{_CHECK_REQUEST}(?:\s+(?:it|this|that|correctly|properly|well|right|fully))*\s*,"
-    # Not what the student says about themselves: "Test my knowledge, I have exams tomorrow".
-    rf"(?!\s*(?:i|i'm|im|i've|my|we|because|since|as|so|please|pls)\b){_CLAIM_WORDS}",
+    r"|my\s+(?:understanding|knowledge|learning|answer))\b",
     re.IGNORECASE,
 )
+_CLAIM_MARK = re.compile(r"[:;–—]|\s-\s")
+_CLAIM_WORDS = re.compile(r"\s*(?:\S+\s+){2,}\S+")
+_ABOUT_THEMSELVES = re.compile(
+    r"\s*(?:i|i'm|im|i've|my|we|because|since|as|so|please|pls|thanks|ok|okay"
+    r"|is\s+(?:that|it)\s+(?:ok|okay|fine|alright))\b",
+    re.IGNORECASE,
+)
+# The end of a list: "bases and salts", "reflection, and dispersion?". Items of up to three
+# words with no verb a claim would use ("light bends towards the normal" is no list).
+_LIST_ITEM = r"(?!(?:is|are|was|were|has|have|does|do|did|can|will|always|never|not)\b)[\w'’-]+"
+_LIST_PART = rf"{_LIST_ITEM}(?:\s+{_LIST_ITEM}){{0,2}}"
+_LIST_END = re.compile(
+    rf"\s*(?:{_LIST_PART}\s*,\s*)*{_LIST_PART},?\s+(?:and|or|&)\s+{_LIST_PART}\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _states_a_claim(message: str) -> bool:
+    """Whether a request to check the student's understanding comes with a claim to check."""
+    request = _CHECK_REQUEST.search(message)
+    if request is None:
+        return False
+    rest = message[request.end():]
+    if (mark := _CLAIM_MARK.search(rest)) and _CLAIM_WORDS.match(rest, mark.end()):
+        return True
+    for comma in re.finditer(",", rest):
+        after = rest[comma.end():]
+        if _ABOUT_THEMSELVES.match(after) or _LIST_END.match(after):
+            continue
+        if _CLAIM_WORDS.match(after):
+            return True
+    return False
 
 
 # "Check me." alone, or with a topic: "Can you check me?", "Check me on inertia please". Not
@@ -168,7 +196,7 @@ _CHECK_ME = re.compile(
 
 def asks_to_be_quizzed(message: str) -> bool:
     message = with_spelling_fixed(message)
-    if _NOT_QUIZ.search(message) or _CHECK_CLAIM.search(message):
+    if _NOT_QUIZ.search(message) or _states_a_claim(message):
         return False
     if _QUIZ.search(message) or _CHECK_ME.search(message):
         return True

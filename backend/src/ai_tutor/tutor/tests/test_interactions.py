@@ -351,8 +351,18 @@ def test_a_request_naming_a_topic_is_not_more_of_the_same(message: str) -> None:
 
 @pytest.mark.parametrize(
     "message",
-    ["Why?", "Heavier objects have less inertia, right?",
-     "What are the factors that affect evaporation?", "Is it friction?"],
+    [
+        "Why?",
+        "Heavier objects have less inertia, right?",
+        "What are the factors that affect evaporation?",
+        "Is it friction?",
+        "And what do we mean by a magnetic Moment?",
+        "So, why does that happen?",
+        "But is it friction?",
+        "Then how does it work?",
+        "Ok, can you explain?",
+        "Okay, what is inertia?",
+    ],
 )
 def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
     from ai_tutor.tutor.interactions import is_question
@@ -360,7 +370,10 @@ def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
     assert is_question(message)
 
 
-@pytest.mark.parametrize("message", ["a cricket ball?", "because of weight", "no"])
+@pytest.mark.parametrize(
+    "message",
+    ["a cricket ball?", "And a cricket ball?", "So?", "Android what?", "because of weight", "no"],
+)
 def test_a_tentative_answer_is_not_a_question(message: str) -> None:
     from ai_tutor.tutor.interactions import is_question
 
@@ -383,6 +396,25 @@ async def test_after_a_practice_question_a_question_is_still_a_question() -> Non
     assert [r.interaction for r in tutor.log.records] == [
         "learning_practice", "learning_practice", "follow_up",
     ]
+
+
+async def test_connector_prefixed_question_after_practice_question_is_a_new_question() -> None:
+    """Issue #52: a question starting with a connector ("And what...") right after a practice
+    question is routed as a new question, not practice_answer."""
+    tutor = Tutor(
+        chat=Scripted([_INERTIA_PRACTICE, "A magnetic moment describes magnetic strength."]),
+        passages=(INERTIA,),
+        policy=V2_POLICY,
+    )
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("And what do we mean by a magnetic moment?")
+
+    assert tutor.log.records[-1].interaction == "learning"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == "And what do we mean by a magnetic moment?"
+    assert "Show me the right answer" not in request.messages[-1].content
 
 
 async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_system() -> None:

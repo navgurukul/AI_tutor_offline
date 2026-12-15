@@ -446,6 +446,17 @@ def main(
     stop.add_argument("template_set")
     stop.add_argument("--contract", type=int, default=PROMPT_CONTRACT)
     stop.add_argument("--channel", choices=CHANNELS, default=DEFAULT_CHANNEL)
+    # Also taken after the command (`publish ... --dry-run`), where people type them. SUPPRESS
+    # keeps the value given before the command when they are left out here.
+    for command in (pub, act, stop):
+        command.add_argument(
+            "--dry-run", action="store_true", default=argparse.SUPPRESS,
+            help="show what it would do",
+        )
+        command.add_argument(
+            "--allow-prod", action="store_true", default=argparse.SUPPRESS,
+            help="change prod by hand: an urgent roll back",
+        )
     args = parser.parse_args(argv)
 
     try:

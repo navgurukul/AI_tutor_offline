@@ -12,9 +12,9 @@ from ai_tutor.tools.publish_prompt import (
     Gateway,
     PublishError,
     activate,
+    check,
     main,
     off,
-    check,
     publish,
     status,
     status_report,
@@ -150,6 +150,25 @@ def test_the_newest_version_of_another_channel_does_not_count() -> None:
     assert "already prod version 1" in publish(
         rest.gateway(), "deepseek-v2", notes="x", activate=False, channel="prod", allow_prod=True
     )
+
+
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "publish", "deepseek-v2", "--notes", "x", "--activate"],
+    ["publish", "deepseek-v2", "--notes", "x", "--activate", "--dry-run"],
+    ["--dry-run", "--allow-prod", "activate", "deepseek-v2", "1"],
+    ["activate", "deepseek-v2", "1", "--dry-run", "--allow-prod"],
+    ["off", "deepseek-v2", "--channel", "prod", "--allow-prod", "--dry-run"],
+])
+def test_dry_run_and_allow_prod_work_before_or_after_the_command(argv: list[str]) -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(argv, rest.gateway()) == 0
+    assert rest.writes == []
+
+
+def test_prod_by_hand_still_needs_allow_prod_after_the_command() -> None:
+    rest = FakeRest([_row(1, SHA, channel="prod")])
+    assert main(["activate", "deepseek-v2", "1", "--dry-run"], rest.gateway()) == 1
+    assert main(["--allow-prod", "activate", "deepseek-v2", "1"], rest.gateway()) == 0
 
 
 def test_a_dry_run_changes_nothing() -> None:

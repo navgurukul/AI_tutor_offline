@@ -426,6 +426,7 @@
   z-index: 3;
   width: min(360px, calc(50% - var(--space-6) - var(--space-3)));
   pointer-events: none;
+  transition: transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
 /* Too narrow beside the tuft: the bubble starts just over it instead. */
@@ -484,7 +485,8 @@
   transform: translateX(-50%) translateY(calc(60px * var(--mascot-scale, 0.7)));
 }
 
-.dockBody.quiet .dockControls {
+.dockBody.quiet .dockControls,
+.dockBody.quiet .readingByDock {
   transform: translateY(calc(60px * var(--mascot-scale, 0.7)));
 }
 
@@ -499,7 +501,9 @@
 }
 
 .dockBody.quiet:hover .dockControls,
-.dockBody.quiet:focus-within .dockControls {
+.dockBody.quiet:focus-within .dockControls,
+.dockBody.quiet:hover .readingByDock,
+.dockBody.quiet:focus-within .readingByDock {
   transform: none;
 }
 

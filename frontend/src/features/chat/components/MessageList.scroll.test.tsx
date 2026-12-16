@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupportCard as Card } from '../../../api/types';
 import type { ChatMessage } from '../chatTypes';
+import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { MessageList } from './MessageList';
 
 // The chat follows the voice down a spoken answer, and only the student's own scrolling stops it.
@@ -47,6 +48,7 @@ function list(props: {
   busy?: boolean;
   onReadingAway?: (line: string | null) => void;
   jumpToReading?: number;
+  renderPractice?: Parameters<typeof MessageList>[0]['renderPractice'];
   speechNotice?: string | null;
 }) {
   return (
@@ -62,6 +64,7 @@ function list(props: {
       busy={props.busy}
       onReadingAway={props.onReadingAway}
       jumpToReading={props.jumpToReading}
+      renderPractice={props.renderPractice}
     />
   );
 }
@@ -307,6 +310,27 @@ describe('the bubble by the mascot', () => {
     expect(away).toHaveBeenLastCalledWith(expect.any(String));
     unmount();
     expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('shows the explanation in a Your turn card as the voice reads it', () => {
+    const away = vi.fn();
+    const asked: ChatMessage = { ...NEXT_A, text: 'Diffusion spreads things out.\n\nPractice question: what spreads faster in hot water?' };
+    const { container } = render(list({
+      messages: [FIRST_Q, FIRST_A, NEXT_Q, asked],
+      speakingId: 'e2',
+      spokenWord: 0,
+      onReadingAway: away,
+      renderPractice: () => (
+        <div data-speaking="true">
+          <MarkdownRenderer content="Hot water, because its particles move faster." spokenWord={0} />
+        </div>
+      ),
+    }));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Hot water, because'));
   });
 
   it('moves on with the voice under a support card too', () => {

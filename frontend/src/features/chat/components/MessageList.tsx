@@ -13,6 +13,9 @@ import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
 import { readingLine } from './readingLine';
 
+// What the voice is reading: an answer, or the explanation inside a Your turn card.
+const SPEAKING = '[data-speaking="true"]';
+
 /** The support card with an answer, as the voice reads it: its own id, so reading the numbers
  * again doesn't highlight the answer's words. */
 function cardUnder(message: ChatMessage): ChatMessage {
@@ -138,7 +141,7 @@ export function MessageList({
     if (speakingId) {
       ttsFollowEnabledRef.current = false;
 
-      const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      const activeAnswer = container.querySelector<HTMLElement>(SPEAKING);
       const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
       if (activeWord) {
         const containerRect = container.getBoundingClientRect();
@@ -229,7 +232,7 @@ export function MessageList({
     const timeout = window.setTimeout(() => {
       const container = chatContainerRef.current;
       if (!container) return;
-      const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
+      const activeAnswer = container.querySelector<HTMLElement>(SPEAKING);
       const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
       if (!activeWord) return;
       // A short reply under a support card: following its words would scroll the card's title
@@ -283,7 +286,7 @@ export function MessageList({
     previousJump.current = jumpToReading;
     const container = chatContainerRef.current;
     const activeWord = container
-      ?.querySelector<HTMLElement>('article[data-speaking="true"]')
+      ?.querySelector<HTMLElement>(SPEAKING)
       ?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
     if (!container || !activeWord) return;
     ttsFollowEnabledRef.current = true;

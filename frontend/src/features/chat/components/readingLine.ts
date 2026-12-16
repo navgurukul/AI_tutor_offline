@@ -1,18 +1,38 @@
 // What the bubble by the mascot shows when the student has scrolled away from the words being read:
 // a short phrase of the sentence around the word, which moves on as the voice does. Taken from the
-// page, so it reads as the answer shows it (no markdown, formulas as drawn).
+// page, so it reads as the answer shows it (no markdown).
 
-const BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th';
 // About what fits on the bubble's one line.
 const PHRASE_CHARS = 38;
+// KaTeX keeps a formula in the page three times over, and none reads well on one line.
+const FORMULA = '(formula)';
+
+/** The words of the line holding `word`, as MarkdownRenderer draws an answer: words are spans with a
+ * `data-word-index` (a formula is one of them), and a heading or list item starts after a `<br>` or
+ * an empty paragraph-break span. Markers like ## have no index, so they are left out. */
+function lineOf(word: HTMLElement): { words: string[]; index: number } {
+  const root = word.closest('div') ?? word.parentElement ?? word;
+  let words: string[] = [];
+  let index = -1;
+  for (const el of root.querySelectorAll<HTMLElement>('[data-word-index], br, span:empty')) {
+    // Inside a formula: KaTeX's own spans and breaks.
+    if (el.parentElement?.closest('[data-word-index]')) continue;
+    if (!el.hasAttribute('data-word-index')) {
+      if (index >= 0) break;
+      words = [];
+      continue;
+    }
+    if (el === word) index = words.length;
+    const text = el.querySelector('.katex') ? FORMULA : (el.textContent ?? '').trim();
+    if (text) words.push(text);
+  }
+  return { words, index: Math.max(0, index) };
+}
 
 export function readingLine(word: HTMLElement): string {
-  const block = word.closest<HTMLElement>(BLOCK) ?? word.parentElement ?? word;
-  const text = block.textContent ?? '';
-  const before = document.createRange();
-  before.selectNodeContents(block);
-  before.setEndBefore(word);
-  return phraseAround(text, before.toString().length);
+  const { words, index } = lineOf(word);
+  const text = words.join(' ');
+  return phraseAround(text, words.slice(0, index).join(' ').length + (index > 0 ? 1 : 0));
 }
 
 /** Where the sentence of `text` that holds the character at `at` starts and ends. */

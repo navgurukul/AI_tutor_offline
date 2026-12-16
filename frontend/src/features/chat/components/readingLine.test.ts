@@ -1,6 +1,21 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { phraseAround, readingLine, sentenceAround } from './readingLine';
+
+afterEach(cleanup);
+
+/** The bubble's phrase when the voice is on the first word that reads `word`, in an answer drawn as
+ * the tutor draws it. */
+function lineAt(markdown: string, word: string): string {
+  const { container } = render(createElement(MarkdownRenderer, { content: markdown }));
+  const words = Array.from(container.querySelectorAll<HTMLElement>('[data-word-index]'));
+  const target = words.find((el) => el.textContent?.trim() === word);
+  if (!target) throw new Error(`no word "${word}" in ${words.map((el) => el.textContent).join('|')}`);
+  return readingLine(target);
+}
 
 describe('the sentence being read', () => {
   const text = 'Sublimation is a solid turning into gas. Camphor does it. So does dry ice!';
@@ -16,9 +31,33 @@ describe('the sentence being read', () => {
   });
 
   it('is found on the page from the highlighted word', () => {
-    document.body.innerHTML = `<ol><li><span data-word-index="0">In</span> some solids. <span data-word-index="3">Particles</span> escape <b>as gas</b> before melting.</li></ol>`;
-    const word = document.querySelector<HTMLElement>('[data-word-index="3"]')!;
-    expect(readingLine(word)).toBe('Particles escape as gas before melting.');
+    expect(lineAt('In some solids. Particles escape **as gas** before melting.', 'Particles'))
+      .toBe('Particles escape as gas before melting.');
+  });
+});
+
+describe('the sentence as an answer draws it', () => {
+  it('shows a formula as a stand-in and keeps the sentence going past it', () => {
+    const text = 'The energy is $E = mc^2$ for a body at rest. Then more.';
+    expect(lineAt(text, 'energy')).toBe('The energy is (formula) for a body at rest.');
+    expect(lineAt(text, 'rest.')).toBe('The energy is (formula) for a body at rest.');
+  });
+
+  it('never shows the source of a fraction', () => {
+    expect(lineAt('Speed is $\\frac{d}{t}$ always.', 'Speed')).toBe('Speed is (formula) always.');
+  });
+
+  it('keeps a heading apart from the line under it', () => {
+    const text = '## What is diffusion\nParticles spread out.';
+    expect(lineAt(text, 'diffusion')).toBe('What is diffusion');
+    expect(lineAt(text, 'Particles')).toBe('Particles spread out.');
+  });
+
+  it('keeps list items and paragraphs apart', () => {
+    const text = 'Two kinds:\n- Solids keep shape\n- Liquids flow\n\nGases fill a jar.';
+    expect(lineAt(text, 'Solids')).toBe('Solids keep shape');
+    expect(lineAt(text, 'Liquids')).toBe('Liquids flow');
+    expect(lineAt(text, 'Gases')).toBe('Gases fill a jar.');
   });
 });
 

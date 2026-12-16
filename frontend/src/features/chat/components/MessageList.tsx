@@ -230,11 +230,14 @@ export function MessageList({
       const container = chatContainerRef.current;
       if (!container) return;
       const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
-      // A short reply under a support card: following its words would scroll the card's title
-      // and numbers out of view.
-      if (activeAnswer?.previousElementSibling?.getAttribute('data-inspect') === 'SupportCard') return;
       const activeWord = activeAnswer?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
       if (!activeWord) return;
+      // A short reply under a support card: following its words would scroll the card's title
+      // and numbers out of view. The bubble by the mascot still moves on with the voice.
+      if (activeAnswer?.previousElementSibling?.getAttribute('data-inspect') === 'SupportCard') {
+        reportAway(container, activeWord);
+        return;
+      }
 
       const containerRect = container.getBoundingClientRect();
       const wordRect = activeWord.getBoundingClientRect();
@@ -306,7 +309,13 @@ export function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpToReading]);
 
-  useEffect(() => () => ttsScrollAnimatorRef.current?.cancel(), []);
+  useEffect(() => () => {
+    ttsScrollAnimatorRef.current?.cancel();
+    // Gone (My Preferences opened, say): the bubble mustn't keep a phrase from before.
+    if (awayLineRef.current !== null) onReadingAway?.(null);
+    // onReadingAway is the page's state setter, the same on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const container = chatContainerRef.current;

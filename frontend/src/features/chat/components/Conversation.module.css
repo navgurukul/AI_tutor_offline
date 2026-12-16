@@ -472,6 +472,11 @@
   outline-color: var(--white);
 }
 
+/* The now reading bubble is pale, not the mascot's dark body: the usual purple ring. */
+.dockBody .readingByDock :focus-visible {
+  outline-color: var(--purple);
+}
+
 /* The Your turn card is waiting for an answer: the dock steps back so the card and its own mic
    lead. The mascot sinks part way and its mic fades, captioned "Ask something new"; it still
    works, and hover or keyboard focus brings it back up as normal. */
@@ -484,7 +489,7 @@
 }
 
 .dockBody.quiet .dockControls,
-.dock.quiet .voice {
+.dock.quiet .typeBox > :not(.readingByPerch) {
   opacity: 0.4;
 }
 
@@ -500,8 +505,8 @@
 
 .dockBody.quiet:hover .dockControls,
 .dockBody.quiet:focus-within .dockControls,
-.dock.quiet:hover .voice,
-.dock.quiet:focus-within .voice {
+.dock.quiet:hover .typeBox > *,
+.dock.quiet:focus-within .typeBox > * {
   opacity: 1;
 }
 
@@ -540,7 +545,6 @@
   gap: var(--space-s);
   width: 100%;
   max-width: var(--column-max);
-  transition: opacity var(--motion);
 }
 
 .typeBox {
@@ -563,6 +567,7 @@
 
 .perchMascot {
   position: absolute;
+  transition: opacity var(--motion);
   bottom: calc(100% - 60px);
   left: -66px;
   width: calc(1086px * 0.28);

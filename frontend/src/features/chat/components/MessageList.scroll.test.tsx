@@ -296,6 +296,37 @@ describe('the bubble by the mascot', () => {
     expect(box.scrollTop).toBeGreaterThan(500);
     expect(away).toHaveBeenLastCalledWith(null);
   });
+
+  it('drops its phrase when the chat goes away, so it is not stale when the student comes back', () => {
+    const away = vi.fn();
+    const { container, unmount } = render(speak(0, away));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.any(String));
+    unmount();
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('moves on with the voice under a support card too', () => {
+    const away = vi.fn();
+    const reply: ChatMessage = {
+      ...NEXT_A, text: "I'm sorry you feel this way. Please talk to an adult you trust.", supportCardAfter: CARD,
+    };
+    const at = (word: number) =>
+      list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, reply], speakingId: 'a2', spokenWord: word, onReadingAway: away });
+    const { container, rerender } = render(at(0));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining("I'm sorry"));
+    act(() => vi.advanceTimersByTime(1000));
+    rerender(at(7));
+    act(() => vi.advanceTimersByTime(200));
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Please talk'));
+  });
 });
 
 describe('stopping the voice from away', () => {

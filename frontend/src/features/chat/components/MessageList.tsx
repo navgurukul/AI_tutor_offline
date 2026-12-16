@@ -11,6 +11,7 @@ import SupportCard from './SupportCard';
 import TutorAnswer from './TutorAnswer';
 import styles from './Conversation.module.css';
 import { messageListScrollTarget, spokenWordScrollResult, TtsScrollAnimator, shouldUpdateTtsScroll } from './messageListScroll';
+import { readingLine } from './readingLine';
 
 /** The support card with an answer, as the voice reads it: its own id, so reading the numbers
  * again doesn't highlight the answer's words. */
@@ -48,6 +49,10 @@ interface MessageListProps {
   // Shown inside this answer, above Make It Simpler: the quick-action chips.
   beforeActions?: ReactNode;
   beforeActionsFor?: string;
+  // The sentence being read once the student has scrolled it out of view, null while it is in view.
+  onReadingAway?: (line: string | null) => void;
+  // Goes up by one each time the student asks to go back to where the voice is.
+  jumpToReading?: number;
 }
 
 export function MessageList({
@@ -71,6 +76,8 @@ export function MessageList({
   renderPractice,
   beforeActions,
   beforeActionsFor,
+  onReadingAway,
+  jumpToReading = 0,
 }: MessageListProps) {
   const { messages, explanationsByTurnId } = useMemo(() => {
     const visible: ChatMessage[] = [];
@@ -104,6 +111,8 @@ export function MessageList({
   const wordSeenRef = useRef<number | null>(null);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
   const ttsScrollTargetRef = useRef<number | null>(null);
+  const awayLineRef = useRef<string | null>(null);
+  const previousJump = useRef(jumpToReading);
 
   // Messages already there when this chat opened don't animate in.
   const [known] = useState(() => new Set(messages.map((message) => message.id)));
@@ -123,6 +132,9 @@ export function MessageList({
     studentScrollUntilRef.current = now + 300;
     if (now < followingScrollUntilRef.current) return;
     if (ttsScrollAnimatorRef.current?.isAnimating()) return;
+    // Where the student left the chat counts while the voice reads too: once it stops, nothing
+    // that changes under them should pull them back down.
+    autoScrollAllowedRef.current = container.scrollHeight - container.scrollTop <= container.clientHeight + 50;
     if (speakingId) {
       ttsFollowEnabledRef.current = false;
 
@@ -140,6 +152,7 @@ export function MessageList({
         // Scrolled back to the word being read: follow the voice again.
         if (!decision.shouldScroll) ttsFollowEnabledRef.current = true;
         wordSeenRef.current = onScreen(container, activeWord);
+        reportAway(container, activeWord);
       }
       return;
     }
@@ -159,6 +172,15 @@ export function MessageList({
     return middle >= box.top && middle <= box.bottom ? rect.top : null;
   };
 
+  // Tells the page whether the voice is out of the student's view, so the mascot can show where it is.
+  const reportAway = (container: HTMLElement | null, word: HTMLElement | null | undefined) => {
+    const away = container && word && !ttsFollowEnabledRef.current && onScreen(container, word) === null;
+    const line = away ? readingLine(word) || null : null;
+    if (line === awayLineRef.current) return;
+    awayLineRef.current = line;
+    onReadingAway?.(line);
+  };
+
   const markStudentScroll = () => {
     studentScrollUntilRef.current = performance.now() + 900;
   };
@@ -175,10 +197,12 @@ export function MessageList({
   useEffect(() => {
     const finished = previousSpeakingId.current;
     previousSpeakingId.current = speakingId;
-    const wasFollowing = ttsFollowEnabledRef.current;
+    // Away from the words (the bubble by the mascot was showing) counts as not following.
+    const wasFollowing = ttsFollowEnabledRef.current && awayLineRef.current === null;
     ttsFollowEnabledRef.current = true;
     wordSeenRef.current = null;
     ttsScrollTargetRef.current = null;
+    reportAway(null, null);
     if (speakingId) return;
     ttsScrollAnimatorRef.current?.cancel();
     followingScrollUntilRef.current = 0;
@@ -229,8 +253,12 @@ export function MessageList({
         // line low in the view: follow it again. Scrolled far away, the word was off screen already.
         const newLineBelow = seenAt !== null && wordRect.top > seenAt + wordRect.height / 2
           && wordRect.top > containerRect.top + containerRect.height / 2;
-        if (!newLineBelow || !decision.shouldScroll) return;
+        if (!newLineBelow || !decision.shouldScroll) {
+          reportAway(container, activeWord);
+          return;
+        }
         ttsFollowEnabledRef.current = true;
+        reportAway(container, activeWord);
       }
       if (!decision.shouldScroll) return;
 
@@ -245,6 +273,38 @@ export function MessageList({
     }, 120);
     return () => window.clearTimeout(timeout);
   }, [speakingId, spokenWord]);
+
+  // The student tapped the bubble by the mascot: back to the word being read, and follow it again.
+  useEffect(() => {
+    if (previousJump.current === jumpToReading) return;
+    previousJump.current = jumpToReading;
+    const container = chatContainerRef.current;
+    const activeWord = container
+      ?.querySelector<HTMLElement>('article[data-speaking="true"]')
+      ?.querySelector<HTMLElement>(`[data-word-index="${spokenWord}"]`);
+    if (!container || !activeWord) return;
+    ttsFollowEnabledRef.current = true;
+    wordSeenRef.current = null;
+    reportAway(container, activeWord);
+    const containerRect = container.getBoundingClientRect();
+    const wordRect = activeWord.getBoundingClientRect();
+    const decision = spokenWordScrollResult({
+      containerTop: containerRect.top,
+      containerHeight: containerRect.height,
+      wordTop: wordRect.top,
+      wordHeight: wordRect.height,
+    });
+    if (!decision.shouldScroll) return;
+    const target = container.scrollTop + decision.scrollDelta;
+    ttsScrollTargetRef.current = target;
+    followingScrollUntilRef.current = performance.now() + 1200;
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    ttsScrollAnimatorRef.current ??= new TtsScrollAnimator();
+    ttsScrollAnimatorRef.current.moveTo(container, target, reducedMotion);
+    // Only the tap moves the chat; the word is read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpToReading]);
 
   useEffect(() => () => ttsScrollAnimatorRef.current?.cancel(), []);
 

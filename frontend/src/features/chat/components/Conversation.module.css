@@ -417,6 +417,35 @@
   transition: opacity var(--motion), transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
+/* Where the now reading bubble comes from (NowReading). Docked: up and right of the mascot's tuft,
+   in the band where the chat fades out, clear of the mic and the typing link on its body. */
+.readingByDock {
+  position: absolute;
+  bottom: calc(100% + var(--space-m));
+  left: calc(50% + var(--space-6));
+  z-index: 3;
+  width: min(360px, calc(50% - var(--space-6) - var(--space-3)));
+  pointer-events: none;
+}
+
+/* Too narrow beside the tuft: the bubble starts just over it instead. */
+@media (max-width: 720px) {
+  .readingByDock {
+    left: calc(50% - var(--space-2xl));
+    width: calc(50% + var(--space-2xl) - var(--space-l));
+  }
+}
+
+/* Over the typing box: to the right of the small mascot's head on its corner. */
+.readingByPerch {
+  position: absolute;
+  bottom: calc(100% + var(--space-s));
+  left: 150px;
+  z-index: 3;
+  width: min(360px, calc(100% - 150px));
+  pointer-events: none;
+}
+
 .dockControls .micBlock {
   gap: var(--space-xs);
 }

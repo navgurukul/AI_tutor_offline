@@ -26,6 +26,7 @@ import { opensAboutMe } from '../../privacy/switchChoice';
 import ChatSidebar from '../components/ChatSidebar';
 import { asksForPreferences } from '../components/PreferencesNudge';
 import MessageComposer from '../components/MessageComposer';
+import NowReading from '../components/NowReading';
 import MessageList from '../components/MessageList';
 import OnlineStatus from '../components/OnlineStatus';
 import VoiceControl from '../components/VoiceControl';
@@ -60,6 +61,9 @@ export default function ChatPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The sentence being read while the student has scrolled away from it, and their taps to go back.
+  const [readingAway, setReadingAway] = useState<string | null>(null);
+  const [jumpToReading, setJumpToReading] = useState(0);
   const [windowWidth, setWindowWidth] = useState(
     typeof window !== 'undefined' ? window.innerWidth : 1200,
   );
@@ -313,6 +317,8 @@ export default function ChatPage() {
           speakingId={speakingId}
           spokeToEnd={spokeToEnd}
           spokenWord={spokenWord}
+          onReadingAway={setReadingAway}
+          jumpToReading={jumpToReading}
           busy={phase !== 'idle'}
           animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
@@ -392,6 +398,14 @@ export default function ChatPage() {
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
           quiet={practiceWaiting}
+          nowReading={
+            // Kept mounted, so it can fade out when the voice stops.
+            <NowReading
+              line={speakingId ? readingAway : null}
+              onJump={() => setJumpToReading((n) => n + 1)}
+              onStop={stopSpeaking}
+            />
+          }
           lastChat={
             lastChat ? { title: lastChat.title, onOpen: () => openChat(lastChat.id) } : undefined
           }

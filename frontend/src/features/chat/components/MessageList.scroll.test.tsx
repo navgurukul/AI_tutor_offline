@@ -45,6 +45,8 @@ function list(props: {
   spokeToEnd?: string | null;
   spokenWord?: number;
   busy?: boolean;
+  onReadingAway?: (line: string | null) => void;
+  jumpToReading?: number;
   speechNotice?: string | null;
 }) {
   return (
@@ -58,6 +60,8 @@ function list(props: {
       spokeToEnd={props.spokeToEnd ?? null}
       spokenWord={props.spokenWord ?? -1}
       busy={props.busy}
+      onReadingAway={props.onReadingAway}
+      jumpToReading={props.jumpToReading}
     />
   );
 }
@@ -246,5 +250,72 @@ describe('when the newest answer finishes aloud', () => {
     box.scrollTop = 200;
     rerender(at(null, 'a1'));
     expect(box.scrollTop).toBe(200);
+  });
+});
+
+describe('the bubble by the mascot', () => {
+  const speak = (word: number, onReadingAway: (line: string | null) => void, jumpToReading = 0) =>
+    list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId: 'a2', spokenWord: word, onReadingAway, jumpToReading });
+
+  it('gets the sentence being read once the student scrolls it out of view, and nothing when back', () => {
+    const away = vi.fn();
+    const { container } = render(speak(0, away));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Diffusion is any substance'));
+
+    fireEvent.wheel(box);
+    wordTop = 300;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('is not needed while the chat follows the voice', () => {
+    const away = vi.fn();
+    const { rerender } = render(speak(0, away));
+    wordTop = 900;
+    rerender(speak(3, away));
+    act(() => vi.advanceTimersByTime(200));
+    expect(away).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it('takes the student back to the word being read when tapped', () => {
+    const away = vi.fn();
+    const { container, rerender } = render(speak(0, away));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    act(() => vi.advanceTimersByTime(1000));
+
+    rerender(speak(0, away, 1));
+    expect(box.scrollTop).toBeGreaterThan(500);
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('stopping the voice from away', () => {
+  it('leaves the student where they were reading, even when something changes under them after', () => {
+    const away = vi.fn();
+    const at = (speakingId: string | null, speechNotice: string | null = null) =>
+      list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId, spokenWord: 2, onReadingAway: away, speechNotice });
+    const { container, rerender } = render(at('a2'));
+    const box = scroller(container);
+    box.scrollTop = 300;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.any(String));
+
+    rerender(at(null));
+    act(() => vi.advanceTimersByTime(600));
+    expect(box.scrollTop).toBe(300);
+    rerender(at(null, 'The voice could not play.'));
+    act(() => vi.advanceTimersByTime(600));
+    expect(box.scrollTop).toBe(300);
   });
 });

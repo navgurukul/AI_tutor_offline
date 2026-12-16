@@ -1,5 +1,5 @@
 import { ArrowUp, Keyboard, Mic, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import Mascot from '../../../shared/components/Mascot';
 import { cancelSpeech } from '../../../shared/utils/ttsHelper';
@@ -21,6 +21,8 @@ interface MessageComposerProps {
   // The Your turn card is waiting for an answer: the dock steps back (faded) so the card leads.
   // It still works, and hover or focus shows it as normal.
   quiet?: boolean;
+  // Over the docked mascot's head: the sentence it is reading, when the student scrolled away from it.
+  nowReading?: ReactNode;
 }
 
 export function MessageComposer({
@@ -32,6 +34,7 @@ export function MessageComposer({
   onStopSpeaking,
   lastChat,
   quiet = false,
+  nowReading,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -422,6 +425,7 @@ export function MessageComposer({
               </div>
             )}
           </div>
+          {!isExitingDock && nowReading && <div className={styles.readingByDock}>{nowReading}</div>}
         </div>
       </>
     );
@@ -459,6 +463,7 @@ export function MessageComposer({
             micBusy={transcriber.micElsewhere}
             inputRef={fieldRef}
           />
+          {nowReading && <div className={styles.readingByPerch}>{nowReading}</div>}
         </div>
       </div>
     </div>

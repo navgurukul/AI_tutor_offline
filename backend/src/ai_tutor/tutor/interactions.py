@@ -220,9 +220,11 @@ def asks_for_more(message: str, interests: tuple[str, ...] | list[str] = ()) -> 
     return bool(_stems(message) & _ASKING) and not (words - _HOW_WORDS - hobby_words)
 
 
-# How a question starts: "Why?", "Is it friction?", "Does mass change?".
+# How a question starts: "Why?", "Is it friction?", "Does mass change?", or after a connector
+# ("And what do we mean by a magnetic moment?").
 _QUESTION_START = re.compile(
-    r"^\s*(?:what|what's|whats|why|how|when|where|which|who|whom|whose|is|are|am|was|were|do|"
+    r"^\s*(?:(?:and|so|but|then|ok|okay)\b[\s,]+)?"
+    r"(?:what|what's|whats|why|how|when|where|which|who|whom|whose|is|are|am|was|were|do|"
     r"does|did|can|could|will|would|should|shall|may|might|has|have|had)\b",
     re.IGNORECASE,
 )

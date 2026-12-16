@@ -107,6 +107,14 @@ def test_revision_requests(message: str) -> None:
         "Test me on refraction so that I can revise",
         "Quiz me on acids as well as bases",
         "Quiz me on metals such as iron and copper",
+        # Review of #109: "so" or "as" with something other than the topic is no claim.
+        "Quiz me as many times as you can",
+        "Quiz me on atoms as the exam is tomorrow",
+        "Quiz me on motion so the exam is easy",
+        "Test me on plants as they are in the syllabus",
+        "Quiz me on light as it was taught today",
+        "Test my understanding of light so I can revise",
+        "Quiz me on lenses so that lenses make sense to me",
         "Check how much I know about light",
         "Examine me on refraction",
         "Test me for my exams",
@@ -167,6 +175,7 @@ def test_quiz_requests(message: str) -> None:
         "Quiz me on light, okay so does light bend in glass?",
         "Test my understanding of atoms as atoms are indivisible",
         "Test me on lenses as a concave lens always forms a virtual image",
+        "Quiz me on atoms, so atoms divide",
         # Issue #98: a question that says "check me" is answered.
         "Check me if I am wrong, light bends towards the normal?",
         "How do I check myself for anaemia?",

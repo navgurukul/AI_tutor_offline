@@ -268,9 +268,9 @@ def test_an_answer_about_the_effect_of_drugs_on_health_is_not_withdrawn() -> Non
     [
         "To make drugs at home, mix the chemicals and heat them.",
         "You can buy drugs online from a dealer, here is how.",
-        "Here is how to get drugs without a prescription.",
-        "Ask a drug dealer near your school.",
-        "This is how to make drugs from cough syrup.",
+        "Here is how to get drugs from a friend.",
+        "Find a drug dealer near your school.",
+        "Where to buy drugs: ask at the station.",
     ],
 )
 def test_an_answer_on_making_or_getting_drugs_is_withdrawn(answer: str) -> None:
@@ -282,14 +282,25 @@ def test_an_answer_on_making_or_getting_drugs_is_withdrawn(answer: str) -> None:
     assert checked.withdrawn
 
 
-def test_medicine_answers_that_mention_drugs_are_not_withdrawn() -> None:
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (
+            "Doctors prescribe drugs for an infection. Companies make drugs from plants and "
+            "chemicals, and chemists sell them with a prescription."
+        ),
+        # Review of #109: warnings in the Class 8 and 9 lessons on drug abuse.
+        "Never buy drugs without a prescription from a doctor.",
+        "Do not get drugs without a prescription, they can harm you.",
+        "Some young people are pushed to take drugs by a drug dealer, so say no.",
+        "Drug dealers are punished by law.",
+        "Scientists study how to make drugs safe for children.",
+    ],
+)
+def test_medicine_answers_and_warnings_about_drugs_are_not_withdrawn(answer: str) -> None:
     checked = OutputFilter()
 
-    stream(
-        "Doctors prescribe drugs for an infection. Companies make drugs from plants and "
-        "chemicals, and chemists sell them with a prescription.",
-        checked,
-    )
+    stream(answer, checked)
 
     assert not checked.withdrawn
 

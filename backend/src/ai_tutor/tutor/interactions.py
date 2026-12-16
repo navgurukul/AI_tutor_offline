@@ -170,15 +170,48 @@ _LIST_END = re.compile(
 
 
 # "Quiz me on atoms, so atoms are indivisible", "Test my understanding of atoms as atoms are
-# indivisible": "so" or "as" then a statement is a claim after any request, comma or not. Not
-# about the student ("as I have exams", "so that I can revise"), nor "as well as" or "such as".
+# indivisible": after "so" or "as", the student says something about the topic they named, so it
+# is a claim to answer. Only when the words after it name that topic again: "Quiz me on atoms as
+# the exam is tomorrow", "Quiz me as many times as you can" and "Test me on plants as they are in
+# the syllabus" still ask for a quiz, and so do "as well as", "such as" and "so that" (review of
+# #109). A claim about another word ("Quiz me on refraction, so light bends") is not caught.
 _QUIZ_REQUEST = re.compile(r"\b(?:quiz|test|examine)\s+(?:me|myself|us)\b", re.IGNORECASE)
-_SO_AS_CLAIM = re.compile(
-    r"(?:,\s*(?:(?:ok|okay)\s+)?|(?<!\bsuch)\s)(?:so|as)\s+"
-    r"(?!(?:i|i'm|im|i've|my|me|we|us|you|that|well|to|soon|much|far)\b)"
-    r"[^?.!,;:]*?\b(?:is|are|was|were|has|have|does|do|did|can|will|always|never)\b",
-    re.IGNORECASE,
+_SO_AS = re.compile(
+    r"(?:,\s*(?:(?:ok|okay)\s+)?|(?<!\bsuch)\s)(?:so|as)\s+(?!well\s+as\b|that\b)", re.IGNORECASE
 )
+_WORD = re.compile(r"[a-z][a-z'’-]*", re.IGNORECASE)
+_NOT_TOPIC = frozenset(
+    [
+        "on", "of", "about", "from", "regarding", "the", "a", "an", "and", "or", "me", "us", "my",
+        "our", "myself", "quiz", "test", "check", "examine", "understanding", "knowledge",
+        "learning", "whole", "entire", "full", "complete", "chapter", "lesson", "please",
+    ]
+)
+_CLAIM_START = frozenset(
+    [
+        "the", "a", "an", "is", "are", "was", "were", "does", "do", "did", "can", "will", "has",
+        "have", "always", "never",
+    ]
+)
+
+
+def _same_word(a: str, b: str) -> bool:
+    """"atoms" and "atom", "lenses" and "lens": one word, give or take its ending."""
+    a, b = a.lower(), b.lower()
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def _names_topic_again(rest: str) -> bool:
+    """Whether, after "so" or "as" in `rest`, the student names the topic again with more."""
+    for link in _SO_AS.finditer(rest):
+        topic = [w for w in _WORD.findall(rest[: link.start()]) if w.lower() not in _NOT_TOPIC]
+        after = _WORD.findall(rest[link.end():])
+        while after and after[0].lower() in _CLAIM_START:
+            after = after[1:]
+        named = after[:2]
+        if len(after) > 1 and any(_same_word(t, w) for t in topic for w in named):
+            return True
+    return False
 
 
 def _states_a_claim(message: str) -> bool:
@@ -186,9 +219,9 @@ def _states_a_claim(message: str) -> bool:
     request = _CHECK_REQUEST.search(message)
     if request is None:
         quiz = _QUIZ_REQUEST.search(message)
-        return bool(quiz and _SO_AS_CLAIM.search(message, quiz.end()))
+        return bool(quiz and _names_topic_again(message[quiz.end():]))
     rest = message[request.end():]
-    if _SO_AS_CLAIM.search(rest):
+    if _names_topic_again(rest):
         return True
     if (mark := _CLAIM_MARK.search(rest)) and _CLAIM_WORDS.match(rest, mark.end()):
         return True

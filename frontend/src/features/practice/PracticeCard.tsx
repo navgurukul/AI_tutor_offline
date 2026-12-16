@@ -37,6 +37,9 @@ type Props = {
   onStopSpeaking?: () => void;
   // Whether the card is waiting for an answer: meanwhile the dock below steps back.
   onWaiting?: (waiting: boolean) => void;
+  // Goes up each time the student starts the dock's mic for a new question: the card folds away,
+  // keeping what they had written.
+  collapseSignal?: number;
   // Inline explanation & self-check state linked to this turn (live or loaded from history).
   explanation?: PracticeExplanation;
   // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
@@ -64,6 +67,7 @@ export default function PracticeCard({
   onProgress,
   onStopSpeaking,
   onWaiting,
+  collapseSignal = 0,
   explanation,
   isActiveTurn = true,
   offline = false,
@@ -111,11 +115,14 @@ export default function PracticeCard({
   }, [listening]);
 
   const hasExplanation = Boolean(explanation);
-  const waiting = isActiveTurn && isExpanded && stage.kind === 'answering' && !hasExplanation;
+  // Any open card still waiting for its answer, an earlier turn's too, once it is opened again.
+  const waiting = isExpanded && stage.kind === 'answering' && !hasExplanation;
+  const onWaitingRef = useRef(onWaiting);
+  onWaitingRef.current = onWaiting;
   useEffect(() => {
-    onWaiting?.(waiting);
-    return () => onWaiting?.(false);
-  }, [onWaiting, waiting]);
+    onWaitingRef.current?.(waiting);
+    return () => onWaitingRef.current?.(false);
+  }, [waiting]);
 
   // The card takes the focus from where the question was asked: the answer box after a typed
   // question (focus is still in the empty box it was sent from), the mic after a spoken one
@@ -178,6 +185,13 @@ export default function PracticeCard({
     }
     prevActiveTurnRef.current = isActiveTurn;
   }, [isActiveTurn, transcriber, explanationPending]);
+
+  const prevCollapseRef = useRef(collapseSignal);
+  useEffect(() => {
+    if (collapseSignal === prevCollapseRef.current) return;
+    prevCollapseRef.current = collapseSignal;
+    setIsExpanded(false);
+  }, [collapseSignal]);
 
   // Bring a newly mounted active-turn card into view once (e.g. after a long answer finishes).
   useEffect(() => {

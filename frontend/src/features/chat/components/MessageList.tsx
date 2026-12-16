@@ -25,6 +25,8 @@ interface MessageListProps {
   error: Problem | null;
   speechNotice?: string | null;
   speakingId: string | null;
+  // The answer the voice read to its end; null when it was stopped.
+  spokeToEnd?: string | null;
   spokenWord: number;
   busy?: boolean;
   animal?: Animal;
@@ -55,6 +57,7 @@ export function MessageList({
   error,
   speechNotice = null,
   speakingId,
+  spokeToEnd = null,
   spokenWord,
   busy = false,
   animal,
@@ -182,15 +185,18 @@ export function MessageList({
 
     // The newest answer finished aloud and the student let the chat follow it: bring what is under
     // it (the quick actions, the Your turn card) into view, as the voice would have kept going.
+    // Not when the student stopped the voice to read by themselves, and not under a support card,
+    // whose title and numbers would scroll out of view.
     const container = chatContainerRef.current;
-    if (!container || !finished || !wasFollowing || finished !== lastMessage?.id) return;
+    if (!container || !finished || finished !== spokeToEnd || !wasFollowing) return;
+    if (finished !== lastMessage?.id || lastMessage.supportCard || lastMessage.supportCardAfter) return;
     const bottom = container.scrollHeight - container.clientHeight;
     if (bottom - container.scrollTop < 8) return;
     const reducedMotion = typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     ttsScrollAnimatorRef.current ??= new TtsScrollAnimator();
     ttsScrollAnimatorRef.current.moveTo(container, bottom, reducedMotion);
-    // lastMessage is read when the voice stops, not a reason to run again.
+    // lastMessage and spokeToEnd are read when the voice stops, not reasons to run again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speakingId]);
 
@@ -258,16 +264,20 @@ export function MessageList({
       userScrolledAway: !autoScrollAllowedRef.current,
     });
 
-    // The support card above the latest reply: kept in view from its top, title and numbers first.
-    const cardAbove = lastMessage?.role === 'tutor' && lastMessage.supportCardAfter
+    // A support card above the latest reply, or in place of it: kept in view from its top, title and
+    // numbers first.
+    const card = lastMessage?.role === 'tutor' && (lastMessage.supportCard || lastMessage.supportCardAfter)
       ? Array.from(container.querySelectorAll<HTMLElement>('[data-inspect="SupportCard"]')).at(-1)
       : undefined;
     if (target === 'answer-start') {
       // Every answer carries the marker; the new one is the last.
       const answerStart = Array.from(container.querySelectorAll<HTMLElement>('[data-answer-start="true"]')).at(-1);
-      (cardAbove ?? answerStart)?.scrollIntoView({ block: 'start' });
+      (card ?? answerStart)?.scrollIntoView({ block: 'start' });
+      // The student reads from the start: a notice or the thinking steps going away mustn't pull them
+      // down. handleScroll ignores the app's own scrolls, so this doesn't happen by itself.
+      autoScrollAllowedRef.current = false;
     } else if (target === 'bottom') {
-      if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
+      if (card) card.scrollIntoView({ block: 'start' });
       else container.scrollTop = container.scrollHeight;
     }
 
@@ -285,6 +295,7 @@ export function MessageList({
     speechNotice,
     isGenerating,
     lastMessage?.role,
+    lastMessage?.supportCard,
     lastMessage?.supportCardAfter,
   ]);
 

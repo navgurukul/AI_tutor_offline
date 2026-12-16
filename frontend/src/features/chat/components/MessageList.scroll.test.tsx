@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SupportCard as Card } from '../../../api/types';
 import type { ChatMessage } from '../chatTypes';
 import { MessageList } from './MessageList';
 
@@ -13,6 +14,14 @@ const FIRST_A: ChatMessage = {
 const NEXT_Q: ChatMessage = { id: 'q2', role: 'student', text: 'And diffusion?', at: 3 };
 const NEXT_A: ChatMessage = {
   id: 'a2', role: 'tutor', text: 'Diffusion is any substance spreading from high to low concentration.', at: 4, turnId: 't2',
+};
+const CARD: Card = {
+  language: 'en',
+  title: "You don't have to face this alone",
+  message: 'Please talk to someone who can help.',
+  helplines: [{ name: 'Tele-MANAS', number: '14416', what: 'Talk to a counsellor' }],
+  trusted_adult: 'You can also talk to an adult you trust.',
+  spoken: 'Tele-MANAS: one four four one six.',
 };
 
 // jsdom has no layout: a 600px scroller over 3000px of chat, with the word being read placed by `wordTop`.
@@ -30,14 +39,23 @@ function layout() {
 
 const scroller = (container: HTMLElement) => container.querySelector('[role="log"]')!.parentElement as HTMLElement;
 
-function list(props: { messages: ChatMessage[]; speakingId?: string | null; spokenWord?: number; busy?: boolean }) {
+function list(props: {
+  messages: ChatMessage[];
+  speakingId?: string | null;
+  spokeToEnd?: string | null;
+  spokenWord?: number;
+  busy?: boolean;
+  speechNotice?: string | null;
+}) {
   return (
     <MessageList
       conversationId="c"
       messages={props.messages}
       thinking={null}
       error={null}
+      speechNotice={props.speechNotice ?? null}
       speakingId={props.speakingId ?? null}
+      spokeToEnd={props.spokeToEnd ?? null}
       spokenWord={props.spokenWord ?? -1}
       busy={props.busy}
     />
@@ -69,6 +87,28 @@ describe('a new answer', () => {
     seen.length = 0;
     rerender(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], busy: true }));
     expect(seen.at(-1)).toContain('Diffusion');
+  });
+
+  it('stays at its start when a notice shows up under it', () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    const { container, rerender } = render(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q] }));
+    const box = scroller(container);
+    rerender(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], busy: true }));
+    box.scrollTop = 1200; // where the app put the answer's start; no scroll of the student's
+    rerender(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speechNotice: "Couldn't read this aloud." }));
+    expect(box.scrollTop).toBe(1200);
+  });
+
+  it('brings a support card shown in place of an answer into view', () => {
+    const seen: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this);
+    };
+    const cardOnly: ChatMessage = { id: 'a2', role: 'tutor', text: CARD.spoken, supportCard: CARD, at: 4 };
+    const { rerender } = render(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q] }));
+    seen.length = 0;
+    rerender(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, cardOnly], busy: true }));
+    expect(seen.at(-1)?.getAttribute('data-inspect')).toBe('SupportCard');
   });
 });
 
@@ -160,14 +200,33 @@ describe('after the student scrolled up while it was read', () => {
 });
 
 describe('when the newest answer finishes aloud', () => {
-  const at = (speakingId: string | null) => list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId, spokenWord: 0 });
+  const at = (speakingId: string | null, spokeToEnd: string | null = null, messages = [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A]) =>
+    list({ messages, speakingId, spokeToEnd, spokenWord: 0 });
 
   it('brings what is under it into view', () => {
     const { container, rerender } = render(at('a2'));
     const box = scroller(container);
     box.scrollTop = 1000;
-    rerender(at(null));
+    rerender(at(null, 'a2'));
     expect(box.scrollTop).toBe(2400);
+  });
+
+  it('stays put when the student stopped the voice to read by themselves', () => {
+    const { container, rerender } = render(at('a2'));
+    const box = scroller(container);
+    box.scrollTop = 1000;
+    rerender(at(null));
+    expect(box.scrollTop).toBe(1000);
+  });
+
+  it('keeps the support card above the reply in view', () => {
+    const reply: ChatMessage = { ...NEXT_A, text: "I'm sorry you feel this way.", supportCardAfter: CARD };
+    const messages = [FIRST_Q, FIRST_A, NEXT_Q, reply];
+    const { container, rerender } = render(at('a2', null, messages));
+    const box = scroller(container);
+    box.scrollTop = 1000;
+    rerender(at(null, 'a2', messages));
+    expect(box.scrollTop).toBe(1000);
   });
 
   it('stays put if the student had scrolled away', () => {
@@ -177,7 +236,7 @@ describe('when the newest answer finishes aloud', () => {
     fireEvent.wheel(box);
     wordTop = 900;
     fireEvent.scroll(box);
-    rerender(at(null));
+    rerender(at(null, 'a2'));
     expect(box.scrollTop).toBe(1000);
   });
 
@@ -185,7 +244,7 @@ describe('when the newest answer finishes aloud', () => {
     const { container, rerender } = render(at('a1'));
     const box = scroller(container);
     box.scrollTop = 200;
-    rerender(at(null));
+    rerender(at(null, 'a1'));
     expect(box.scrollTop).toBe(200);
   });
 });

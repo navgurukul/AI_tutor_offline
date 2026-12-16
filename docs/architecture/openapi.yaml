@@ -1581,8 +1581,9 @@ components:
     AnswerProvisionalEvent:
       type: object
       description: >-
-        Temporary text checked only as a prefix. Display it separately, without speech or
-        screen-reader output. The next answer.delta contains the complete verified text.
+        Cumulative, unchecked raw model text through the first clause or word limit. Display
+        only newly added words, without speech or screen-reader output. The answer.delta events
+        contain the complete verified text, which replaces any differing preview.
       required: [text]
       properties:
         text: { type: string }

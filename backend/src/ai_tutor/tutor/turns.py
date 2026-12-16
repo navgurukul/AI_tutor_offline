@@ -65,7 +65,7 @@ from ai_tutor.guardrails import (
     support_card,
 )
 from ai_tutor.guardrails.text import lexicons, normalize
-from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
+from ai_tutor.llm import ChatEvent, ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.interactions import (
@@ -188,8 +188,9 @@ _TOPIC_LOOKBACK = 6
 # never starts, and must not keep the tutor busy for good.
 _START_WITHIN_S = 10.0
 
-# Set to 0 to remove the provisional-release path and restore sentence-only streaming.
-EARLY_RELEASE_WORDS = 4
+# Set to 0 to restore sentence-only streaming. To remove the feature, delete _LivePreview,
+# _live_checked_stream, and the provisional branch in run; keep the normal filter branch.
+EARLY_RELEASE_WORDS = 20
 
 # How long a prime is trusted after it was last primed or used (TurnService._prime). Ollama
 # drops its checkpoints when it unloads or restarts the model, which the API cannot see.
@@ -303,6 +304,129 @@ class AnswerProvisional:
 @dataclass(frozen=True)
 class AnswerRetract:
     reason: Literal["dropped", "error"]
+
+
+@dataclass(frozen=True)
+class _CheckedChunk:
+    text: str
+    marker_found: bool
+    dropped: int
+    withdrawn: bool
+
+
+class _LivePreview:
+    """Removable raw-delta preview; the normal filters still receive every original delta."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.held: list[str] = []
+        self.received = 0
+        self.pending = ""
+        self.text = ""
+        self.words = 0
+        self.stopped = False
+
+    def feed(self, chunk: str) -> list[str]:
+        if self.stopped:
+            return []
+        self.received += len(chunk)
+        if self.received - len(chunk) < PracticeFilter._LOOKBEHIND:
+            self.held.append(chunk)
+            if self.received < PracticeFilter._LOOKBEHIND:
+                return []
+            chunks, self.held = self.held, []
+        else:
+            chunks = [chunk]
+        result: list[str] = []
+        for piece in chunks:
+            self.pending += piece
+            before = self.text
+            while match := re.match(r"\s*\S+\s+", self.pending):
+                token = match.group()
+                word = token.strip()
+                punctuation = re.search(r"[.,;]", word)
+                self.pending = self.pending[match.end():]
+                if punctuation and punctuation.start() != len(word) - 1:
+                    self.stopped = True
+                    break
+                self.text += token
+                self.words += 1
+                if punctuation or self.words >= self.limit:
+                    self.stopped = True
+                    break
+            if not self.text and self.pending.isspace():
+                self.pending = ""
+            if self.text != before:
+                result.append(self.text.lstrip())
+            if self.stopped:
+                break
+            punctuation = re.search(r"[.,;]", self.pending)
+            if punctuation and punctuation.start() < len(self.pending) - 1:
+                self.stopped = True
+                break
+        return result
+
+
+async def _live_checked_stream(
+    stream: AsyncGenerator[ChatEvent, None],
+    check: Callable[[str], _CheckedChunk],
+    limit: int,
+) -> AsyncGenerator[AnswerProvisional | _CheckedChunk | Completed, None]:
+    """Keep synchronous verification off the model-reader's event loop."""
+    incoming: asyncio.Queue[ChatEvent | Exception | None] = asyncio.Queue()
+    outgoing: asyncio.Queue[AnswerProvisional | _CheckedChunk | Completed | Exception | None] = (
+        asyncio.Queue()
+    )
+    preview = _LivePreview(limit)
+
+    async def read_model() -> None:
+        try:
+            async with aclosing(stream):
+                async for event in stream:
+                    incoming.put_nowait(event)
+                    if isinstance(event, TextDelta):
+                        for text in preview.feed(event.text):
+                            outgoing.put_nowait(AnswerProvisional(text))
+        except Exception as error:
+            incoming.put_nowait(error)
+        else:
+            incoming.put_nowait(None)
+
+    async def verify() -> None:
+        while True:
+            event = await incoming.get()
+            if not isinstance(event, TextDelta):
+                outgoing.put_nowait(event)
+                if not isinstance(event, Completed):
+                    return
+                continue
+            try:
+                checked = await asyncio.to_thread(check, event.text)
+            except Exception as error:
+                preview.stopped = True
+                outgoing.put_nowait(error)
+                return
+            if checked.text or checked.dropped or checked.withdrawn:
+                preview.stopped = True
+            outgoing.put_nowait(checked)
+            if checked.withdrawn:
+                outgoing.put_nowait(None)
+                return
+
+    reader = asyncio.create_task(read_model())
+    verifier = asyncio.create_task(verify())
+    try:
+        while True:
+            event = await outgoing.get()
+            if event is None:
+                return
+            if isinstance(event, Exception):
+                raise event
+            yield event
+    finally:
+        reader.cancel()
+        verifier.cancel()
+        await asyncio.gather(reader, verifier, return_exceptions=True)
 
 
 @dataclass(frozen=True)
@@ -947,7 +1071,6 @@ class TurnService:
                 # as soon as it is read, before the reply's words, whatever L1 found.
                 marker = SupportMarker()
                 # Removable provisional-release state; EARLY_RELEASE_WORDS=0 disables it.
-                early_buffer = ""
                 early_decided = EARLY_RELEASE_WORDS <= 0 or not turn.allow_provisional
                 early_active = False
 
@@ -995,9 +1118,47 @@ class TurnService:
                 if care:
                     yield show_card(by_model=False)
                 try:
-                    async with aclosing(self._chat.stream(request)) as stream:
-                        async for event in stream:
-                            if isinstance(event, TextDelta):
+                    if not early_decided:
+                        def check_delta(delta: str) -> _CheckedChunk:
+                            visible = timed_filter("marker", marker.feed, delta)
+                            filtered = timed_filter("opener", opener.feed, visible)
+                            filtered = timed_filter("label", label.feed, filtered)
+                            filtered = timed_filter("practice", practice.feed, filtered)
+                            filtered = timed_filter("closing", closing.feed, filtered)
+                            dropped_before = checked.dropped
+                            text = timed_filter("output", checked.feed, filtered)
+                            return _CheckedChunk(
+                                text, marker.found, checked.dropped - dropped_before,
+                                checked.withdrawn,
+                            )
+
+                        async with aclosing(_live_checked_stream(
+                            self._chat.stream(request), check_delta, EARLY_RELEASE_WORDS
+                        )) as stream:
+                            async for event in stream:
+                                if isinstance(event, AnswerProvisional):
+                                    early_active = True
+                                    meter.token()
+                                    yield event
+                                elif isinstance(event, _CheckedChunk):
+                                    if event.marker_found and shown_card is None:
+                                        yield show_card()
+                                    if early_active and event.dropped:
+                                        early_active = False
+                                        yield AnswerRetract("dropped")
+                                    if event.text:
+                                        early_active = False
+                                        meter.token()
+                                        parts.append(event.text)
+                                        yield AnswerDelta(event.text)
+                                else:
+                                    completed = event
+                    else:
+                        async with aclosing(self._chat.stream(request)) as stream:
+                            async for event in stream:
+                                if not isinstance(event, TextDelta):
+                                    completed = event
+                                    continue
                                 visible = timed_filter("marker", marker.feed, event.text)
                                 if marker.found and shown_card is None:
                                     yield show_card()
@@ -1018,24 +1179,6 @@ class TurnService:
                                     yield AnswerDelta(text)
                                 if checked.withdrawn:
                                     break  # closing the stream stops the model
-                                # Removable: check the whole buffered segment before previewing
-                                # only its first complete words; the full filter still owns it.
-                                if not early_decided and checked.dropped == dropped_before:
-                                    early_buffer += filtered
-                                    words = list(re.finditer(r"\S+(?=\s)", early_buffer))
-                                    if len(words) >= EARLY_RELEASE_WORDS:
-                                        early_decided = True
-                                        prefix = early_buffer[:words[EARLY_RELEASE_WORDS - 1].end()].lstrip()
-                                        if _early_safe(prefix) and timed_filter(
-                                            "preview", checked.check, early_buffer
-                                        ) == "ok":
-                                            early_active = True
-                                            meter.token()
-                                            yield AnswerProvisional(prefix)
-                                elif checked.dropped > dropped_before:
-                                    early_decided = True
-                            else:
-                                completed = event
                 except ContentRefused:
                     # The model's own review refused it: final, and no other model is asked.
                     withdrawn = AnswerWithdrawn(
@@ -1054,6 +1197,11 @@ class TurnService:
                     if marker.found and shown_card is None:
                         yield show_card()
                     raise
+                except Exception:
+                    if early_active:
+                        early_active = False
+                        yield AnswerRetract("error")
+                    raise
                 # A practice question is the online tutor's, and only now and then: for a new
                 # question, not a follow-up or an app button's, and not right after another one.
                 # Should the laptop's model add one, it is dropped: offline, the tutor answers
@@ -1069,6 +1217,10 @@ class TurnService:
                     and turn.check.crisis is None
                     and not self._last_asked_practice(turn)
                 )
+                if completed is None and early_active and withdrawn is None and not checked.withdrawn:
+                    early_active = False
+                    yield AnswerRetract("error")
+                    raise ModelTimeout(*CUT_SHORT)
                 if withdrawn is None and not checked.withdrawn:
                     dropped_before = checked.dropped
                     text = rest(keep_question)
@@ -1080,6 +1232,9 @@ class TurnService:
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
+                    elif early_active and not checked.withdrawn:
+                        early_active = False
+                        yield AnswerRetract("dropped")
                 if withdrawn is None and checked.withdrawn:
                     withdrawn = AnswerWithdrawn(
                         WITHDRAWN_REPLY if parts or early_active else REFUSED_REPLY, "blocked"
@@ -1180,7 +1335,7 @@ class TurnService:
             finally:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
-                for name, elapsed in filter_time.items():
+                for name, elapsed in filter_time.copy().items():
                     first = filter_first_output.get(name)
                     log_event(
                         logger, "turn.filter_timing", filter=name,

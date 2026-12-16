@@ -16,7 +16,7 @@ import { useOnline } from './useOnline';
 // Messages of the chat being started: it has no id until its first question makes it.
 const NEW_CHAT = '';
 
-const OFFLINE_WORD_REVEAL_INTERVAL_MS = 100;
+const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
@@ -770,12 +770,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           }
         } else if (event.type === 'answer.provisional') {
           previewMode = true;
+          if (previewPending && !event.data.text.startsWith(preview)) {
+            console.warn('Provisional answer did not extend the previous preview.');
+            clearProvisional();
+          }
+          const added = event.data.text.slice(preview.length);
           preview = event.data.text;
-          previewVerified = 0;
+          if (!previewPending) previewVerified = 0;
           previewPending = true;
           setPhase('answering');
           setThinking(null);
-          for (const word of preview.match(/\s*\S+|\s+/g) ?? []) reveal.push(word, true);
+          for (const word of added.match(/\S+\s*|\s+/g) ?? []) reveal.push(word, true);
         } else if (event.type === 'answer.retract') {
           clearProvisional();
         } else if (event.type === 'answer.delta') {
@@ -792,10 +797,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               previewVerified = preview.length;
             } else {
               console.warn('Verified answer did not match the provisional preview.');
-              const verified = matchingDeltas;
-              const shown = displayedText.slice(0, previewVerified);
+              const verified = matchingDeltas.trimStart();
+              let common = 0;
+              while (common < preview.length && preview[common] === verified[common]) common++;
+              previewVerified = common;
+              const shown = displayedText.slice(0, common);
               clearProvisional();
-              for (const word of verified.trimStart().slice(shown.length).match(/\s*\S+|\s+/g) ?? []) {
+              for (const word of verified.slice(shown.length).match(/\s*\S+|\s+/g) ?? []) {
                 reveal.push(word);
               }
             }

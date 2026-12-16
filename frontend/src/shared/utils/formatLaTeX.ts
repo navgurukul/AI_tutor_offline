@@ -33,11 +33,14 @@ function formatDollarAmounts(text: string): string {
 
     const nextDollar = afterAmount.indexOf('$');
     if (nextDollar >= 0) {
+      const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
+      const closesFormula = /\S$/.test(between);
+      if (closesFormula) return match;
+
       const afterNextDollar = afterAmount.slice(nextDollar + 1);
       // A new numeric amount starts a currency item, rather than closing math.
       if (/^\d/.test(afterNextDollar)) return currencyWords(amount);
 
-      const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
       if (!containsOrdinaryMathProse(between)) return match;
     }
 

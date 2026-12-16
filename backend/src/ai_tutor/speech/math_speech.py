@@ -798,7 +798,11 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
                 )
                 if currency_match and closing >= 0:
                     contents = text[position + len(opener):closing]
-                    if contains_ordinary_math_prose(contents):
+                    closes_formula = (
+                        not contents[-1:].isspace()
+                        and not text[closing + 1:closing + 2].isdigit()
+                    )
+                    if not closes_formula and contains_ordinary_math_prose(contents):
                         position = text.find(opener, position + 1)
                         continue
             if text.find(closer, position + len(opener)) >= 0:
@@ -814,7 +818,7 @@ def contains_ordinary_math_prose(expression: str) -> bool:
     prose = re.sub(r"\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}", " ", expression)
     prose = re.sub(r"\\[A-Za-z]+|\\[^\sA-Za-z]", " ", prose)
     prose = _MATH_UNIT_WORDS.sub(" ", prose)
-    return re.search(r"[A-Za-z]{2,}", prose) is not None
+    return bool(re.search(r"\b[A-Za-z]{2,}\b", prose))
 
 
 def _speak_fraction(

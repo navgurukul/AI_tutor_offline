@@ -30,11 +30,27 @@ describe('formatLaTeXDelimiters', () => {
     expect(formatLaTeXDelimiters('$60 rpm$ and $E = mc^2$')).toBe('$60 rpm$ and $E = mc^2$');
   });
 
+  it('preserves numeric equations whose last variable touches the closing dollar', () => {
+    const formulas = [
+      '$0 = mgh - \\frac{1}{2}mv^2$',
+      '$180^\\circ = \\angle ABC + \\angle BCD + \\angle CAB$',
+      '$0 = KE + PE$',
+      '$100 = mgh$',
+      '$0 = u + at$',
+      '$1 + 2ab + a^2b^2$',
+    ];
+    for (const formula of formulas) {
+      expect(formatLaTeXDelimiters(formula)).toBe(formula);
+    }
+  });
+
   it('preserves currency amounts in ordinary prose', () => {
     expect(formatLaTeXDelimiters('$5 and $10 more')).toBe('5 dollars and 10 dollars more');
     expect(formatLaTeXDelimiters('**$7.50** left')).toBe('**7 dollars and 50 cents** left');
     expect(formatLaTeXDelimiters('$1')).toBe('1 dollar');
     expect(formatLaTeXDelimiters('$5 + tax')).toBe('5 dollars + tax');
+    expect(formatLaTeXDelimiters('$5 and $5 + tax')).toBe('5 dollars and 5 dollars + tax');
+    expect(formatLaTeXDelimiters('$10')).toBe('10 dollars');
     expect(formatLaTeXDelimiters('$20, but $5 was refunded'))
       .toBe('20 dollars, but 5 dollars was refunded');
     expect(formatLaTeXDelimiters('It costs $5, and the formula is $E = mc^2$.'))

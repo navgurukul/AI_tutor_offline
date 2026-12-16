@@ -566,6 +566,41 @@ def test_math_and_currency_normalization(source: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        (r"$0 = mgh - \frac{1}{2}mv^2$", "zero equals m g h minus one half m v squared"),
+        (
+            r"$180^\circ = \angle ABC + \angle BCD + \angle CAB$",
+            "one hundred eighty degrees equals angle A B C plus angle B C D plus angle C A B",
+        ),
+        (r"$0 = KE + PE$", "zero equals K E plus P E"),
+        (r"$100 = mgh$", "one hundred equals m g h"),
+        (r"$0 = u + at$", "zero equals u plus a t"),
+        (r"$1 + 2ab + a^2b^2$", "one plus two a b plus a squared b squared"),
+    ],
+)
+def test_numeric_equations_touching_closing_dollar_are_not_currency(
+    source: str, expected: str
+) -> None:
+    spoken = normalize_speech_text(source)
+    assert spoken == expected
+    assert "dollar" not in spoken
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$5 and $10 more", "five dollars and ten dollars more"),
+        ("**$7.50** left", "seven dollars and fifty cents left"),
+        ("$5 and $5 + tax", "five dollars and five dollars + tax"),
+        ("$10", "ten dollars"),
+    ],
+)
+def test_issue_122_genuine_currency_remains_currency(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
         (r"$KE = 1/2 m v^2$", "K E equals one divided by two m v squared"),
         (r"$F = 2 m a$", "F equals two m a"),
         (r"$y = 2x + 3 h$", "y equals two x plus three h"),

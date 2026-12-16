@@ -55,6 +55,22 @@ describe('MarkdownRenderer component', () => {
     expect(html).not.toContain('katex-error');
   });
 
+  it('renders issue 122 numeric equations as math rather than currency', () => {
+    const formulas = [
+      '$0 = mgh - \\frac{1}{2}mv^2$',
+      '$180^\\circ = \\angle ABC + \\angle BCD + \\angle CAB$',
+      '$0 = KE + PE$',
+      '$100 = mgh$',
+      '$0 = u + at$',
+      '$1 + 2ab + a^2b^2$',
+    ];
+    const html = renderToStaticMarkup(<MarkdownRenderer content={formulas.join(' and ')} />);
+
+    expect(html.match(/class="katex"/g)?.length).toBe(formulas.length);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('dollars');
+  });
+
   it('converts contextual angle rings in inline code and rendered math only', () => {
     const content = 'Code: `α+β+γ=180∘`. Math: $α+β+γ=180∘$. Composition: $f∘g$.';
     const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);

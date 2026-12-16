@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatMessage } from '../chatTypes';
+import { MessageList } from './MessageList';
+
+// The chat follows the voice down a spoken answer, and only the student's own scrolling stops it.
+
+const FIRST_Q: ChatMessage = { id: 'q1', role: 'student', text: 'What is osmosis?', at: 1 };
+const FIRST_A: ChatMessage = {
+  id: 'a1', role: 'tutor', text: 'Osmosis is water moving through a membrane.', at: 2, turnId: 't1',
+};
+const NEXT_Q: ChatMessage = { id: 'q2', role: 'student', text: 'And diffusion?', at: 3 };
+const NEXT_A: ChatMessage = {
+  id: 'a2', role: 'tutor', text: 'Diffusion is any substance spreading from high to low concentration.', at: 4, turnId: 't2',
+};
+
+// jsdom has no layout: a 600px scroller over 3000px of chat, with the word being read placed by `wordTop`.
+let wordTop = 300;
+function layout() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const word = this.hasAttribute('data-word-index');
+    const top = word ? wordTop : 0;
+    const height = word ? 20 : 600;
+    return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) };
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(3000);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+}
+
+const scroller = (container: HTMLElement) => container.querySelector('[role="log"]')!.parentElement as HTMLElement;
+
+function list(props: { messages: ChatMessage[]; speakingId?: string | null; spokenWord?: number; busy?: boolean }) {
+  return (
+    <MessageList
+      conversationId="c"
+      messages={props.messages}
+      thinking={null}
+      error={null}
+      speakingId={props.speakingId ?? null}
+      spokenWord={props.spokenWord ?? -1}
+      busy={props.busy}
+    />
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  wordTop = 300;
+  layout();
+  // Reduced motion makes each scroll land at once instead of over animation frames.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), addEventListener() {}, removeEventListener() {} }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('a new answer', () => {
+  it('scrolls to the new answer, not the first answer in the chat', () => {
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent ?? '');
+    };
+    const { rerender } = render(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q] }));
+    seen.length = 0;
+    rerender(list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], busy: true }));
+    expect(seen.at(-1)).toContain('Diffusion');
+  });
+});
+
+describe('following the voice', () => {
+  const speak = (word: number) => list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId: 'a2', spokenWord: word });
+
+  it('keeps following after a scroll the app made itself, like a Your turn card coming into view', () => {
+    const { container, rerender } = render(speak(0));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.scroll(box);
+    wordTop = 560;
+    rerender(speak(3));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBeGreaterThan(500);
+  });
+
+  it('stops following once the student scrolls away, and picks up again when they scroll back', () => {
+    const { container, rerender } = render(speak(0));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    rerender(speak(3));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBe(500);
+
+    fireEvent.wheel(box);
+    wordTop = 300;
+    fireEvent.scroll(box);
+    wordTop = 560;
+    rerender(speak(5));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBeGreaterThan(500);
+  });
+});
+
+describe('after the student scrolled up while it was read', () => {
+  const speak = (word: number) => list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId: 'a2', spokenWord: word });
+
+  it('follows again once the voice moves onto a line they cannot see', () => {
+    const { container, rerender } = render(speak(0));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 520; // low, but still on screen
+    fireEvent.scroll(box);
+    act(() => vi.advanceTimersByTime(1000));
+    rerender(speak(2)); // the same line: no reason to move
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBe(500);
+    rerender(speak(3));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBe(500);
+
+    wordTop = 545; // the next line, into the faded edge over the mascot
+    rerender(speak(4));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBeGreaterThan(500);
+  });
+
+  it('leaves them be when they scrolled the word out of view', () => {
+    const { container, rerender } = render(speak(0));
+    const box = scroller(container);
+    box.scrollTop = 200;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    act(() => vi.advanceTimersByTime(1000));
+    wordTop = 930;
+    rerender(speak(4));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBe(200);
+  });
+
+  it('waits while they are still scrolling', () => {
+    const { container, rerender } = render(speak(0));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 520;
+    fireEvent.scroll(box);
+    wordTop = 590;
+    rerender(speak(4));
+    act(() => vi.advanceTimersByTime(200));
+    expect(box.scrollTop).toBe(500);
+  });
+});
+
+describe('when the newest answer finishes aloud', () => {
+  const at = (speakingId: string | null) => list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId, spokenWord: 0 });
+
+  it('brings what is under it into view', () => {
+    const { container, rerender } = render(at('a2'));
+    const box = scroller(container);
+    box.scrollTop = 1000;
+    rerender(at(null));
+    expect(box.scrollTop).toBe(2400);
+  });
+
+  it('stays put if the student had scrolled away', () => {
+    const { container, rerender } = render(at('a2'));
+    const box = scroller(container);
+    box.scrollTop = 1000;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    rerender(at(null));
+    expect(box.scrollTop).toBe(1000);
+  });
+
+  it('stays put after Hear Again on an older answer', () => {
+    const { container, rerender } = render(at('a1'));
+    const box = scroller(container);
+    box.scrollTop = 200;
+    rerender(at(null));
+    expect(box.scrollTop).toBe(200);
+  });
+});

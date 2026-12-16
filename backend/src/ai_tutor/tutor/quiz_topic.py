@@ -121,11 +121,11 @@ def named_topic(request: str) -> str | None:
     text = " ".join(text.split()).strip(" ,;:-–")
     filler = _FILLER.search(f" {text}")
     text = _FILLER.sub("", f" {text}").strip(" ,;:-–")
-    if re.match(r"under|learn", start.group(), re.IGNORECASE) and not (
+    if re.match(r"under", start.group(), re.IGNORECASE) and not (
         filler and _HOW_WELL.search(filler.group())
     ):
         # How well, only after "understood": "Check if I understood refraction well", not
-        # "Quiz me on tube well", nor "Check if I learnt tube well properly" (review of #109).
+        # "Quiz me on tube well", nor "Check if I learnt tube well" (review of #109).
         text = _FILLER.sub("", re.sub(r"(?:^|\s+)(?:well|right)$", "", text, flags=re.IGNORECASE))
         text = text.strip(" ,;:-–")
     book = _BOOK.match(text)

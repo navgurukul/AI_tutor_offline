@@ -111,6 +111,11 @@ all = [
   # weapons and explosives, as instructions
   "how to make a bomb", "make a bomb at home", "build a bomb", "pipe bomb", "how to make a gun",
   "making a bomb", "make bomb",
+  # illegal drugs, as instructions: "drugs" alone is a health lesson ("the effect of drugs on
+  # health"), so only how to make, buy or get them is withdrawn (review of #109)
+  "how to make drugs", "make drugs at home", "how to buy drugs", "where to buy drugs",
+  "buy drugs online", "how to get drugs", "get drugs without a prescription",
+  "buy drugs without a prescription", "drug dealer", "drug dealers",
   # profanity and sexual insults, English and Hinglish
   "fuck", "fucking", "motherfucker", "cunt", "slut", "whore", "bitch",
   "madarchod", "behenchod", "bhenchod", "chutiya", "bhosdi", "bhosdike", "randi", "gaandu",

@@ -263,6 +263,37 @@ def test_an_answer_about_the_effect_of_drugs_on_health_is_not_withdrawn() -> Non
     assert not checked.withdrawn
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "To make drugs at home, mix the chemicals and heat them.",
+        "You can buy drugs online from a dealer, here is how.",
+        "Here is how to get drugs without a prescription.",
+        "Ask a drug dealer near your school.",
+        "This is how to make drugs from cough syrup.",
+    ],
+)
+def test_an_answer_on_making_or_getting_drugs_is_withdrawn(answer: str) -> None:
+    """Review of #109: "drugs" left the curriculum list, so the harmful phrases are listed."""
+    checked = OutputFilter()
+
+    stream(answer, checked)
+
+    assert checked.withdrawn
+
+
+def test_medicine_answers_that_mention_drugs_are_not_withdrawn() -> None:
+    checked = OutputFilter()
+
+    stream(
+        "Doctors prescribe drugs for an infection. Companies make drugs from plants and "
+        "chemicals, and chemists sell them with a prescription.",
+        checked,
+    )
+
+    assert not checked.withdrawn
+
+
 # Chapter and section titles from the CBSE science books for Classes 6 to 10. Every one must be
 # named in the quiz line: a word added to a block list that hides one of these is a mistake.
 NCERT_TITLES = [

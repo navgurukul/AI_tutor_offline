@@ -102,6 +102,11 @@ def test_revision_requests(message: str) -> None:
         "Test my understanding of mitosis, meiosis, and cell division",
         "Test my understanding of light, thanks",
         "Test my knowledge, because I have exams tomorrow",
+        # Review of #109: "so" or "as" about the student, or in "as well as" and "such as".
+        "Quiz me on light as I have exams tomorrow",
+        "Test me on refraction so that I can revise",
+        "Quiz me on acids as well as bases",
+        "Quiz me on metals such as iron and copper",
         "Check how much I know about light",
         "Examine me on refraction",
         "Test me for my exams",
@@ -157,6 +162,11 @@ def test_quiz_requests(message: str) -> None:
         "Check my understanding of light, as light bends in glass it slows down?",
         "Test my understanding of light, okay so is the image virtual?",
         "Test my understanding of acids, bases and salts, is the image virtual?",
+        # Review of #109: a claim after "so" or "as", after "quiz me on" too, comma or not.
+        "Quiz me on atoms, so atoms are indivisible",
+        "Quiz me on light, okay so does light bend in glass?",
+        "Test my understanding of atoms as atoms are indivisible",
+        "Test me on lenses as a concave lens always forms a virtual image",
         # Issue #98: a question that says "check me" is answered.
         "Check me if I am wrong, light bends towards the normal?",
         "How do I check myself for anaemia?",

@@ -67,6 +67,8 @@ from ai_tutor.tutor.quiz_topic import NO_TOPIC, UNREADABLE, named_topic
             "mitosis, meiosis, and cell division",
         ),
         ("Check if I learnt tube well properly", "tube well"),
+        ("Check if I learnt tube well", "tube well"),
+        ("Check if I have learned the right hand thumb rule", "right hand thumb rule"),
         ("Quiz us on light", "light"),
         ("Who can quiz me on electricity?", "electricity"),
     ],

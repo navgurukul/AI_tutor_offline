@@ -169,12 +169,27 @@ _LIST_END = re.compile(
 )
 
 
+# "Quiz me on atoms, so atoms are indivisible", "Test my understanding of atoms as atoms are
+# indivisible": "so" or "as" then a statement is a claim after any request, comma or not. Not
+# about the student ("as I have exams", "so that I can revise"), nor "as well as" or "such as".
+_QUIZ_REQUEST = re.compile(r"\b(?:quiz|test|examine)\s+(?:me|myself|us)\b", re.IGNORECASE)
+_SO_AS_CLAIM = re.compile(
+    r"(?:,\s*(?:(?:ok|okay)\s+)?|(?<!\bsuch)\s)(?:so|as)\s+"
+    r"(?!(?:i|i'm|im|i've|my|me|we|us|you|that|well|to|soon|much|far)\b)"
+    r"[^?.!,;:]*?\b(?:is|are|was|were|has|have|does|do|did|can|will|always|never)\b",
+    re.IGNORECASE,
+)
+
+
 def _states_a_claim(message: str) -> bool:
-    """Whether a request to check the student's understanding comes with a claim to check."""
+    """Whether a request to be quizzed or checked comes with a claim to check."""
     request = _CHECK_REQUEST.search(message)
     if request is None:
-        return False
+        quiz = _QUIZ_REQUEST.search(message)
+        return bool(quiz and _SO_AS_CLAIM.search(message, quiz.end()))
     rest = message[request.end():]
+    if _SO_AS_CLAIM.search(rest):
+        return True
     if (mark := _CLAIM_MARK.search(rest)) and _CLAIM_WORDS.match(rest, mark.end()):
         return True
     for comma in re.finditer(",", rest):

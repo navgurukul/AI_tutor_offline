@@ -362,6 +362,24 @@ def test_a_request_naming_a_topic_is_not_more_of_the_same(message: str) -> None:
         "Then how does it work?",
         "Ok, can you explain?",
         "Okay, what is inertia?",
+        "And what do we mean by a magnetic moment",
+        "So how does a capacitor store charge",
+        "And then what?",
+        "And then what do we mean by a magnetic moment",
+        "Ok, then why does NH3 have a dipole moment",
+        "So then how does it work?",
+        "Well then what happens to the charge",
+        "Wait, how does that work",
+        "Hmm, what is dipole moment",
+        "Acha, so why is water polar",
+        "What is inertia",
+        "Is CO2 non-polar",
+        "Does NH3 have a dipole moment",
+        "Can you explain magnetic moment",
+        "Explain what a dipole moment is",
+        "Define dipole moment",
+        "Clarify how charges cancel",
+        "Tell me why water is polar",
     ],
 )
 def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
@@ -372,7 +390,22 @@ def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
 
 @pytest.mark.parametrize(
     "message",
-    ["a cricket ball?", "And a cricket ball?", "So?", "Android what?", "because of weight", "no"],
+    [
+        "a cricket ball?",
+        "And a cricket ball?",
+        "So?",
+        "Android what?",
+        "because of weight",
+        "no",
+        "And then it becomes non-polar",
+        "So the answer is CO2",
+        "Then the charges cancel out",
+        "Ok it is NH3",
+        "Because the molecule is linear",
+        "Because it has no lone pairs",
+        "May be",
+        "Do not know",
+    ],
 )
 def test_a_tentative_answer_is_not_a_question(message: str) -> None:
     from ai_tutor.tutor.interactions import is_question
@@ -398,23 +431,59 @@ async def test_after_a_practice_question_a_question_is_still_a_question() -> Non
     ]
 
 
-async def test_connector_prefixed_question_after_practice_question_is_a_new_question() -> None:
-    """Issue #52: a question starting with a connector ("And what...") right after a practice
-    question is routed as a new question, not practice_answer."""
+@pytest.mark.parametrize(
+    "message",
+    [
+        "And what do we mean by a magnetic moment?",
+        "And what do we mean by a magnetic moment",
+        "And then what happens to the charge",
+        "Is CO2 non-polar",
+    ],
+)
+async def test_connector_prefixed_question_after_practice_question_is_a_new_question(
+    message: str,
+) -> None:
+    """Issue #52 & #124: follow-up questions with connectors (stacked or unpunctuated) right
+    after a practice question are routed as new questions, not practice_answer."""
     tutor = Tutor(
-        chat=Scripted([_INERTIA_PRACTICE, "A magnetic moment describes magnetic strength."]),
+        chat=Scripted([_INERTIA_PRACTICE, "Here is the explanation for your question."]),
         passages=(INERTIA,),
         policy=V2_POLICY,
     )
     await tutor.ask("What is inertia?")
 
-    await tutor.ask("And what do we mean by a magnetic moment?")
+    await tutor.ask(message)
 
     assert tutor.log.records[-1].interaction == "learning"
     request = tutor.chat.requests[-1]
     assert request.online is not None
-    assert request.online.messages[-1].content == "And what do we mean by a magnetic moment?"
+    assert request.online.messages[-1].content == message
     assert "Show me the right answer" not in request.messages[-1].content
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["And then it becomes non-polar", "So the answer is CO2"],
+)
+async def test_connector_prefixed_declarative_reply_after_practice_is_still_practice_answer(
+    message: str,
+) -> None:
+    """Issue #124: declarative practice answers starting with connectors stay practice_answer."""
+    tutor = Tutor(
+        chat=Scripted([_INERTIA_PRACTICE, "The box full of books has more mass, so more inertia."]),
+        passages=(INERTIA,),
+        policy=V2_POLICY,
+    )
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask(message)
+
+    assert tutor.log.records[-1].interaction == "practice_answer"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == (
+        "Show me the right answer to the practice question."
+    )
 
 
 async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_system() -> None:

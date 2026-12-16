@@ -220,24 +220,48 @@ def asks_for_more(message: str, interests: tuple[str, ...] | list[str] = ()) -> 
     return bool(_stems(message) & _ASKING) and not (words - _HOW_WORDS - hobby_words)
 
 
-# How a question starts: "Why?", "Is it friction?", "Does mass change?", or after a connector
-# ("And what do we mean by a magnetic moment?").
+# Leading connectors and conversational fillers that may precede a follow-up question,
+# including stacked ones ("And then what?", "Ok, then why...", "Wait, how does...").
+_LEADING_CONNECTORS = (
+    r"(?:(?:and|then|so|but|ok|okay|well|wait|also|now|hmm|acha|accha)\b[\s,]+)*"
+)
+_WH_WORDS = (
+    r"(?:what|what's|whats|why|why's|whys|how|how's|hows|when|when's|whens|"
+    r"where|where's|wheres|which|who|who's|whos|whom|whose)"
+)
+_AUX_WORDS = (
+    r"(?:is|are|am|was|were|do|does|did|can|could|will|would|should|shall|may|might|has|have|had)"
+)
+_INQUIRY_WORDS = (
+    r"(?:(?:please\s+)?(?:(?:explain|define|clarify)\b|"
+    r"tell\s+me\s+(?:what|why|how|which|who|whom|whose|when|where|if|whether)\b))"
+)
+# How a question with "?" starts: "Why?", "Is it friction?", "Does mass change?", or after
+# stacked connectors ("And then what?", "Ok, so how?").
 _QUESTION_START = re.compile(
-    r"^\s*(?:(?:and|so|but|then|ok|okay)\b[\s,]+)?"
-    r"(?:what|what's|whats|why|how|when|where|which|who|whom|whose|is|are|am|was|were|do|"
-    r"does|did|can|could|will|would|should|shall|may|might|has|have|had)\b",
+    rf"^\s*{_LEADING_CONNECTORS}(?:{_WH_WORDS}\b|{_AUX_WORDS}\b|{_INQUIRY_WORDS})",
+    re.IGNORECASE,
+)
+# Without "?", require clear interrogative structure so declarative practice answers like
+# "So the answer is CO2" or "And then it becomes non-polar" stay False.
+_UNPUNCTUATED_QUESTION = re.compile(
+    rf"^\s*{_LEADING_CONNECTORS}"
+    rf"(?:{_WH_WORDS}\b|{_AUX_WORDS}\s+(?!be\b|not\b)\S+|{_INQUIRY_WORDS})",
     re.IGNORECASE,
 )
 _TAG_QUESTION = re.compile(r"(?:,\s*)?\b(?:right|isn't it|is it not|correct|no)\s*\?\s*$", re.IGNORECASE)
 
 
 def is_question(message: str) -> bool:
-    """The message asks something: it ends with "?" and starts like a question or ends with a
-    tag ("…, right?"). "A cricket ball?" is a tentative answer, not a question."""
+    """The message asks something: starts like a question (even without "?"), is an inquiry
+    request ("Explain what..."), or ends with a tag ("…, right?"). "A cricket ball?" and
+    declarative replies like "So the answer is CO2" are not questions."""
     text = message.strip()
-    if not text.endswith("?"):
+    if not text:
         return False
-    return bool(_QUESTION_START.search(text) or _TAG_QUESTION.search(text))
+    if text.endswith("?"):
+        return bool(_QUESTION_START.search(text) or _TAG_QUESTION.search(text))
+    return bool(_UNPUNCTUATED_QUESTION.search(text))
 
 
 def is_new_request(message: str) -> bool:

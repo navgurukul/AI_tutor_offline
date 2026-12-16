@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import * as http from '../../api/http';
+import { readVoiceLevel } from '../../shared/utils/voiceLevel';
 import {
   BoundedQueue,
   BrowserAudioPlayer,
@@ -199,6 +200,65 @@ describe('BrowserAudioPlayer', () => {
       player.close();
 
       expect(sources).toEqual([{ started: true }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('passes the voice through a level analyser, so the mascot can follow how loud it is', async () => {
+    const analyser = {
+      fftSize: 0,
+      connect: vi.fn(),
+      getFloatTimeDomainData: (samples: Float32Array) => samples.fill(0.1),
+    };
+    let connectedTo: unknown = null;
+    let end: (() => void) | null = null;
+    class MockAudioContext {
+      state: AudioContextState = 'running';
+      destination = {};
+      currentTime = 0;
+
+      async decodeAudioData(): Promise<AudioBuffer> {
+        return { duration: 1 } as AudioBuffer;
+      }
+
+      createAnalyser() {
+        return analyser as unknown as AnalyserNode;
+      }
+
+      createBufferSource() {
+        const source = {
+          buffer: null as AudioBuffer | null,
+          onended: null as (() => void) | null,
+          connect: (node: unknown) => {
+            connectedTo = node;
+          },
+          start() {
+            end = () => this.onended?.();
+          },
+          stop: () => undefined,
+        };
+        return source as unknown as AudioBufferSourceNode;
+      }
+
+      async close(): Promise<void> {
+        this.state = 'closed';
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: MockAudioContext });
+
+    try {
+      const player = new BrowserAudioPlayer();
+      const playing = player.play(new Blob(['wav']));
+      await vi.waitFor(() => expect(end).not.toBeNull());
+      expect(connectedTo).toBe(analyser);
+      expect(analyser.connect).toHaveBeenCalledWith(expect.anything());
+      expect(readVoiceLevel()).toBeCloseTo(0.1);
+      end!();
+      await playing;
+      expect(readVoiceLevel()).toBe(0);
+      player.close();
+      expect(readVoiceLevel()).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

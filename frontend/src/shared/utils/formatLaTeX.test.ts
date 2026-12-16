@@ -20,6 +20,37 @@ describe('formatLaTeXDelimiters', () => {
     expect(output).toBe('Formula $F = ma$ and $$E = mc^2$$.');
   });
 
+  it('preserves numeric-first formulas rather than formatting them as currency', () => {
+    for (const input of [
+      '$2ab$', '$2xy = 6$', '$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$',
+      '$45°$', '$2\\lambda = 1$', '$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$',
+    ]) {
+      expect(formatLaTeXDelimiters(input)).toBe(input);
+    }
+    expect(formatLaTeXDelimiters('$60 rpm$ and $E = mc^2$')).toBe('$60 rpm$ and $E = mc^2$');
+  });
+
+  it('preserves currency amounts in ordinary prose', () => {
+    expect(formatLaTeXDelimiters('$5 and $10 more')).toBe('5 dollars and 10 dollars more');
+    expect(formatLaTeXDelimiters('**$7.50** left')).toBe('**7 dollars and 50 cents** left');
+    expect(formatLaTeXDelimiters('$1')).toBe('1 dollar');
+    expect(formatLaTeXDelimiters('$5 + tax')).toBe('5 dollars + tax');
+    expect(formatLaTeXDelimiters('$20, but $5 was refunded'))
+      .toBe('20 dollars, but 5 dollars was refunded');
+    expect(formatLaTeXDelimiters('It costs $5, and the formula is $E = mc^2$.'))
+      .toBe('It costs 5 dollars, and the formula is $E = mc^2$.');
+  });
+
+  it('converts currency amounts while keeping the following math expression intact', () => {
+    expect(formatLaTeXDelimiters('The price is $12.50 and $5; the formula is $2\\pi r$.'))
+      .toBe('The price is 12 dollars and 50 cents and 5 dollars; the formula is $2\\pi r$.');
+  });
+
+  it('keeps currency amounts before another inline formula from swallowing that formula', () => {
+    expect(formatLaTeXDelimiters('You have **$7.50** left. The equation is $2\\pi r$.'))
+      .toBe('You have **7 dollars and 50 cents** left. The equation is $2\\pi r$.');
+  });
+
   it('formats a ring as degrees only in a clear Greek-angle equation', () => {
     expect(formatLaTeXDelimiters('$α+β+γ=180∘$')).toBe('$α+β+γ=180°$');
     expect(formatLaTeXDelimiters('\\(α+β+γ=180∘\\)')).toBe('$α+β+γ=180°$');

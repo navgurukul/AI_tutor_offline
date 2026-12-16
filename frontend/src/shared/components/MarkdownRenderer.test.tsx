@@ -35,6 +35,26 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('mfrac');
   });
 
+  it('renders numeric-first unknown units as math and resumes across consecutive formulas', () => {
+    const formulas = ['$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$'];
+    const raw = `${formulas.join(', ')}; then $E = mc^2$ and $F = ma$.`;
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html.match(/class="katex"/g)?.length).toBe(8);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('dollars');
+  });
+
+  it('renders currency as prose before separate consecutive formulas', () => {
+    const raw = 'It costs $5, and $10 more. Then $E = mc^2$ and $F = ma$.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('It costs 5 dollars, and 10 dollars more.');
+    expect(html.match(/class="katex"/g)?.length).toBe(2);
+    expect(html).not.toContain('katex-error');
+  });
+
   it('converts contextual angle rings in inline code and rendered math only', () => {
     const content = 'Code: `α+β+γ=180∘`. Math: $α+β+γ=180∘$. Composition: $f∘g$.';
     const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
@@ -114,6 +134,38 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('Item');
     expect(html).toContain('1');
     expect(html).toContain('2');
+  });
+
+  it('keeps currency amounts in answer prose out of LaTeX math rendering', () => {
+    const raw =
+      'You have **$7.50** left. To find this, subtract the amount spent from what you started with: ' +
+      '`$20` minus `$12.50` equals `$7.50`. You can think of it like this...';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('You have 7 dollars and 50 cents left.');
+    expect(visible).toContain('20 dollars minus 12 dollars and 50 cents equals 7 dollars and 50 cents.');
+    expect(html).toContain('<strong>7</strong>');
+    expect(html).toContain('<code>20</code>');
+    expect(html).not.toContain('class="katex"');
+    expect(html).not.toContain('$');
+    expect(html).not.toContain('**');
+    expect(html).not.toContain('`');
+  });
+
+  it('keeps numeric-first math formulas intact and resumes normal prose after them', () => {
+    const raw =
+      'The circumference is $2\\pi r$, the exponent is $10^{-7}$, and the resistance is $100 \\Omega$. ' +
+      'The rest of the explanation remains readable.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(html.match(/class="katex"/g)?.length).toBe(3);
+    expect(visible).toContain('The circumference is');
+    expect(visible).toContain('the exponent is');
+    expect(visible).toContain('and the resistance is');
+    expect(visible).toContain('The rest of the explanation remains readable.');
+    expect(html).not.toContain('dollars');
   });
 
   it('safely handles malformed math without throwing', () => {

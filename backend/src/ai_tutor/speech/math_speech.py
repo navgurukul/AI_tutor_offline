@@ -176,6 +176,24 @@ _UNIT_ALTERNATION = "|".join(
     re.escape(unit)
     for unit in sorted((*_UNIT_NAMES, *_COMPOUND_UNITS, "°C", "°F", "degC", "degF"), key=len, reverse=True)
 )
+_UNIT_NAME_TO_SYMBOL = {
+    name: symbol
+    for symbol, names in _UNIT_NAMES.items()
+    for name in names
+}
+_SPACED_UNIT_ALTERNATION = "|".join(
+    re.escape(unit)
+    for unit in sorted(
+        ({*_UNIT_NAMES, *_COMPOUND_UNITS, *_UNIT_NAME_TO_SYMBOL} - {"t", "h"}),
+        key=len,
+        reverse=True,
+    )
+)
+_SPACED_MATH_UNIT = re.compile(rf"\s+(?P<unit>{_SPACED_UNIT_ALTERNATION})(?![A-Za-z])")
+_MATH_UNIT_WORDS = re.compile(
+    r"\b(?:kg|mg|g|km|cm|mm|m|ms|s|min|h|ml|l|n|kn|j|kj|w|kw|pa|kpa|mpa|v|a|hz|mol|k|c|f|ev|t|wb|ohm|ohms|newtons?|meters?|metres?|seconds?|grams?|joules?|watts?|volts?|amperes?|kilograms?|milligrams?|kelvins?)\b",
+    re.IGNORECASE,
+)
 _MEASUREMENT = re.compile(
     rf"(?<![\w./])(?P<number>[+−-]?\d+(?:,\d{{3}})*(?:\.\d+)?)\s*"
     rf"(?P<unit>{_UNIT_ALTERNATION})(?![A-Za-z])"
@@ -187,22 +205,28 @@ _LATEX_MEASUREMENT = re.compile(
 
 
 def normalize_si_units_for_speech(text: str) -> str:
-    """Expand unambiguous number-plus-SI-unit forms before math slash parsing."""
+    """Expand SI measurements in prose while leaving delimited math untouched."""
     text = _LATEX_MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
     return _MEASUREMENT.sub(lambda match: _measurement_for_context(match, text), text)
 
 
 def _measurement_for_context(match: re.Match[str], text: str) -> str:
+    if _inside_math(text, match.start()):
+        return match.group(0)
     spoken = _speak_measurement(match)
-    return rf"\text{{{spoken}}}" if _inside_math(text, match.start()) else spoken
+    return spoken
 
 
 def _inside_math(text: str, position: int) -> bool:
-    for opener, closer in _DELIMITERS:
-        opening = text.rfind(opener, 0, position)
-        closing = text.rfind(closer, 0, position)
-        if opening > closing:
+    cursor = 0
+    while (opening := _next_opening(text, cursor)) is not None:
+        start, opener, closer = opening
+        closing = text.find(closer, start + len(opener))
+        if closing < 0:
+            return False
+        if start < position < closing:
             return True
+        cursor = closing + len(closer)
     return False
 
 
@@ -253,6 +277,28 @@ def _speak_measurement(match: re.Match[str]) -> str:
     singular, plural = _UNIT_NAMES[unit]
     spoken_unit = singular if abs(numeric_value) == 1 else plural
     return f"{spoken_number} {spoken_unit}"
+
+
+def _speak_latex_unit(value: str, prefix: str) -> str:
+    unit = value.strip()
+    number_match = re.search(
+        r"(?<![\w^{}])(?P<number>[+-]?\d+(?:\.\d+)?)\s*(?:\\[,;: ]\s*)?$",
+        prefix,
+    )
+    if number_match is None:
+        return value
+    singular = abs(float(number_match["number"])) == 1
+    if unit in {"°C", "degC"}:
+        return f"degree{' ' if singular else 's '}Celsius"
+    if unit in {"°F", "degF"}:
+        return f"degree{' ' if singular else 's '}Fahrenheit"
+    if unit in _COMPOUND_UNITS:
+        one, many, ending = _COMPOUND_UNITS[unit]
+        return f"{one if singular else many} {ending}"
+    if unit in _UNIT_NAMES:
+        one, many = _UNIT_NAMES[unit]
+        return one if singular else many
+    return value
 
 
 def _safe_latex_fallback(expression: str) -> str:
@@ -747,16 +793,12 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
             if opener == "$":
                 closing = text.find(closer, position + len(opener))
                 currency_match = re.match(
-                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,.;:!?)]|\Z)",
+                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,;:!?)]|\.(?!\d)|\Z)",
                     text[position:],
                 )
                 if currency_match and closing >= 0:
                     contents = text[position + len(opener):closing]
-                    has_math_operator = re.search(
-                        r"(?:\\(?:times|cdot|div)\b|=)",
-                        contents,
-                    )
-                    if not has_math_operator:
+                    if contains_ordinary_math_prose(contents):
                         position = text.find(opener, position + 1)
                         continue
             if text.find(closer, position + len(opener)) >= 0:
@@ -766,6 +808,13 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         return None
     position, _, opener, closer = min(candidates)
     return position, opener, closer
+
+
+def contains_ordinary_math_prose(expression: str) -> bool:
+    prose = re.sub(r"\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}", " ", expression)
+    prose = re.sub(r"\\[A-Za-z]+|\\[^\sA-Za-z]", " ", prose)
+    prose = _MATH_UNIT_WORDS.sub(" ", prose)
+    return re.search(r"[A-Za-z]{2,}", prose) is not None
 
 
 def _speak_fraction(
@@ -853,7 +902,9 @@ class _ExpressionParser:
                 parts.append(_OPERATORS[char])
                 self.index += 1
             elif char.isdigit():
-                parts.append(_number(self._read_number()))
+                number = self._read_number()
+                spoken_unit = self._read_spaced_unit(number)
+                parts.append(_join([_number(number), spoken_unit]) if spoken_unit else _number(number))
             elif char.isalpha():
                 greek = next((word for word in _GREEK if self.source.startswith(word, self.index)), None)
                 if greek:
@@ -918,8 +969,8 @@ class _ExpressionParser:
                 ordinal = _ORDINALS.get(degree, f"{degree}th")
                 return _join([ordinal, "root of", radicand])
             return _join(["square root of", radicand])
-        if command == "text":
-            return self._text_argument()
+        if command in {"text", "mathrm"}:
+            return self._text_argument(self.source[:start])
         # Leave unknown commands intact by making the whole delimited expression fall back.
         self.index = start
         raise ValueError(f"unsupported LaTeX command: {command}")
@@ -978,7 +1029,7 @@ class _ExpressionParser:
         self.index += 1
         return _join(["(", value, ")"])
 
-    def _text_argument(self) -> str:
+    def _text_argument(self, prefix: str) -> str:
         while self.index < len(self.source) and self.source[self.index].isspace():
             self.index += 1
         if self.index >= len(self.source) or self.source[self.index] != "{":
@@ -994,9 +1045,29 @@ class _ExpressionParser:
                 if depth == 0:
                     value = self.source[start:self.index]
                     self.index += 1
-                    return value
+                    return _speak_latex_unit(value, prefix)
             self.index += 1
         raise ValueError("unclosed text argument")
+
+    def _read_spaced_unit(self, number: str) -> str | None:
+        match = _SPACED_MATH_UNIT.match(self.source, self.index)
+        if match is None:
+            return None
+        # In formulas like "2 m v" and "2 m a", m is a variable in a
+        # product rather than a unit attached to the preceding number.
+        following = self.source[match.end():].lstrip()
+        if len(match["unit"]) == 1 and following[:1].isalpha():
+            return None
+        self.index = match.end()
+        unit = match["unit"]
+        spoken = _speak_latex_unit(_UNIT_NAME_TO_SYMBOL.get(unit, unit), number)
+        # Keep the common mass-rate sequence together after the mass unit.
+        if unit == "kg":
+            rate = re.match(r"\s+(?P<unit>m/s)(?![A-Za-z])", self.source[self.index:])
+            if rate is not None:
+                self.index += rate.end()
+                spoken = _join([spoken, _speak_latex_unit(rate["unit"], number)])
+        return spoken
 
     def _group(self) -> str:
         if self.source[self.index] != "{":

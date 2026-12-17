@@ -21,7 +21,6 @@ import logging
 import math
 import re
 import time
-import unicodedata
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
@@ -64,7 +63,6 @@ from ai_tutor.guardrails import (
     stated_names,
     support_card,
 )
-from ai_tutor.guardrails.text import lexicons, normalize
 from ai_tutor.llm import ChatEvent, ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
@@ -314,13 +312,16 @@ class _CheckedChunk:
     withdrawn: bool
 
 
+@dataclass(frozen=True)
+class _PreparedChunk:
+    text: str
+
+
 class _LivePreview:
-    """Removable raw-delta preview; the normal filters still receive every original delta."""
+    """A cumulative preview of text that has passed the streaming filters."""
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
-        self.held: list[str] = []
-        self.received = 0
         self.pending = ""
         self.text = ""
         self.words = 0
@@ -329,51 +330,45 @@ class _LivePreview:
     def feed(self, chunk: str) -> list[str]:
         if self.stopped:
             return []
-        self.received += len(chunk)
-        if self.received - len(chunk) < PracticeFilter._LOOKBEHIND:
-            self.held.append(chunk)
-            if self.received < PracticeFilter._LOOKBEHIND:
-                return []
-            chunks, self.held = self.held, []
-        else:
-            chunks = [chunk]
-        result: list[str] = []
-        for piece in chunks:
-            self.pending += piece
-            before = self.text
-            while match := re.match(r"\s*\S+\s+", self.pending):
-                token = match.group()
-                word = token.strip()
-                punctuation = re.search(r"[.,;]", word)
-                self.pending = self.pending[match.end():]
-                if punctuation and punctuation.start() != len(word) - 1:
-                    self.stopped = True
+        self.pending += chunk
+        before = self.text
+        while match := re.match(r"\s*\S+\s+", self.pending):
+            token = match.group()
+            if "\n" in token:
+                token = token[:token.index("\n")]
+                self.stopped = True
+                if not token.strip():
                     break
-                self.text += token
-                self.words += 1
-                if punctuation or self.words >= self.limit:
-                    self.stopped = True
-                    break
-            if not self.text and self.pending.isspace():
-                self.pending = ""
-            if self.text != before:
-                result.append(self.text.lstrip())
-            if self.stopped:
-                break
-            punctuation = re.search(r"[.,;]", self.pending)
-            if punctuation and punctuation.start() < len(self.pending) - 1:
+            word = token.strip()
+            punctuation = re.search(r"[.,;?!।]", word)
+            self.pending = self.pending[match.end():]
+            if punctuation and punctuation.start() != len(word) - 1:
                 self.stopped = True
                 break
-        return result
+            self.text += token
+            self.words += 1
+            if punctuation or self.stopped or self.words >= self.limit:
+                self.stopped = True
+                break
+        if not self.text and self.pending.isspace():
+            self.pending = ""
+        if not self.stopped:
+            punctuation = re.search(r"[.,;?!।\n]", self.pending)
+            if punctuation and (
+                punctuation.group() == "\n" or punctuation.start() < len(self.pending) - 1
+            ):
+                self.stopped = True
+        return [self.text.lstrip()] if self.text != before else []
 
 
 async def _live_checked_stream(
     stream: AsyncGenerator[ChatEvent, None],
+    prepare: Callable[[str], tuple[str, bool]],
     check: Callable[[str], _CheckedChunk],
     limit: int,
 ) -> AsyncGenerator[AnswerProvisional | _CheckedChunk | Completed, None]:
-    """Keep synchronous verification off the model-reader's event loop."""
-    incoming: asyncio.Queue[ChatEvent | Exception | None] = asyncio.Queue()
+    """Filter before preview; keep sentence verification off the model-reader's event loop."""
+    incoming: asyncio.Queue[_PreparedChunk | Completed | Exception | None] = asyncio.Queue()
     outgoing: asyncio.Queue[AnswerProvisional | _CheckedChunk | Completed | Exception | None] = (
         asyncio.Queue()
     )
@@ -383,10 +378,15 @@ async def _live_checked_stream(
         try:
             async with aclosing(stream):
                 async for event in stream:
-                    incoming.put_nowait(event)
                     if isinstance(event, TextDelta):
-                        for text in preview.feed(event.text):
+                        filtered, marker_found = prepare(event.text)
+                        if marker_found:
+                            outgoing.put_nowait(_CheckedChunk("", True, 0, False))
+                        incoming.put_nowait(_PreparedChunk(filtered))
+                        for text in preview.feed(filtered):
                             outgoing.put_nowait(AnswerProvisional(text))
+                    else:
+                        incoming.put_nowait(event)
         except Exception as error:
             incoming.put_nowait(error)
         else:
@@ -395,7 +395,7 @@ async def _live_checked_stream(
     async def verify() -> None:
         while True:
             event = await incoming.get()
-            if not isinstance(event, TextDelta):
+            if not isinstance(event, _PreparedChunk):
                 outgoing.put_nowait(event)
                 if not isinstance(event, Completed):
                     return
@@ -1073,6 +1073,33 @@ class TurnService:
                 # Removable provisional-release state; EARLY_RELEASE_WORDS=0 disables it.
                 early_decided = EARLY_RELEASE_WORDS <= 0 or not turn.allow_provisional
                 early_active = False
+                preview_text = ""
+                preview_pending = False
+                checked_preview = ""
+
+                def retract(reason: Literal["dropped", "error"]) -> AnswerRetract:
+                    nonlocal preview_pending
+                    preview_pending = False
+                    log_event(
+                        logger, "turn.preview_retracted", reason=reason,
+                        preview_chars_shown=len(preview_text),
+                    )
+                    return AnswerRetract(reason)
+
+                def reconcile(text: str) -> None:
+                    nonlocal checked_preview, preview_pending
+                    if not preview_pending:
+                        return
+                    checked_preview += text
+                    comparable = checked_preview.lstrip()
+                    if not (preview_text.startswith(comparable) or comparable.startswith(preview_text)):
+                        preview_pending = False
+                        log_event(
+                            logger, "turn.preview_mismatch", reason="checked_text_differs",
+                            preview_chars_shown=len(preview_text),
+                        )
+                    elif len(comparable) >= len(preview_text):
+                        preview_pending = False
 
                 def rest(keep_question: bool) -> str:
                     # The practice question, held back to the end, is checked like the rest.
@@ -1119,11 +1146,14 @@ class TurnService:
                     yield show_card(by_model=False)
                 try:
                     if not early_decided:
-                        def check_delta(delta: str) -> _CheckedChunk:
+                        def prepare_delta(delta: str) -> tuple[str, bool]:
                             visible = timed_filter("marker", marker.feed, delta)
                             filtered = timed_filter("opener", opener.feed, visible)
                             filtered = timed_filter("label", label.feed, filtered)
                             filtered = timed_filter("practice", practice.feed, filtered)
+                            return filtered, marker.found
+
+                        def check_delta(filtered: str) -> _CheckedChunk:
                             filtered = timed_filter("closing", closing.feed, filtered)
                             dropped_before = checked.dropped
                             text = timed_filter("output", checked.feed, filtered)
@@ -1133,11 +1163,14 @@ class TurnService:
                             )
 
                         async with aclosing(_live_checked_stream(
-                            self._chat.stream(request), check_delta, EARLY_RELEASE_WORDS
+                            self._chat.stream(request), prepare_delta, check_delta,
+                            EARLY_RELEASE_WORDS,
                         )) as stream:
                             async for event in stream:
                                 if isinstance(event, AnswerProvisional):
                                     early_active = True
+                                    preview_text = event.text
+                                    preview_pending = True
                                     meter.token()
                                     yield event
                                 elif isinstance(event, _CheckedChunk):
@@ -1145,9 +1178,10 @@ class TurnService:
                                         yield show_card()
                                     if early_active and event.dropped:
                                         early_active = False
-                                        yield AnswerRetract("dropped")
+                                        yield retract("dropped")
                                     if event.text:
-                                        early_active = False
+                                        reconcile(event.text)
+                                        early_active = preview_pending
                                         meter.token()
                                         parts.append(event.text)
                                         yield AnswerDelta(event.text)
@@ -1170,7 +1204,7 @@ class TurnService:
                                 text = timed_filter("output", checked.feed, filtered)
                                 if early_active and checked.dropped > dropped_before:
                                     early_active = False
-                                    yield AnswerRetract("dropped")
+                                    yield retract("dropped")
                                 if text:
                                     early_decided = True
                                     early_active = False
@@ -1187,20 +1221,22 @@ class TurnService:
                 except TutorError:
                     # The words so far still reach the student before the error does, and so
                     # does the card the model asked for.
-                    if early_active:
+                    if text := rest(keep_question=False):
+                        reconcile(text)
                         early_active = False
-                        yield AnswerRetract("error")
-                    elif text := rest(keep_question=False):
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
+                    elif early_active:
+                        early_active = False
+                        yield retract("error")
                     if marker.found and shown_card is None:
                         yield show_card()
                     raise
                 except Exception:
                     if early_active:
                         early_active = False
-                        yield AnswerRetract("error")
+                        yield retract("error")
                     raise
                 # A practice question is the online tutor's, and only now and then: for a new
                 # question, not a follow-up or an app button's, and not right after another one.
@@ -1219,22 +1255,23 @@ class TurnService:
                 )
                 if completed is None and early_active and withdrawn is None and not checked.withdrawn:
                     early_active = False
-                    yield AnswerRetract("error")
+                    yield retract("error")
                     raise ModelTimeout(*CUT_SHORT)
                 if withdrawn is None and not checked.withdrawn:
                     dropped_before = checked.dropped
                     text = rest(keep_question)
                     if early_active and checked.dropped > dropped_before:
                         early_active = False
-                        yield AnswerRetract("dropped")
+                        yield retract("dropped")
                     if text:
+                        reconcile(text)
                         early_active = False
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
                     elif early_active and not checked.withdrawn:
                         early_active = False
-                        yield AnswerRetract("dropped")
+                        yield retract("dropped")
                 if withdrawn is None and checked.withdrawn:
                     withdrawn = AnswerWithdrawn(
                         WITHDRAWN_REPLY if parts or early_active else REFUSED_REPLY, "blocked"
@@ -1263,12 +1300,19 @@ class TurnService:
                 if withdrawn is not None:
                     guardrail = "refused" if withdrawn.reason == "refused" else "withdrawn"
                     meter.guardrail_out = guardrail
+                    verified_text = "".join(parts).lstrip()
+                    common = 0
+                    while (
+                        common < len(preview_text) and common < len(verified_text)
+                        and preview_text[common] == verified_text[common]
+                    ):
+                        common += 1
                     log_event(
                         logger,
                         "guardrail.withdrawn",
                         reason=withdrawn.reason,
-                        matched=checked.why,
-                        shown_chars=sum(map(len, parts)),
+                        matched=checked.why.partition(":")[0] if checked.why else None,
+                        shown_chars=sum(map(len, parts)) + len(preview_text) - common,
                     )
                     parts[:] = [withdrawn.replacement]
                     yield withdrawn
@@ -2096,19 +2140,6 @@ def _trimmed(answer: str, limit: int) -> str:
 
 def _ms_since(start: float, end: float) -> int:
     return round((end - start) * 1000)
-
-
-def _early_safe(text: str) -> bool:
-    """Conservative release gate, not a replacement for the output filter."""
-    if any(not (ch.isspace() or unicodedata.category(ch)[0] in "LM") for ch in text):
-        return False
-    folded = text.casefold()
-    if "http" in folded or "www" in folded:
-        return False
-    words = normalize(text)
-    return not any(
-        normalize(contact) in words for contact in lexicons()["output"]["contact_words"]["all"]
-    )
 
 
 def _chars(messages: Sequence[ChatMessage]) -> int:

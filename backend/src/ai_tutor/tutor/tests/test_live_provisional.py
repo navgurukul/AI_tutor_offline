@@ -103,13 +103,23 @@ async def test_preview_continues_while_verification_is_blocked(
     stream = tutor.service.run(turn)
     previews: list[str] = []
     try:
-        async for event in stream:
-            if isinstance(event, AnswerProvisional):
-                previews.append(event.text)
-                if len(previews) == 2:
-                    break
+        async def wait_for_while() -> None:
+            async for event in stream:
+                if isinstance(event, AnswerProvisional):
+                    previews.append(event.text)
+                    if event.text.endswith("while "):
+                        return
+            pytest.fail("The preview ended before the next word arrived")
+
+        await asyncio.wait_for(wait_for_while(), 2)
         assert await asyncio.to_thread(started.wait, 1)
+        assert not release.is_set()
+        assert len(previews) >= 2
         assert previews[-1].endswith("while ")
+        assert all(not any(marker in text for marker in (
+            "<<<", "SUPPORT", "practice_question", "Practice question",
+            "Great question", "A real case:",
+        )) for text in previews)
     finally:
         release.set()
         await stream.aclose()
@@ -163,14 +173,15 @@ async def test_withdrawal_replaces_unchecked_preview() -> None:
     assert any(isinstance(event, AnswerWithdrawn) for event in events)
 
 
-async def test_raw_opener_can_differ_from_verified_text() -> None:
+async def test_opener_is_removed_before_preview_and_verified_text() -> None:
     events = await run_chunks(["Great question! Inertia keeps objects moving until a force changes motion."])
-    assert any(event.text.startswith("Great question") for event in events
+    assert any(isinstance(event, AnswerProvisional) for event in events)
+    assert all(not event.text.startswith("Great question") for event in events
                if isinstance(event, AnswerProvisional))
     assert "".join(event.text for event in events if isinstance(event, AnswerDelta)).startswith("Inertia")
 
 
-async def test_error_retracts_unverified_preview() -> None:
+async def test_error_keeps_checked_partial_answer() -> None:
     reply = "Inertia is the tendency of an object to keep doing what it is already doing until a force acts."
     tutor = Tutor(chat=FakeChatModel(reply, fail_after_words=12))
     turn = replace(await tutor.start("What is inertia?"), allow_provisional=True)
@@ -179,14 +190,16 @@ async def test_error_retracts_unverified_preview() -> None:
         async for event in tutor.service.run(turn):
             events.append(event)
     assert any(isinstance(event, AnswerProvisional) for event in events)
-    assert [event.reason for event in events if isinstance(event, AnswerRetract)] == ["error"]
-    assert turn.past.answer is None
+    assert not [event for event in events if isinstance(event, AnswerRetract)]
+    checked = "".join(event.text for event in events if isinstance(event, AnswerDelta))
+    assert checked and reply.startswith(checked)
+    assert turn.past.answer == checked
 
 
-async def test_removed_entire_answer_retracts_preview() -> None:
+async def test_removed_entire_practice_answer_is_not_previewed() -> None:
     events = await run_chunks(["Practice question: Why do moving objects continue to move?"])
-    assert any(isinstance(event, AnswerProvisional) for event in events)
-    assert [event.reason for event in events if isinstance(event, AnswerRetract)] == ["dropped"]
+    assert not any(isinstance(event, AnswerProvisional) for event in events)
+    assert not any(isinstance(event, AnswerRetract) for event in events)
 
 
 async def test_stream_without_completion_retracts_preview() -> None:

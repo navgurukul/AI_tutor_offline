@@ -1581,9 +1581,11 @@ components:
     AnswerProvisionalEvent:
       type: object
       description: >-
-        Cumulative, unchecked raw model text through the first clause or word limit. Display
-        only newly added words, without speech or screen-reader output. The answer.delta events
-        contain the complete verified text, which replaces any differing preview.
+        Cumulative text after support-marker, opener, label and practice filtering, but before
+        closing and guideline checks. Preview stops at ".", ",", ";", "?", "!", "।", a
+        newline, or 20 words. Display only newly added words, without speech or screen-reader
+        output. The answer.delta events contain the complete verified text, which replaces
+        any differing preview.
       required: [text]
       properties:
         text: { type: string }

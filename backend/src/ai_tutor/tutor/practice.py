@@ -240,9 +240,6 @@ class PracticeFilter:
     through without an answer it gave away after it ("(Short answer: at rest)"), or dropped.
     Everything else streams as it comes, except a possible marker at the end."""
 
-    # The existing raw preview still uses this until it reads filtered text instead.
-    _LOOKBEHIND = 40
-
     def __init__(
         self, *, cut: bool = True, about: frozenset[str] = frozenset(),
         previous: str | None = None, repeat_offer: str | None = None,

@@ -243,9 +243,8 @@ def test_provisional_events_are_opt_in_and_verified_deltas_stay_complete(
     )
     events = parse_events(response.text)
 
-    assert [data["text"] for _, name, data in events if name == "answer.provisional"] == [
-        "Inertia is the tendency"
-    ]
+    previews = [data["text"] for _, name, data in events if name == "answer.provisional"]
+    assert previews and all(reply.startswith(text.rstrip()) for text in previews)
     assert "".join(data["text"] for _, name, data in events if name == "answer.delta") == reply
     old_events = parse_events(ask(client, profile_id, session_id, QUESTION).text)
     assert not any(name.startswith("answer.provisional") for _, name, _ in old_events)

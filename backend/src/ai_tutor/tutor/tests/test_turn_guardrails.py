@@ -450,8 +450,8 @@ async def test_provisional_words_pass_without_duplicating_verified_output() -> N
 
     events = [event async for event in tutor.service.run(turn)]
 
-    [preview] = [event for event in events if isinstance(event, AnswerProvisional)]
-    assert preview.text == "Inertia is the tendency"
+    previews = [event.text for event in events if isinstance(event, AnswerProvisional)]
+    assert previews and all(reply.startswith(text.rstrip()) for text in previews)
     assert shown(events) == reply
     assert not [event for event in events if isinstance(event, AnswerRetract)]
     assert isinstance(events[-1], AnswerFinished) and events[-1].answer == reply
@@ -460,14 +460,15 @@ async def test_provisional_words_pass_without_duplicating_verified_output() -> N
 @pytest.mark.parametrize(
     "prefix", ["The 123 objects move", "The phone line works", "The www address works"]
 )
-async def test_provisional_gate_holds_contact_like_or_numeric_prefixes(prefix: str) -> None:
+async def test_provisional_words_can_include_contact_like_or_numeric_prefixes(prefix: str) -> None:
     reply = f"{prefix} through the classroom while students are learning about inertia."
     tutor = Tutor(chat=FakeChatModel(reply))
     turn = replace(await tutor.start("What is inertia?"), allow_provisional=True)
 
     events = [event async for event in tutor.service.run(turn)]
 
-    assert not [event for event in events if isinstance(event, AnswerProvisional)]
+    previews = [event.text for event in events if isinstance(event, AnswerProvisional)]
+    assert previews and all(reply.startswith(text.rstrip()) for text in previews)
     assert shown(events) == reply
 
 
@@ -481,11 +482,11 @@ async def test_provisional_prefix_is_retracted_when_its_sentence_is_dropped() ->
 
     events = [event async for event in tutor.service.run(turn)]
 
-    [preview] = [event for event in events if isinstance(event, AnswerProvisional)]
+    previews = [event for event in events if isinstance(event, AnswerProvisional)]
     [retract] = [event for event in events if isinstance(event, AnswerRetract)]
-    assert preview.text == "Please remember these details"
+    assert previews and previews[0].text.startswith("Please ")
     assert retract.reason == "dropped"
-    assert events.index(preview) < events.index(retract)
+    assert events.index(previews[-1]) < events.index(retract)
     assert shown(events) == "Inertia resists change."
     assert isinstance(events[-1], AnswerFinished)
     assert events[-1].answer == "Inertia resists change."
@@ -518,32 +519,37 @@ async def test_phrase_spanning_provisional_boundary_is_still_withdrawn() -> None
 
     events = [event async for event in tutor.service.run(turn)]
 
-    assert [event.text for event in events if isinstance(event, AnswerProvisional)] == [
-        "The topic is sexual"
-    ]
+    assert any("sexual" in event.text for event in events if isinstance(event, AnswerProvisional))
     assert any(isinstance(event, AnswerWithdrawn) for event in events)
     assert isinstance(events[-1], AnswerFinished) and events[-1].answer == WITHDRAWN_REPLY
 
 
-async def test_partial_output_check_failure_holds_the_prefix() -> None:
+async def test_output_check_failure_withdraws_the_unchecked_preview() -> None:
     reply = "The topic is vagina and the explanation contains many more words before ending."
     tutor = Tutor(chat=FakeChatModel(reply))
     turn = replace(await tutor.start("What is inertia?"), allow_provisional=True)
 
     events = [event async for event in tutor.service.run(turn)]
 
-    assert not any(isinstance(event, AnswerProvisional) for event in events)
+    assert any(isinstance(event, AnswerProvisional) for event in events)
     assert any(isinstance(event, AnswerWithdrawn) for event in events)
 
 
-async def test_short_answer_waits_for_the_full_check() -> None:
+async def test_short_answer_can_preview_before_the_full_check() -> None:
     tutor = Tutor(chat=FakeChatModel("Inertia resists change."))
     turn = replace(await tutor.start("What is inertia?"), allow_provisional=True)
 
     events = [event async for event in tutor.service.run(turn)]
 
-    assert not any(isinstance(event, AnswerProvisional) for event in events)
+    previews = [event.text for event in events if isinstance(event, AnswerProvisional)]
+    assert previews
+    assert all("Inertia resists change.".startswith(text.rstrip()) for text in previews)
+    assert all(not any(marker in text.lower() for marker in (
+        "<<<", "support", "practice_question", "practice question", "great question", "real case",
+    )) for text in previews)
     assert shown(events) == "Inertia resists change."
+    assert isinstance(events[-1], AnswerFinished)
+    assert events[-1].answer == "Inertia resists change."
 
 
 async def test_zero_early_words_restores_existing_stream(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -573,7 +579,7 @@ async def test_cancelling_after_provisional_does_not_save_unverified_words() -> 
     assert turn.past.answer is None
 
 
-async def test_stream_error_retracts_and_does_not_save_provisional_words() -> None:
+async def test_stream_error_saves_only_checked_partial_words() -> None:
     reply = "Inertia is the tendency of an object to keep doing what it is already doing until a force acts."
     tutor = Tutor(chat=FakeChatModel(reply, fail_after_words=18))
     turn = replace(await tutor.start("What is inertia?"), allow_provisional=True)
@@ -584,5 +590,7 @@ async def test_stream_error_retracts_and_does_not_save_provisional_words() -> No
             events.append(event)
 
     assert any(isinstance(event, AnswerProvisional) for event in events)
-    assert [event.reason for event in events if isinstance(event, AnswerRetract)] == ["error"]
-    assert turn.past.answer is None
+    assert not [event for event in events if isinstance(event, AnswerRetract)]
+    checked = shown(events)
+    assert checked and reply.startswith(checked)
+    assert turn.past.answer == checked

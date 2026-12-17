@@ -209,10 +209,17 @@ Add, all in code:
 ### 4.4 L4 · The output filter (laptop, code, both models)
 
 It holds the current sentence until it ends and checks it before normal streaming and speech.
-For lower text latency, up to four complete initial words may be displayed after a partial check
-and a conservative gate. They remain hidden from speech and screen readers until the full
-segment passes. A later match can retract them, but cannot undo their brief visual exposure.
-`EARLY_RELEASE_WORDS = 0` disables this preview.
+For lower text latency, an opted-in client may visually preview up to 20 complete words after
+the support-marker, opener, label and practice filters, but before the closing and output checks.
+Only a suffix that could still become an existing practice heading or app marker (including a
+bare app object or its preceding code fence) is held back. The preview stops at `.`, `,`, `;`,
+`?`, `!`, `।`, or a newline, and `EARLY_RELEASE_WORDS = 0` disables it.
+
+Previews are hidden from speech and screen readers until checked. They can still briefly show
+content the output filter later drops or withdraws, including a blocked phrase or contact detail
+whose first words occur in the preview. A drop or error retracts an unverified preview when no
+checked text replaces it; a withdrawal replaces the answer. Retractions, checked-preview
+differences and withdrawals are logged with reason codes and character counts, never answer text.
 `turn.filter_timing` logs each filter's processing time and, for streaming filters, the elapsed
 time from its first input to its first output. It does not include question or answer text.
 

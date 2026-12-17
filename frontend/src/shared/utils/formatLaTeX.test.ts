@@ -22,8 +22,9 @@ describe('formatLaTeXDelimiters', () => {
 
   it('preserves numeric-first formulas rather than formatting them as currency', () => {
     for (const input of [
+      '$0.5$', '$12.50$', '$45°$',
       '$2ab$', '$2xy = 6$', '$2\\pi r$', '$10^{-7}$', '$100 \\Omega$', '$2(a+b)$',
-      '$45°$', '$2\\lambda = 1$', '$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$',
+      '$2\\lambda = 1$', '$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$',
     ]) {
       expect(formatLaTeXDelimiters(input)).toBe(input);
     }
@@ -55,6 +56,42 @@ describe('formatLaTeXDelimiters', () => {
       .toBe('20 dollars, but 5 dollars was refunded');
     expect(formatLaTeXDelimiters('It costs $5, and the formula is $E = mc^2$.'))
       .toBe('It costs 5 dollars, and the formula is $E = mc^2$.');
+  });
+
+  it('does not pair a price with a later bracketed variable formula', () => {
+    expect(formatLaTeXDelimiters('Original Price: $40\nNew Price ($N$)'))
+      .toBe('Original Price: 40 dollars\nNew Price ($N$)');
+    expect(formatLaTeXDelimiters('Original Price: $50\nNew Price ($N$)'))
+      .toBe('Original Price: 50 dollars\nNew Price ($N$)');
+  });
+
+  it('formats price ranges without swallowing a following formula', () => {
+    expect(formatLaTeXDelimiters('Range $5-$10; the formula is $v^2$.'))
+      .toBe('Range 5 dollars-10 dollars; the formula is $v^2$.');
+  });
+
+  it.each(['×', '÷', '−'])('treats a trailing %s as an unfinished expression', (operator) => {
+    const input = `Book Price: $40 New Price ${operator}$N$`;
+    expect(formatLaTeXDelimiters(input)).toBe(`Book Price: 40 dollars New Price ${operator}$N$`);
+  });
+
+  it.each([':', ',', '–', '—', '<', '>', '"', "'", ';', '.', '?', '!']) (
+    'does not pair a price with a later variable after %s',
+    (punctuation) => {
+      const input = `New Price $40 New Price${punctuation}$N$`;
+      expect(formatLaTeXDelimiters(input)).toBe(
+        `New Price 40 dollars New Price${punctuation}$N$`,
+      );
+    },
+  );
+
+  it.each(['.', ',', ':', ';', '!', '?'])('preserves formula operands before %s outside math', (punctuation) => {
+    const input = `$x^2$${punctuation} The result is $y$`;
+    expect(formatLaTeXDelimiters(input)).toBe(input);
+  });
+
+  it.each(['$n!$', '$5!$', '$2ab!$'])('preserves factorial formulas: %s', (formula) => {
+    expect(formatLaTeXDelimiters(formula)).toBe(formula);
   });
 
   it('converts currency amounts while keeping the following math expression intact', () => {

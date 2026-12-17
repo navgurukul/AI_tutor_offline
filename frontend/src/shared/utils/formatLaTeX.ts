@@ -24,6 +24,10 @@ export function formatLaTeXDelimiters(text: string): string {
   );
 }
 
+const FORMULA_CLOSING_CONTENT = new RegExp(
+  String.raw`[^\s[({=+\-*\/^−×÷–—<>≤≥:"',.;!?]$`,
+);
+
 /** Converts currency amounts in prose before Markdown's dollar-math parser sees them. */
 function formatDollarAmounts(text: string): string {
   const amountPattern = /\$(\d+(?:,\d{3})*(?:\.\d+)?)/g;
@@ -31,17 +35,20 @@ function formatDollarAmounts(text: string): string {
     const afterAmount = source.slice(offset + match.length);
     if (afterAmount.startsWith('$')) return match;
 
+    const beforeAmount = source.slice(0, offset);
+    if (/\$\d+(?:,\d{3})*(?:\.\d+)?-$/.test(beforeAmount)) {
+      return currencyWords(amount);
+    }
+
     const nextDollar = afterAmount.indexOf('$');
     if (nextDollar >= 0) {
-      const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
-      const closesFormula = /\S$/.test(between);
-      if (closesFormula) return match;
-
       const afterNextDollar = afterAmount.slice(nextDollar + 1);
       // A new numeric amount starts a currency item, rather than closing math.
       if (/^\d/.test(afterNextDollar)) return currencyWords(amount);
 
-      if (!containsOrdinaryMathProse(between)) return match;
+      const between = `${amount}${afterAmount.slice(0, nextDollar)}`.replace(/\*\*|__|`/g, '');
+      const closesFormula = FORMULA_CLOSING_CONTENT.test(between);
+      if (closesFormula || !containsOrdinaryMathProse(between)) return match;
     }
 
     return currencyWords(amount);

@@ -601,6 +601,257 @@ def test_issue_122_genuine_currency_remains_currency(source: str, expected: str)
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        (
+            "Original Price: $40\nNew Price ($N$)",
+            "Original Price: forty dollars New Price (N)",
+        ),
+        (
+            "Original Price: $50\nNew Price ($N$)",
+            "Original Price: fifty dollars New Price (N)",
+        ),
+        (
+            "Original Price: $50\nNew Price ($M$)",
+            "Original Price: fifty dollars New Price (M)",
+        ),
+    ],
+)
+def test_prices_before_bracketed_variables_are_spoken_naturally(
+    source: str, expected: str
+) -> None:
+    spoken = normalize_speech_text(source)
+    assert spoken == expected
+    assert "N e w" not in spoken
+    assert "dollars" in spoken
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "$20 ($5 less than before)",
+            "twenty dollars (five dollars less than before)",
+        ),
+        ("$5+$10", "five dollars plus ten dollars"),
+        ("$5 + $10.", "five dollars plus ten dollars."),
+        (
+            "$5-$10; the formula is $v^2$.",
+            "five dollars minus ten dollars; the formula is v squared.",
+        ),
+        ("$5 − $10", "five dollars minus ten dollars"),
+        (
+            "Original Price ($P$): $40; New Price ($N$): $50",
+            "Original Price (P): forty dollars; New Price (N): fifty dollars",
+        ),
+    ],
+)
+def test_currency_amounts_around_operators_and_bracketed_variables(
+    source: str, expected: str
+) -> None:
+    spoken = normalize_speech_text(source)
+    assert spoken == expected
+    assert "O r i g i n a l" not in spoken
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$5-10$", "five minus ten"),
+        ("$5 − 10$", "five minus ten"),
+        ("5 − 2", "five minus two"),
+        ("$v^2 − 2v$", "v squared minus two v"),
+    ],
+)
+def test_subtraction_without_two_currency_markers_remains_mathematical(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("punctuation",),
+    [(":",), (",",), ("–",), ("—",), ("<",), (">",), ('"',), ("'",), (";",), (".",), ("?",), ("!",)],
+)
+def test_currency_before_punctuation_and_bracketed_variable_stays_currency(
+    punctuation: str,
+) -> None:
+    source = f"New Price $40 New Price{punctuation}$N$"
+    assert normalize_speech_text(source) == (
+        f"New Price forty dollars New Price{punctuation}N"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$n!$", "n !"),
+        ("$5!$", "five !"),
+        ("$5 n!$", "five n !"),
+        ("$5ab!$", "five a b !"),
+        ("$5 + n!$", "five plus n !"),
+    ],
+)
+def test_factorial_formulas_are_not_converted_to_currency(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$x^2$+$y$", "x squared plus y"),
+        ("$x^2$ − $y$", "x squared minus y"),
+        ("$x^2$×$y$", "x squared times y"),
+        ("$x^2$÷$y$", "x squared divided by y"),
+    ],
+)
+def test_operators_between_separately_delimited_math_are_spoken(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "operator_symbol", "operator_word"),
+    [
+        ("$x^2$+$y$", "+", "plus"),
+        ("$x^2$ + $y$", "+", "plus"),
+        ("$x^2$-$y$", "-", "minus"),
+        ("$x^2$×$y$", "×", "times"),
+    ],
+)
+def test_speech_segments_match_spoken_operators_between_math_spans(
+    source: str, operator_symbol: str, operator_word: str
+) -> None:
+    segments = normalize_speech_segments(source)
+    assert [segment["kind"] for segment in segments] == ["formula", "text", "formula"]
+    assert segments[1] == {
+        "kind": "text",
+        "visible": operator_symbol,
+        "spoken": operator_word,
+    }
+    assert " ".join(segment["spoken"] for segment in segments) == normalize_speech_text(source)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$5+$10", "five dollars plus ten dollars"),
+        ("$5-$10", "five dollars minus ten dollars"),
+        ("$5 − $10", "five dollars minus ten dollars"),
+        ("$5 × $10", "five dollars times ten dollars"),
+        ("$5 ÷ $10", "five dollars divided by ten dollars"),
+    ],
+)
+def test_currency_pair_speech_segments_match_normalized_audio(
+    source: str, expected: str
+) -> None:
+    segments = normalize_speech_segments(source)
+    assert " ".join(segment["spoken"] for segment in segments) == expected
+    assert normalize_speech_text(source) == expected
+
+
+def test_ordinary_prose_between_math_spans_is_not_mapped_as_an_operator() -> None:
+    segments = normalize_speech_segments("$x^2$ because of $y$")
+    assert segments[1] == {"kind": "text", "visible": "because of", "spoken": "because of"}
+
+
+@pytest.mark.parametrize(
+    ("source", "spoken", "segments"),
+    [
+        (
+            "New Price $40 New Price!$N$",
+            "New Price forty dollars New Price!N",
+            [
+                {"kind": "text", "visible": "New Price", "spoken": "New Price"},
+                {"kind": "text", "visible": "$40", "spoken": "forty dollars"},
+                {"kind": "text", "visible": "New Price!", "spoken": "New Price!"},
+                {"kind": "formula", "visible": "$N$", "spoken": "N"},
+            ],
+        ),
+        (
+            "New Price $40 New Price—$N$",
+            "New Price forty dollars New Price—N",
+            [
+                {"kind": "text", "visible": "New Price", "spoken": "New Price"},
+                {"kind": "text", "visible": "$40", "spoken": "forty dollars"},
+                {"kind": "text", "visible": "New Price—", "spoken": "New Price—"},
+                {"kind": "formula", "visible": "$N$", "spoken": "N"},
+            ],
+        ),
+        (
+            "New Price $40 New Price:$N$",
+            "New Price forty dollars New Price:N",
+            [
+                {"kind": "text", "visible": "New Price", "spoken": "New Price"},
+                {"kind": "text", "visible": "$40", "spoken": "forty dollars"},
+                {"kind": "text", "visible": "New Price:", "spoken": "New Price:"},
+                {"kind": "formula", "visible": "$N$", "spoken": "N"},
+            ],
+        ),
+        (
+            "$20 ($5 less than before)",
+            "twenty dollars (five dollars less than before)",
+            [
+                {"kind": "text", "visible": "$20", "spoken": "twenty dollars"},
+                {"kind": "text", "visible": "(", "spoken": "("},
+                {"kind": "text", "visible": "$5", "spoken": "five dollars"},
+                {"kind": "text", "visible": "less than before)", "spoken": "less than before)"},
+            ],
+        ),
+        (
+            "Original Price ($P$): $40; New Price ($N$): $50",
+            "Original Price (P): forty dollars; New Price (N): fifty dollars",
+            [
+                {"kind": "text", "visible": "Original Price (", "spoken": "Original Price ("},
+                {"kind": "formula", "visible": "$P$", "spoken": "P"},
+                {"kind": "text", "visible": "):", "spoken": "):"},
+                {"kind": "text", "visible": "$40", "spoken": "forty dollars"},
+                {"kind": "text", "visible": "; New Price (", "spoken": "; New Price ("},
+                {"kind": "formula", "visible": "$N$", "spoken": "N"},
+                {"kind": "text", "visible": "):", "spoken": "):"},
+                {"kind": "text", "visible": "$50", "spoken": "fifty dollars"},
+            ],
+        ),
+        (
+            "$x^2$+$y$",
+            "x squared plus y",
+            [
+                {"kind": "formula", "visible": "$x^2$", "spoken": "x squared"},
+                {"kind": "text", "visible": "+", "spoken": "plus"},
+                {"kind": "formula", "visible": "$y$", "spoken": "y"},
+            ],
+        ),
+        (
+            "$5+$10",
+            "five dollars plus ten dollars",
+            [
+                {"kind": "text", "visible": "$5", "spoken": "five dollars"},
+                {"kind": "text", "visible": "+", "spoken": "plus"},
+                {"kind": "text", "visible": "$10", "spoken": "ten dollars"},
+            ],
+        ),
+        (
+            "The formula $x^2$ explains the result and $y$ follows.",
+            "The formula x squared explains the result and y follows.",
+            [
+                {"kind": "text", "visible": "The formula", "spoken": "The formula"},
+                {"kind": "formula", "visible": "$x^2$", "spoken": "x squared"},
+                {"kind": "text", "visible": "explains the result and", "spoken": "explains the result and"},
+                {"kind": "formula", "visible": "$y$", "spoken": "y"},
+                {"kind": "text", "visible": "follows.", "spoken": "follows."},
+            ],
+        ),
+    ],
+)
+def test_issue_122_exact_segment_boundaries(
+    source: str, spoken: str, segments: list[dict[str, str]]
+) -> None:
+    assert normalize_speech_text(source) == spoken
+    assert normalize_speech_segments(source) == segments
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
         (r"$KE = 1/2 m v^2$", "K E equals one divided by two m v squared"),
         (r"$F = 2 m a$", "F equals two m a"),
         (r"$y = 2x + 3 h$", "y equals two x plus three h"),

@@ -16,6 +16,7 @@ from ai_tutor.api.main import create_app
 from ai_tutor.speech import AudioClip, TextChunker, TtsService
 from ai_tutor.speech.providers.piper import PiperConfig, PiperProvider
 from ai_tutor.speech.testing.fakes import FakeTextToSpeech
+from ai_tutor.speech.tts import normalize_speech_segments
 
 
 NEWTON_RESPONSE = (
@@ -232,6 +233,39 @@ def test_tts_audio_input_and_segment_metadata_match_for_math_and_currency(
     assert provider.calls == [(expected, None)]
     segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
     assert [segment["spoken"] for segment in segments] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("New Price $40 New Price!$N$", "New Price forty dollars New Price!N"),
+        ("New Price $40 New Price—$N$", "New Price forty dollars New Price—N"),
+        ("New Price $40 New Price:$N$", "New Price forty dollars New Price:N"),
+        ("$20 ($5 less than before)", "twenty dollars (five dollars less than before)"),
+        (
+            "Original Price ($P$): $40; New Price ($N$): $50",
+            "Original Price (P): forty dollars; New Price (N): fifty dollars",
+        ),
+        ("$x^2$+$y$", "x squared plus y"),
+        ("$5+$10", "five dollars plus ten dollars"),
+        (
+            "The formula $x^2$ explains the result and $y$ follows.",
+            "The formula x squared explains the result and y follows.",
+        ),
+    ],
+)
+def test_issue_122_tts_endpoint_audio_and_segments_match(
+    source: str, expected: str
+) -> None:
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post("/api/v1/speech/tts", json={"text": source})
+
+    assert response.status_code == 200
+    assert provider.calls == [(expected, None)]
+    segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
+    assert segments == normalize_speech_segments(source)
 
 
 def test_fenced_math_tts_api_passes_formula_to_provider_and_metadata() -> None:

@@ -5,6 +5,7 @@ import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
 import type { PracticeHistory, Problem, Session, Source, SupportCard, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
+import { activeChatStorageKey, readStoredChatId, writeStoredChatId } from './activeChatStorage';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
@@ -18,33 +19,7 @@ const NEW_CHAT = '';
 
 const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
 
-export function activeChatStorageKey(profileId: string): string {
-  return `ai_tutor_active_chat_${profileId}`;
-}
-
-export function readStoredChatId(profileId: string): string | null {
-  try {
-    return typeof localStorage !== 'undefined'
-      ? localStorage.getItem(activeChatStorageKey(profileId))
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeStoredChatId(profileId: string, chatId: string | null): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    const key = activeChatStorageKey(profileId);
-    if (chatId) {
-      localStorage.setItem(key, chatId);
-    } else {
-      localStorage.removeItem(key);
-    }
-  } catch {
-    // Ignore storage failures (e.g., private browsing quota or non-browser tests).
-  }
-}
+export { activeChatStorageKey, readStoredChatId, writeStoredChatId };
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;

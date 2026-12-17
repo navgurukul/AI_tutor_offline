@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { writeStoredChatId } from '../chat/activeChatStorage';
 import { createProfile, fetchProfiles, patchProfile, saveAboutMe, toUserProfile } from './profileApi';
 import type { Profile, ProfileUpdate } from '../../api/types';
 import type { AboutMeInput, CreateProfileInput, UserProfile } from './profileTypes';
@@ -129,6 +130,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   };
 
   const removeProfile = (profileId: string) => {
+    writeStoredChatId(profileId, null); // its saved open chat goes with it (review of #55)
     setProfiles((prev) => prev.filter((p) => p.id !== profileId));
     if (activeProfile?.id === profileId) setActiveProfile(null);
   };

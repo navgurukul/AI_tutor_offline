@@ -143,6 +143,8 @@ def test_newton_response_preserves_markdown_sections_entities_and_speaks_arrow_e
         ("100÷10=10", "one hundred divided by ten equals ten"),
         ("5/4", "five divided by four"),
         ("$100", "one hundred dollars"),
+        ("$1", "one dollar"),
+        ("$1.50", "one dollar and fifty cents"),
         ("$100÷10=10", "one hundred divided by ten equals ten"),
         ("$100÷10=10$", "one hundred divided by ten equals ten"),
         ("6×6=36", "six times six equals thirty-six"),
@@ -284,7 +286,7 @@ def test_malformed_math_does_not_abort_tts_request(source: str) -> None:
         (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
         ("$5", "five dollars"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
         (
             r"Derive this formula: $F_c = \frac{m(\omega r)^2}{r} = m\omega^2r$",
             (
@@ -340,7 +342,7 @@ def test_bare_arrow_equation_is_spoken_without_rewriting_prose_identifiers() -> 
 def test_dollar_signs_in_ordinary_prose_are_preserved() -> None:
     source = "The price is $12.50, not $20!"
     assert normalize_speech_text(source) == (
-        "The price is twelve point five zero dollars, not twenty dollars!"
+        "The price is twelve dollars and fifty cents, not twenty dollars!"
     )
 
 
@@ -399,7 +401,38 @@ from ai_tutor.speech.testing.fakes import FakeTextToSpeech
         ("$50+25=75$", "fifty plus twenty-five equals seventy-five"),
         ("$x^2+5x+6$", "x squared plus five x plus six"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
+        ("It costs $12.50.", "It costs twelve dollars and fifty cents."),
+        ("It costs $5 and $10 more.", "It costs five dollars and ten dollars more."),
+        ("It costs $5 + tax, and $10 for shipping.", "It costs five dollars + tax, and ten dollars for shipping."),
+        ("It costs `$5 and $10 more.", "It costs five dollars and ten dollars more."),
+        ("$20 \\text{ m/s}$", "twenty meters per second"),
+        ("$30^\\circ$", "thirty degrees"),
+        ("$0.5$", "zero point five"),
+        ("$1.5$", "one point five"),
+        ("$\\frac{1}{2g}$", "one divided by two g"),
+        ("$h = \\frac{u_y^2}{2g}$", "h equals u subscript y squared divided by two g"),
+        ("$2 \\pi r$", "two pi r"),
+        ("$10^{-7}$", "ten to the power of minus seven"),
+        ("$100 \\Omega$", "one hundred Omega"),
+        ("$2(a+b)$", "two ( a plus b )"),
+        ("$45°$", "forty-five degrees"),
+        ("$2\\lambda = 1$", "two lambda equals one"),
+        ("$100 \\Omega$ and the current is 2 A.", "one hundred Omega and the current is two amperes."),
+        ("$\\text{N}_2$", "N subscript two"),
+        ("$F_{\\text{N}}$", "F subscript N"),
+        ("$I_\\text{A}$", "I subscript A"),
+        ("$2 \\, \\text{kg}$", "two kilograms"),
+        ("$9.8 \\, \\text{m/s}^2$", "nine point eight meters per second squared"),
+        ("$1\\,\\mathrm{kg}$", "one kilogram"),
+        ("$F = 10 N$", "F equals ten newtons"),
+        ("$v = 20 m/s$", "v equals twenty meters per second"),
+        ("\\(20 \\text{ m/s}\\)", "twenty meters per second"),
+        ("\\[20 \\text{ m/s}\\]", "twenty meters per second"),
+        (
+            "The speed is $20 \\text{ m/s}$ and 5 m/s outside formulas.",
+            "The speed is twenty meters per second and five meters per second outside formulas.",
+        ),
         ("₹100", "one hundred rupees"),
     ],
 )
@@ -423,7 +456,7 @@ def test_math_dollar_delimiters_and_currency_reach_provider_correctly(
         (r"$$5 \times 4 = 20$$", "five times four equals twenty"),
         ("$5", "five dollars"),
         ("$100", "one hundred dollars"),
-        ("$12.50", "twelve point five zero dollars"),
+        ("$12.50", "twelve dollars and fifty cents"),
     ],
 )
 def test_math_currency_metadata_matches_audio_normalization(source: str, expected: str) -> None:
@@ -495,7 +528,7 @@ def test_service_returns_short_silence_for_emoji_only_input() -> None:
         ("Use `x = 2`:\n```python\nprint(x)\n```", "Use x = two: print(x)"),
         (
             "It costs $12.50; solve $x + 2 * 3 = 5$.",
-            "It costs twelve point five zero dollars; solve x plus two times three equals five.",
+            "It costs twelve dollars and fifty cents; solve x plus two times three equals five.",
         ),
         ("(Hello, world!) That's ordinary English.", "(Hello, world!) That's ordinary English."),
         ("", ""),
@@ -528,6 +561,50 @@ def test_service_passes_normalized_text_to_provider() -> None:
 )
 def test_math_and_currency_normalization(source: str, expected: str) -> None:
     assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$KE = 1/2 m v^2$", "K E equals one divided by two m v squared"),
+        (r"$F = 2 m a$", "F equals two m a"),
+        (r"$y = 2x + 3 h$", "y equals two x plus three h"),
+        (r"$s = 5 t + 2 t^2$", "s equals five t plus two t squared"),
+    ],
+)
+def test_formula_variables_are_not_spoken_as_spaced_units(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"$p = 2 m u$", "p equals two m u"),
+        (r"$E = 2 m c^2$", "E equals two m c squared"),
+        (r"$W = 5 m g h$", "W equals five m g h"),
+        (r"$F = 2 m g$", "F equals two m g"),
+        (r"$d = 3 s t$", "d equals three s t"),
+        (r"$5 m/s$", "five meters per second"),
+        (r"$2 m$", "two meters"),
+        (r"$2 kg m/s$", "two kilograms meters per second"),
+    ],
+)
+def test_spaced_variables_do_not_become_units_and_legitimate_units_remain(
+    source: str, expected: str
+) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+def test_units_and_variables_can_appear_in_the_same_formula() -> None:
+    assert normalize_speech_text(r"$x = 2 m/s + 3 t$") == (
+        "x equals two meters per second plus three t"
+    )
+
+
+def test_currency_followed_by_formula_is_spoken_in_order() -> None:
+    assert normalize_speech_text("It costs $5, and the formula is $E = mc^2$.") == (
+        "It costs five dollars, and the formula is E equals m c squared."
+    )
 
 
 def test_calculation_steps_and_explanations_have_sentence_pauses() -> None:
@@ -970,7 +1047,7 @@ def test_normalizer_preserves_math_currency_and_text_presentation_marks() -> Non
 
     assert normalize_speech_text(source) == (
         "© two thousand twenty-five Example™; x less than or equal to three, "
-        "two times four equals eight; cost is twelve point five zero dollars or five rupees."
+        "two times four equals eight; cost is twelve dollars and fifty cents or five rupees."
     )
     assert normalize_speech_text("© ® ™ ©️ ®️ ™️") == "© ® ™"
 

@@ -79,6 +79,42 @@ def test_revision_requests(message: str) -> None:
         "Check my understanding of refraction",
         "Can you check my knowledge of light?",
         "Check if I understood",
+        # Issue #105: "correctly" after "understood", a topic list, a hyphenated word.
+        "Check if I understood correctly.",
+        "Check if I have understood properly?",
+        "Check if I understood well",
+        "Check if I understood right",
+        "Test my understanding of acids, bases and salts",
+        "Can you test my understanding of refraction, reflection and dispersion?",
+        "Test my understanding of non-renewable sources of energy",
+        "Test my understanding of light, please",
+        "Test my knowledge, I have exams tomorrow",
+        "Why don't you quiz me on light?",
+        # Review of #109: dev's requests that #105 stopped counting.
+        "Why not quiz me on light?",
+        "When you are free, quiz me on light",
+        "Who can quiz me on electricity?",
+        "When will you quiz me?",
+        "Quiz us on light",
+        "Can you quiz us on electricity?",
+        "Test my understanding of refraction, reflection, and dispersion",
+        "Test my understanding of light, is that ok?",
+        "Test my understanding of mitosis, meiosis, and cell division",
+        "Test my understanding of light, thanks",
+        "Test my knowledge, because I have exams tomorrow",
+        # Review of #109: "so" or "as" about the student, or in "as well as" and "such as".
+        "Quiz me on light as I have exams tomorrow",
+        "Test me on refraction so that I can revise",
+        "Quiz me on acids as well as bases",
+        "Quiz me on metals such as iron and copper",
+        # Review of #109: "so" or "as" with something other than the topic is no claim.
+        "Quiz me as many times as you can",
+        "Quiz me on atoms as the exam is tomorrow",
+        "Quiz me on motion so the exam is easy",
+        "Test me on plants as they are in the syllabus",
+        "Quiz me on light as it was taught today",
+        "Test my understanding of light so I can revise",
+        "Quiz me on lenses so that lenses make sense to me",
         "Check how much I know about light",
         "Examine me on refraction",
         "Test me for my exams",
@@ -118,6 +154,28 @@ def test_quiz_requests(message: str) -> None:
         "Provide answers to the questions",
         "I have a question about light",
         "Why do scientists ask questions?",
+        # Review of #104: about tests, or a claim to check.
+        "Why do teachers test us so often?",
+        "Why does the teacher test us every week?",
+        "Test us on light",
+        "Can you check if I know the formula for power is P = VI?",
+        "Check if I understood correctly, light bends towards the normal?",
+        "Test my understanding of light - is it a wave?",
+        # Review of #109: a claim after the topic and a comma.
+        "Check if I understood refraction, light bends towards the normal in glass?",
+        "Test my understanding of refraction, is the image virtual?",
+        "Check my understanding of lenses, a concave lens always forms a virtual image?",
+        "Check my understanding of light, it travels faster in glass than in air?",
+        "Test my understanding of refraction, so light bends towards the normal?",
+        "Check my understanding of light, as light bends in glass it slows down?",
+        "Test my understanding of light, okay so is the image virtual?",
+        "Test my understanding of acids, bases and salts, is the image virtual?",
+        # Review of #109: a claim after "so" or "as", after "quiz me on" too, comma or not.
+        "Quiz me on atoms, so atoms are indivisible",
+        "Quiz me on light, okay so does light bend in glass?",
+        "Test my understanding of atoms as atoms are indivisible",
+        "Test me on lenses as a concave lens always forms a virtual image",
+        "Quiz me on atoms, so atoms divide",
         # Issue #98: a question that says "check me" is answered.
         "Check me if I am wrong, light bends towards the normal?",
         "How do I check myself for anaemia?",
@@ -351,8 +409,18 @@ def test_a_request_naming_a_topic_is_not_more_of_the_same(message: str) -> None:
 
 @pytest.mark.parametrize(
     "message",
-    ["Why?", "Heavier objects have less inertia, right?",
-     "What are the factors that affect evaporation?", "Is it friction?"],
+    [
+        "Why?",
+        "Heavier objects have less inertia, right?",
+        "What are the factors that affect evaporation?",
+        "Is it friction?",
+        "And what do we mean by a magnetic Moment?",
+        "So, why does that happen?",
+        "But is it friction?",
+        "Then how does it work?",
+        "Ok, can you explain?",
+        "Okay, what is inertia?",
+    ],
 )
 def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
     from ai_tutor.tutor.interactions import is_question
@@ -360,7 +428,10 @@ def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
     assert is_question(message)
 
 
-@pytest.mark.parametrize("message", ["a cricket ball?", "because of weight", "no"])
+@pytest.mark.parametrize(
+    "message",
+    ["a cricket ball?", "And a cricket ball?", "So?", "Android what?", "because of weight", "no"],
+)
 def test_a_tentative_answer_is_not_a_question(message: str) -> None:
     from ai_tutor.tutor.interactions import is_question
 
@@ -383,6 +454,25 @@ async def test_after_a_practice_question_a_question_is_still_a_question() -> Non
     assert [r.interaction for r in tutor.log.records] == [
         "learning_practice", "learning_practice", "follow_up",
     ]
+
+
+async def test_connector_prefixed_question_after_practice_question_is_a_new_question() -> None:
+    """Issue #52: a question starting with a connector ("And what...") right after a practice
+    question is routed as a new question, not practice_answer."""
+    tutor = Tutor(
+        chat=Scripted([_INERTIA_PRACTICE, "A magnetic moment describes magnetic strength."]),
+        passages=(INERTIA,),
+        policy=V2_POLICY,
+    )
+    await tutor.ask("What is inertia?")
+
+    await tutor.ask("And what do we mean by a magnetic moment?")
+
+    assert tutor.log.records[-1].interaction == "learning"
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == "And what do we mean by a magnetic moment?"
+    assert "Show me the right answer" not in request.messages[-1].content
 
 
 async def test_deepseek_gets_only_the_students_words_and_its_profile_in_the_system() -> None:

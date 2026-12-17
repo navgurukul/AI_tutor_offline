@@ -203,6 +203,11 @@
   animation: talk 260ms ease-in-out infinite alternate;
 }
 
+/* Following the voice's loudness (Mascot.tsx), so the loop stops. */
+:is(.mascot.speaking, .speaking) .talk[data-synced] {
+  animation: none;
+}
+
 /* Landing: a squash when the avatar lands on its head. Two names, so each
    landing plays. */
 .landA {

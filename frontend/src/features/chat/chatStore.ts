@@ -164,6 +164,8 @@ export interface ChatStoreContextType {
   retryAllowed: boolean;
   voiceSettings: VoiceSettings;
   speakingId: string | null;
+  /** The answer the voice read to its end, until anything is read again; not one it was stopped on. */
+  spokeToEnd: string | null;
   spokenWord: number;
   online: ReturnType<typeof useOnline>;
   openChat: (id: string | null) => void;
@@ -247,6 +249,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [spokenWord, setSpokenWord] = useState<number>(-1);
+  const [spokeToEnd, setSpokeToEnd] = useState<string | null>(null);
+  // Counts stops, so a Web Speech fallback that ends because it was cancelled doesn't count as read to its end.
+  const stopsRef = useRef(0);
   const online = useOnline(phase);
 
   const runningController = useRef<AbortController | null>(null);
@@ -429,9 +434,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const stopSpeaking = () => {
     speechRef.current?.cancel();
     speechRef.current = null;
+    stopsRef.current += 1;
     cancelSpeech();
     stopTicker();
     setSpeakingId(null);
+    setSpokeToEnd(null);
     setSpokenWord(-1);
   };
 
@@ -501,6 +508,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         stopTicker();
         speechRef.current = null;
         setSpeakingId(null);
+        setSpokeToEnd(messageId);
         setSpokenWord(-1);
       },
     });
@@ -541,6 +549,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         pipeline.cancel();
         if (speechRef.current === pipeline) speechRef.current = null;
         let fallbackActive = true;
+        const stops = stopsRef.current;
         void speakText(message.text, {
           rate,
           onStart: () => {
@@ -550,6 +559,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             if (!fallbackActive) return;
             fallbackActive = false;
             setSpeakingId(null);
+            if (stopsRef.current === stops) setSpokeToEnd(message.id);
             setSpokenWord(-1);
           },
         });
@@ -923,6 +933,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     retryAllowed,
     voiceSettings,
     speakingId,
+    spokeToEnd,
     spokenWord,
     online,
     openChat,

@@ -1,4 +1,5 @@
 import { send } from '../../api/http';
+import { clearVoiceLevelReader, setVoiceLevelReader } from '../../shared/utils/voiceLevel';
 
 export interface SpeechPlayer {
   unlock(): void;
@@ -669,6 +670,17 @@ export class BoundedQueue<T> {
 export class BrowserAudioPlayer implements SpeechPlayer {
   private context: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
+  // Sits between the voice and the speakers, passing it through unchanged, so the mascot's mouth
+  // can follow how loud it is (shared/utils/voiceLevel).
+  private analyser: AnalyserNode | null = null;
+  private samples: Float32Array<ArrayBuffer> | null = null;
+  private readonly readLevel = (): number => {
+    if (!this.source || !this.analyser || !this.samples) return 0;
+    this.analyser.getFloatTimeDomainData(this.samples);
+    let sum = 0;
+    for (const sample of this.samples) sum += sample * sample;
+    return Math.sqrt(sum / this.samples.length);
+  };
   private disposed = false;
   private sourceStartedAtSeconds = 0;
   private nextAudioSourceId = 1;
@@ -709,7 +721,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     const source = context.createBufferSource();
     this.source = source;
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(this.output(context));
     await new Promise<void>((resolve, reject) => {
       source.onended = () => {
         if (this.source === source) this.source = null;
@@ -724,6 +736,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
       try {
         source.start();
         this.sourceStartedAtSeconds = context.currentTime;
+        if (this.analyser) setVoiceLevelReader(this.readLevel);
         diagnosticLog('audio_source_started_in_browser', {
           ...playbackDiagnosticFields(diagnostics),
           audio_source_id: audioSourceId,
@@ -749,8 +762,22 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     return Boolean(this.source && this.context?.state === 'running');
   }
 
+  // Where a voice source plays into: the level analyser when the browser has one, else the speakers.
+  private output(context: AudioContext): AudioNode {
+    if (typeof context.createAnalyser !== 'function') return context.destination;
+    if (!this.analyser) {
+      this.analyser = context.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.analyser.connect(context.destination);
+      this.samples = new Float32Array(this.analyser.fftSize);
+    }
+    return this.analyser;
+  }
+
   close(): void {
     this.disposed = true;
+    clearVoiceLevelReader(this.readLevel);
+    this.analyser = null;
     try {
       this.source?.stop();
     } catch {

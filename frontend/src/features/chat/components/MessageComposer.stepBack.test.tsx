@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import PracticeCard from '../../practice/PracticeCard';
+import { MessageComposer } from './MessageComposer';
+
+// While a Your turn card waits for an answer, the dock mascot sinks to its face with "Ask something
+// new" under it. Hover (after a moment), focus or a tap brings it back up as normal; starting its
+// mic folds the card away, keeping what the student wrote.
+
+const start = vi.fn(async () => undefined);
+// The mic's state and what it hears, set by each test.
+const mic: { status: string; heard: (text: string) => void } = { status: 'idle', heard: () => undefined };
+vi.mock('../../voice/useTranscriber', () => ({
+  useTranscriber: (onTranscript: (text: string) => void) => {
+    mic.heard = onTranscript;
+    return {
+    status: mic.status,
+    error: '',
+    start,
+    stop: vi.fn(),
+    cancel: vi.fn(),
+    micElsewhere: false,
+    };
+  },
+}));
+vi.mock('../../../shared/components/Mascot', () => ({ default: () => <div /> }));
+
+const none = () => undefined;
+const dock = (container: HTMLElement) => container.querySelector<HTMLElement>('[class*="dockBody"]')!;
+const isSunk = (container: HTMLElement) => /quiet/.test(dock(container).className);
+const mouse = { pointerType: 'mouse' };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  start.mockClear();
+  mic.status = 'idle';
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('dock mascot while a Your turn card waits', () => {
+  it('sinks with "Ask something new" and keeps "Tap to speak" for when it comes back', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    expect(isSunk(container)).toBe(true);
+    expect(screen.getByText('Ask something new')).toBeTruthy();
+    expect(screen.getByText('Tap to speak')).toBeTruthy();
+  });
+
+  it('comes back up after a moment of hover, and sinks when the pointer leaves', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerEnter(dock(container), mouse);
+    expect(isSunk(container)).toBe(true);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(false);
+    fireEvent.pointerLeave(dock(container), mouse);
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('stays down when the pointer only passes over it', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerEnter(dock(container), mouse);
+    act(() => vi.advanceTimersByTime(80));
+    fireEvent.pointerLeave(dock(container), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('comes up on a tap, and sinks at a tap anywhere else', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerDown(dock(container), { pointerType: 'touch' });
+    expect(isSunk(container)).toBe(false);
+    fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('comes up when the keyboard reaches its mic', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    act(() => screen.getByRole('button', { name: 'Speak your question' }).focus());
+    expect(isSunk(container)).toBe(false);
+  });
+
+  it('tells the page when its mic starts, for a new question', () => {
+    const onMicStart = vi.fn();
+    render(<MessageComposer onSend={none} quiet onMicStart={onMicStart} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Speak your question' }));
+    expect(onMicStart).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it('is the plain dock when no card waits', () => {
+    const { container } = render(<MessageComposer onSend={none} />);
+    expect(isSunk(container)).toBe(false);
+    expect(screen.queryByText('Ask something new')).toBeNull();
+  });
+});
+
+describe('Your turn card when the dock mic starts', () => {
+  const card = (collapseSignal: number) => (
+    <PracticeCard
+      question="Which way does water move in osmosis?"
+      collapseSignal={collapseSignal}
+      onAnswer={async () => ({ attempt_id: 'a1', correct: null }) as never}
+      onExplain={none}
+      onSelfCheck={none}
+      onHint={async () => ({ hint: '' }) as never}
+    />
+  );
+
+  it('folds away and keeps the half-written answer for when it is opened again', () => {
+    const { rerender } = render(card(0));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'towards the conc' } });
+    rerender(card(1));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('towards the conc');
+  });
+});
+
+describe('a spoken question cleared to nothing', () => {
+  it('goes back to the mascot and its mic', () => {
+    const { rerender } = render(<MessageComposer onSend={none} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Speak your question' }));
+    mic.status = 'listening';
+    rerender(<MessageComposer onSend={none} />);
+    act(() => mic.heard('how does osmosis happen in nature'));
+    mic.status = 'idle';
+    rerender(<MessageComposer onSend={none} />);
+    act(() => vi.advanceTimersByTime(100));
+    const box = screen.getByRole('textbox');
+    expect((box as HTMLTextAreaElement).value).toBe('how does osmosis happen in nature');
+    fireEvent.change(box, { target: { value: '' } });
+    // The box fades out first, then the mascot comes back.
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Tap to speak')).toBeTruthy();
+  });
+
+  it('keeps the box for a question being typed', () => {
+    render(<MessageComposer onSend={none} />);
+    fireEvent.click(screen.getByRole('button', { name: /Type Your Question/ }));
+    act(() => vi.advanceTimersByTime(1000));
+    const box = screen.getByRole('textbox');
+    fireEvent.change(box, { target: { value: 'what' } });
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.getByRole('textbox')).toBeTruthy();
+  });
+});
+
+describe('an earlier Your turn card opened again', () => {
+  it('waits for its answer, so the dock steps back', () => {
+    const onWaiting = vi.fn();
+    render(
+      <PracticeCard
+        question="If a plant cell is kept in pure water, will water move in or out?"
+        isActiveTurn={false}
+        onWaiting={onWaiting}
+        onAnswer={async () => ({ attempt_id: 'a1', correct: null }) as never}
+        onExplain={none}
+        onSelfCheck={none}
+        onHint={async () => ({ hint: '' }) as never}
+      />,
+    );
+    expect(onWaiting).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(onWaiting).toHaveBeenLastCalledWith(true);
+  });
+});

@@ -2,6 +2,7 @@ import { PanelLeftOpen, Plus, ShieldCheck, SlidersHorizontal } from 'lucide-reac
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
+import { writeStoredChatId } from '../chatStore';
 import { Avatar } from '../../profiles/components/Avatar';
 import type { Animal } from '../../../shared/utils/animals';
 import Button from '../../../shared/components/Button';
@@ -45,7 +46,7 @@ export function ChatSidebar({
 }: ChatSidebarProps) {
   const labelId = useId();
   const navigate = useNavigate();
-  const { setActiveProfile } = useProfileStore();
+  const { activeProfile, setActiveProfile } = useProfileStore();
   const [spins, setSpins] = useState(0);
 
   const handleNewChat = () => {
@@ -54,6 +55,9 @@ export function ChatSidebar({
   };
 
   const handleSwitch = () => {
+    if (activeProfile?.id) {
+      writeStoredChatId(activeProfile.id, null);
+    }
     setActiveProfile(null);
     navigate('/profiles', { state: { from: 'chat' } });
     onSwitch?.();

@@ -130,6 +130,78 @@ describe('SentenceChunker', () => {
       'The answer is ten.',
     ]);
   });
+
+  it('strips Markdown table dividers and turns rows into pause-separated speech chunks', () => {
+    const chunker = new SentenceChunker();
+    const chunks = [
+      ...chunker.feed('Here is the difference:\n\n| Property | Proton'),
+      ...chunker.feed(' | Neutron |\n|---|---|---|\n| Symbol | $p^+$ | $n^0$ |\n'),
+      ...chunker.feed('\nWhich is neutral?'),
+      ...chunker.flush(),
+    ];
+
+    const joined = chunks.join(' ');
+    expect(joined).not.toContain('|');
+    expect(joined).not.toContain('---');
+    expect(joined).toContain('Property, Proton, Neutron.');
+    expect(joined).toContain('Symbol, $p^+$, $n^0$.');
+    expect(joined).toContain('Which is neutral?');
+  });
+
+  it('leaves a | in a sentence alone: it is not a table row', () => {
+    // Review of #55: "The value |x| is 2" was spoken as "The value, x, is 2".
+    const chunker = new SentenceChunker();
+    const joined = [...chunker.feed('The value |x| is 2 here.\nChoose A || B.\n'), ...chunker.flush()].join(' ');
+
+    expect(joined).toContain('The value |x| is 2 here.');
+    expect(joined).toContain('Choose A || B.');
+  });
+
+  it('leaves a line of absolute values alone: bars at both ends do not make it a row', () => {
+    // Review of bacccb3: "|−5| = |5|" was spoken as "−5, =, 5."
+    const chunker = new SentenceChunker();
+    const joined = [...chunker.feed('|−5| = |5|\n|a+b| ≤ |a| + |b|\n'), ...chunker.flush()].join(' ');
+
+    expect(joined).toContain('|−5| = |5|');
+    expect(joined).toContain('|a+b| ≤ |a| + |b|');
+  });
+
+  it('keeps price cells apart in a table row', () => {
+    const chunker = new SentenceChunker();
+    const joined = [
+      ...chunker.feed('| Item | Price | Offer |\n|---|---|---|\n| Pen | $5 | $6 |\n'),
+      ...chunker.flush(),
+    ].join(' ');
+
+    expect(joined).not.toContain('|');
+    expect(joined).toContain('Pen, $5, $6.');
+  });
+
+  it('cleans rows without spaces that arrive after their divider', () => {
+    // Review of the fix: the divider was in an earlier chunk, so "|3|4|" kept its pipes.
+    const chunker = new SentenceChunker();
+    const joined = [
+      ...chunker.feed('|A|B|\n|---|---|\n'),
+      ...chunker.feed('|3|4|\n'),
+      ...chunker.feed('|5|6|\n'),
+      ...chunker.flush(),
+    ].join(' ');
+
+    expect(joined).not.toContain('|');
+    expect(joined).toContain('3, 4.');
+    expect(joined).toContain('5, 6.');
+  });
+
+  it('keeps display maths whole in a table row', () => {
+    // Review of bacccb3: "$$" in a string replacement is one "$", so $$V = I R$$ became $V = I R$.
+    const chunker = new SentenceChunker();
+    const joined = [
+      ...chunker.feed('| Law | Formula |\n|---|---|\n| Ohm | $$V = I R$$ |\n'),
+      ...chunker.flush(),
+    ].join(' ');
+
+    expect(joined).toContain('Ohm, $$V = I R$$.');
+  });
 });
 
 describe('BoundedQueue', () => {

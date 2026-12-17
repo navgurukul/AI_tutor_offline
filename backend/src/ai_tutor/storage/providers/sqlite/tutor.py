@@ -1385,6 +1385,14 @@ class SqliteTutorStore:
             ).fetchall()
         return _page([_attempt(row) for row in rows], limit)
 
+    def has_attempt(self, profile_id: str, turn_id: str) -> bool:
+        with self._read() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM practice_attempts WHERE profile_id = ? AND turn_id = ? LIMIT 1",
+                (profile_id, turn_id),
+            ).fetchone()
+        return row is not None
+
     # Ownership: tells "no such profile" from "no such session in it".
 
     @staticmethod

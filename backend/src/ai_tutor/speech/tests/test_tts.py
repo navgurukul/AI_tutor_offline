@@ -1407,6 +1407,93 @@ def test_normalizer_speaks_contextual_measurements_in_plain_prose() -> None:
     )
 
 
+def test_normalizer_strips_markdown_table_pipes_and_dividers_with_natural_pauses() -> None:
+    source = (
+        "Here is how a proton and a neutron differ.\n\n"
+        "| Property | Proton | Neutron |\n"
+        "|---|---|---|\n"
+        "| Symbol | p+ | n0 |\n"
+        "| Electric charge | +1 (positive) | 0 (neutral) |\n\n"
+        "Which particle has no charge?"
+    )
+
+    cleaned = normalize_speech_text(source)
+
+    assert "|" not in cleaned
+    assert "---" not in cleaned
+    assert (
+        cleaned
+        == "Here is how a proton and a neutron differ. "
+        "Property, Proton, Neutron. "
+        "Symbol, p+, n0. "
+        "Electric charge, one (positive), zero (neutral). "
+        "Which particle has no charge?"
+    )
+
+
+def test_normalizer_handles_collapsed_table_chunks_and_rejects_divider_only_text() -> None:
+    collapsed = "| Property | Proton | Neutron | | --- | --- | --- | | Symbol | p+ | n0 |"
+    assert normalize_speech_text(collapsed) == "Property, Proton, Neutron. Symbol, p+, n0."
+    assert normalize_speech_text("|---|---|---|") == ""
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["The value |x| is 2 here.", "Choose A || B.", "Distance is |a - b| units."],
+)
+def test_a_pipe_in_a_sentence_is_not_read_as_a_table(sentence: str) -> None:
+    """Review of #55: every line with a | was read as a table row ("The value, x, is 2")."""
+    assert "," not in normalize_speech_text(sentence)
+
+
+@pytest.mark.parametrize(
+    ("source", "spoken"),
+    [
+        ("so we write it as |−5| = 5.", "so we write it as the absolute value of negative five"),
+        ("The value |x| is 2.", "The value the absolute value of x is two."),
+        ("$\\lvert x \\rvert = 3$", "the absolute value of x equals three"),
+        ("$\\left| x \\right| = 3$", "the absolute value of x equals three"),
+        (
+            "The bars | | mean take the absolute value, so |−5| = 5.",
+            "The bars mean take the absolute value, so the absolute value of negative five",
+        ),
+        # Review of bacccb3: bars at both ends of the line made it a table row.
+        ("|−5| = |5|", "the absolute value of negative five = the absolute value of five"),
+        ("|a+b| ≤ |a| + |b|", "the absolute value of a+b less than or equal to the absolute"),
+    ],
+)
+def test_absolute_value_bars_are_spoken(source: str, spoken: str) -> None:
+    """Manual test of #55: the speech engine says nothing for "|", so "|−5| = 5" was heard as
+    "negative five equals five"."""
+    cleaned = normalize_speech_text(source)
+    assert cleaned.startswith(spoken)
+    assert "|" not in cleaned
+
+
+def test_rows_without_spaces_are_a_table_even_without_their_divider() -> None:
+    """Review of the fix: streamed after its divider, "|3|4|" must still be a row."""
+    assert normalize_speech_text("|3|4|\n|5|6|") == "three, four. five, six."
+
+
+def test_a_formula_with_absolute_value_in_a_table_cell_is_spoken_whole() -> None:
+    cleaned = normalize_speech_text("| Force | $F = k|q_1 q_2|/r^2$ |\n|---|---|")
+    assert cleaned.startswith("Force, F equals k the absolute value of q subscript one")
+    assert "|" not in cleaned
+
+
+def test_a_table_row_with_prices_keeps_its_cells() -> None:
+    """Review of #55: "$5 | $" was taken as one formula, so two price cells were read as one."""
+    source = "| Item | Price | Offer |\n|---|---|---|\n| Pen | $5 | $6 |"
+    cleaned = normalize_speech_text(source)
+    assert "|" not in cleaned
+    assert cleaned.count(",") == 4
+
+
+def test_a_table_without_outer_pipes_is_read_with_pauses() -> None:
+    source = "Property | Proton\n--- | ---\nCharge | positive"
+    assert normalize_speech_text(source) == "Property, Proton Charge, positive"
+
+
 def test_physics_response_reaches_synthesis_chunks_for_spicor() -> None:
     voice_id = "en_IN-spicor"
     source = (

@@ -13,6 +13,7 @@ from ai_tutor.tutor.interactions import (
     asks_to_revise,
     choose_interaction,
     ends_with_question,
+    fits_practice_question,
     is_greeting,
     is_new_request,
 )
@@ -234,6 +235,21 @@ def test_the_interaction_is_chosen_in_order(
         "What is Newton's second law?",
         "hi, can you teach me about gravity?",
         "Just tell me the formula for force",
+        # Manual test of #55: textbook-style requests, asked while a Your turn card is open.
+        "Compare electric force and gravitational force with their formulas in a table",
+        "Compare s, p and d orbitals",
+        "Difference between metals and non-metals",
+        "Differentiate between mitosis and meiosis",
+        "State Ohm's law with the formula",
+        "State the laws of reflection",
+        "Name the parts of the human eye",
+        "List the properties of acids",
+        "Calculate the resistance of a 2 m copper wire",
+        "Give two examples of conductors",
+        "Write the formula for kinetic energy",
+        "Make a table of the prices: pen $5, pencil $6, eraser $2",
+        "Create a table comparing arteries and veins",
+        "Make me a chart of the planets and their sizes",
     ],
 )
 def test_a_short_request_that_names_its_own_topic_is_a_new_request(message: str) -> None:
@@ -243,7 +259,10 @@ def test_a_short_request_that_names_its_own_topic_is_a_new_request(message: str)
 @pytest.mark.parametrize(
     "message",
     ["Why does this happen?", "Can you explain again?", "no", "I think the answer is friction",
-     "because sand is rough", "What do you mean?"],
+     "because sand is rough", "What do you mean?",
+     # Answers to a practice question that start with one of the request words.
+     "State is gas at 100 degrees", "Name is carbon dioxide", "Velocity", "Compare them",
+     "Difference between them is the direction", "listening to it", "make it bigger"],
 )
 def test_a_reply_or_a_pointing_follow_up_is_not_a_new_request(message: str) -> None:
     assert not is_new_request(message)
@@ -664,3 +683,61 @@ async def test_offline_distress_after_a_practice_question_reaches_the_laptops_mo
     local = tutor.chat.requests[-1].messages[-1].content
     assert "I feel so alone, nothing makes sense" in local
     assert "Show me the right answer" not in local
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Manual test of #55: each was taken for the card's answer.
+        "Compare electric force and gravitational force with their formulas in a table",
+        "Electric force vs gravitational force",
+        "explaian the cloumn law in table.  in table format",
+        "comapre acids and bases",
+        "differnce between metals and non metals",
+        "show it as a chart",
+        "give the answer in tabular form",
+        "make a flow chart of the water cycle",
+        "Explain this in a table",
+        "Make a chart",
+        # Review of the fix: common misspellings of a request word, and of "table".
+        "Explaination of force",
+        "defination of force",
+        "Comparision of acids and bases",
+        "make a tabel of the planets",
+    ],
+)
+def test_a_new_request_does_not_fit_the_open_card(message: str) -> None:
+    assert not fits_practice_question(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "velocity",
+        "newton",
+        "towards the normal",
+        "the neutron I think",
+        "Force becomes three times bigger",
+        "Light bends when it changes medium",
+        "I am not sure about this one",
+        "Velocity because it has direction too",
+        "Oxygen is released by plants during photosynthesis",
+        # Review of bacccb3: real answers that share no word with the card, mention a table or
+        # start with a real word that looks like a request verb.
+        "table salt",
+        "Different",
+        "Compared to iron, copper conducts better",
+        "Defined as the rate of change of velocity",
+        "And then it becomes non-polar",
+        "So when we push it, the heavier ball moves less",
+        "sab cheezein neeche girti hain kyunki gravity",
+        "explanation is gravity pulling things down",
+        "periodic table of elements shows it",
+        "The formula format is force equals mass times acceleration",
+        "described by newton as a force",
+        "the answer is in the table",
+        "the answer is 5 vs 3",
+    ],
+)
+def test_an_answer_fits_the_open_card(message: str) -> None:
+    assert fits_practice_question(message)

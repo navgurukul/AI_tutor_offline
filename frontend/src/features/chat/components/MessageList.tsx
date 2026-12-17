@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Problem } from '../../../api/types';
 import StatusBanner from '../../../shared/components/StatusBanner';
 import type { Animal } from '../../../shared/utils/animals';
@@ -99,8 +99,8 @@ export function MessageList({
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoScrollAllowedRef = useRef(true);
-  const previousConversationId = useRef(conversationId);
-  const previousMessageCount = useRef(messages.length);
+  const previousConversationId = useRef<string | null | undefined>(undefined);
+  const previousMessageCount = useRef(0);
   const previousLayoutState = useRef(
     `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`,
   );
@@ -320,21 +320,30 @@ export function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = chatContainerRef.current;
-    if (!container) return;
+    if (!container) {
+      if (conversationId === null && messages.length === 0) {
+        previousConversationId.current = undefined;
+        previousMessageCount.current = 0;
+      }
+      return;
+    }
     const conversationChanged = previousConversationId.current !== conversationId;
     const messageCountChanged = previousMessageCount.current !== messages.length;
+    const initialLoad = previousMessageCount.current === 0 && messages.length > 0 && !isGenerating;
     const layoutState = `${thinking?.steps.length ?? 0}:${Boolean(error)}:${Boolean(speechNotice)}`;
     const layoutStateChanged = previousLayoutState.current !== layoutState;
-    const target = messageListScrollTarget({
-      conversationChanged,
-      messageCountChanged,
-      layoutStateChanged,
-      lastMessageRole: lastMessage?.role,
-      generating: isGenerating,
-      userScrolledAway: !autoScrollAllowedRef.current,
-    });
+    const target = initialLoad
+      ? 'bottom'
+      : messageListScrollTarget({
+          conversationChanged,
+          messageCountChanged,
+          layoutStateChanged,
+          lastMessageRole: lastMessage?.role,
+          generating: isGenerating,
+          userScrolledAway: !autoScrollAllowedRef.current,
+        });
 
     // A support card above the latest reply, or in place of it: kept in view from its top, title and
     // numbers first.
@@ -353,7 +362,7 @@ export function MessageList({
       else container.scrollTop = container.scrollHeight;
     }
 
-    if (conversationChanged || (messageCountChanged && lastMessage?.role === 'student')) {
+    if (conversationChanged || initialLoad || (messageCountChanged && lastMessage?.role === 'student')) {
       autoScrollAllowedRef.current = true;
     }
     previousConversationId.current = conversationId;

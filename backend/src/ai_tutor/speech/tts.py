@@ -138,6 +138,100 @@ class TtsService:
             raise SpeechUnavailable("voice listing failed") from exc
 
 
+_TABLE_DIVIDER_LINE_RE = re.compile(
+    r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$",
+    re.MULTILINE,
+)
+_TABLE_DIVIDER_INLINE_RE = re.compile(r"\|(?:\s*:?-{2,}:?\s*\|)+")
+# Inline math as Markdown reads it: no space just inside the dollars, so prices in a table row
+# ("| Pen | $5 | $6 |") are not one formula across the cell border (review of #55).
+_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)")
+
+
+def _bounded_row(line: str) -> bool:
+    """Pipes at both ends, and every pipe inside spaced alike on its two sides."""
+    if len(line) < 3 or not (line.startswith("|") and line.endswith("|")):
+        return False
+    inner = line[1:-1]
+    breaks = [i for i, char in enumerate(inner) if char == "|"]
+    return bool(breaks) and all(
+        (i > 0 and inner[i - 1] == " ") == (i + 1 < len(inner) and inner[i + 1] == " ")
+        for i in breaks
+    )
+
+
+def _clean_markdown_tables(text: str) -> str:
+    """Strip Markdown table pipes and divider rows, turning cell/row breaks into natural pauses."""
+    if "|" not in text:
+        return text
+
+    # Preserve math spans (e.g. $|q_1 q_2|$) so absolute-value bars are not treated as table pipes.
+    math_spans: list[str] = []
+
+    def _mask_math(match: re.Match[str]) -> str:
+        token = f"\x00MATH{len(math_spans)}\x00"
+        math_spans.append(match.group(0))
+        return token
+
+    masked = _MATH_SPAN_RE.sub(_mask_math, text)
+    if "|" not in masked:
+        return text
+
+    lines = masked.splitlines()
+    dividers = {i for i, line in enumerate(lines) if _TABLE_DIVIDER_LINE_RE.fullmatch(line)}
+
+    # A table row: next to a divider row, or pipes at both ends and cell breaks inside spaced
+    # the same on both sides ("| A | B |", "|3|4|"). Not "the value |x| is 2", "A || B" (review
+    # of #55) or a line of absolute values such as "|−5| = |5|" (review of bacccb3). Each line is
+    # judged alone, so a row streamed without its divider is still a row.
+    rows = {
+        i
+        for i, line in enumerate(lines)
+        if i not in dividers
+        and "|" in line
+        and (i - 1 in dividers or i + 1 in dividers or _bounded_row(line.strip()))
+    }
+    cleaned_lines: list[str] = []
+    for i, raw_line in enumerate(lines):
+        if i in dividers:
+            continue
+        raw_line = _TABLE_DIVIDER_INLINE_RE.sub(" ", raw_line)
+        if i not in rows:
+            cleaned_lines.append(raw_line)
+            continue
+
+        # Handle space-collapsed table rows ("| A | B | | C | D |") as well as single rows.
+        line = re.sub(
+            r"([.?!,:;])?\s*\|\s+\|\s*",
+            lambda m: f"{m.group(1) or '.'} ",
+            raw_line,
+        )
+        had_trailing_pipe = bool(re.search(r"\|\s*$", line))
+        line = re.sub(r"^\s*\|\s*|\s*\|\s*$", "", line)
+        line = re.sub(r"\s*\|\s*", ", ", line).strip()
+        line = re.sub(r"\s+,", ",", line)
+        if line and had_trailing_pipe and line[-1] not in ".?!,:;":
+            line += "."
+        cleaned_lines.append(line)
+
+    unmasked = "\n".join(cleaned_lines)
+    for index, span in enumerate(math_spans):
+        unmasked = unmasked.replace(f"\x00MATH{index}\x00", span)
+    return unmasked
+
+
+# |−5| on screen, "the absolute value of negative five" aloud: the speech engine says nothing for
+# a bar, so "|−5| = 5" was heard as "negative five equals five" (manual test of #55). The bars
+# hug what they hold, so "the bars | | mean" is not one. Table rows are already pauses by now; a
+# bar left over ("A || B", "the bars | |") is dropped.
+_ABSOLUTE_VALUE = re.compile(r"\|(?=\S)([^|\n]{1,60}?)(?<=\S)\|")
+
+
+def _spoken_absolute_values(text: str) -> str:
+    text = _ABSOLUTE_VALUE.sub(lambda m: f" the absolute value of {m.group(1)} ", text)
+    return text.replace("|", " ")
+
+
 def normalize_speech_text(text: str) -> str:
     """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
     text = html.unescape(text)
@@ -172,6 +266,10 @@ def normalize_speech_text(text: str) -> str:
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
     text = text.replace("`", "")
+    text = _clean_markdown_tables(text)
+    # LaTeX absolute-value bars, so they are spoken like plain ones below.
+    text = re.sub(r"\\(?:left\s*\||lvert\b)\s*", "|", text)
+    text = re.sub(r"\s*\\(?:right\s*\||rvert\b)", "|", text)
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)
@@ -291,6 +389,7 @@ def normalize_speech_text(text: str) -> str:
     text = _remove_emoji_sequences(text)
     text = _paragraph_breaks(text)
     text = re.sub(r"\n+", " ", text)
+    text = _spoken_absolute_values(text)
     text = " ".join(text.split())
     for marker, code in fenced_code.items():
         text = text.replace(marker, code)

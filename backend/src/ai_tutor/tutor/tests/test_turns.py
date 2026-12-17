@@ -1751,6 +1751,122 @@ async def test_the_laptop_hears_the_style_again_after_the_question_deepseek_does
     assert stored[-1].question == "What is inertia?"  # the reminder is not stored
 
 
+WITH_PRACTICE = (
+    "A proton has a positive charge, and a neutron has none.\n\n"
+    "Practice question: Which one has no charge, the proton or the neutron?"
+)
+
+
+@pytest.mark.parametrize("answered_in_card", [False, True])
+async def test_a_short_message_answers_the_practice_question_unless_its_card_did(
+    answered_in_card: bool,
+) -> None:
+    """Manual test of #55: after "electron" in the Your turn card, a short message in the chat
+    box was marked as a second answer, and the reply explained the practice question."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(WITH_PRACTICE),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+    if answered_in_card:
+        first = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 1).items[0]
+        tutor.sessions.add_attempt(
+            tutor.profile.profile_id, tutor.session.session_id, first.turn_id,
+            "Which one has no charge, the proton or the neutron?", "the proton", "shown",
+        )
+
+    await tutor.ask("the neutron I think")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    sent = request.online.messages[-1].content
+    if answered_in_card:
+        assert sent == "the neutron I think"  # a message of its own
+    else:
+        assert sent == "Show me the right answer to the practice question."
+    # Review of #55: once answered in the card, the history no longer says it is still open.
+    prompt = "\n".join(m.content for m in request.online.messages)
+    assert ("not answered yet" in prompt) is False
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Compare electric force and gravitational force with their formulas in a table",
+        "Difference between metals and non-metals",
+        "State Ohm's law with the formula",
+        "Make a table of the prices: pen $5, pencil $6, eraser $2",
+        # A misspelt request and a bare topic: they do not fit the card's question.
+        "explaian the cloumn law in table.  in table format",
+        "Electric force vs gravitational force",
+    ],
+)
+async def test_a_textbook_request_with_the_card_open_is_a_new_question(message: str) -> None:
+    """Manual test of #55: with a Your turn card open, "Compare electric force and gravitational
+    force…" was taken for its answer, and the reply explained the practice question."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(WITH_PRACTICE),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+
+    await tutor.ask(message)
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == message
+
+
+async def test_after_the_card_is_answered_the_tutor_may_explain_its_question() -> None:
+    """Review of #55: "I did not get why" after answering in the card was sent with "not answered
+    yet … Do not answer it, explain it or hint at it", so the tutor would not explain."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(WITH_PRACTICE),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+    first = tutor.sessions.turns(tutor.profile.profile_id, tutor.session.session_id, 1).items[0]
+    tutor.sessions.add_attempt(
+        tutor.profile.profile_id, tutor.session.session_id, first.turn_id,
+        "Which one has no charge, the proton or the neutron?", "the proton", "shown",
+    )
+
+    await tutor.ask("I did not get why")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert request.online.messages[-1].content == "I did not get why"
+    for messages in (request.online.messages, request.messages):
+        assert "not answered yet" not in "\n".join(m.content for m in messages)
+
+
+async def test_an_open_practice_card_is_still_marked_as_not_answered() -> None:
+    """The other side: with the card not answered, a new question is told it is still open."""
+    assert ONLINE_POLICY.online is not None
+    online = replace(ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2"))
+    tutor = Tutor(
+        chat=AnsweredOnline(WITH_PRACTICE),
+        passages=(INERTIA,),
+        policy=replace(ONLINE_POLICY, online=online),
+    )
+    await tutor.ask("What is the difference between proton and neutron?")
+
+    await tutor.ask("What is an electron and where is it found in the atom?")
+
+    request = tutor.chat.requests[-1]
+    assert request.online is not None
+    assert "not answered yet" in "\n".join(m.content for m in request.online.messages)
+
+
 async def test_the_students_practice_reply_is_never_put_to_the_model() -> None:
     tutor = Tutor(passages=(INERTIA,))
     await tutor.ask("What is inertia?")

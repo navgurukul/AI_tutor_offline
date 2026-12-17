@@ -13,11 +13,15 @@ const dateFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'lo
 // Account & privacy, always in the sidebar: the student's choice (and changing it), what happens
 // to what they tell the tutor (the full policy one tap away), and deleting the profile, last.
 export default function PrivacyPage() {
-  const { activeProfile, replaceProfile, removeProfile } = useProfileStore();
+  const { activeProfile, isLoading, replaceProfile, removeProfile } = useProfileStore();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<'choice' | 'delete' | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+
+  if (isLoading) {
+    return <div className={styles.page} aria-busy="true" aria-label="Loading profile" />;
+  }
 
   if (!activeProfile) return <Navigate to="/profiles" replace />;
   const profile = activeProfile;

@@ -75,6 +75,7 @@ from ai_tutor.tutor.interactions import (
     asks_to_be_quizzed,
     choose_interaction,
     ends_with_question,
+    fits_practice_question,
     is_greeting,
     is_new_request,
     is_question,
@@ -1016,8 +1017,14 @@ class TurnService:
                     elif correction := _correction(concept):
                         online_notes.append(correction)
                 online_note = "\n".join(online_notes)
-                # Not when this turn is the student's answer to it, on the card or typed.
-                practice_open = not turn.practice_answer and replies_to != "practice"
+                # Not when this turn is the student's answer to it, on the card or typed, nor
+                # when the card was answered already: "I did not get why" after the card must
+                # get the explanation (review of #55).
+                practice_open = (
+                    not turn.practice_answer
+                    and replies_to != "practice"
+                    and not self._practice_answered(turn, earlier)
+                )
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
                     offline_student, notes, interaction, care=care, practice_open=practice_open,
@@ -1690,6 +1697,13 @@ class TurnService:
             return False
         return bool(last and last[0].answer and practice_question(last[0].answer))
 
+    def _practice_answered(self, turn: AcceptedTurn, earlier: Sequence[PastTurn]) -> bool:
+        """Whether the practice question the last answer ended with was answered in its card."""
+        last = next((t for t in reversed(earlier) if t.status == "completed" and t.answer), None)
+        if last is None or not practice_question(last.answer or ""):
+            return False
+        return self._sessions.has_attempt(turn.session.profile_id, last.turn_id)
+
     def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
         """What the message answers, when it answers the question the last answer ended with:
         its practice question ("practice") or a check-in question ("check_in"). None for a
@@ -1718,8 +1732,17 @@ class TurnService:
         answer = last[0].answer if last else None
         if not answer:
             return None
-        if practice_question(answer) and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
-            return "practice"
+        if practice_question(answer) and self._sessions.has_attempt(
+            turn.session.profile_id, last[0].turn_id
+        ):
+            # Answered in its Your turn card already: this message is something new, never a
+            # second answer to the same question (manual test of #55).
+            return None
+        card = practice_question(answer)
+        if card and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
+            # Only when it fits the card: a new request is never taken for its answer, nor for a
+            # reply to the card's question mark below (manual test of #55).
+            return "practice" if fits_practice_question(question) else None
         if ends_with_question(answer) and is_short_reply(question):
             return "check_in"
         return None

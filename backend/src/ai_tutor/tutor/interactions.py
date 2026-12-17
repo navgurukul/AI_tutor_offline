@@ -23,6 +23,7 @@ question, even right after the tutor asked something.
 """
 
 import re
+from difflib import SequenceMatcher
 from typing import Literal
 
 from ai_tutor.tutor.followups import _ASKING, _POINTING
@@ -71,7 +72,16 @@ ReplyTo = Literal["check_in", "practice"]
 _REQUEST_START = re.compile(
     r"^\s*(?:(?:hi|hello|hey|ok|okay|sir|maam|ma'am)\b[\s,!.]*)?"
     r"(?:what|what's|whats|why|how|when|where|which|who|explain|teach|tell me about|define|"
-    r"describe|let's|lets|can you|could you|change|now|just|give me|tell me|show me)\b",
+    r"describe|let's|lets|can you|could you|change|now|just|give me|tell me|show me|"
+    # How textbook questions start: "Compare s, p and d orbitals", "Difference between metals
+    # and non-metals". Asked with a Your turn card open, they were taken for its answer (manual
+    # test of #55). "State" and "name" only before what they ask for, not "State is gas".
+    r"compare|contrast|differentiate|distinguish|differences?\s+between|classify|list|"
+    r"calculate|derive|prove|summari[sz]e|discuss|draw|"
+    r"(?:state|name|write|give|mention|find|solve|make|create|prepare|build)\s+(?:me\s+)?"
+    r"(?:the|a|an|any|all|some|two|three|four|"
+    r"five|\d+|what|why|how|its|their|\w+'s)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -298,6 +308,57 @@ def tells_feelings(message: str) -> bool:
     ):
         return True
     return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
+
+
+# A short message with a Your turn card open is its answer unless it clearly asks for something
+# else (manual test of #55): "explaian the cloumn law in table", "comapre acids and bases" or
+# "Electric force vs gravitational force" were taken for the answer, and the student never got
+# what they asked for. is_new_request catches the rest before this is asked. Anything else is
+# an answer, even with no word from the card: "table salt", "And then it becomes non-polar"
+# (#127), a Hinglish reply.
+_ASKS_FOR_LAYOUT = re.compile(
+    r"\b(?:in|as|into|with)\s+(?:a\s+)?(?:tab(?:le|el)s?|tabular|charts?|diagrams?|flowcharts?)\b"
+    r"|\b(?:tab(?:le|el)|tabular)\s+(?:form|format)\b|\btabular\b"
+    r"|\b(?:make|draw|show|give|put|create|prepare)\b[^.?!]{0,30}?"
+    r"\b(?:tab(?:le|el)s?|charts?|diagrams?|flowcharts?)\b",
+    re.IGNORECASE,
+)
+# "Electric force vs gravitational force", not "5 vs 3" in an answer.
+_TOPIC_VERSUS = re.compile(r"[a-z]\s+(?:vs\.?|versus)\s+[a-z]", re.IGNORECASE)
+_REQUEST_VERBS = (
+    "explain", "explanation", "compare", "comparison", "difference", "differentiate",
+    "distinguish", "describe", "define", "definition", "summarise", "summarize", "calculate",
+    "elaborate",
+)
+# Real words that look like a request verb spelt wrong: "Different", "Compared to iron…",
+# "Defined as…" answer the card. Whole words only, so "explaination", "defination" and
+# "comparision" are still misspelt requests.
+_REAL_VERB_FORM = re.compile(
+    r"explain(?:s|ed|ing)?|explanations?|compar(?:e|es|ed|ing|isons?|able|ative|atively)|"
+    r"different(?:ly)?|differences?|differ(?:s|ed|ing)?|distinct(?:ly|ions?|ive)?|"
+    r"distinguish(?:es|ed|ing|able)?|describ(?:e|es|ed|ing)|descriptions?|descriptive|"
+    r"defin(?:e|es|ed|ing|itions?|ite|itely)|summar(?:y|ies|is(?:e|es|ed|ing)|iz(?:e|es|ed|ing))|"
+    r"calculat(?:e|es|ed|ing|ions?|ors?)|elaborat(?:e|es|ed|ing|ion)"
+)
+
+
+def _misspelt_request(message: str) -> bool:
+    """Starts with a request verb spelt wrong: "explaian", "comapre", "differnce"."""
+    first = re.match(r"\W*([a-z]+)", message.lower())
+    if not first or len(word := first.group(1)) < 5 or _REAL_VERB_FORM.fullmatch(word):
+        return False
+    return any(SequenceMatcher(None, word, verb).ratio() >= 0.8 for verb in _REQUEST_VERBS)
+
+
+def fits_practice_question(message: str) -> bool:
+    """Whether `message`, short and sent with a Your turn card open, answers the card rather
+    than asking for something new: a layout ("in a table", "make a chart"), a misspelt request
+    verb at the start, or a comparison of two topics ("A vs B")."""
+    return not (
+        _ASKS_FOR_LAYOUT.search(message)
+        or _misspelt_request(message)
+        or _TOPIC_VERSUS.search(message)
+    )
 
 
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:

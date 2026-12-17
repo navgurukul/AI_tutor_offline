@@ -36,6 +36,32 @@ describe('answerText utilities', () => {
     expect(countAnswerWords('Before \\\\(E = mc^2\\\\) after')).toBe(3);
   });
 
+  it('counts currency values as spoken visible words', () => {
+    expect(countAnswerWords('$20 ($5 less than before)')).toBe(7);
+    expect(countAnswerWords('$12.50')).toBe(5);
+    expect(countAnswerWords('$5')).toBe(2);
+    expect(countAnswerWords('$7.50')).toBe(5);
+    expect(countAnswerWords('It costs $5 today.')).toBe(5);
+  });
+
+  it('counts numeric formulas as one visible formula expression', () => {
+    expect(countAnswerWords('$0.5$')).toBe(1);
+    expect(countAnswerWords('$12.50$')).toBe(1);
+    expect(countAnswerWords('$45°$')).toBe(1);
+    expect(countAnswerWords('Before $0.5$ and $12.50$ after $45°$')).toBe(6);
+  });
+
+  it('weights numeric formula and currency segments consistently with audio', () => {
+    const segments = [
+      { kind: 'text' as const, visible: '$5', spoken: 'five dollars' },
+      { kind: 'formula' as const, visible: '$0.5$', spoken: 'zero point five' },
+      { kind: 'text' as const, visible: 'today', spoken: 'today' },
+    ];
+    expect(countAnswerWords('$5')).toBe(2);
+    expect(countAnswerWords('$0.5$')).toBe(1);
+    expect(playbackSegmentIndex(0, segments, 10000, 0)).toBe(0);
+  });
+
   it.each([
     'F_c = \\frac{mv^2}{r}',
     'F_c = m\\omega^2r',

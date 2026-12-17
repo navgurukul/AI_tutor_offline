@@ -3,6 +3,8 @@ import { readEvents } from '../sse';
 import type {
   AnswerCompletedEvent,
   AnswerDeltaEvent,
+  AnswerProvisionalEvent,
+  AnswerRetractEvent,
   AnswerWithdrawnEvent,
   PersonalDetailsEvent,
   Problem,
@@ -17,6 +19,8 @@ export type TurnEvent =
   | { type: 'turn.started'; data: TurnStartedEvent }
   | { type: 'retrieval.completed'; data: RetrievalCompletedEvent }
   | { type: 'answer.delta'; data: AnswerDeltaEvent }
+  | { type: 'answer.provisional'; data: AnswerProvisionalEvent }
+  | { type: 'answer.retract'; data: AnswerRetractEvent }
   | { type: 'answer.completed'; data: AnswerCompletedEvent }
   // The guardrails' events (docs/architecture/Guardrails for Online Answers.md, 5).
   | { type: 'support.card'; data: SupportCardEvent }
@@ -28,6 +32,8 @@ const TURN_EVENTS = new Set<string>([
   'turn.started',
   'retrieval.completed',
   'answer.delta',
+  'answer.provisional',
+  'answer.retract',
   'answer.completed',
   'support.card',
   'personal_details.noted',
@@ -55,7 +61,11 @@ export async function* askQuestion(
     : `/api/v2/profiles/${profileId}/turns`;
   const response = await send(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-AI-Tutor-Provisional': '1',
+    },
     body: JSON.stringify(turn),
     signal,
   });

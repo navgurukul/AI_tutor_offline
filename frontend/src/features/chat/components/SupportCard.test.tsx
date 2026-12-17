@@ -46,6 +46,13 @@ describe('SupportCard', () => {
 });
 
 describe('TutorAnswer after a guardrail', () => {
+  it('hides provisional text from screen readers while keeping verified text available', () => {
+    const html = renderToStaticMarkup(<TutorAnswer text="Inertia" provisional=" is the tendency" />);
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('>tendency </span>');
+    expect(html).toContain('class="visually-hidden">Inertia</span>');
+  });
+
   it('tells a screen reader that a withdrawn answer was replaced', () => {
     const html = renderToStaticMarkup(<TutorAnswer text="I've taken that answer back." withdrawn />);
     expect(html).toContain('role="status"');

@@ -178,6 +178,14 @@ class AnswerDeltaEvent(BaseModel):  # answer.delta
     text: str
 
 
+class AnswerProvisionalEvent(BaseModel):  # answer.provisional
+    text: str
+
+
+class AnswerRetractEvent(BaseModel):  # answer.retract
+    reason: Literal["dropped", "error"]
+
+
 class AnswerCompletedEvent(BaseModel):  # answer.completed
     turn_id: HexId
     answer: str

@@ -106,6 +106,16 @@
   }
 }
 
+.previewWords :global([data-word-index]) {
+  animation: previewWordIn 180ms var(--ease-ui) both;
+}
+
+@keyframes previewWordIn {
+  from {
+    opacity: 0;
+  }
+}
+
 /* ---------- Stop and Hear Again: one button (MOTION.md 5.10) ---------- */
 /* The two icons share one place. Stopping, the square spins out and the
    speaker pops in, then its two waves draw in. */
@@ -284,5 +294,9 @@
 @media (prefers-reduced-motion: reduce) {
   .fading {
     transition: none;
+  }
+
+  .previewWords :global([data-word-index]) {
+    animation: none;
   }
 }

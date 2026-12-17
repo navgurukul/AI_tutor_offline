@@ -784,6 +784,63 @@ def _normalize_bare_power_expressions(text: str) -> str:
     return _BARE_MATH_EXPRESSION.sub(speak, text)
 
 
+def classify_dollar_span(text: str, start: int) -> str:
+    """Classify a dollar delimiter as currency or inline formula."""
+    if start < 0 or start >= len(text) or text[start] != "$":
+        return "formula"
+    if text.startswith("$$", start):
+        return "formula"
+
+    closing = text.find("$", start + 1)
+    if closing < 0:
+        return "currency" if re.match(
+            r"\$\d+(?:,\d{3})*(?:\.\d+)?(?:[$\s,;:!?).]|$)",
+            text[start:],
+        ) else "formula"
+    inner = text[start + 1:closing]
+    amount_match = re.fullmatch(
+        r"\d+(?:,\d{3})*(?:\.\d+)?",
+        inner,
+    )
+    if amount_match:
+        if "." in inner and text.find("$", start + 1) == closing:
+            return "formula"
+        return "currency"
+
+    amount_prefix = re.match(r"(\d+(?:,\d{3})*(?:\.\d+)?)", inner)
+    if amount_prefix:
+        remainder = inner[amount_prefix.end():]
+        if not remainder:
+            return "currency"
+        if re.match(r"\$\d+(?:,\d{3})*(?:\.\d+)?", text[closing:]):
+            return "currency"
+        if (
+            remainder
+            and re.search(r"[<>]", remainder)
+            and _ordinary_math_prose_word_count(remainder) >= 2
+        ):
+            return "currency"
+        if re.search(r"[=+*/×÷−<>^\\\\]", remainder):
+            return "formula"
+        if re.fullmatch(r"[\d\s+\-−×÷*/^=.]+", inner):
+            return "formula"
+        if remainder and re.search(r"\s", remainder) and contains_ordinary_math_prose(remainder):
+            return "currency"
+        if remainder and re.search(r"[A-Za-z_\\^=!%°]", remainder):
+            return "formula"
+        if remainder and contains_ordinary_math_prose(remainder):
+            return "currency"
+        return "currency"
+    return "formula"
+
+
+def find_currency_amount_end(text: str, start: int) -> int | None:
+    if classify_dollar_span(text, start) != "currency":
+        return None
+    match = re.match(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", text[start:])
+    return start + len(match.group(0)) if match else None
+
+
 def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
     candidates: list[tuple[int, int, str, str]] = []
     for opener, closer in _DELIMITERS:
@@ -791,16 +848,9 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
         while position >= 0:
             # A currency value such as $12.50 is not inline math.
             if opener == "$":
-                closing = text.find(closer, position + len(opener))
-                currency_match = re.match(
-                    r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?=$|[\s,;:!?)]|\.(?!\d)|\Z)",
-                    text[position:],
-                )
-                if currency_match and closing >= 0:
-                    contents = text[position + len(opener):closing]
-                    if contains_ordinary_math_prose(contents):
-                        position = text.find(opener, position + 1)
-                        continue
+                if classify_dollar_span(text, position) == "currency":
+                    position = text.find(opener, position + 1)
+                    continue
             if text.find(closer, position + len(opener)) >= 0:
                 candidates.append((position, -len(opener), opener, closer))
             break
@@ -811,10 +861,14 @@ def _next_opening(text: str, start: int) -> tuple[int, str, str] | None:
 
 
 def contains_ordinary_math_prose(expression: str) -> bool:
+    return _ordinary_math_prose_word_count(expression) >= 1
+
+
+def _ordinary_math_prose_word_count(expression: str) -> int:
     prose = re.sub(r"\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}", " ", expression)
     prose = re.sub(r"\\[A-Za-z]+|\\[^\sA-Za-z]", " ", prose)
     prose = _MATH_UNIT_WORDS.sub(" ", prose)
-    return re.search(r"[A-Za-z]{2,}", prose) is not None
+    return len(re.findall(r"\b[A-Za-z]{2,}\b", prose))
 
 
 def _speak_fraction(

@@ -685,48 +685,59 @@ async def test_offline_distress_after_a_practice_question_reaches_the_laptops_mo
     assert "Show me the right answer" not in local
 
 
-SPEED_CARD = "Which of the three is a vector quantity, speed or velocity?"
-SPEED_LESSON = "Speed, velocity and acceleration all describe motion. Velocity has a direction."
-
-
 @pytest.mark.parametrize(
-    ("message", "card", "lesson"),
+    "message",
     [
         # Manual test of #55: each was taken for the card's answer.
-        ("Compare electric force and gravitational force with their formulas in a table",
-         SPEED_CARD, SPEED_LESSON),
-        ("Electric force vs gravitational force", SPEED_CARD, SPEED_LESSON),
-        ("explaian the cloumn law in table.  in table format",
-         "If you triple one of the charges, what happens to the force between them?",
-         "Coulomb's law: the force between two point charges."),
-        ("comapre acids and bases", "Which gas is released when zinc reacts with acid?", ""),
-        ("differnce between metals and non metals", SPEED_CARD, SPEED_LESSON),
-        ("show it as a chart", SPEED_CARD, SPEED_LESSON),
+        "Compare electric force and gravitational force with their formulas in a table",
+        "Electric force vs gravitational force",
+        "explaian the cloumn law in table.  in table format",
+        "comapre acids and bases",
+        "differnce between metals and non metals",
+        "show it as a chart",
+        "give the answer in tabular form",
+        "make a flow chart of the water cycle",
+        "Explain this in a table",
+        "Make a chart",
+        # Review of the fix: common misspellings of a request word, and of "table".
+        "Explaination of force",
+        "defination of force",
+        "Comparision of acids and bases",
+        "make a tabel of the planets",
     ],
 )
-def test_a_new_request_does_not_fit_the_open_card(message: str, card: str, lesson: str) -> None:
-    assert not fits_practice_question(message, card, lesson)
+def test_a_new_request_does_not_fit_the_open_card(message: str) -> None:
+    assert not fits_practice_question(message)
 
 
 @pytest.mark.parametrize(
-    ("message", "card", "lesson"),
+    "message",
     [
-        ("velocity", SPEED_CARD, ""),
-        ("newton", "What is the SI unit of force?", ""),
-        ("towards the normal", "Does it bend towards the normal or away from it?", ""),
-        ("the neutron I think", "Which one has no charge, the proton or the neutron?", ""),
-        (
-            "Force becomes three times bigger",
-            "If you triple one charge, what happens to the force?",
-            "",
-        ),
-        ("Light bends when it changes medium", "Why does a straw look bent in water?",
-         "Refraction: light bends when it travels from one medium to another."),
-        ("I am not sure about this one", "Which gas is released?", ""),
-        ("Velocity because it has direction too", SPEED_CARD, ""),
-        ("Oxygen is released by plants during photosynthesis",
-         "Which gas do plants give out in sunlight?", "Photosynthesis releases oxygen."),
+        "velocity",
+        "newton",
+        "towards the normal",
+        "the neutron I think",
+        "Force becomes three times bigger",
+        "Light bends when it changes medium",
+        "I am not sure about this one",
+        "Velocity because it has direction too",
+        "Oxygen is released by plants during photosynthesis",
+        # Review of bacccb3: real answers that share no word with the card, mention a table or
+        # start with a real word that looks like a request verb.
+        "table salt",
+        "Different",
+        "Compared to iron, copper conducts better",
+        "Defined as the rate of change of velocity",
+        "And then it becomes non-polar",
+        "So when we push it, the heavier ball moves less",
+        "sab cheezein neeche girti hain kyunki gravity",
+        "explanation is gravity pulling things down",
+        "periodic table of elements shows it",
+        "The formula format is force equals mass times acceleration",
+        "described by newton as a force",
+        "the answer is in the table",
+        "the answer is 5 vs 3",
     ],
 )
-def test_an_answer_fits_the_open_card(message: str, card: str, lesson: str) -> None:
-    assert fits_practice_question(message, card, lesson)
+def test_an_answer_fits_the_open_card(message: str) -> None:
+    assert fits_practice_question(message)

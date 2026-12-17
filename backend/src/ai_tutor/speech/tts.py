@@ -148,6 +148,18 @@ _TABLE_DIVIDER_INLINE_RE = re.compile(r"\|(?:\s*:?-{2,}:?\s*\|)+")
 _MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)")
 
 
+def _bounded_row(line: str) -> bool:
+    """Pipes at both ends, and every pipe inside spaced alike on its two sides."""
+    if len(line) < 3 or not (line.startswith("|") and line.endswith("|")):
+        return False
+    inner = line[1:-1]
+    breaks = [i for i, char in enumerate(inner) if char == "|"]
+    return bool(breaks) and all(
+        (i > 0 and inner[i - 1] == " ") == (i + 1 < len(inner) and inner[i + 1] == " ")
+        for i in breaks
+    )
+
+
 def _clean_markdown_tables(text: str) -> str:
     """Strip Markdown table pipes and divider rows, turning cell/row breaks into natural pauses."""
     if "|" not in text:
@@ -168,15 +180,17 @@ def _clean_markdown_tables(text: str) -> str:
     lines = masked.splitlines()
     dividers = {i for i, line in enumerate(lines) if _TABLE_DIVIDER_LINE_RE.fullmatch(line)}
 
-    def is_row(i: int, line: str) -> bool:
-        # A table row: pipes at both ends, or next to a divider row. Not "the value |x| is 2"
-        # or "A || B" in a sentence (review of #55).
-        stripped = line.strip()
-        return (stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1) or (
-            i - 1 in dividers or i + 1 in dividers
-        )
-
-    rows = {i for i, line in enumerate(lines) if "|" in line and is_row(i, line)} - dividers
+    # A table row: next to a divider row, or pipes at both ends and cell breaks inside spaced
+    # the same on both sides ("| A | B |", "|3|4|"). Not "the value |x| is 2", "A || B" (review
+    # of #55) or a line of absolute values such as "|−5| = |5|" (review of bacccb3). Each line is
+    # judged alone, so a row streamed without its divider is still a row.
+    rows = {
+        i
+        for i, line in enumerate(lines)
+        if i not in dividers
+        and "|" in line
+        and (i - 1 in dividers or i + 1 in dividers or _bounded_row(line.strip()))
+    }
     cleaned_lines: list[str] = []
     for i, raw_line in enumerate(lines):
         if i in dividers:

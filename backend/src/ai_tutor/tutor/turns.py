@@ -1450,7 +1450,7 @@ class TurnService:
         if card and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
             # Only when it fits the card: a new request is never taken for its answer, nor for a
             # reply to the card's question mark below (manual test of #55).
-            return "practice" if fits_practice_question(question, card, answer) else None
+            return "practice" if fits_practice_question(question) else None
         if ends_with_question(answer) and is_short_reply(question):
             return "check_in"
         return None

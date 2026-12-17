@@ -888,20 +888,19 @@ function cleanTableChunkText(text: string): string {
 
   const lines = masked.split('\n');
   const isDivider = (index: number) => TABLE_DIVIDER_LINE_RE.test(lines[index] ?? '');
-  // A table row: pipes at both ends, or next to a divider row. Not "the value |x| is 2" or
-  // "A || B" in a sentence (review of #55).
-  const isRow = (line: string, index: number) => {
-    const trimmed = line.trim();
-    return (
-      (trimmed.length > 1 && trimmed.startsWith('|') && trimmed.endsWith('|')) ||
-      isDivider(index - 1) ||
-      isDivider(index + 1)
-    );
-  };
+  // A table row: next to a divider row, or pipes at both ends and cell breaks inside spaced the
+  // same on both sides ("| A | B |", "|3|4|"). Not "the value |x| is 2", "A || B" (review of
+  // #55) or a line of absolute values such as "|−5| = |5|" (review of bacccb3). Each line is
+  // judged alone, so a row streamed without its divider is still a row.
+  const rows = new Set<number>();
+  lines.forEach((line, index) => {
+    if (isDivider(index) || !line.includes('|')) return;
+    if (isDivider(index - 1) || isDivider(index + 1) || isBoundedRow(line.trim())) rows.add(index);
+  });
   const cleaned = lines
     .map((rawLine, index) => {
       if (isDivider(index)) return '';
-      if (!rawLine.includes('|') || !isRow(rawLine, index)) return rawLine;
+      if (!rows.has(index)) return rawLine;
       let line = rawLine.replace(TABLE_DIVIDER_INLINE_RE, ' ');
       line = line.replace(/([.?!,:;])?\s*\|\s+\|\s*/g, (_, punct: string | undefined) => `${punct ?? '.'} `);
       const hadTrailingPipe = /\|\s*$/.test(line);
@@ -917,9 +916,22 @@ function cleanTableChunkText(text: string): string {
 
   let restored = cleaned;
   for (let i = 0; i < mathSpans.length; i += 1) {
-    restored = restored.replace(`\u0000MATH${i}\u0000`, mathSpans[i] ?? '');
+    restored = restored.replace(`\u0000MATH${i}\u0000`, () => mathSpans[i] ?? '');
   }
   return restored ? `${restored} ` : '';
+}
+
+/** Pipes at both ends, and every pipe inside spaced alike on its two sides. */
+function isBoundedRow(line: string): boolean {
+  if (line.length < 3 || !line.startsWith('|') || !line.endsWith('|')) return false;
+  const inner = line.slice(1, -1);
+  let breaks = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] !== '|') continue;
+    breaks += 1;
+    if ((inner[i - 1] === ' ') !== (inner[i + 1] === ' ')) return false;
+  }
+  return breaks > 0;
 }
 
 function firstSpeakableBoundary(text: string, minimum: number, maximum: number): number | null {

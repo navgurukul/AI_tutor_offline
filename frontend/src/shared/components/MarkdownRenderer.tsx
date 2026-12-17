@@ -29,7 +29,7 @@ function parseTableRow(line: string): string[] {
   const kept: string[] = [];
   const keep = (text: string) => {
     kept.push(text);
-    return `\u0000${kept.length - 1}\u0000`;
+    return `\uE000${kept.length - 1}\uE000`;
   };
   // Math first, then an escaped "\|", which GFM shows as a plain "|" inside the cell.
   const masked = line
@@ -40,7 +40,7 @@ function parseTableRow(line: string): string[] {
     .replace(/^\|/, '')
     .replace(/\|$/, '')
     .split('|')
-    .map((cell) => cell.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)] ?? '').trim());
+    .map((cell) => cell.replace(/\uE000(\d+)\uE000/g, (_, i: string) => kept[Number(i)] ?? '').trim());
 }
 
 function splitTableBlocks(text: string): ContentBlock[] {

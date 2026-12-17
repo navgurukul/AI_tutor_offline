@@ -1457,6 +1457,9 @@ def test_a_pipe_in_a_sentence_is_not_read_as_a_table(sentence: str) -> None:
             "The bars | | mean take the absolute value, so |−5| = 5.",
             "The bars mean take the absolute value, so the absolute value of negative five",
         ),
+        # Review of bacccb3: bars at both ends of the line made it a table row.
+        ("|−5| = |5|", "the absolute value of negative five = the absolute value of five"),
+        ("|a+b| ≤ |a| + |b|", "the absolute value of a+b less than or equal to the absolute"),
     ],
 )
 def test_absolute_value_bars_are_spoken(source: str, spoken: str) -> None:
@@ -1465,6 +1468,11 @@ def test_absolute_value_bars_are_spoken(source: str, spoken: str) -> None:
     cleaned = normalize_speech_text(source)
     assert cleaned.startswith(spoken)
     assert "|" not in cleaned
+
+
+def test_rows_without_spaces_are_a_table_even_without_their_divider() -> None:
+    """Review of the fix: streamed after its divider, "|3|4|" must still be a row."""
+    assert normalize_speech_text("|3|4|\n|5|6|") == "three, four. five, six."
 
 
 def test_a_formula_with_absolute_value_in_a_table_cell_is_spoken_whole() -> None:

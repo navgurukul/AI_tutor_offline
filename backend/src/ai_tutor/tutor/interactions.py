@@ -310,51 +310,55 @@ def tells_feelings(message: str) -> bool:
     return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
 
 
-# A short message with a Your turn card open is its answer only when it fits the card (manual test
-# of #55): "Compare electric force and gravitational force", "explaian the cloumn law in table"
-# or a bare topic were taken for the answer, and the student never got what they asked for.
-_ANSWER_START = re.compile(
-    r"^\W*(?:i|i'm|im|i'd|it|it's|its|they|this|that|these|those|the\s+answer|answer|because|"
-    r"since|yes|no|nope|yeah|yep|maybe|probably|both|neither|either|none|only)\b",
-    re.IGNORECASE,
-)
-_NUMBER = re.compile(
-    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|hundred|half|double|twice|"
-    r"thrice|triple|quarter|times)\b",
-    re.IGNORECASE,
-)
-# Asking for a layout is never an answer: "in table format", "make it a chart".
+# A short message with a Your turn card open is its answer unless it clearly asks for something
+# else (manual test of #55): "explaian the cloumn law in table", "comapre acids and bases" or
+# "Electric force vs gravitational force" were taken for the answer, and the student never got
+# what they asked for. is_new_request catches the rest before this is asked. Anything else is
+# an answer, even with no word from the card: "table salt", "And then it becomes non-polar"
+# (#127), a Hinglish reply.
 _ASKS_FOR_LAYOUT = re.compile(
-    r"\b(?:tables?|tabular|chart|format|diagram|flowchart)\b", re.IGNORECASE
+    r"\b(?:in|as|into|with)\s+(?:a\s+)?(?:tab(?:le|el)s?|tabular|charts?|diagrams?|flowcharts?)\b"
+    r"|\b(?:tab(?:le|el)|tabular)\s+(?:form|format)\b|\btabular\b"
+    r"|\b(?:make|draw|show|give|put|create|prepare)\b[^.?!]{0,30}?"
+    r"\b(?:tab(?:le|el)s?|charts?|diagrams?|flowcharts?)\b",
+    re.IGNORECASE,
 )
+# "Electric force vs gravitational force", not "5 vs 3" in an answer.
+_TOPIC_VERSUS = re.compile(r"[a-z]\s+(?:vs\.?|versus)\s+[a-z]", re.IGNORECASE)
 _REQUEST_VERBS = (
-    "explain", "compare", "difference", "differentiate", "distinguish", "describe", "define",
-    "summarise", "summarize", "calculate", "elaborate",
+    "explain", "explanation", "compare", "comparison", "difference", "differentiate",
+    "distinguish", "describe", "define", "definition", "summarise", "summarize", "calculate",
+    "elaborate",
+)
+# Real words that look like a request verb spelt wrong: "Different", "Compared to iron…",
+# "Defined as…" answer the card. Whole words only, so "explaination", "defination" and
+# "comparision" are still misspelt requests.
+_REAL_VERB_FORM = re.compile(
+    r"explain(?:s|ed|ing)?|explanations?|compar(?:e|es|ed|ing|isons?|able|ative|atively)|"
+    r"different(?:ly)?|differences?|differ(?:s|ed|ing)?|distinct(?:ly|ions?|ive)?|"
+    r"distinguish(?:es|ed|ing|able)?|describ(?:e|es|ed|ing)|descriptions?|descriptive|"
+    r"defin(?:e|es|ed|ing|itions?|ite|itely)|summar(?:y|ies|is(?:e|es|ed|ing)|iz(?:e|es|ed|ing))|"
+    r"calculat(?:e|es|ed|ing|ions?|ors?)|elaborat(?:e|es|ed|ing|ion)"
 )
 
 
 def _misspelt_request(message: str) -> bool:
-    """Starts with a request word spelt wrong: "explaian", "comapre", "differnce"."""
-    words = re.findall(r"[a-z]+", message.lower())[:2]
-    return any(
-        len(word) >= 5 and SequenceMatcher(None, word, verb).ratio() >= 0.8
-        for word in words
-        for verb in _REQUEST_VERBS
-    )
-
-
-def fits_practice_question(message: str, card: str, lesson: str = "") -> bool:
-    """Whether `message`, short and sent with a Your turn card open, answers the card's question
-    `card` (asked at the end of `lesson`) rather than asking something new. Three words or fewer
-    answer it ("newton", "towards the normal"); longer ones must look like an answer, say a
-    number, or use the card's or the lesson's words."""
-    if _ASKS_FOR_LAYOUT.search(message) or _misspelt_request(message):
+    """Starts with a request verb spelt wrong: "explaian", "comapre", "differnce"."""
+    first = re.match(r"\W*([a-z]+)", message.lower())
+    if not first or len(word := first.group(1)) < 5 or _REAL_VERB_FORM.fullmatch(word):
         return False
-    if len(message.split()) <= 3:
-        return True
-    if _ANSWER_START.match(message) or _NUMBER.search(message):
-        return True
-    return bool(_stems(message) & (_stems(card) | _stems(lesson)))
+    return any(SequenceMatcher(None, word, verb).ratio() >= 0.8 for verb in _REQUEST_VERBS)
+
+
+def fits_practice_question(message: str) -> bool:
+    """Whether `message`, short and sent with a Your turn card open, answers the card rather
+    than asking for something new: a layout ("in a table", "make a chart"), a misspelt request
+    verb at the start, or a comparison of two topics ("A vs B")."""
+    return not (
+        _ASKS_FOR_LAYOUT.search(message)
+        or _misspelt_request(message)
+        or _TOPIC_VERSUS.search(message)
+    )
 
 
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:

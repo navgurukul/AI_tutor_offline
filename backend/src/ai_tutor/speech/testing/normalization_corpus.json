@@ -82,7 +82,7 @@
     {"id":"range-subtraction","category":"dates_ranges","input":"2025 - 2020","expected":"two thousand twenty-five minus two thousand twenty"},
     {"id":"range-pages","category":"dates_ranges","input":"pages 10-12","expected":"pages ten to twelve"},
     {"id":"phone-labeled","category":"dates_ranges","input":"Phone: 98765 43210","expected":"Phone: nine eight seven six five, four three two one zero"},
-    {"id":"currency-usd","category":"numbers","input":"$12.50","expected":"twelve point five zero dollars"},
+    {"id":"currency-usd","category":"numbers","input":"$12.50","expected":"twelve dollars and fifty cents"},
     {"id":"currency-inr","category":"numbers","input":"₹5","expected":"five rupees"},
     {"id":"markdown-bold-italic","category":"markdown","input":"**Bold** and _italic_ text.","expected":"Bold and italic text."},
     {"id":"markdown-inline-code","category":"markdown","input":"Use `rate_constant` in prose.","expected":"Use rate_constant in prose."},

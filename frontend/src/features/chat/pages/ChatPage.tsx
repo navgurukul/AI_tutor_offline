@@ -1,5 +1,5 @@
 import { PanelLeftOpen } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   answerPractice,
@@ -110,8 +110,21 @@ export default function ChatPage() {
       : null;
   // My practice, opened from the sidebar or after a practice answer.
   const [showPractice, setShowPractice] = useState(false);
-  // The Your turn card is waiting for an answer: the dock steps back so the card leads.
-  const [practiceWaiting, setPracticeWaiting] = useState(false);
+  // Open Your turn cards waiting for an answer (the latest, or an earlier one opened again): while
+  // any waits, the dock steps back so the card leads.
+  const [waitingCards, setWaitingCards] = useState<ReadonlySet<string>>(() => new Set());
+  const practiceWaiting = waitingCards.size > 0;
+  const setCardWaiting = useCallback((id: string, waiting: boolean) => {
+    setWaitingCards((prev) => {
+      if (prev.has(id) === waiting) return prev;
+      const next = new Set(prev);
+      if (waiting) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  // Starting the dock's mic for a new question folds the waiting card away.
+  const [practiceCollapse, setPracticeCollapse] = useState(0);
   const answerCount = shown.filter((message) => message.role === 'tutor').length;
 
   // The answer key is made as the question appears, so the student's answer is marked at once.
@@ -348,7 +361,8 @@ export default function ChatPage() {
                 offline={!(online.state?.online ?? message.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
                 onStopSpeaking={stopSpeaking}
-                onWaiting={isActiveTurn ? setPracticeWaiting : undefined}
+                onWaiting={(waiting) => setCardWaiting(message.id, waiting)}
+                collapseSignal={practiceCollapse}
                 onAnswer={(reply) =>
                   answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
                 }
@@ -398,6 +412,9 @@ export default function ChatPage() {
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
           quiet={practiceWaiting}
+          onMicStart={() => {
+            if (practiceWaiting) setPracticeCollapse((n) => n + 1);
+          }}
           nowReading={
             // Kept mounted, so it can fade out when the voice stops.
             <NowReading

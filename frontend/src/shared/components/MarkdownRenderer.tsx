@@ -82,6 +82,8 @@ export function renderChunkedMessage(
               {paraIndex > 0 && <span className={styles.paragraphBreak} />}
               {lines.map((line, lineIndex) => {
                 const words = line.split(/\s+/).filter(Boolean);
+                let inlineCode = false;
+                let inlineBold = false;
 
                 return (
                   <React.Fragment key={`line-${lineIndex}`}>
@@ -89,8 +91,6 @@ export function renderChunkedMessage(
                     {words.map((word, wordIndex) => {
                       // Markdown markers like ## or - are not spoken words
                       const isMarker = /^(#{1,6}|-)$/.test(word);
-                      const isBold = word.includes('**');
-                      const cleanWord = word.replace(/\*\*/g, '');
 
                       let currentIndex: number | undefined;
                       let isCurrent = false;
@@ -106,7 +106,19 @@ export function renderChunkedMessage(
                       if (isCurrent) cls += ` ${styles.now} now bg-purple-200`;
                       else if (isPast) cls += ` ${styles.said} said`;
 
-                      const wordContent = isBold ? <strong>{cleanWord}</strong> : cleanWord;
+                      const wordContent = word.split(/(`|\*\*)/g).map((piece, pieceIndex) => {
+                        if (piece === '`') {
+                          inlineCode = !inlineCode;
+                          return null;
+                        }
+                        if (piece === '**' && !inlineCode) {
+                          inlineBold = !inlineBold;
+                          return null;
+                        }
+                        if (inlineCode) return <code key={pieceIndex}>{piece}</code>;
+                        if (inlineBold) return <strong key={pieceIndex}>{piece}</strong>;
+                        return piece;
+                      });
 
                       return (
                         <span

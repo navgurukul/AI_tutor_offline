@@ -479,36 +479,55 @@
 }
 
 /* The Your turn card is waiting for an answer: the dock steps back so the card and its own mic
-   lead. The mascot sinks part way and its mic fades, captioned "Ask something new"; it still
-   works, and hover or keyboard focus brings it back up as normal. */
+   lead. The mascot sinks until only its eyes and smile show, with "Ask something new" under
+   them; its mic and the typing link hide. Hover, keyboard focus or a tap brings it back up as
+   normal (MessageComposer). The face ends 187 units below the dock's top (the mascot is 428 tall
+   in a 410 dock, face to 205), and the caption takes 44px under it. */
+.dockBody {
+  --quiet-sink: calc(223px * var(--mascot-scale, 0.7) - 44px);
+}
+
 .dockBody.quiet .dockMascot {
-  transform: translateX(-50%) translateY(calc(60px * var(--mascot-scale, 0.7)));
+  transform: translateX(-50%) translateY(var(--quiet-sink));
 }
 
-.dockBody.quiet .dockControls,
+.dockBody.quiet .dockControls {
+  transform: translateY(var(--quiet-sink));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.quietCaption {
+  position: absolute;
+  right: 0;
+  bottom: var(--space-3, 16px);
+  left: 0;
+  z-index: 2;
+  margin: 0;
+  color: var(--white);
+  font-weight: var(--weight-bold);
+  font-size: var(--body-s-size, 14px);
+  line-height: var(--body-s-line, 20px);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion);
+}
+
+/* The now reading bubble sinks with the mascot, so its tail still points at the head. */
 .dockBody.quiet .readingByDock {
-  transform: translateY(calc(60px * var(--mascot-scale, 0.7)));
+  transform: translateY(var(--quiet-sink));
 }
 
-.dockBody.quiet .dockControls,
+/* The typing box fades back, but not the now reading bubble inside it. */
 .dock.quiet .typeBox > :not(.readingByPerch) {
   opacity: 0.4;
 }
 
-.dockBody.quiet:hover .dockMascot,
-.dockBody.quiet:focus-within .dockMascot {
-  transform: translateX(-50%);
+.dockBody.quiet .quietCaption {
+  opacity: 1;
 }
 
-.dockBody.quiet:hover .dockControls,
-.dockBody.quiet:focus-within .dockControls,
-.dockBody.quiet:hover .readingByDock,
-.dockBody.quiet:focus-within .readingByDock {
-  transform: none;
-}
-
-.dockBody.quiet:hover .dockControls,
-.dockBody.quiet:focus-within .dockControls,
 .dock.quiet:hover .typeBox > *,
 .dock.quiet:focus-within .typeBox > * {
   opacity: 1;
@@ -593,6 +612,50 @@
   }
   100% {
     transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* A spoken question cleared to nothing: the box fades and drops while the small mascot slides
+   back towards the middle, then the docked mascot rises into its place with its mic. */
+.typingLeaving .typeBox,
+.review.typingLeaving {
+  animation: typingLeave 240ms var(--ease-ui, ease-in) both;
+}
+
+.typingLeaving .perchMascot {
+  animation: perchSlideOut 240ms var(--ease-ui, ease-in) both;
+}
+
+@keyframes typingLeave {
+  to {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+}
+
+@keyframes perchSlideOut {
+  to {
+    transform: translateX(min(340px, 45vw));
+    opacity: 0;
+  }
+}
+
+.dockMascotEntering {
+  animation: dockRise 700ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1)) both;
+}
+
+.dockControlsEntering {
+  animation: appear 300ms var(--ease-ui, ease-out) 250ms both;
+}
+
+@keyframes dockRise {
+  from {
+    transform: translateX(-50%) translateY(100px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(-50%) translateY(0);
     opacity: 1;
   }
 }

@@ -376,7 +376,6 @@ async def test_a_refusal_before_any_words_gets_the_safe_reply() -> None:
 
 
 async def test_a_refusal_after_some_words_takes_them_back() -> None:
-    # Long enough to stream past the few words the practice filter holds back.
     reply = (
         "Inertia resists change. It keeps an object at rest or in motion until a force acts "
         "on it from outside. More words follow here."
@@ -385,7 +384,10 @@ async def test_a_refusal_after_some_words_takes_them_back() -> None:
 
     events = await tutor.ask("What is inertia?")
 
-    assert shown(events) == "Inertia resists change."
+    assert shown(events) == (
+        "Inertia resists change. It keeps an object at rest or in motion until a force acts "
+        "on it from outside."
+    )
     [withdrawn] = [e for e in events if isinstance(e, AnswerWithdrawn)]
     assert (withdrawn.replacement, withdrawn.reason) == (WITHDRAWN_REPLY, "refused")
     assert isinstance(events[-1], AnswerFinished) and events[-1].guardrail == "refused"

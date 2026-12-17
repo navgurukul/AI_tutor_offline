@@ -373,13 +373,20 @@ def test_a_request_naming_a_topic_is_not_more_of_the_same(message: str) -> None:
         "Hmm, what is dipole moment",
         "Acha, so why is water polar",
         "What is inertia",
-        "Is CO2 non-polar",
-        "Does NH3 have a dipole moment",
+        "What's magnetic moment",
+        "Whats magnetic moment",
+        "Is CO2 non-polar?",
+        "Does NH3 have a dipole moment?",
         "Can you explain magnetic moment",
+        "Could you give an example",
+        "Will you explain that again",
+        "Would you clarify this",
         "Explain what a dipole moment is",
         "Define dipole moment",
         "Clarify how charges cancel",
         "Tell me why water is polar",
+        "And tell me about magnets",
+        "And describe inertia",
     ],
 )
 def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
@@ -403,6 +410,15 @@ def test_a_question_is_never_taken_for_a_reply(message: str) -> None:
         "Ok it is NH3",
         "Because the molecule is linear",
         "Because it has no lone pairs",
+        "Because it is heavier",
+        "So it stops",
+        "It has more mass",
+        "So it helps describe inertia",
+        "So when we push it, the heavier ball moves less",
+        "And when it is heavy it has more inertia",
+        "Is heavier",
+        "Has more mass",
+        "Will move slower",
         "May be",
         "Do not know",
     ],
@@ -437,7 +453,9 @@ async def test_after_a_practice_question_a_question_is_still_a_question() -> Non
         "And what do we mean by a magnetic moment?",
         "And what do we mean by a magnetic moment",
         "And then what happens to the charge",
-        "Is CO2 non-polar",
+        "Is CO2 non-polar?",
+        "And tell me about magnets",
+        "And describe inertia",
     ],
 )
 async def test_connector_prefixed_question_after_practice_question_is_a_new_question(
@@ -463,7 +481,15 @@ async def test_connector_prefixed_question_after_practice_question_is_a_new_ques
 
 @pytest.mark.parametrize(
     "message",
-    ["And then it becomes non-polar", "So the answer is CO2"],
+    [
+        "And then it becomes non-polar",
+        "So the answer is CO2",
+        "So when we push it, the heavier ball moves less",
+        "And when it is heavy it has more inertia",
+        "Is heavier",
+        "Has more mass",
+        "Will move slower",
+    ],
 )
 async def test_connector_prefixed_declarative_reply_after_practice_is_still_practice_answer(
     message: str,

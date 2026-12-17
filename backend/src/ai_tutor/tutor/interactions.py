@@ -233,8 +233,8 @@ _AUX_WORDS = (
     r"(?:is|are|am|was|were|do|does|did|can|could|will|would|should|shall|may|might|has|have|had)"
 )
 _INQUIRY_WORDS = (
-    r"(?:(?:please\s+)?(?:(?:explain|define|clarify)\b|"
-    r"tell\s+me\s+(?:what|why|how|which|who|whom|whose|when|where|if|whether)\b))"
+    r"(?:(?:please\s+)?(?:(?:explain|define|clarify|describe)\b|"
+    r"tell\s+me\s+(?:about\b|what|why|how|which|who|whom|whose|when|where|if|whether)\b))"
 )
 # How a question with "?" starts: "Why?", "Is it friction?", "Does mass change?", or after
 # stacked connectors ("And then what?", "Ok, so how?").
@@ -242,11 +242,11 @@ _QUESTION_START = re.compile(
     rf"^\s*{_LEADING_CONNECTORS}(?:{_WH_WORDS}\b|{_AUX_WORDS}\b|{_INQUIRY_WORDS})",
     re.IGNORECASE,
 )
-# Without "?", require clear interrogative structure so declarative practice answers like
-# "So the answer is CO2" or "And then it becomes non-polar" stay False.
+# Without "?", require clear interrogative structure so short practice answers like
+# "Is heavier", "Has more mass", or "So when we push it, the heavier ball moves less" stay False.
 _UNPUNCTUATED_QUESTION = re.compile(
     rf"^\s*{_LEADING_CONNECTORS}"
-    rf"(?:{_WH_WORDS}\b|{_AUX_WORDS}\s+(?!be\b|not\b)\S+|{_INQUIRY_WORDS})",
+    rf"(?:(?:what's|whats|what|why|how)\b|(?:can|could|will|would)\s+you\b|{_INQUIRY_WORDS})",
     re.IGNORECASE,
 )
 _TAG_QUESTION = re.compile(r"(?:,\s*)?\b(?:right|isn't it|is it not|correct|no)\s*\?\s*$", re.IGNORECASE)

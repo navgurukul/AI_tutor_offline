@@ -138,7 +138,7 @@ model follows on a best-effort basis).
    └─ offline or network failure ─▶ Ollama (LLM)                               │
    │                                                                           │
    ▼                                                                           │
- L4 Output filter ── laptop, code, per sentence, before screen and voice       │
+ L4 Output filter ── laptop, code, per sentence, before verified text and voice │
     support marker ─▶ stripped; the support card under the answer ─────────────┤
     blocked ─▶ answer withdrawn, safe reply ───────────────────────────────────┤
    │                                                                           ▼
@@ -208,10 +208,20 @@ Add, all in code:
 
 ### 4.4 L4 · The output filter (laptop, code, both models)
 
-It works like `tutor/openers.py`: it holds the current sentence until it ends, checks it, then
-releases it to the screen and the voice. The UI already speaks whole sentences, so the voice
-waits no longer than it does today. Text on screen trails by up to one sentence; section 6 sets
-a budget for that.
+It holds the current sentence until it ends and checks it before normal streaming and speech.
+For lower text latency, an opted-in client may visually preview up to 20 complete words after
+the support-marker, opener, label and practice filters, but before the closing and output checks.
+Only a suffix that could still become an existing practice heading or app marker (including a
+bare app object or its preceding code fence) is held back. The preview stops at `.`, `,`, `;`,
+`?`, `!`, `।`, or a newline, and `EARLY_RELEASE_WORDS = 0` disables it.
+
+Previews are hidden from speech and screen readers until checked. They can still briefly show
+content the output filter later drops or withdraws, including a blocked phrase or contact detail
+whose first words occur in the preview. A drop or error retracts an unverified preview when no
+checked text replaces it; a withdrawal replaces the answer. Retractions, checked-preview
+differences and withdrawals are logged with reason codes and character counts, never answer text.
+`turn.filter_timing` logs each filter's processing time and, for streaming filters, the elapsed
+time from its first input to its first output. It does not include question or answer text.
 
 | Check | Action |
 |---|---|

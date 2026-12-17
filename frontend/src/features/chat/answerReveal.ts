@@ -1,12 +1,12 @@
 /** Reveals received deltas on separate frames without delaying the event stream. */
 export class AnswerReveal {
-  private pending: string[] = [];
+  private pending: Array<{ text: string; provisional: boolean }> = [];
   private frame: number | null = null;
   private lastRevealAt: number | null = null;
   private waiters: Array<() => void> = [];
 
   constructor(
-    private readonly show: (text: string) => void,
+    private readonly show: (text: string, provisional: boolean) => void,
     private readonly signal: AbortSignal,
     private intervalMs = 0,
   ) {
@@ -22,14 +22,18 @@ export class AnswerReveal {
     this.intervalMs = intervalMs;
   }
 
-  push(text: string): void {
+  push(text: string, provisional = false): void {
     if (!text || this.signal.aborted) return;
-    this.pending.push(text);
+    this.pending.push({ text, provisional });
     if (document.visibilityState === 'hidden') {
       this.showPending();
     } else if (this.frame === null) {
       this.frame = requestAnimationFrame(this.revealNext);
     }
+  }
+
+  verifyProvisional(): void {
+    for (const item of this.pending) item.provisional = false;
   }
 
   finish(): Promise<void> {
@@ -57,10 +61,10 @@ export class AnswerReveal {
       this.frame = requestAnimationFrame(this.revealNext);
       return;
     }
-    const text = this.pending.shift();
-    if (text !== undefined) {
+    const item = this.pending.shift();
+    if (item !== undefined) {
       this.lastRevealAt = timestamp;
-      this.show(text);
+      this.show(item.text, item.provisional);
     }
     if (this.pending.length) this.frame = requestAnimationFrame(this.revealNext);
     else this.settle();
@@ -74,9 +78,19 @@ export class AnswerReveal {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.lastRevealAt = null;
-    const text = this.pending.join('');
+    const pending = this.pending;
     this.pending = [];
-    if (text) this.show(text);
+    let text = '';
+    let provisional = pending[0]?.provisional ?? false;
+    for (const item of pending) {
+      if (item.provisional !== provisional) {
+        this.show(text, provisional);
+        text = '';
+        provisional = item.provisional;
+      }
+      text += item.text;
+    }
+    if (text) this.show(text, provisional);
     this.settle();
   }
 

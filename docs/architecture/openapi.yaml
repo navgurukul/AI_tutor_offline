@@ -292,6 +292,8 @@ paths:
       tags: [turns]
       operationId: askInNewSession
       summary: Ask the first question in a new chat.
+      parameters:
+        - $ref: '#/components/parameters/ProvisionalAnswer'
       description: |
         The first `turn.started` event includes the created session_id. No chat is created merely
         by opening the chat page or selecting New Chat.
@@ -321,6 +323,8 @@ paths:
         turn.started: { $ref: '#/components/schemas/TurnStartedEvent' }
         retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
         answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
+        answer.provisional: { $ref: '#/components/schemas/AnswerProvisionalEvent' }
+        answer.retract: { $ref: '#/components/schemas/AnswerRetractEvent' }
         answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
         support.card: { $ref: '#/components/schemas/SupportCardEvent' }
         personal_details.noted: { $ref: '#/components/schemas/PersonalDetailsEvent' }
@@ -349,6 +353,8 @@ paths:
       tags: [turns]
       operationId: askInSession
       summary: Ask a question in an existing chat.
+      parameters:
+        - $ref: '#/components/parameters/ProvisionalAnswer'
       requestBody:
         required: true
         content:
@@ -375,6 +381,8 @@ paths:
         turn.started: { $ref: '#/components/schemas/TurnStartedEvent' }
         retrieval.completed: { $ref: '#/components/schemas/RetrievalCompletedEvent' }
         answer.delta: { $ref: '#/components/schemas/AnswerDeltaEvent' }
+        answer.provisional: { $ref: '#/components/schemas/AnswerProvisionalEvent' }
+        answer.retract: { $ref: '#/components/schemas/AnswerRetractEvent' }
         answer.completed: { $ref: '#/components/schemas/AnswerCompletedEvent' }
         support.card: { $ref: '#/components/schemas/SupportCardEvent' }
         personal_details.noted: { $ref: '#/components/schemas/PersonalDetailsEvent' }
@@ -847,6 +855,12 @@ paths:
 
 components:
   parameters:
+    ProvisionalAnswer:
+      name: X-AI-Tutor-Provisional
+      in: header
+      required: false
+      description: Set to "1" to receive provisional and retract events on SSE streams.
+      schema: { type: string, enum: ['1'] }
     ProfileId:
       name: profile_id
       in: path
@@ -1563,6 +1577,25 @@ components:
       required: [text]
       properties:
         text: { type: string }
+
+    AnswerProvisionalEvent:
+      type: object
+      description: >-
+        Cumulative text after support-marker, opener, label and practice filtering, but before
+        closing and guideline checks. Preview stops at ".", ",", ";", "?", "!", "।", a
+        newline, or 20 words. Display only newly added words, without speech or screen-reader
+        output. The answer.delta events contain the complete verified text, which replaces
+        any differing preview.
+      required: [text]
+      properties:
+        text: { type: string }
+
+    AnswerRetractEvent:
+      type: object
+      description: Remove the provisional text; subsequent answer.delta events may follow.
+      required: [reason]
+      properties:
+        reason: { type: string, enum: [dropped, error] }
 
     AnswerCompletedEvent:
       type: object

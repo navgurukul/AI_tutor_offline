@@ -457,6 +457,8 @@ export function MessageList({
               )}
               <TutorAnswer
                 text={split?.question ? split.body : message.text}
+                provisional={message.provisional}
+                previewMode={message.previewMode}
                 source={message.source}
                 fresh={!known.has(message.id)}
                 model={message.model}

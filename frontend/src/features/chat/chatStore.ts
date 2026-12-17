@@ -569,6 +569,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
     let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let displayedText = '';
+    let previewMode = false;
+    let preview = '';
+    let previewVerified = 0;
+    let previewPending = false;
+    let matchingDeltas = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
@@ -588,7 +593,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         turnId,
         ...(practiceTurnId ? { practiceTurnId } : {}),
         role: 'tutor',
-        text: displayedText,
+        text: previewPending ? displayedText.slice(0, previewVerified) : displayedText,
+        provisional: previewPending ? displayedText.slice(previewVerified) || undefined : undefined,
+        previewMode: previewMode || undefined,
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
@@ -614,6 +621,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       flushSync(showAnswer);
     }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
     revealRef.current = reveal;
+    const clearProvisional = () => {
+      if (!previewPending) return;
+      reveal.clear();
+      displayedText = displayedText.slice(0, previewVerified);
+      previewPending = false;
+      preview = '';
+      matchingDeltas = '';
+      if (
+        profileIdRef.current === profileId &&
+        requestGenerationRef.current === requestGeneration
+      ) showAnswer();
+    };
+    controller.signal.addEventListener('abort', clearProvisional);
 
     try {
       const stream = askQuestion(
@@ -687,6 +707,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.withdrawn') {
           // Take back everything shown and stop speaking at once; then the replacement takes
           // the answer's place, read aloud when the voice is on.
+          clearProvisional();
           reveal.clear();
           if (speech) {
             speech.cancel();
@@ -757,11 +778,56 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               slow: prev?.slow ?? false,
             }));
           }
+        } else if (event.type === 'answer.provisional') {
+          previewMode = true;
+          if (previewPending && !event.data.text.startsWith(preview)) {
+            console.warn('Provisional answer did not extend the previous preview.');
+            clearProvisional();
+          }
+          const added = event.data.text.slice(preview.length);
+          preview = event.data.text;
+          if (!previewPending) previewVerified = 0;
+          previewPending = true;
+          setPhase('answering');
+          setThinking(null);
+          for (const word of added.match(/\S+\s*|\s+/g) ?? []) reveal.push(word, true);
+        } else if (event.type === 'answer.retract') {
+          clearProvisional();
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
-          reveal.push(event.data.text);
+          if (previewPending) {
+            matchingDeltas += event.data.text;
+            const comparable = matchingDeltas.trimStart();
+            if (preview.startsWith(comparable)) {
+              previewVerified = comparable.length;
+              showAnswer();
+            } else if (comparable.startsWith(preview)) {
+              previewVerified = preview.length;
+            } else {
+              console.warn('Verified answer did not match the provisional preview.');
+              const verified = matchingDeltas.trimStart();
+              let common = 0;
+              while (common < preview.length && preview[common] === verified[common]) common++;
+              previewVerified = common;
+              const shown = displayedText.slice(0, common);
+              clearProvisional();
+              for (const word of verified.slice(shown.length).match(/\s*\S+|\s+/g) ?? []) {
+                reveal.push(word);
+              }
+            }
+            if (previewPending && comparable.length >= preview.length) {
+              const remainder = comparable.slice(preview.length);
+              previewPending = false;
+              reveal.verifyProvisional();
+              showAnswer();
+              for (const word of remainder.match(/\s*\S+|\s+/g) ?? []) reveal.push(word);
+              matchingDeltas = '';
+            }
+          } else {
+            reveal.push(event.data.text);
+          }
           await speech?.push(event.data.text);
         } else if (event.type === 'answer.completed') {
           await reveal.finish();
@@ -787,6 +853,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             });
           }
         } else if (event.type === 'error') {
+          clearProvisional();
           setError(event.data);
         }
       }
@@ -794,6 +861,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw new Error('The answer stream ended before the chat session was confirmed.');
       }
     } catch (err: unknown) {
+      clearProvisional();
       const requestIsCurrent =
         profileIdRef.current === profileId &&
         requestGenerationRef.current === requestGeneration;
@@ -817,6 +885,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       clearTimeout(slowTimer);
+      controller.signal.removeEventListener('abort', clearProvisional);
+      clearProvisional();
       await reveal.finish();
       reveal.dispose();
       if (revealRef.current === reveal) revealRef.current = null;

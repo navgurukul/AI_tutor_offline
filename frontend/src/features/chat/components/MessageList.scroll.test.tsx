@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupportCard as Card } from '../../../api/types';
 import type { ChatMessage } from '../chatTypes';
+import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { MessageList } from './MessageList';
 
 // The chat follows the voice down a spoken answer, and only the student's own scrolling stops it.
@@ -45,6 +46,9 @@ function list(props: {
   spokeToEnd?: string | null;
   spokenWord?: number;
   busy?: boolean;
+  onReadingAway?: (line: string | null) => void;
+  jumpToReading?: number;
+  renderPractice?: Parameters<typeof MessageList>[0]['renderPractice'];
   speechNotice?: string | null;
 }) {
   return (
@@ -58,6 +62,9 @@ function list(props: {
       spokeToEnd={props.spokeToEnd ?? null}
       spokenWord={props.spokenWord ?? -1}
       busy={props.busy}
+      onReadingAway={props.onReadingAway}
+      jumpToReading={props.jumpToReading}
+      renderPractice={props.renderPractice}
     />
   );
 }
@@ -246,5 +253,124 @@ describe('when the newest answer finishes aloud', () => {
     box.scrollTop = 200;
     rerender(at(null, 'a1'));
     expect(box.scrollTop).toBe(200);
+  });
+});
+
+describe('the bubble by the mascot', () => {
+  const speak = (word: number, onReadingAway: (line: string | null) => void, jumpToReading = 0) =>
+    list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId: 'a2', spokenWord: word, onReadingAway, jumpToReading });
+
+  it('gets the sentence being read once the student scrolls it out of view, and nothing when back', () => {
+    const away = vi.fn();
+    const { container } = render(speak(0, away));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Diffusion is any substance'));
+
+    fireEvent.wheel(box);
+    wordTop = 300;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('is not needed while the chat follows the voice', () => {
+    const away = vi.fn();
+    const { rerender } = render(speak(0, away));
+    wordTop = 900;
+    rerender(speak(3, away));
+    act(() => vi.advanceTimersByTime(200));
+    expect(away).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it('takes the student back to the word being read when tapped', () => {
+    const away = vi.fn();
+    const { container, rerender } = render(speak(0, away));
+    const box = scroller(container);
+    box.scrollTop = 500;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    act(() => vi.advanceTimersByTime(1000));
+
+    rerender(speak(0, away, 1));
+    expect(box.scrollTop).toBeGreaterThan(500);
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('drops its phrase when the chat goes away, so it is not stale when the student comes back', () => {
+    const away = vi.fn();
+    const { container, unmount } = render(speak(0, away));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.any(String));
+    unmount();
+    expect(away).toHaveBeenLastCalledWith(null);
+  });
+
+  it('shows the explanation in a Your turn card as the voice reads it', () => {
+    const away = vi.fn();
+    const asked: ChatMessage = { ...NEXT_A, text: 'Diffusion spreads things out.\n\nPractice question: what spreads faster in hot water?' };
+    const { container } = render(list({
+      messages: [FIRST_Q, FIRST_A, NEXT_Q, asked],
+      speakingId: 'e2',
+      spokenWord: 0,
+      onReadingAway: away,
+      renderPractice: () => (
+        <div data-speaking="true">
+          <MarkdownRenderer content="Hot water, because its particles move faster." spokenWord={0} />
+        </div>
+      ),
+    }));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Hot water, because'));
+  });
+
+  it('moves on with the voice under a support card too', () => {
+    const away = vi.fn();
+    const reply: ChatMessage = {
+      ...NEXT_A, text: "I'm sorry you feel this way. Please talk to an adult you trust.", supportCardAfter: CARD,
+    };
+    const at = (word: number) =>
+      list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, reply], speakingId: 'a2', spokenWord: word, onReadingAway: away });
+    const { container, rerender } = render(at(0));
+    const box = scroller(container);
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining("I'm sorry"));
+    act(() => vi.advanceTimersByTime(1000));
+    rerender(at(7));
+    act(() => vi.advanceTimersByTime(200));
+    expect(away).toHaveBeenLastCalledWith(expect.stringContaining('Please talk'));
+  });
+});
+
+describe('stopping the voice from away', () => {
+  it('leaves the student where they were reading, even when something changes under them after', () => {
+    const away = vi.fn();
+    const at = (speakingId: string | null, speechNotice: string | null = null) =>
+      list({ messages: [FIRST_Q, FIRST_A, NEXT_Q, NEXT_A], speakingId, spokenWord: 2, onReadingAway: away, speechNotice });
+    const { container, rerender } = render(at('a2'));
+    const box = scroller(container);
+    box.scrollTop = 300;
+    fireEvent.wheel(box);
+    wordTop = 900;
+    fireEvent.scroll(box);
+    expect(away).toHaveBeenLastCalledWith(expect.any(String));
+
+    rerender(at(null));
+    act(() => vi.advanceTimersByTime(600));
+    expect(box.scrollTop).toBe(300);
+    rerender(at(null, 'The voice could not play.'));
+    act(() => vi.advanceTimersByTime(600));
+    expect(box.scrollTop).toBe(300);
   });
 });

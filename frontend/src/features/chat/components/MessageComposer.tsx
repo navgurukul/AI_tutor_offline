@@ -1,5 +1,5 @@
 import { ArrowUp, Keyboard, Mic, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import Mascot from '../../../shared/components/Mascot';
 import { cancelSpeech } from '../../../shared/utils/ttsHelper';
@@ -23,6 +23,8 @@ interface MessageComposerProps {
   quiet?: boolean;
   // The student starts the dock's mic, for a new question.
   onMicStart?: () => void;
+  // Over the docked mascot's head: the sentence it is reading, when the student scrolled away from it.
+  nowReading?: ReactNode;
 }
 
 // A pointer passing over the sunk mascot on its way to the card doesn't bring it up.
@@ -42,6 +44,7 @@ export function MessageComposer({
   lastChat,
   quiet = false,
   onMicStart,
+  nowReading,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
@@ -512,6 +515,7 @@ export function MessageComposer({
               Ask something new
             </p>
           )}
+          {!isExitingDock && nowReading && <div className={styles.readingByDock}>{nowReading}</div>}
         </div>
       </>
     );
@@ -549,6 +553,7 @@ export function MessageComposer({
             micBusy={transcriber.micElsewhere}
             inputRef={fieldRef}
           />
+          {nowReading && <div className={styles.readingByPerch}>{nowReading}</div>}
         </div>
       </div>
     </div>

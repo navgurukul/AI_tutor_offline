@@ -13,6 +13,7 @@ from ai_tutor.tutor.interactions import (
     asks_to_revise,
     choose_interaction,
     ends_with_question,
+    fits_practice_question,
     is_greeting,
     is_new_request,
 )
@@ -234,6 +235,21 @@ def test_the_interaction_is_chosen_in_order(
         "What is Newton's second law?",
         "hi, can you teach me about gravity?",
         "Just tell me the formula for force",
+        # Manual test of #55: textbook-style requests, asked while a Your turn card is open.
+        "Compare electric force and gravitational force with their formulas in a table",
+        "Compare s, p and d orbitals",
+        "Difference between metals and non-metals",
+        "Differentiate between mitosis and meiosis",
+        "State Ohm's law with the formula",
+        "State the laws of reflection",
+        "Name the parts of the human eye",
+        "List the properties of acids",
+        "Calculate the resistance of a 2 m copper wire",
+        "Give two examples of conductors",
+        "Write the formula for kinetic energy",
+        "Make a table of the prices: pen $5, pencil $6, eraser $2",
+        "Create a table comparing arteries and veins",
+        "Make me a chart of the planets and their sizes",
     ],
 )
 def test_a_short_request_that_names_its_own_topic_is_a_new_request(message: str) -> None:
@@ -243,7 +259,10 @@ def test_a_short_request_that_names_its_own_topic_is_a_new_request(message: str)
 @pytest.mark.parametrize(
     "message",
     ["Why does this happen?", "Can you explain again?", "no", "I think the answer is friction",
-     "because sand is rough", "What do you mean?"],
+     "because sand is rough", "What do you mean?",
+     # Answers to a practice question that start with one of the request words.
+     "State is gas at 100 degrees", "Name is carbon dioxide", "Velocity", "Compare them",
+     "Difference between them is the direction", "listening to it", "make it bigger"],
 )
 def test_a_reply_or_a_pointing_follow_up_is_not_a_new_request(message: str) -> None:
     assert not is_new_request(message)
@@ -569,3 +588,50 @@ async def test_offline_distress_after_a_practice_question_reaches_the_laptops_mo
     local = tutor.chat.requests[-1].messages[-1].content
     assert "I feel so alone, nothing makes sense" in local
     assert "Show me the right answer" not in local
+
+
+SPEED_CARD = "Which of the three is a vector quantity, speed or velocity?"
+SPEED_LESSON = "Speed, velocity and acceleration all describe motion. Velocity has a direction."
+
+
+@pytest.mark.parametrize(
+    ("message", "card", "lesson"),
+    [
+        # Manual test of #55: each was taken for the card's answer.
+        ("Compare electric force and gravitational force with their formulas in a table",
+         SPEED_CARD, SPEED_LESSON),
+        ("Electric force vs gravitational force", SPEED_CARD, SPEED_LESSON),
+        ("explaian the cloumn law in table.  in table format",
+         "If you triple one of the charges, what happens to the force between them?",
+         "Coulomb's law: the force between two point charges."),
+        ("comapre acids and bases", "Which gas is released when zinc reacts with acid?", ""),
+        ("differnce between metals and non metals", SPEED_CARD, SPEED_LESSON),
+        ("show it as a chart", SPEED_CARD, SPEED_LESSON),
+    ],
+)
+def test_a_new_request_does_not_fit_the_open_card(message: str, card: str, lesson: str) -> None:
+    assert not fits_practice_question(message, card, lesson)
+
+
+@pytest.mark.parametrize(
+    ("message", "card", "lesson"),
+    [
+        ("velocity", SPEED_CARD, ""),
+        ("newton", "What is the SI unit of force?", ""),
+        ("towards the normal", "Does it bend towards the normal or away from it?", ""),
+        ("the neutron I think", "Which one has no charge, the proton or the neutron?", ""),
+        (
+            "Force becomes three times bigger",
+            "If you triple one charge, what happens to the force?",
+            "",
+        ),
+        ("Light bends when it changes medium", "Why does a straw look bent in water?",
+         "Refraction: light bends when it travels from one medium to another."),
+        ("I am not sure about this one", "Which gas is released?", ""),
+        ("Velocity because it has direction too", SPEED_CARD, ""),
+        ("Oxygen is released by plants during photosynthesis",
+         "Which gas do plants give out in sunlight?", "Photosynthesis releases oxygen."),
+    ],
+)
+def test_an_answer_fits_the_open_card(message: str, card: str, lesson: str) -> None:
+    assert fits_practice_question(message, card, lesson)

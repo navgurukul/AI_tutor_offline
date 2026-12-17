@@ -23,6 +23,7 @@ question, even right after the tutor asked something.
 """
 
 import re
+from difflib import SequenceMatcher
 from typing import Literal
 
 from ai_tutor.tutor.followups import _ASKING, _POINTING
@@ -71,7 +72,16 @@ ReplyTo = Literal["check_in", "practice"]
 _REQUEST_START = re.compile(
     r"^\s*(?:(?:hi|hello|hey|ok|okay|sir|maam|ma'am)\b[\s,!.]*)?"
     r"(?:what|what's|whats|why|how|when|where|which|who|explain|teach|tell me about|define|"
-    r"describe|let's|lets|can you|could you|change|now|just|give me|tell me|show me)\b",
+    r"describe|let's|lets|can you|could you|change|now|just|give me|tell me|show me|"
+    # How textbook questions start: "Compare s, p and d orbitals", "Difference between metals
+    # and non-metals". Asked with a Your turn card open, they were taken for its answer (manual
+    # test of #55). "State" and "name" only before what they ask for, not "State is gas".
+    r"compare|contrast|differentiate|distinguish|differences?\s+between|classify|list|"
+    r"calculate|derive|prove|summari[sz]e|discuss|draw|"
+    r"(?:state|name|write|give|mention|find|solve|make|create|prepare|build)\s+(?:me\s+)?"
+    r"(?:the|a|an|any|all|some|two|three|four|"
+    r"five|\d+|what|why|how|its|their|\w+'s)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -298,6 +308,53 @@ def tells_feelings(message: str) -> bool:
     ):
         return True
     return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
+
+
+# A short message with a Your turn card open is its answer only when it fits the card (manual test
+# of #55): "Compare electric force and gravitational force", "explaian the cloumn law in table"
+# or a bare topic were taken for the answer, and the student never got what they asked for.
+_ANSWER_START = re.compile(
+    r"^\W*(?:i|i'm|im|i'd|it|it's|its|they|this|that|these|those|the\s+answer|answer|because|"
+    r"since|yes|no|nope|yeah|yep|maybe|probably|both|neither|either|none|only)\b",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(
+    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|hundred|half|double|twice|"
+    r"thrice|triple|quarter|times)\b",
+    re.IGNORECASE,
+)
+# Asking for a layout is never an answer: "in table format", "make it a chart".
+_ASKS_FOR_LAYOUT = re.compile(
+    r"\b(?:tables?|tabular|chart|format|diagram|flowchart)\b", re.IGNORECASE
+)
+_REQUEST_VERBS = (
+    "explain", "compare", "difference", "differentiate", "distinguish", "describe", "define",
+    "summarise", "summarize", "calculate", "elaborate",
+)
+
+
+def _misspelt_request(message: str) -> bool:
+    """Starts with a request word spelt wrong: "explaian", "comapre", "differnce"."""
+    words = re.findall(r"[a-z]+", message.lower())[:2]
+    return any(
+        len(word) >= 5 and SequenceMatcher(None, word, verb).ratio() >= 0.8
+        for word in words
+        for verb in _REQUEST_VERBS
+    )
+
+
+def fits_practice_question(message: str, card: str, lesson: str = "") -> bool:
+    """Whether `message`, short and sent with a Your turn card open, answers the card's question
+    `card` (asked at the end of `lesson`) rather than asking something new. Three words or fewer
+    answer it ("newton", "towards the normal"); longer ones must look like an answer, say a
+    number, or use the card's or the lesson's words."""
+    if _ASKS_FOR_LAYOUT.search(message) or _misspelt_request(message):
+        return False
+    if len(message.split()) <= 3:
+        return True
+    if _ANSWER_START.match(message) or _NUMBER.search(message):
+        return True
+    return bool(_stems(message) & (_stems(card) | _stems(lesson)))
 
 
 def is_short_reply(message: str, max_words: int = _MAX_REPLY_WORDS) -> bool:

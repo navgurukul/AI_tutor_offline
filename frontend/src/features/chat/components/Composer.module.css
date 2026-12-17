@@ -14,7 +14,7 @@
   border-bottom: var(--border-2, 2px) solid var(--pink, #FF3181);
   border-radius: var(--radius-l) var(--radius-l) 0 0;
   background: var(--green-tint);
-  transition: border-color var(--t-fade) var(--ease-ui);
+  transition: border-color var(--t-fade) var(--ease-ui), opacity var(--motion);
   z-index: 2;
   box-sizing: border-box;
 }

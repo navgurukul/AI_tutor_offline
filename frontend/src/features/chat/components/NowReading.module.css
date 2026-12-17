@@ -1,0 +1,172 @@
+/* The bubble from the mascot's head (NowReading.tsx). The composer places it by the head it comes
+   from (.readingByDock, .readingByPerch in Conversation.module.css); it grows up and right from
+   there, with its tail pointing down at the head. */
+.bubble {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+  padding: var(--space-xs);
+  pointer-events: auto;
+  padding-left: var(--space-xs);
+  border: 1px solid var(--purple-tint);
+  border-radius: var(--radius-l);
+  background: var(--purple-wash);
+  box-shadow: var(--shadow-2);
+  transform-origin: bottom left;
+  animation: rise 320ms var(--settle) both;
+}
+
+.bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -7px;
+  left: var(--space-l);
+  width: 12px;
+  height: 12px;
+  border-right: 1px solid var(--purple-tint);
+  border-bottom: 1px solid var(--purple-tint);
+  border-bottom-right-radius: 3px;
+  background: var(--purple-wash);
+  transform: rotate(45deg) skew(8deg, 8deg);
+}
+
+.leaving {
+  animation: sink 200ms var(--ease-ui) both;
+  pointer-events: none;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate(-12px, 12px) scale(0.9);
+  }
+}
+
+@keyframes sink {
+  to {
+    opacity: 0;
+    transform: translate(-12px, 12px) scale(0.9);
+  }
+}
+
+.line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-s);
+  min-width: 0;
+  padding: var(--space-s) var(--space-s) var(--space-s) var(--space-m);
+  border: 0;
+  border-radius: var(--radius-m, 12px);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  text-align: left;
+  cursor: pointer;
+}
+
+.line:hover {
+  background: var(--purple-tint);
+}
+
+.text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: next 240ms var(--ease-ui) both;
+}
+
+/* The next phrase of the sentence comes in from the right, as reading moves on. */
+@keyframes next {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* Three bars that move with the voice. */
+.wave {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+}
+
+.wave i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--purple);
+  transform-origin: center;
+  animation: talk 900ms ease-in-out infinite;
+}
+
+.wave i:nth-child(2) {
+  animation-delay: -300ms;
+}
+
+.wave i:nth-child(3) {
+  animation-delay: -600ms;
+}
+
+@keyframes talk {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-40);
+  height: var(--size-40);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--purple);
+  color: var(--white);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--purple-dark);
+}
+
+.toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble,
+  .leaving {
+    animation-name: fade;
+  }
+
+  .leaving {
+    animation-direction: reverse;
+  }
+
+  .wave i,
+  .text {
+    animation: none;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}

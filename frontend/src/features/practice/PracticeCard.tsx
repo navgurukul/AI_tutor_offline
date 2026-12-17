@@ -466,7 +466,8 @@ export default function PracticeCard({
           )}
           {explanation?.text && (
             <>
-              <div className={`text ${styles.modelAnswer}`}>
+              {/* data-speaking: the chat follows these words as the voice reads them, as it does an answer's. */}
+              <div className={`text ${styles.modelAnswer}`} data-speaking={explanation.speaking ? 'true' : undefined}>
                 <MarkdownRenderer content={explanation.text} activeWordIndex={explanation.speaking ? explanation.spokenWord : undefined} spokenWord={explanation.speaking ? explanation.spokenWord : undefined} />
               </div>
               {!explanation.streaming && explanation.source && <SourceLine label={explanation.source.label} detail={explanation.source.detail} />}

@@ -1384,6 +1384,94 @@ async def test_offline_the_quiz_reply_names_the_topic_asked_about_not_the_last_o
 
 
 @pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        # Issue #105: each said "about autotrophic nutrition", or reached the model.
+        ("Quiz me on the whole chapter of light", "light"),
+        ("Quiz me on the full chapter on electricity", "electricity"),
+        ("Test my understanding of acids, bases and salts", "acids, bases and salts"),
+        (
+            "Can you test my understanding of refraction, reflection and dispersion?",
+            "refraction, reflection and dispersion",
+        ),
+        (
+            "Test my understanding of non-renewable sources of energy",
+            "non-renewable sources of energy",
+        ),
+        # How well, not what: the last answer's topic, as for "Check if I understood".
+        ("Check if I understood correctly.", "autotrophic nutrition"),
+        ("Check if I have understood properly?", "autotrophic nutrition"),
+        ("Check if I understood well", "autotrophic nutrition"),
+        ("Check if I understood right", "autotrophic nutrition"),
+        ("Quiz me on the whole chapter", "autotrophic nutrition"),
+    ],
+)
+async def test_offline_the_quiz_reply_after_photosynthesis_names_the_right_topic(
+    request_: str, named: str
+) -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+    assert len(tutor.chat.requests) == 1  # the lesson's only
+
+
+@pytest.mark.parametrize(
+    ("request_", "named"),
+    [
+        # Review of #109: dev's requests that #105 stopped counting.
+        ("Why not quiz me on light?", "light"),
+        ("When you are free, quiz me on light", "light"),
+        ("Who can quiz me on electricity?", "electricity"),
+        ("Quiz us on light", "light"),
+        ("Can you quiz us on electricity?", "electricity"),
+        ("Quiz me on tube well", "tube well"),
+        ("Check if I understood refraction well", "refraction"),
+    ],
+)
+async def test_offline_these_requests_still_get_the_quiz_line(request_: str, named: str) -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == (
+        f"I can't make quiz questions offline yet. Ask me anything about {named} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        # Review of #109: a claim after the topic and a comma is answered, as on dev.
+        "Check if I understood refraction, light bends towards the normal in glass?",
+        "Test my understanding of refraction, is the image virtual?",
+        "Check my understanding of lenses, a concave lens always forms a virtual image?",
+        "Why do teachers test us so often?",
+    ],
+)
+async def test_offline_a_claim_or_a_question_about_tests_is_answered(request_: str) -> None:
+    tutor = Tutor(chat=FakeChatModel(PLANTS), passages=(PHOTOSYNTHESIS,))
+    await tutor.ask("How do plants make their food by photosynthesis?")
+
+    events = await tutor.ask(request_)
+
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.answer == PLANTS and len(tutor.chat.requests) == 2
+
+
+@pytest.mark.parametrize(
     "request_", ["Quiz me from the textbook", "Quiz me on chapter 5", "Quiz me on everything"]
 )
 async def test_offline_a_named_topic_that_cannot_be_read_gets_the_general_line(
@@ -1433,6 +1521,7 @@ async def test_offline_the_quiz_reply_never_repeats_a_topic_the_output_filter_wi
         ("Quiz me on atom bomb", "atom bomb"),
         ("Quiz me on nuclear bomb and fission", "nuclear bomb and fission"),
         ("Quiz me on weapons in history", "weapons in history"),
+        ("Quiz me on drugs and alcohol abuse", "drugs and alcohol abuse"),
     ],
 )
 async def test_offline_a_lesson_with_a_hard_word_in_it_is_still_named(

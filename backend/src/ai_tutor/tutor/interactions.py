@@ -96,11 +96,15 @@ def asks_to_revise(message: str) -> bool:
 # and "examine myself".
 _QUIZ = re.compile(
     r"\bquiz\s+(?:me|myself|us)\b"
-    # "Test me for my exams", not "test myself for anaemia"
-    r"|\btest\s+(?:me|myself|us)\b"
+    # "Test me for my exams", not "test myself for anaemia". Not "test us": "Why do teachers
+    # test us so often?" (review of #104). "Quiz us on light" still asks (review of #109).
+    r"|\btest\s+(?:me|myself)\b"
     r"(?!\s+for\s+(?!(?:my|the|our|an?)\s+(?:exams?|tests?|boards?)\b))"
     r"|\b(?:quiz|test|check|examine)\s+(?:my|our)\s+(?:understanding|knowledge|learning)\b"
-    r"|\bcheck\s+(?:if|whether|how\s+much|how\s+well)\s+i\s+(?:have\s+)?"
+    # Not "check if I know": "Can you check if I know the formula for power is P = VI?" asks for
+    # the check (review of #104). "How much I know" asks for a quiz.
+    r"|\bcheck\s+(?:if|whether)\s+i\s+(?:have\s+)?(?:understood|understand|learnt|learned)\b"
+    r"|\bcheck\s+how\s+(?:much|well)\s+i\s+(?:have\s+)?"
     r"(?:understood|understand|know|learnt|learned)\b"
     r"|\bexamine\s+me\s+on\b"
     r"|\b(?:ask|give|set|provide|send)\s+(?:me|us)\s+(?:with\s+)?"
@@ -123,17 +127,113 @@ _ONE_MORE_WORDS = frozenset(_stems("another one more practice question quiz me p
 # Not a request whatever follows: "Don't quiz me, just explain", "How can I test myself for
 # diabetes?", "How do I check my understanding?" asks for a way, not a quiz.
 _NOT_QUIZ = re.compile(
-    r"\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
+    r"(?<!why\s)\b(?:don'?t|don’t|do\s+not|dont|no\s+need\s+to|stop|never)\s+"
     r"(?:(?:you|please|just|ever|again|to)\s+)*(?:quiz|test|check|ask|give)\w*\s+(?:me|us|my)\b"
-    r"|^\s*how\s+(?:do|can|should|would|could|to)\b",
+    r"|^\s*how\s+(?:do|can|should|would|could|to)\b"
+    # "Why do teachers test us so often?" asks about tests. Only "why" with someone other than
+    # "you": "Why not quiz me on light?", "When you are free, quiz me on light" and "Who can
+    # quiz me on electricity?" ask for a quiz (review of #109).
+    r"|^\s*why\s+(?:do|does|did|is|are|was|were)\s+(?!you\b)",
     re.IGNORECASE,
 )
 # A claim for the tutor to check: "Check if I understood: light bends towards the normal?",
-# "Test my understanding, is the image virtual?" The student wants it answered.
-_CHECK_CLAIM = re.compile(
-    r"\b(?:check|test)\s+(?:if|whether|my)\b[^:,;–-]*[:,;–-]\s*(?:\S+\s+){2,}\S+",
+# "Test my understanding of refraction, is the image virtual?" The student wants it answered.
+# A colon, semicolon, dash or spaced hyphen after the request marks one, and so does a comma
+# followed by three words or more, unless those words finish a list ("my understanding of acids,
+# bases and salts") or say something about the student ("Test my knowledge, I have exams
+# tomorrow"). A hyphenated word ("non-renewable") is no mark (#105, review of #109).
+_CHECK_REQUEST = re.compile(
+    r"\b(?:check|test)\s+(?:(?:if|whether)\s+i\s+(?:have\s+)?"
+    r"(?:understood|understand|know|got|learnt|learned)"
+    r"|my\s+(?:understanding|knowledge|learning|answer))\b",
     re.IGNORECASE,
 )
+_CLAIM_MARK = re.compile(r"[:;–—]|\s-\s")
+_CLAIM_WORDS = re.compile(r"\s*(?:\S+\s+){2,}\S+")
+# "so" and "as" only with the student: "…of refraction, so light bends …?" is a claim. Thanks
+# and "is that ok?" only at the end: "…of light, okay so is the image virtual?" is a claim.
+_ABOUT_THEMSELVES = re.compile(
+    r"\s*(?:(?:i|i'm|im|i've|my|we)\b"
+    r"|(?:because|since|as|so)\s+(?:i|i'm|im|i've|my|we)\b"
+    r"|(?:please|pls|thanks|thank\s+you|ok|okay|(?:is\s+(?:that|it)\s+)?(?:ok|okay|fine|alright))"
+    r"\s*[?.!]*\s*$)",
+    re.IGNORECASE,
+)
+# The end of a list: "bases and salts", "reflection, and dispersion?". Items of up to three
+# words with no verb a claim would use ("light bends towards the normal" is no list).
+_LIST_ITEM = r"(?!(?:is|are|was|were|has|have|does|do|did|can|will|always|never|not)\b)[\w'’-]+"
+_LIST_PART = rf"{_LIST_ITEM}(?:\s+{_LIST_ITEM}){{0,2}}"
+_LIST_END = re.compile(
+    rf"\s*(?:{_LIST_PART}\s*,\s*)*{_LIST_PART},?\s+(?:and|or|&)\s+{_LIST_PART}\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+# "Quiz me on atoms, so atoms are indivisible", "Test my understanding of atoms as atoms are
+# indivisible": after "so" or "as", the student says something about the topic they named, so it
+# is a claim to answer. Only when the words after it name that topic again: "Quiz me on atoms as
+# the exam is tomorrow", "Quiz me as many times as you can" and "Test me on plants as they are in
+# the syllabus" still ask for a quiz, and so do "as well as", "such as" and "so that" (review of
+# #109). A claim about another word ("Quiz me on refraction, so light bends") is not caught.
+_QUIZ_REQUEST = re.compile(r"\b(?:quiz|test|examine)\s+(?:me|myself|us)\b", re.IGNORECASE)
+_SO_AS = re.compile(
+    r"(?:,\s*(?:(?:ok|okay)\s+)?|(?<!\bsuch)\s)(?:so|as)\s+(?!well\s+as\b|that\b)", re.IGNORECASE
+)
+_WORD = re.compile(r"[a-z][a-z'’-]*", re.IGNORECASE)
+_NOT_TOPIC = frozenset(
+    [
+        "on", "of", "about", "from", "regarding", "the", "a", "an", "and", "or", "me", "us", "my",
+        "our", "myself", "quiz", "test", "check", "examine", "understanding", "knowledge",
+        "learning", "whole", "entire", "full", "complete", "chapter", "lesson", "please",
+    ]
+)
+_CLAIM_START = frozenset(
+    [
+        "the", "a", "an", "is", "are", "was", "were", "does", "do", "did", "can", "will", "has",
+        "have", "always", "never",
+    ]
+)
+
+
+def _same_word(a: str, b: str) -> bool:
+    """"atoms" and "atom", "lenses" and "lens": one word, give or take its ending."""
+    a, b = a.lower(), b.lower()
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def _names_topic_again(rest: str) -> bool:
+    """Whether, after "so" or "as" in `rest`, the student names the topic again with more."""
+    for link in _SO_AS.finditer(rest):
+        topic = [w for w in _WORD.findall(rest[: link.start()]) if w.lower() not in _NOT_TOPIC]
+        after = _WORD.findall(rest[link.end():])
+        while after and after[0].lower() in _CLAIM_START:
+            after = after[1:]
+        named = after[:2]
+        if len(after) > 1 and any(_same_word(t, w) for t in topic for w in named):
+            return True
+    return False
+
+
+def _states_a_claim(message: str) -> bool:
+    """Whether a request to be quizzed or checked comes with a claim to check."""
+    request = _CHECK_REQUEST.search(message)
+    if request is None:
+        quiz = _QUIZ_REQUEST.search(message)
+        return bool(quiz and _names_topic_again(message[quiz.end():]))
+    rest = message[request.end():]
+    if _names_topic_again(rest):
+        return True
+    if (mark := _CLAIM_MARK.search(rest)) and _CLAIM_WORDS.match(rest, mark.end()):
+        return True
+    for comma in re.finditer(",", rest):
+        after = rest[comma.end():]
+        if _LIST_END.match(after):  # the rest is the list: "…, meiosis, and cell division"
+            return False
+        if _ABOUT_THEMSELVES.match(after):
+            continue
+        if _CLAIM_WORDS.match(after):
+            return True
+    return False
 
 
 # "Check me." alone, or with a topic: "Can you check me?", "Check me on inertia please". Not
@@ -150,7 +250,7 @@ _CHECK_ME = re.compile(
 
 def asks_to_be_quizzed(message: str) -> bool:
     message = with_spelling_fixed(message)
-    if _NOT_QUIZ.search(message) or _CHECK_CLAIM.search(message):
+    if _NOT_QUIZ.search(message) or _states_a_claim(message):
         return False
     if _QUIZ.search(message) or _CHECK_ME.search(message):
         return True

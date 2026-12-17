@@ -417,6 +417,36 @@
   transition: opacity var(--motion), transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
+/* Where the now reading bubble comes from (NowReading). Docked: up and right of the mascot's tuft,
+   in the band where the chat fades out, clear of the mic and the typing link on its body. */
+.readingByDock {
+  position: absolute;
+  bottom: calc(100% + var(--space-m));
+  left: calc(50% + var(--space-6));
+  z-index: 3;
+  width: min(360px, calc(50% - var(--space-6) - var(--space-3)));
+  pointer-events: none;
+  transition: transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
+}
+
+/* Too narrow beside the tuft: the bubble starts just over it instead. */
+@media (max-width: 720px) {
+  .readingByDock {
+    left: calc(50% - var(--space-2xl));
+    width: calc(50% + var(--space-2xl) - var(--space-l));
+  }
+}
+
+/* Over the typing box: to the right of the small mascot's head on its corner. */
+.readingByPerch {
+  position: absolute;
+  bottom: calc(100% + var(--space-s));
+  left: 150px;
+  z-index: 3;
+  width: min(360px, calc(100% - 150px));
+  pointer-events: none;
+}
+
 .dockControls .micBlock {
   gap: var(--space-xs);
 }
@@ -441,6 +471,11 @@
 
 .dockBody :focus-visible {
   outline-color: var(--white);
+}
+
+/* The now reading bubble is pale, not the mascot's dark body: the usual purple ring. */
+.dockBody .readingByDock :focus-visible {
+  outline-color: var(--purple);
 }
 
 /* The Your turn card is waiting for an answer: the dock steps back so the card and its own mic
@@ -479,16 +514,22 @@
   transition: opacity var(--motion);
 }
 
+/* The now reading bubble sinks with the mascot, so its tail still points at the head. */
+.dockBody.quiet .readingByDock {
+  transform: translateY(var(--quiet-sink));
+}
+
+/* The typing box fades back, but not the now reading bubble inside it. */
+.dock.quiet .typeBox > :not(.readingByPerch) {
+  opacity: 0.4;
+}
+
 .dockBody.quiet .quietCaption {
   opacity: 1;
 }
 
-.dock.quiet .voice {
-  opacity: 0.4;
-}
-
-.dock.quiet:hover .voice,
-.dock.quiet:focus-within .voice {
+.dock.quiet:hover .typeBox > *,
+.dock.quiet:focus-within .typeBox > * {
   opacity: 1;
 }
 
@@ -527,7 +568,6 @@
   gap: var(--space-s);
   width: 100%;
   max-width: var(--column-max);
-  transition: opacity var(--motion);
 }
 
 .typeBox {
@@ -550,6 +590,7 @@
 
 .perchMascot {
   position: absolute;
+  transition: opacity var(--motion);
   bottom: calc(100% - 60px);
   left: -66px;
   width: calc(1086px * 0.28);

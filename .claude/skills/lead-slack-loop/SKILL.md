@@ -49,6 +49,8 @@ For each PR found, run `gh pr view N --json number,title,author,state,isDraft,he
 
 If the PR was reviewed before at another commit, this is a **re-review**. Pass `re-review` to /review-pr.
 
+**Re-review in the window that reviewed it before.** Run `ListAgents` first. A review window is a peer session whose name has `PR N` in it (for example "AI_tutor_offline PR 55 merge and card fix"). If one is listed and not offline, send the re-review there with `SendMessage` instead of opening a new window: it already knows the earlier findings. Give the new head's short SHA, who asked and what they say they fixed, the save path `.claude/team-lead/reviews/<N>-<shortsha>.md`, and "re-review, stop at the draft". If several match, use the newest one for that PR. Open a new window with review-parallel.sh only when none is listed, or the send fails.
+
 Review at most **two** PRs per pass, oldest ask first: each backend suite takes about four minutes. Leave the rest for the next pass and say so.
 
 ## 4. Review
@@ -56,7 +58,7 @@ Review at most **two** PRs per pass, oldest ask first: each backend suite takes 
 
 **Several at once.** For two PRs, open them in parallel with `bash .claude/scripts/review-parallel.sh "N:<note>" "M:<note>"`, one Terminal window each. Each window stops at its draft and asks Mayur. Then set `reviewed[N]` to the head's short SHA, so the next pass doesn't reopen it.
 
-**When the work is done,** prepare a short conclusion reply for the same thread: what was found, and what happens next. Give it to Mayur as a draft; he sends it or asks you to.
+**When the work is done,** post a short conclusion reply in the same thread: what was found, and what happens next. Since 2026-12-14 this message goes out without waiting for Mayur's OK; tell him with the link. The GitHub review itself still waits for him.
 
 For each picked PR, run the `/review-pr` skill (Skill tool, args `"<N> [re-review] (asked on Slack by <name>; stop at the draft)"`). Follow its steps 1–4 and its step 8 memory note, then **stop at the draft**. Skip steps 5–7 and its closing question: Mayur answers when he next looks.
 

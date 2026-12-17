@@ -268,6 +268,29 @@ def test_issue_122_tts_endpoint_audio_and_segments_match(
     assert segments == normalize_speech_segments(source)
 
 
+def test_issue_133_bold_markdown_tts_endpoint_segments_match_audio() -> None:
+    source = (
+        "*   **Original Price ($P$):** $40\n"
+        "*   **New Price ($N$):** $50"
+    )
+    expected = (
+        "Original Price (P): forty dollars "
+        "New Price (N): fifty dollars"
+    )
+    provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))
+    client = TestClient(create_app(tts_service=TtsService(provider)))
+
+    response = client.post("/api/v1/speech/tts", json={"text": source})
+
+    assert response.status_code == 200
+    assert provider.calls == [(expected, None)]
+    segments = json.loads(urllib.parse.unquote(response.headers["X-Speech-Segments"]))
+    assert segments == normalize_speech_segments(source)
+    assert [segment["kind"] for segment in segments] == [
+        "text", "formula", "text", "text", "text", "formula", "text", "text",
+    ]
+
+
 def test_fenced_math_tts_api_passes_formula_to_provider_and_metadata() -> None:
     source = (
         "The formula that describes this law is:\n\n"

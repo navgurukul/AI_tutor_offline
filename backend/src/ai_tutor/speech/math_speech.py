@@ -814,6 +814,13 @@ def classify_dollar_span(text: str, start: int) -> str:
             return "currency"
         if re.match(r"\$\d+(?:,\d{3})*(?:\.\d+)?", text[closing:]):
             return "currency"
+        classification_remainder = remainder
+        classification_remainder = re.sub(r"(?m)^[ \t]*[*+-][ \t]+", " ", classification_remainder)
+        classification_remainder = re.sub(r"\*\*(?=[A-Za-z])|(?<=[A-Za-z])\*\*", "", classification_remainder)
+        classification_remainder = re.sub(r"__(?=[A-Za-z])|(?<=[A-Za-z])__", "", classification_remainder)
+        if classification_remainder != remainder and contains_ordinary_math_prose(classification_remainder):
+            return "currency"
+        remainder = classification_remainder
         if (
             remainder
             and re.search(r"[<>]", remainder)
@@ -928,7 +935,7 @@ class _ExpressionParser:
     """Recursive scanner for basic operators, groups, fractions, roots and powers."""
 
     def __init__(self, source: str) -> None:
-        self.source = source
+        self.source = source.replace("**", "*")
         self.index = 0
 
     def parse(self, stop: str | None = None) -> str:

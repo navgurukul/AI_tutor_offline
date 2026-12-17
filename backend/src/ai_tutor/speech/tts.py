@@ -180,12 +180,26 @@ def normalize_speech_text(text: str) -> str:
     text = re.sub(r"(?<!\S)#{1,6}(?=\s|$)", "", text)
     text = re.sub(r"(?<=\w)\s*\*\s*(?=\w)", " * ", text)
     text = re.sub(r"\bFc(?=\s*=)", "F_c", text)
+    protected_math_markers: dict[str, str] = {}
+
+    def protect_math_markers(match: re.Match[str]) -> str:
+        span = match.group(0)
+        for marker in ("**", "__"):
+            if marker in span:
+                token = f"ZZMATHMARKER{len(protected_math_markers)}ZZ"
+                protected_math_markers[token] = marker
+                span = span.replace(marker, token)
+        return span
+
+    text = re.sub(r"\$[^$\n]*\$", protect_math_markers, text)
     # Paired emphasis/strike delimiters, then any orphaned Markdown markers.
     text = re.sub(r"(?<!\w)(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
     text = text.replace("**", "").replace("~~", "")
     # Expand explicit measurements before math parsing so a unit slash means "per",
     # while an ordinary numeric slash remains a division operator.
     text = normalize_si_units_for_speech(text)
+    for token, marker in protected_math_markers.items():
+        text = text.replace(token, marker)
 
     def format_currency_amount(raw_amount: str) -> str:
         amount = raw_amount.replace(",", "")
@@ -214,13 +228,13 @@ def normalize_speech_text(text: str) -> str:
     # not a single math expression with its closing dollar consumed by parsing.
     currency_operator_pair = re.compile(
         r"\$(?P<left>\d+(?:,\d{3})*(?:\.\d+)?)\s*"
-        r"(?P<operator>[+\-−])\s*"
+        r"(?P<operator>[+\-−*])\s*"
         r"\$(?P<right>\d+(?:,\d{3})*(?:\.\d+)?)"
     )
     text = currency_operator_pair.sub(
         lambda match: (
             f"{format_currency_amount(match['left'])} "
-            f"{'plus' if match['operator'] == '+' else 'minus'} "
+            f"{'plus' if match['operator'] == '+' else 'times' if match['operator'] == '*' else 'minus'} "
             f"{format_currency_amount(match['right'])}"
         ),
         text,
@@ -306,6 +320,11 @@ def normalize_speech_segments(text: str) -> list[dict[str, str]]:
     cursor = 0
 
     def append_segment(kind: str, visible: str, source: str | None = None) -> None:
+        operator = visible.strip()
+        if kind == "text" and operator in _MATH_SPAN_OPERATOR_WORDS:
+            normalized = _MATH_SPAN_OPERATOR_WORDS[operator]
+            segments.append({"kind": kind, "visible": visible.strip(), "spoken": normalized})
+            return
         normalized = normalize_speech_text(source if source is not None else visible)
         if normalized:
             segments.append({"kind": kind, "visible": visible.strip(), "spoken": normalized})

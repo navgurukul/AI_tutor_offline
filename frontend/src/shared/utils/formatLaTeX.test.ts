@@ -58,6 +58,15 @@ describe('formatLaTeXDelimiters', () => {
       .toBe('It costs 5 dollars, and the formula is $E = mc^2$.');
   });
 
+  it('does not pair ordinary prices with later formulas', () => {
+    expect(formatLaTeXDelimiters('The pen costs $12.50, so $x = 4$.'))
+      .toBe('The pen costs 12 dollars and 50 cents, so $x = 4$.');
+    expect(formatLaTeXDelimiters('discount 10%: $36. Then $d=4$.'))
+      .toBe('discount 10%: 36 dollars. Then $d=4$.');
+    expect(formatLaTeXDelimiters('$5+$10 = $15, and $y=mx+c$'))
+      .toBe('5 dollars+10 dollars = 15 dollars, and $y=mx+c$');
+  });
+
   it('does not pair a price with a later bracketed variable formula', () => {
     expect(formatLaTeXDelimiters('Original Price: $40\nNew Price ($N$)'))
       .toBe('Original Price: 40 dollars\nNew Price ($N$)');

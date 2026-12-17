@@ -64,7 +64,7 @@ function containsOrdinaryMathProse(expression: string): boolean {
       /\b(?:kg|mg|g|km|cm|mm|m|ms|s|min|h|ml|l|n|kn|j|kj|w|kw|pa|kpa|mpa|v|a|hz|mol|k|c|f|ev|t|wb|ohm|ohms|newtons?|meters?|metres?|seconds?|grams?|joules?|watts?|volts?|amperes?|kilograms?|milligrams?|kelvins?)\b/giu,
       ' ',
     );
-  return (prose.match(/\b[A-Za-z]{2,}\b/g) ?? []).length >= 2;
+  return (prose.match(/\b[A-Za-z]{2,}\b/g) ?? []).length >= 1;
 }
 
 function currencyWords(amount: string): string {

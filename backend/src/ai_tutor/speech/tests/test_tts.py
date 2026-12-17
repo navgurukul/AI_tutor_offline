@@ -756,6 +756,116 @@ def test_ordinary_prose_between_math_spans_is_not_mapped_as_an_operator() -> Non
     assert segments[1] == {"kind": "text", "visible": "because of", "spoken": "because of"}
 
 
+def test_bold_markdown_prices_and_variables_keep_exact_segment_types() -> None:
+    source = (
+        "*   **Original Price ($P$):** $40\n"
+        "*   **New Price ($N$):** $50"
+    )
+    spoken = (
+        "Original Price (P): forty dollars "
+        "New Price (N): fifty dollars"
+    )
+
+    assert normalize_speech_text(source) == spoken
+    segments = normalize_speech_segments(source)
+    assert segments == [
+        {"kind": "text", "visible": "*   **Original Price (", "spoken": "Original Price ("},
+        {"kind": "formula", "visible": "$P$", "spoken": "P"},
+        {"kind": "text", "visible": "):**", "spoken": "):"},
+        {"kind": "text", "visible": "$40", "spoken": "forty dollars"},
+        {"kind": "text", "visible": "*   **New Price (", "spoken": "New Price ("},
+        {"kind": "formula", "visible": "$N$", "spoken": "N"},
+        {"kind": "text", "visible": "):**", "spoken": "):"},
+        {"kind": "text", "visible": "$50", "spoken": "fifty dollars"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "spoken", "segments"),
+    [
+        (
+            "$5**2$",
+            "five times two",
+            [
+                {"kind": "formula", "visible": "$5**2$", "spoken": "five times two"},
+            ],
+        ),
+        (
+            "$5*4$",
+            "five times four",
+            [
+                {"kind": "formula", "visible": "$5*4$", "spoken": "five times four"},
+            ],
+        ),
+        (
+            "$5*$10",
+            "five dollars times ten dollars",
+            [
+                {"kind": "text", "visible": "$5", "spoken": "five dollars"},
+                {"kind": "text", "visible": "*", "spoken": "times"},
+                {"kind": "text", "visible": "$10", "spoken": "ten dollars"},
+            ],
+        ),
+    ],
+)
+def test_double_asterisk_formula_and_currency_multiplication_boundaries(
+    source: str,
+    spoken: str,
+    segments: list[dict[str, str]],
+) -> None:
+    assert normalize_speech_text(source) == spoken
+    assert normalize_speech_segments(source) == segments
+
+
+@pytest.mark.parametrize(
+    ("source", "spoken", "segments"),
+    [
+        (
+            "The pen costs $12.50, so $x = 4$.",
+            "The pen costs twelve dollars and fifty cents, so x equals four.",
+            [
+                {"kind": "text", "visible": "The pen costs", "spoken": "The pen costs"},
+                {"kind": "text", "visible": "$12.50", "spoken": "twelve dollars and fifty cents"},
+                {"kind": "text", "visible": ", so", "spoken": ", so"},
+                {"kind": "formula", "visible": "$x = 4$", "spoken": "x equals four"},
+                {"kind": "text", "visible": ".", "spoken": "."},
+            ],
+        ),
+        (
+            "discount 10%: $36. Then $d=4$.",
+            "discount ten percent: thirty-six dollars. Then d equals four.",
+            [
+                {"kind": "text", "visible": "discount 10%:", "spoken": "discount ten percent:"},
+                {"kind": "text", "visible": "$36", "spoken": "thirty-six dollars"},
+                {"kind": "text", "visible": ". Then", "spoken": ". Then"},
+                {"kind": "formula", "visible": "$d=4$", "spoken": "d equals four"},
+                {"kind": "text", "visible": ".", "spoken": "."},
+            ],
+        ),
+        (
+            "$5+$10 = $15, and $y=mx+c$",
+            "five dollars plus ten dollars = fifteen dollars, and y equals m x plus c",
+            [
+                {"kind": "text", "visible": "$5", "spoken": "five dollars"},
+                {"kind": "text", "visible": "+", "spoken": "plus"},
+                {"kind": "text", "visible": "$10", "spoken": "ten dollars"},
+                {"kind": "text", "visible": "=", "spoken": "equals"},
+                {"kind": "text", "visible": "$15", "spoken": "fifteen dollars"},
+                {"kind": "text", "visible": ", and", "spoken": ", and"},
+                {"kind": "formula", "visible": "$y=mx+c$", "spoken": "y equals m x plus c"},
+            ],
+        ),
+    ],
+)
+def test_issue_133_price_formula_boundaries(
+    source: str,
+    spoken: str,
+    segments: list[dict[str, str]],
+) -> None:
+    assert normalize_speech_text(source) == spoken
+    assert normalize_speech_segments(source) == segments
+
+
 @pytest.mark.parametrize(
     ("source", "spoken", "segments"),
     [

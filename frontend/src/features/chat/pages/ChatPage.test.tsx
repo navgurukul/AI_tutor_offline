@@ -44,6 +44,7 @@ function mockChatStore(overrides: Partial<chatStoreModule.ChatStoreContextType> 
     retryAllowed: true,
     voiceSettings: { voiceOn: false, speed: 'normal' },
     speakingId: null,
+    spokeToEnd: null,
     spokenWord: -1,
     openChat: vi.fn(),
     newChat: vi.fn(),

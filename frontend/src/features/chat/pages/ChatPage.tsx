@@ -46,6 +46,7 @@ export default function ChatPage() {
     retryAllowed,
     voiceSettings,
     speakingId,
+    spokeToEnd,
     spokenWord,
     online,
     openChat,
@@ -323,6 +324,7 @@ export default function ChatPage() {
           error={error}
           speechNotice={speechNotice}
           speakingId={speakingId}
+          spokeToEnd={spokeToEnd}
           spokenWord={spokenWord}
           busy={phase !== 'idle'}
           animal={animalOf(activeProfile.animalId)}

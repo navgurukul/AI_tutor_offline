@@ -25,6 +25,8 @@ interface MessageListProps {
   error: Problem | null;
   speechNotice?: string | null;
   speakingId: string | null;
+  // The answer the voice read to its end; null when it was stopped.
+  spokeToEnd?: string | null;
   spokenWord: number;
   busy?: boolean;
   animal?: Animal;
@@ -55,6 +57,7 @@ export function MessageList({
   error,
   speechNotice = null,
   speakingId,
+  spokeToEnd = null,
   spokenWord,
   busy = false,
   animal,
@@ -93,6 +96,12 @@ export function MessageList({
   );
   const ttsFollowEnabledRef = useRef(true);
   const followingScrollUntilRef = useRef(0);
+  // Until when a scroll counts as the student's own. Scrolls the app makes itself (a Your turn card
+  // bringing itself into view, the column resizing) must not read as the student scrolling away.
+  const studentScrollUntilRef = useRef(0);
+  const previousSpeakingId = useRef(speakingId);
+  // With following off: where the word being read was when last on screen, or null when it wasn't.
+  const wordSeenRef = useRef<number | null>(null);
   const ttsScrollAnimatorRef = useRef<TtsScrollAnimator | null>(null);
   const ttsScrollTargetRef = useRef<number | null>(null);
 
@@ -108,10 +117,13 @@ export function MessageList({
   const handleScroll = () => {
     const container = chatContainerRef.current;
     if (!container) return;
-    if (performance.now() < followingScrollUntilRef.current) return;
+    const now = performance.now();
+    if (now > studentScrollUntilRef.current) return;
+    // A fling keeps scrolling after the finger lifts: still the student's.
+    studentScrollUntilRef.current = now + 300;
+    if (now < followingScrollUntilRef.current) return;
     if (ttsScrollAnimatorRef.current?.isAnimating()) return;
     if (speakingId) {
-      const wasFollowing = ttsFollowEnabledRef.current;
       ttsFollowEnabledRef.current = false;
 
       const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
@@ -125,7 +137,9 @@ export function MessageList({
           wordTop: wordRect.top,
           wordHeight: wordRect.height,
         });
-        if (!wasFollowing && !decision.shouldScroll) ttsFollowEnabledRef.current = true;
+        // Scrolled back to the word being read: follow the voice again.
+        if (!decision.shouldScroll) ttsFollowEnabledRef.current = true;
+        wordSeenRef.current = onScreen(container, activeWord);
       }
       return;
     }
@@ -137,7 +151,20 @@ export function MessageList({
     }
   };
 
+  // The word's top if it is on screen, even faint in the faded edges; null when scrolled out of view.
+  const onScreen = (container: HTMLElement, word: HTMLElement) => {
+    const box = container.getBoundingClientRect();
+    const rect = word.getBoundingClientRect();
+    const middle = rect.top + rect.height / 2;
+    return middle >= box.top && middle <= box.bottom ? rect.top : null;
+  };
+
+  const markStudentScroll = () => {
+    studentScrollUntilRef.current = performance.now() + 900;
+  };
+
   const suspendTtsForManualScroll = () => {
+    markStudentScroll();
     if (!speakingId) return;
     ttsScrollAnimatorRef.current?.cancel();
     followingScrollUntilRef.current = 0;
@@ -146,19 +173,38 @@ export function MessageList({
   };
 
   useEffect(() => {
+    const finished = previousSpeakingId.current;
+    previousSpeakingId.current = speakingId;
+    const wasFollowing = ttsFollowEnabledRef.current;
     ttsFollowEnabledRef.current = true;
+    wordSeenRef.current = null;
     ttsScrollTargetRef.current = null;
-    if (!speakingId) {
-      ttsScrollAnimatorRef.current?.cancel();
-      followingScrollUntilRef.current = 0;
-    }
+    if (speakingId) return;
+    ttsScrollAnimatorRef.current?.cancel();
+    followingScrollUntilRef.current = 0;
+
+    // The newest answer finished aloud and the student let the chat follow it: bring what is under
+    // it (the quick actions, the Your turn card) into view, as the voice would have kept going.
+    // Not when the student stopped the voice to read by themselves, and not under a support card,
+    // whose title and numbers would scroll out of view.
+    const container = chatContainerRef.current;
+    if (!container || !finished || finished !== spokeToEnd || !wasFollowing) return;
+    if (finished !== lastMessage?.id || lastMessage.supportCard || lastMessage.supportCardAfter) return;
+    const bottom = container.scrollHeight - container.clientHeight;
+    if (bottom - container.scrollTop < 8) return;
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    ttsScrollAnimatorRef.current ??= new TtsScrollAnimator();
+    ttsScrollAnimatorRef.current.moveTo(container, bottom, reducedMotion);
+    // lastMessage and spokeToEnd are read when the voice stops, not reasons to run again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speakingId]);
 
   useEffect(() => {
     if (!speakingId || spokenWord < 0) return;
     const timeout = window.setTimeout(() => {
       const container = chatContainerRef.current;
-      if (!container || !ttsFollowEnabledRef.current) return;
+      if (!container) return;
       const activeAnswer = container.querySelector<HTMLElement>('article[data-speaking="true"]');
       // A short reply under a support card: following its words would scroll the card's title
       // and numbers out of view.
@@ -174,6 +220,18 @@ export function MessageList({
         wordTop: wordRect.top,
         wordHeight: wordRect.height,
       });
+
+      if (!ttsFollowEnabledRef.current) {
+        if (performance.now() < studentScrollUntilRef.current) return;
+        const seenAt = wordSeenRef.current;
+        wordSeenRef.current = onScreen(container, activeWord);
+        // The student scrolled but kept the words on screen, and the voice has gone down to a new
+        // line low in the view: follow it again. Scrolled far away, the word was off screen already.
+        const newLineBelow = seenAt !== null && wordRect.top > seenAt + wordRect.height / 2
+          && wordRect.top > containerRect.top + containerRect.height / 2;
+        if (!newLineBelow || !decision.shouldScroll) return;
+        ttsFollowEnabledRef.current = true;
+      }
       if (!decision.shouldScroll) return;
 
       const target = container.scrollTop + decision.scrollDelta;
@@ -206,14 +264,20 @@ export function MessageList({
       userScrolledAway: !autoScrollAllowedRef.current,
     });
 
-    // The support card above the latest reply: kept in view from its top, title and numbers first.
-    const cardAbove = lastMessage?.role === 'tutor' && lastMessage.supportCardAfter
+    // A support card above the latest reply, or in place of it: kept in view from its top, title and
+    // numbers first.
+    const card = lastMessage?.role === 'tutor' && (lastMessage.supportCard || lastMessage.supportCardAfter)
       ? Array.from(container.querySelectorAll<HTMLElement>('[data-inspect="SupportCard"]')).at(-1)
       : undefined;
     if (target === 'answer-start') {
-      (cardAbove ?? container.querySelector('[data-answer-start="true"]'))?.scrollIntoView({ block: 'start' });
+      // Every answer carries the marker; the new one is the last.
+      const answerStart = Array.from(container.querySelectorAll<HTMLElement>('[data-answer-start="true"]')).at(-1);
+      (card ?? answerStart)?.scrollIntoView({ block: 'start' });
+      // The student reads from the start: a notice or the thinking steps going away mustn't pull them
+      // down. handleScroll ignores the app's own scrolls, so this doesn't happen by itself.
+      autoScrollAllowedRef.current = false;
     } else if (target === 'bottom') {
-      if (cardAbove) cardAbove.scrollIntoView({ block: 'start' });
+      if (card) card.scrollIntoView({ block: 'start' });
       else container.scrollTop = container.scrollHeight;
     }
 
@@ -231,6 +295,7 @@ export function MessageList({
     speechNotice,
     isGenerating,
     lastMessage?.role,
+    lastMessage?.supportCard,
     lastMessage?.supportCardAfter,
   ]);
 
@@ -245,7 +310,10 @@ export function MessageList({
       onScroll={handleScroll}
       onWheel={suspendTtsForManualScroll}
       onTouchStart={suspendTtsForManualScroll}
-      onPointerDown={suspendTtsForManualScroll}
+      onTouchMove={markStudentScroll}
+      // On the scroller itself, not a message: the student grabbed the scrollbar.
+      onPointerDown={(event) => (event.target === event.currentTarget ? suspendTtsForManualScroll() : markStudentScroll())}
+      onKeyDown={markStudentScroll}
     >
       <div className={styles.column} role="log" aria-label="Conversation">
         {messages.map((message, index) => {

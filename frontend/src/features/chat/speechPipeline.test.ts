@@ -147,6 +147,26 @@ describe('SentenceChunker', () => {
     expect(joined).toContain('Symbol, $p^+$, $n^0$.');
     expect(joined).toContain('Which is neutral?');
   });
+
+  it('leaves a | in a sentence alone: it is not a table row', () => {
+    // Review of #55: "The value |x| is 2" was spoken as "The value, x, is 2".
+    const chunker = new SentenceChunker();
+    const joined = [...chunker.feed('The value |x| is 2 here.\nChoose A || B.\n'), ...chunker.flush()].join(' ');
+
+    expect(joined).toContain('The value |x| is 2 here.');
+    expect(joined).toContain('Choose A || B.');
+  });
+
+  it('keeps price cells apart in a table row', () => {
+    const chunker = new SentenceChunker();
+    const joined = [
+      ...chunker.feed('| Item | Price | Offer |\n|---|---|---|\n| Pen | $5 | $6 |\n'),
+      ...chunker.flush(),
+    ].join(' ');
+
+    expect(joined).not.toContain('|');
+    expect(joined).toContain('Pen, $5, $6.');
+  });
 });
 
 describe('BoundedQueue', () => {

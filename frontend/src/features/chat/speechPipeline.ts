@@ -868,7 +868,9 @@ function normalizeWhitespace(text: string): string {
 const TABLE_DIVIDER_LINE_RE =
   /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
 const TABLE_DIVIDER_INLINE_RE = /\|(?:\s*:?-{2,}:?\s*\|)+/g;
-const MATH_SPAN_RE = /(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g;
+// Inline math as Markdown reads it: no space just inside the dollars, so prices in a table row
+// ("| Pen | $5 | $6 |") are not one formula across the cell border (review of #55).
+const MATH_SPAN_RE = /(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)/g;
 
 function hasNonMathPipe(text: string): boolean {
   return text.includes('|') && text.replace(MATH_SPAN_RE, '').includes('|');
@@ -884,11 +886,22 @@ function cleanTableChunkText(text: string): string {
   });
   if (!masked.includes('|')) return text;
 
-  const cleaned = masked
-    .split('\n')
-    .filter((line) => !TABLE_DIVIDER_LINE_RE.test(line))
-    .map((rawLine) => {
-      if (!rawLine.includes('|')) return rawLine;
+  const lines = masked.split('\n');
+  const isDivider = (index: number) => TABLE_DIVIDER_LINE_RE.test(lines[index] ?? '');
+  // A table row: pipes at both ends, or next to a divider row. Not "the value |x| is 2" or
+  // "A || B" in a sentence (review of #55).
+  const isRow = (line: string, index: number) => {
+    const trimmed = line.trim();
+    return (
+      (trimmed.length > 1 && trimmed.startsWith('|') && trimmed.endsWith('|')) ||
+      isDivider(index - 1) ||
+      isDivider(index + 1)
+    );
+  };
+  const cleaned = lines
+    .map((rawLine, index) => {
+      if (isDivider(index)) return '';
+      if (!rawLine.includes('|') || !isRow(rawLine, index)) return rawLine;
       let line = rawLine.replace(TABLE_DIVIDER_INLINE_RE, ' ');
       line = line.replace(/([.?!,:;])?\s*\|\s+\|\s*/g, (_, punct: string | undefined) => `${punct ?? '.'} `);
       const hadTrailingPipe = /\|\s*$/.test(line);

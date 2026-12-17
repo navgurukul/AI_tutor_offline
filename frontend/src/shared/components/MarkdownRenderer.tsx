@@ -19,13 +19,28 @@ type ContentBlock =
   | { kind: 'text'; text: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
+// Inline and block math: a "|" inside one ($F = k|q_1 q_2|/r^2$) is part of the formula, not a
+// cell border. \(…\) and \[…\] are already $…$ and $$…$$ here (formatLaTeXDelimiters).
+// No space just inside the dollars, as Markdown reads inline math: "| Pen | $5 | $6 |" is
+// prices in two cells, not one formula across the border.
+const MATH_SPAN_RE = /(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)/g;
+
 function parseTableRow(line: string): string[] {
-  return line
+  const kept: string[] = [];
+  const keep = (text: string) => {
+    kept.push(text);
+    return `\u0000${kept.length - 1}\u0000`;
+  };
+  // Math first, then an escaped "\|", which GFM shows as a plain "|" inside the cell.
+  const masked = line
+    .replace(MATH_SPAN_RE, keep)
+    .replace(/\\\|/g, () => keep('|'));
+  return masked
     .trim()
     .replace(/^\|/, '')
     .replace(/\|$/, '')
     .split('|')
-    .map((cell) => cell.trim());
+    .map((cell) => cell.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)] ?? '').trim());
 }
 
 function splitTableBlocks(text: string): ContentBlock[] {

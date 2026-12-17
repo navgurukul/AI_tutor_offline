@@ -135,7 +135,9 @@ _TABLE_DIVIDER_LINE_RE = re.compile(
     re.MULTILINE,
 )
 _TABLE_DIVIDER_INLINE_RE = re.compile(r"\|(?:\s*:?-{2,}:?\s*\|)+")
-_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)")
+# Inline math as Markdown reads it: no space just inside the dollars, so prices in a table row
+# ("| Pen | $5 | $6 |") are not one formula across the cell border (review of #55).
+_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)")
 
 
 def _clean_markdown_tables(text: str) -> str:
@@ -155,12 +157,24 @@ def _clean_markdown_tables(text: str) -> str:
     if "|" not in masked:
         return text
 
-    masked = _TABLE_DIVIDER_LINE_RE.sub("", masked)
-    masked = _TABLE_DIVIDER_INLINE_RE.sub(" ", masked)
+    lines = masked.splitlines()
+    dividers = {i for i, line in enumerate(lines) if _TABLE_DIVIDER_LINE_RE.fullmatch(line)}
 
+    def is_row(i: int, line: str) -> bool:
+        # A table row: pipes at both ends, or next to a divider row. Not "the value |x| is 2"
+        # or "A || B" in a sentence (review of #55).
+        stripped = line.strip()
+        return (stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1) or (
+            i - 1 in dividers or i + 1 in dividers
+        )
+
+    rows = {i for i, line in enumerate(lines) if "|" in line and is_row(i, line)} - dividers
     cleaned_lines: list[str] = []
-    for raw_line in masked.splitlines():
-        if "|" not in raw_line:
+    for i, raw_line in enumerate(lines):
+        if i in dividers:
+            continue
+        raw_line = _TABLE_DIVIDER_INLINE_RE.sub(" ", raw_line)
+        if i not in rows:
             cleaned_lines.append(raw_line)
             continue
 
@@ -182,6 +196,18 @@ def _clean_markdown_tables(text: str) -> str:
     for index, span in enumerate(math_spans):
         unmasked = unmasked.replace(f"\x00MATH{index}\x00", span)
     return unmasked
+
+
+# |−5| on screen, "the absolute value of negative five" aloud: the speech engine says nothing for
+# a bar, so "|−5| = 5" was heard as "negative five equals five" (manual test of #55). The bars
+# hug what they hold, so "the bars | | mean" is not one. Table rows are already pauses by now; a
+# bar left over ("A || B", "the bars | |") is dropped.
+_ABSOLUTE_VALUE = re.compile(r"\|(?=\S)([^|\n]{1,60}?)(?<=\S)\|")
+
+
+def _spoken_absolute_values(text: str) -> str:
+    text = _ABSOLUTE_VALUE.sub(lambda m: f" the absolute value of {m.group(1)} ", text)
+    return text.replace("|", " ")
 
 
 def normalize_speech_text(text: str) -> str:
@@ -219,6 +245,9 @@ def normalize_speech_text(text: str) -> str:
     text = re.sub(r"`([^`]*)`", r"\1", text)
     text = text.replace("`", "")
     text = _clean_markdown_tables(text)
+    # LaTeX absolute-value bars, so they are spoken like plain ones below.
+    text = re.sub(r"\\(?:left\s*\||lvert\b)\s*", "|", text)
+    text = re.sub(r"\s*\\(?:right\s*\||rvert\b)", "|", text)
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)
@@ -307,6 +336,7 @@ def normalize_speech_text(text: str) -> str:
     text = _remove_emoji_sequences(text)
     text = _paragraph_breaks(text)
     text = re.sub(r"\n+", " ", text)
+    text = _spoken_absolute_values(text)
     text = " ".join(text.split())
     for marker, code in fenced_code.items():
         text = text.replace(marker, code)

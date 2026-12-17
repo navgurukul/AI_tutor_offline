@@ -236,6 +236,41 @@ describe('MarkdownRenderer component', () => {
     expect(html).toMatch(/class="[^"]*now[^"]*bg-purple-200[^"]*"[^>]*data-word-index="15"[^>]*>Which\s*<\/span>/);
   });
 
+  it('keeps a formula with | inside a table cell whole', () => {
+    // Review of #55: "| Force | $F = k|q_1 q_2|/r^2$ |" showed only "$F = k".
+    const markdown = [
+      '| Quantity | Formula |',
+      '|---|---|',
+      '| Force | $F = k|q_1 q_2|/r^2$ |',
+      '| Field | \\(E = |F|/q\\) |',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html).toContain('<annotation encoding="application/x-tex">F = k|q_1 q_2|/r^2</annotation>');
+    expect(html).toContain('<annotation encoding="application/x-tex">E = |F|/q</annotation>');
+    expect(html.match(/<td>/g)).toHaveLength(4);
+  });
+
+  it('keeps prices in separate cells: "$5 | $6" is not one formula', () => {
+    const markdown = ['| Item | Price | Offer |', '|---|---|---|', '| Pen | $5 | $6 |'].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html.match(/<td>/g)).toHaveLength(3);
+    expect(html).not.toContain('class="katex"');
+  });
+
+  it('reads an escaped \\| as a character in the cell, not a new cell', () => {
+    const markdown = ['| Symbol | Meaning |', '|---|---|', '| a \\| b | a or b |'].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html.match(/<td>/g)).toHaveLength(2);
+    expect(html).toMatch(/data-word-index="3">\| <\/span>/);
+    expect(html).not.toContain('\\|');
+  });
+
   it('renders orbital shape classification tables cleanly', () => {
     const markdown = [
       'Orbitals are classified by shape.',

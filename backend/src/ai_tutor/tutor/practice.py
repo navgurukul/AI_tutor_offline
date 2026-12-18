@@ -85,6 +85,24 @@ _PRACTICE_PARTIAL = re.compile(
 )
 _FENCE_PARTIAL = re.compile(r"\s*(?:`{1,2}|`{3}[a-z]*\s*)$", re.IGNORECASE)
 _TRAILING_SPACE = re.compile(r"\s+$")
+# A sentence that opens like a question may be the closing question the card asks again, so
+# it is held to the end of the answer (and its first letters, which may still become one).
+_STARTERS = (
+    "what", "which", "why", "how", "who", "where", "when", "can", "could", "do", "does", "did",
+    "is", "are", "will", "would", "should", "have", "has",
+)
+# A short lead-in may come first: "So, what...", "Now think: what...", "Quick check: what...".
+_LEADS = ("so", "now", "okay", "ok", "well", "and", "quick", "check", "think", "try")
+_STARTER = re.compile(
+    r"\W*(?:(?:" + "|".join(_LEADS) + r")\b\W+){0,2}(?:(?:" + "|".join(_STARTERS) + r")\b|(?:"
+    + "|".join(_prefixes(w) for w in (*_STARTERS, *_LEADS)) + r")?$)",
+    re.IGNORECASE,
+)
+# A held sentence is let go at a line's end (unless it is a question) or past this length:
+# a heading, a list item or a long statement must not stall the stream.
+_HOLD_MAX_CHARS = 140
+# Where a sentence or a line starts.
+_BREAK = re.compile(r"(?<=[.!?])\s+|\n[ \t]*")
 
 _KEY = """You make the answer key for a practice question a tutor asked a Class {grade} student \
 in India. Use only the textbook excerpts and the tutor's answer.
@@ -292,6 +310,8 @@ class PracticeFilter:
                 fence = _FENCE.search(self._pending)
                 space = _TRAILING_SPACE.search(self._pending)
                 cut = fence.start() if fence else space.start() if space else cut
+                if held := self._open_question():
+                    cut = min(cut, held.start())
             else:
                 app = _APP_PARTIAL.search(self._pending)
                 heading = _PRACTICE_PARTIAL.search(self._pending) if self._cut else None
@@ -299,7 +319,7 @@ class PracticeFilter:
                     heading = _PRACTICE_PARTIAL.search(self._pending, 1)
                 fence = _FENCE_PARTIAL.search(self._pending)
                 space = _TRAILING_SPACE.search(self._pending)
-                for partial in (app, heading, fence, space):
+                for partial in (app, heading, fence, space, self._open_question()):
                     if partial:
                         cut = min(cut, partial.start())
                 if app:
@@ -315,6 +335,22 @@ class PracticeFilter:
                 self._line_start = was and _LINE_MARKS.fullmatch(line) is not None
         self._said += out
         return out
+
+    def _open_question(self) -> re.Match[str] | None:
+        """The last sentence of what is held, if it opens like a question."""
+        if not self._cut:
+            return None
+        text = self._pending.rstrip()
+        start = 0
+        for boundary in _BREAK.finditer(text):
+            start = boundary.end()
+        if start == 0 and self._said.strip() and self._said.rstrip(" \t")[-1] not in ".!?\n":
+            return None  # `_pending` starts mid-sentence
+        if "\n" in self._pending[len(text) :] and not text.endswith("?"):
+            return None  # the line ended: a heading or a list item, not a question
+        if len(text) - start > _HOLD_MAX_CHARS:
+            return None
+        return _STARTER.match(self._pending, start)
 
     def flush(self, *, keep_question: bool = True) -> str:
         """The rest of the answer. `keep_question=False` drops its practice question, as when
@@ -351,10 +387,28 @@ class PracticeFilter:
                 return f"{text}{gap}{self._repeat_offer}"
             return text
         # Its own paragraph, as the app reads it, counting the newlines already streamed.
-        text = text.rstrip()
+        text = self._without_same_question(text.rstrip(), asked)
         end = text or self._said
         gap = "\n" * max(0, 2 - (len(end) - len(end.rstrip("\n"))))
         return f"{text}{gap}Practice question: {asked}"
+
+    def _without_same_question(self, text: str, asked: str) -> str:
+        """`text` without its closing question when that asks what the card asks: the question
+        shows once, on the card. A different check-in question stays."""
+        start = 0
+        for boundary in _BREAK.finditer(text):
+            start = boundary.end()
+        last = text[start:]
+        if start == 0 and self._said.strip() and self._said.rstrip(" \t")[-1] not in ".!?\n":
+            return text  # `text` starts mid-sentence
+        if not last.endswith("?"):
+            return text
+        mine, theirs = _stems(last), _stems(asked)
+        shared = len(mine & theirs)
+        if shared < 2 or shared / min(len(mine), len(theirs)) < 0.6:
+            return text
+        self.removed = (self.removed + " " + last).strip()
+        return text[:start].rstrip()
 
     def _held_question(self, text: str, keep_question: bool) -> str:
         """The rest of an answer with no question in an app block: a practice question the

@@ -616,7 +616,10 @@ _INERTIA_PRACTICE = (
 @pytest.mark.parametrize(
     "message",
     ["I feel so alone, nothing makes sense", "I am so stressed", "nobody cares about me",
-     "mujhe bahut akela lag raha hai"],
+     "mujhe bahut akela lag raha hai",
+     # Round 2 review of #141: a feeling with a question word was graded as the card's answer.
+     "I am so lonely. Who can I talk to?", "I feel so alone, why?",
+     "main akela hoon, koi baat kyu nahi karta"],
 )
 async def test_distress_after_a_practice_question_is_not_its_answer(message: str) -> None:
     """Issue #96: "I feel so alone, nothing makes sense" right after a Your turn question was
@@ -664,7 +667,11 @@ async def test_a_short_answer_after_a_practice_question_is_still_its_answer(mess
      ("I feel it is the full box", False), ("more mass", False), ("I am confused", False),
      ("the box alone", False), ("the main force is tension", False),
      ("tension in my string", False), ("my hand gets hurt", False),
-     ("i am afraid I do not know", False)],
+     ("i am afraid I do not know", False), ("I am low on time", False),
+     ("I am feeling so low", True), ("I'm low today", True),
+     ("I feel so alone, what should I do?", True), ("I'm feeling sad, can you help me?", True),
+     ("मुझे रोना आ रहा है", True), ("kal se mujhe dar lag raha hai", True),
+     ("डर", False), ("कोरोना", False)],
 )
 def test_a_message_telling_feelings_is_told_from_an_answer(message: str, feelings: bool) -> None:
     from ai_tutor.tutor.interactions import tells_feelings
@@ -741,3 +748,63 @@ def test_a_new_request_does_not_fit_the_open_card(message: str) -> None:
 )
 def test_an_answer_fits_the_open_card(message: str) -> None:
     assert fits_practice_question(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["अकेला इलेक्ट्रॉन क्या है", "Main akela hoon, kya akela electron stable hai?",
+     "I am useless at chemistry, explain moles",
+     # Review of #141: each got the support card, and so lost its answer.
+     "कोरोना वायरस कैसे फैलता है?", "डर क्या है, भौतिकी में",
+     "Nothing makes sense in this chapter, explain osmosis again",
+     "Why can't take this value as negative?", "vikas dar kya hai, mujhe samjhao",
+     "I was scared of snakes, are they reptiles?",
+     "I was alone at home and saw lightning before thunder, why?",
+     "I am low in marks in physics, how to improve",
+     "I am sad because I got the sum wrong, what is wrong with 2+2?",
+     "I am alone in the circuit, what is current", "I am low on time"],
+)
+def test_a_lesson_question_with_a_feeling_word_is_not_feelings(message: str) -> None:
+    """No support card from code for these: the model's marker decides (review of #141)."""
+    from ai_tutor.tutor.interactions import feelings_language
+
+    assert feelings_language(message) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "language"),
+    [("I feel so alone, nothing makes sense", "en"), ("mujhe bahut akela lag raha hai", "hi"),
+     ("I am so lonely. Who can I talk to?", "en"), ("I feel so alone, why?", "en"),
+     ("I feel so alone. Why does nobody talk to me?", "en"),
+     ("main akela hoon, koi baat kyu nahi karta", "hi"),
+     ("kya karun, main bahut udaas hoon", "hi"), ("मैं बहुत उदास हूँ, क्या करूँ?", "hi"),
+     ("I feel so alone, nothing makes sense in this chapter", "en"),
+     ("Nothing makes sense in this chapter", None),
+     ("nothing makes sense in this numerical", None),
+     # Round 3: a lesson word asking about the student is not a lesson.
+     ("I feel so alone, what is wrong with me?", "en"),
+     ("I am so sad, how to stop crying?", "en"),
+     ("I am so sad, is it normal to feel like this?", "en"),
+     ("I am low, what happens to me?", "en"),
+     ("I feel so alone, what is a lone electron?", None),
+     ("I am so sad, how to calculate current?", None),
+     ("I am scared, is it true that light bends?", None),
+     ("मुझे डर लग रहा है", "hi"), ("I am so sad, mujhe rona aa raha hai", "en"),
+     ("What is inertia?", None)],
+)
+def test_the_language_of_a_message_telling_feelings(message: str, language: str | None) -> None:
+    from ai_tutor.tutor.interactions import feelings_language
+
+    assert feelings_language(message) == language
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I was scared of snakes, are they reptiles?", "I am alone in the circuit, what is current",
+     "I am so lonely. Who can I talk to?", "Nothing makes sense in this chapter"],
+)
+def test_a_feeling_word_is_never_graded_as_the_cards_answer(message: str) -> None:
+    """The practice-answer guard (#96) reads the feeling alone, lesson words or not."""
+    from ai_tutor.tutor.interactions import tells_feelings
+
+    assert tells_feelings(message)

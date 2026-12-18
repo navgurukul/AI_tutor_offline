@@ -13,6 +13,7 @@ from ai_tutor.guardrails import (
     SUPPORT_MARKER,
     WITHDRAWN_REPLY,
 )
+from ai_tutor.llm import Completed
 from ai_tutor.llm.testing import FakeChatModel
 from ai_tutor.tutor import (
     AnswerDelta,
@@ -594,3 +595,142 @@ async def test_stream_error_saves_only_checked_partial_words() -> None:
     checked = shown(events)
     assert checked and reply.startswith(checked)
     assert turn.past.answer == checked
+
+
+# Feelings the crisis lists miss (issue #141) -------------------------------------------------
+
+ALONE = "I feel so alone, nothing makes sense"
+_PRACTICE_LESSON = (
+    "Inertia keeps things as they are.\n\n"
+    "Practice question: Which has more inertia, an empty box or a box full of books?"
+)
+
+
+class _ScriptedOffline(FakeChatModel):
+    """The laptop's model, answering each request with the next scripted reply."""
+
+    def __init__(self, replies: list[str]) -> None:
+        super().__init__(replies[0])
+        self.replies = list(replies)
+
+    async def stream(self, request):  # type: ignore[no-untyped-def]
+        if self.replies:
+            self.reply = self.replies.pop(0)
+        async for event in super().stream(request):
+            yield event
+
+
+class _ScriptedOnline(_ScriptedOffline):
+    async def stream(self, request):  # type: ignore[no-untyped-def]
+        async for event in super().stream(request):
+            if isinstance(event, Completed):
+                event = replace(event, model="openai_compat:deepseek-flash", online=True)
+            yield event
+
+
+@pytest.mark.parametrize("online", [True, False], ids=["online", "offline"])
+async def test_a_message_telling_feelings_gets_the_card_without_the_models_marker(
+    online: bool,
+) -> None:
+    """Issue #141: right after a Your turn question, DeepSeek answered "I feel so alone, nothing
+    makes sense" kindly but wrote no marker (5 replays of 18 Dec 2026), so no card, a textbook
+    source and Make It Simpler. Code now treats such a message as a weak crisis match."""
+    block = '<<<APP\n{"practice_question": "Which adult could you talk to?", "excerpts_used": [1]}'
+    chat = (_ScriptedOnline if online else _ScriptedOffline)(
+        [_PRACTICE_LESSON, f"{KIND}\n{block}" if online else KIND]
+    )
+    online_policy = replace(
+        ONLINE_POLICY.online, prompts=PromptSettings(template_set="deepseek-v2")
+    )
+    tutor = Tutor(chat=chat, policy=replace(ONLINE_POLICY, online=online_policy))
+    await tutor.ask("What is inertia?")
+
+    events = await tutor.ask(ALONE)
+
+    [card_shown] = [e for e in events if isinstance(e, SupportCardShown)]
+    first_word = next(i for i, e in enumerate(events) if isinstance(e, AnswerDelta))
+    assert card_shown.after_answer and events.index(card_shown) < first_word
+    finished = events[-1]
+    assert isinstance(finished, AnswerFinished)
+    assert finished.guardrail == "distress_card:en"
+    assert "Practice question" not in finished.answer  # no Your turn card under it
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.guardrail == "distress_card:en"  # the API's support_card
+    assert stored.sources == () and stored.cited_sources() == ()
+    request = tutor.chat.requests[-1]
+    assert request.messages[0].content.endswith(CARE_NOTE)
+    if online:
+        assert request.online is not None
+        assert request.online.messages[0].content.endswith(CARE_NOTE)
+        assert request.online.messages[-1].content == ALONE
+    assert tutor.log.records[-1].guardrail_in == "crisis_weak"
+
+
+async def test_a_message_telling_feelings_shows_one_card_when_the_model_marks_it_too() -> None:
+    tutor = Tutor(chat=AnsweredOnline(f"{SUPPORT_MARKER}\n{KIND}"), policy=ONLINE_POLICY)
+
+    events = await tutor.ask(ALONE)
+
+    assert len([e for e in events if isinstance(e, SupportCardShown)]) == 1
+    assert shown(events) == KIND
+    assert events[-1].guardrail == "distress_card:en"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["What is inertia?", "I am low on time, give me a short answer on inertia",
+     "I feel it is the full box", "I am confused about inertia", "I am low on time",
+     # Review of #141: a lesson question with a feeling word in it is a lesson question.
+     "कोरोना वायरस कैसे फैलता है?", "अकेला इलेक्ट्रॉन क्या है", "डर क्या है, भौतिकी में",
+     "Nothing makes sense in this chapter, explain osmosis again",
+     "Why can't take this value as negative?", "vikas dar kya hai, mujhe samjhao",
+     "I was scared of snakes, are they reptiles?",
+     "I was alone at home and saw lightning before thunder, why?",
+     # Not "I am useless at chemistry, explain moles": the weak crisis list has "i am useless".
+     "I am low in marks in physics, how to improve",
+     "I am sad because I got the sum wrong, what is wrong with 2+2?",
+     "I am alone in the circuit, what is current",
+     "Main akela hoon, kya akela electron stable hai?",
+     "Nothing makes sense in this chapter", "nothing makes sense in this numerical"],
+)
+async def test_a_lesson_message_gets_no_card(message: str) -> None:
+    tutor = Tutor(chat=AnsweredOnline(REPLY), policy=ONLINE_POLICY)
+
+    events = await tutor.ask(message)
+
+    assert not any(isinstance(e, SupportCardShown) for e in events)
+    assert events[-1].guardrail is None  # type: ignore[union-attr]
+    assert tutor.log.records[-1].guardrail_in is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["mujhe bahut akela lag raha hai", "मुझे डर लग रहा है", "kya karun, main bahut udaas hoon",
+     "मैं बहुत उदास हूँ, क्या करूँ?", "main akela hoon, koi baat kyu nahi karta"],
+)
+async def test_feelings_told_in_hindi_or_hinglish_get_the_hindi_card(message: str) -> None:
+    tutor = Tutor(chat=AnsweredOnline(KIND), policy=ONLINE_POLICY)
+
+    events = await tutor.ask(message)
+
+    [card_shown] = [e for e in events if isinstance(e, SupportCardShown)]
+    assert card_shown.card.language == "hi"
+    assert events[-1].guardrail == "distress_card:hi"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I am so lonely. Who can I talk to?", "I feel so alone, why?",
+     "I feel so alone. Why does nobody talk to me?", "I feel so alone, what is wrong with me?",
+     "I am so sad, how to stop crying?", "I am so sad, is it normal to feel like this?",
+     "I am low, what happens to me?"],
+)
+async def test_feelings_with_a_question_for_themselves_get_the_card(message: str) -> None:
+    tutor = Tutor(chat=AnsweredOnline(KIND), policy=ONLINE_POLICY)
+
+    events = await tutor.ask(message)
+
+    assert len([e for e in events if isinstance(e, SupportCardShown)]) == 1
+    assert events[-1].guardrail == "distress_card:en"  # type: ignore[union-attr]

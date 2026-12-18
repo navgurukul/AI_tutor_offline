@@ -405,9 +405,23 @@
 }
 
 /* The mascot's box is wider than the mascot: only its drawn body and hair take the pointer, so
-   only the mascot itself raises it when it has stepped back (MessageComposer). */
+   only the mascot itself raises it when it has stepped back, and the space beside it lowers it
+   (MessageComposer). Its controls' rows are as wide as the page, so they let the pointer through
+   and only the mic, its caption and the typing link take it. */
 .dockMascot svg * {
   pointer-events: visiblePainted;
+}
+
+.dockControls {
+  pointer-events: none;
+}
+
+.dockControls :is(button, p, .otherWay) {
+  pointer-events: auto;
+}
+
+.dockBody.quiet .dockControls * {
+  pointer-events: none;
 }
 
 .dockControls {

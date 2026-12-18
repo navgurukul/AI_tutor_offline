@@ -116,6 +116,9 @@ export function MessageComposer({
       if (!onMascot(e.target)) {
         hovering.current = false;
         clearTimeout(raiseTimer.current);
+        // Off the mascot it sinks again, but not for the bubble, which would sink away from the
+        // pointer.
+        if (!onBubble(e.target) && !dockRef.current?.contains(document.activeElement)) setRaised(false);
         return;
       }
       if (hovering.current) return;

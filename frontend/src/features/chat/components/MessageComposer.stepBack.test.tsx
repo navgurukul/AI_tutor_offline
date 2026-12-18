@@ -97,6 +97,15 @@ describe('dock mascot while a Your turn card waits', () => {
     expect(isSunk(container)).toBe(true);
   });
 
+  it('sinks as soon as the pointer moves off the risen mascot onto the empty strip beside it', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerOver(mascot(container), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(false);
+    fireEvent.pointerOver(dock(container), mouse);
+    expect(isSunk(container)).toBe(true);
+  });
+
   it('comes up when the keyboard reaches its mic', () => {
     const { container } = render(<MessageComposer onSend={none} quiet />);
     act(() => screen.getByRole('button', { name: 'Speak your question' }).focus());
@@ -163,6 +172,14 @@ describe('now reading player while a Your turn card waits (#132)', () => {
     fireEvent.click(line);
     expect(isSunk(container)).toBe(true);
     expect(onJump).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the risen mascot up when the pointer moves on from it to the player', () => {
+    const { container } = setup();
+    fireEvent.pointerOver(mascot(container), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Stop reading' }), mouse);
+    expect(isSunk(container)).toBe(false);
   });
 
   it('lets the mascot come up when the pointer moves on from the player to it', () => {

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PracticeCard from '../../practice/PracticeCard';
 import { MessageComposer } from './MessageComposer';
+import NowReading from './NowReading';
 
 // While a Your turn card waits for an answer, the dock mascot sinks to its face with "Ask something
 // new" under it. Hover (after a moment), focus or a tap brings it back up as normal; starting its
@@ -95,6 +96,63 @@ describe('dock mascot while a Your turn card waits', () => {
     const { container } = render(<MessageComposer onSend={none} />);
     expect(isSunk(container)).toBe(false);
     expect(screen.queryByText('Ask something new')).toBeNull();
+  });
+});
+
+describe('now reading player while a Your turn card waits (#132)', () => {
+  const onStop = vi.fn();
+  const onJump = vi.fn();
+  const setup = () => {
+    onStop.mockClear();
+    onJump.mockClear();
+    const view = render(
+      <MessageComposer
+        onSend={none}
+        quiet
+        nowReading={<NowReading line="Water moves from low to high concentration" onJump={onJump} onStop={onStop} />}
+      />,
+    );
+    act(() => vi.advanceTimersByTime(400));
+    return view;
+  };
+
+  it('stops the voice with the mouse, and the dock stays down so the button stays under the pointer', () => {
+    const { container } = setup();
+    const stop = screen.getByRole('button', { name: 'Stop reading' });
+    fireEvent.pointerEnter(stop, mouse);
+    act(() => vi.advanceTimersByTime(300));
+    expect(isSunk(container)).toBe(true);
+    fireEvent.pointerDown(stop, mouse);
+    fireEvent.click(stop);
+    expect(isSunk(container)).toBe(true);
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it('stops the voice with a tap', () => {
+    const { container } = setup();
+    const stop = screen.getByRole('button', { name: 'Stop reading' });
+    fireEvent.pointerDown(stop, { pointerType: 'touch' });
+    fireEvent.click(stop);
+    expect(isSunk(container)).toBe(true);
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it('still takes the student back to the words on a tap of its text', () => {
+    const { container } = setup();
+    const line = screen.getByRole('button', { name: /go to where I'm reading/ });
+    fireEvent.pointerDown(line, { pointerType: 'touch' });
+    fireEvent.click(line);
+    expect(isSunk(container)).toBe(true);
+    expect(onJump).toHaveBeenCalledOnce();
+  });
+
+  it('lets the mascot come up when the pointer moves on from the player to it', () => {
+    const { container } = setup();
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'Stop reading' }), mouse);
+    act(() => vi.advanceTimersByTime(300));
+    fireEvent.pointerOver(screen.getByText('Ask something new'), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(false);
   });
 });
 

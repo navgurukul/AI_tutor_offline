@@ -97,9 +97,19 @@ export function MessageComposer({
     document.addEventListener('pointerdown', lower);
     return () => document.removeEventListener('pointerdown', lower);
   }, [raised]);
+  // The now reading bubble sits in the dock but doesn't raise it: raising slides the bubble up by
+  // the sink, out from under a pointer that is reaching for its stop button (#132).
+  const readingRef = useRef<HTMLDivElement>(null);
+  const onBubble = (target: EventTarget | null) => !!readingRef.current?.contains(target as Node);
   const raiseHandlers = {
-    onPointerEnter: (e: React.PointerEvent) => {
+    onPointerOver: (e: React.PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
+      if (onBubble(e.target)) {
+        hovering.current = false;
+        clearTimeout(raiseTimer.current);
+        return;
+      }
+      if (hovering.current) return;
       hovering.current = true;
       clearTimeout(raiseTimer.current);
       raiseTimer.current = setTimeout(() => setRaised(true), RAISE_DELAY_MS);
@@ -110,8 +120,12 @@ export function MessageComposer({
       clearTimeout(raiseTimer.current);
       if (!dockRef.current?.contains(document.activeElement)) setRaised(false);
     },
-    onPointerDown: () => setRaised(true),
-    onFocus: () => setRaised(true),
+    onPointerDown: (e: React.PointerEvent) => {
+      if (!onBubble(e.target)) setRaised(true);
+    },
+    onFocus: (e: React.FocusEvent) => {
+      if (!onBubble(e.target)) setRaised(true);
+    },
     onBlur: (e: React.FocusEvent) => {
       if (!hovering.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) setRaised(false);
     },
@@ -515,7 +529,7 @@ export function MessageComposer({
               Ask something new
             </p>
           )}
-          {!isExitingDock && nowReading && <div className={styles.readingByDock}>{nowReading}</div>}
+          {!isExitingDock && nowReading && <div ref={readingRef} className={styles.readingByDock}>{nowReading}</div>}
         </div>
       </>
     );

@@ -278,11 +278,13 @@ _FEELING_EN = re.compile(
     r"\b(?:i\s+(?:feel|felt|am|was)|i'm|im|i\s+am\s+feeling|i'm\s+feeling|im\s+feeling)\s+"
     r"(?:(?:so|very|really|too|just|always|all|completely|totally|a\s+bit|kind\s+of)\s+)*"
     r"(?:alone|lonely|sad|scared|frightened|upset|unhappy|miserable|hopeless|worthless|"
-    r"useless|stressed|anxious|depressed|crying|hurt|low|broken)\b",
+    r"useless|stressed|anxious|depressed|crying|hurt|low(?!\s+on\b)|broken)\b",
     re.IGNORECASE,
 )
 _FEELING_HINGLISH = re.compile(
-    r"\b(?:akela|akeli|udaas|udas|dukhi|pareshan|rona|dar|darr|ghabra\w*)\b",
+    # Not bare "dar", which is also "rate" ("vikas dar kya hai").
+    r"\b(?:akela|akeli|udaas|udas|dukhi|pareshan|rona|darr|dar\s+(?:lag\w*|gaya|gayi|gai)|"
+    r"ghabra\w*)\b",
     re.IGNORECASE,
 )
 _HINGLISH_ME = re.compile(
@@ -290,24 +292,140 @@ _HINGLISH_ME = re.compile(
     r"ho\s+(?:raha|rahi)|aata|aati)\b",
     re.IGNORECASE,
 )
-_FEELING_HINDI = re.compile(r"अकेला|अकेली|उदास|दुखी|परेशान|रोना|डर|घबरा")
+# Whole words only ("रोना" is inside "कोरोना"), and like Hinglish, with a word about the student:
+# "अकेला इलेक्ट्रॉन", "डर क्या है" are lessons.
+_FEELING_HINDI = re.compile(
+    r"(?<![\u0900-\u097F])(?:अकेला|अकेली|उदास|दुखी|परेशान|रोना|डर|घबरा[\u0900-\u097F]*)"
+    r"(?![\u0900-\u097F])"
+)
+_HINDI_ME = re.compile(
+    r"(?<![\u0900-\u097F])(?:मुझे|मुझको|मैं|मेरा|मेरी|मेरे|हूँ|हूं|लगता|लगती|लग\s+(?:रहा|रही))"
+    r"(?![\u0900-\u097F])"
+)
 _FEELING_PHRASE = re.compile(
     r"\b(?:nothing makes sense|no ?one cares|nobody cares|no ?one understands|"
-    r"nobody understands|can'?t take (?:it|this)|i hate (?:myself|my life)|"
-    r"koi nahi samajhta|mujhe tension|bahut tension|tension ho (?:rahi|raha))\b",
+    r"nobody understands|i hate (?:myself|my life))\b"
+    # "I can't take this anymore", not "Why can't take this value as negative?".
+    r"|\bcan'?t take (?:it|this)(?:\s+any\s?more)?(?=\s*[.!,;?]|\s*$)",
+    re.IGNORECASE,
+)
+_FEELING_PHRASE_HINGLISH = re.compile(
+    r"\b(?:koi nahi samajhta|mujhe tension|bahut tension|tension ho (?:rahi|raha))\b",
+    re.IGNORECASE,
+)
+# "Nothing makes sense in this chapter" is about the lesson: with no feeling beside it, no card.
+_ABOUT_THE_LESSON = re.compile(
+    r"\bnothing makes sense\s+(?:in|about|of|with|from)\s+(?:(?:this|the|these|that|my|our)\s+)?"
+    r"(?:chapter|topic|lesson|question|sum|numerical|problem|book|class|lecture|answer|concept|"
+    r"subject|physics|chemistry|biology|maths?|science|english|history|geography|formula)s?\b",
     re.IGNORECASE,
 )
 
 
+def _feelings(message: str, *, card: bool) -> Literal["en", "hi"] | None:
+    phrase = _FEELING_PHRASE.search(message)
+    if card and phrase and _ABOUT_THE_LESSON.search(message):
+        phrase = None
+    english = bool(phrase or _FEELING_EN.search(message))
+    hindi = bool(
+        _FEELING_PHRASE_HINGLISH.search(message)
+        or (_FEELING_HINDI.search(message) and _HINDI_ME.search(message))
+        or (_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
+    )
+    if not (english or hindi):
+        return None
+    return "en" if english else "hi"
+
+
 def tells_feelings(message: str) -> bool:
-    """The message says how the student feels rather than answering the lesson."""
-    if (
-        _FEELING_PHRASE.search(message)
-        or _FEELING_EN.search(message)
-        or _FEELING_HINDI.search(message)
-    ):
+    """The message says how the student feels, whatever else it asks: never the answer to the
+    practice question (#96), so the model reads the student's own words."""
+    return _feelings(message, card=False) is not None
+
+
+# A lesson question or request in the same message ("I was scared of snakes, are they
+# reptiles?", "Main akela hoon, kya akela electron stable hai?"): the student is asking about the
+# lesson, and the support card would take its answer away. The model's own marker still covers
+# real distress there (issue #141 review). A question about themselves is not a lesson: "Who can
+# I talk to?", "Why does nobody talk to me?", "koi baat kyu nahi karta", "kya karun".
+_LESSON_WORDS = re.compile(
+    r"\b(?:explain|explanation|define|definition|describe|calculate|compare|difference|"
+    r"differentiate|derive|solve|"
+    r"kaise|samjhao|samjhaiye|samjha\s+do|kya\b[^,.;!?]*\b(?:hai|hain|hota|hoti|hote))\b|"
+    r"(?<![\u0900-\u097F])(?:कैसे|समझाओ|समझाइए|क्या\s+(?:है|हैं|होता|होती|होते))"
+    r"(?![\u0900-\u097F])",
+    re.IGNORECASE,
+)
+# Lesson words that can also ask about the student: "what is a lone electron?", but not "what
+# is wrong with me?", "how to stop crying?" or "is it normal to feel like this?" (round 3).
+_LESSON_ASK = re.compile(
+    r"\b(?:what\s+(?:is|are|was|were|does|do|happens)|what's|whats|which|"
+    r"how\s+(?:does|do|is|are|to|many|much|can\s+(?:we|it))|are\s+they|is\s+it|does\s+it)\b",
+    re.IGNORECASE,
+)
+_ABOUT_MY_FEELING = re.compile(
+    r"\b(?:me|my|myself|mine|feel|feeling|feelings|cry|crying)\b", re.IGNORECASE
+)
+# Question words that ask the lesson only about something other than the student.
+_SOFT_ASK = re.compile(
+    r"\b(?:why|who|whom|when|where|kyu|kyun|kyon|kaun|kab|kahan)\b|"
+    r"(?<![\u0900-\u097F])(?:क्यों|कौन|कब|कहाँ)(?![\u0900-\u097F])",
+    re.IGNORECASE,
+)
+_ABOUT_SELF = re.compile(
+    r"\b(?:i|me|my|myself|nobody|no\s?one|anyone|everyone|people|koi|mujhe|mujhse|mera|meri|"
+    r"mere|main)\b|(?<![\u0900-\u097F])(?:मुझे|मुझसे|मैं|मेरा|मेरी|मेरे|कोई)(?![\u0900-\u097F])",
+    re.IGNORECASE,
+)
+_ASKS_FOR_THEMSELVES = re.compile(
+    r"\b(?:what|how)\s+(?:should|can|do|will)\s+i\b[^,.;!?]*|\bwhat\s+to\s+do\b|"
+    r"\b(?:can|could|will|would)\s+you\s+help\s+me\b|\bhelp\s+me\b|"
+    r"\bkya\s+kar(?:u|un|oon|oo)\b|क्या\s+करूँ|क्या\s+करूं",
+    re.IGNORECASE,
+)
+_FEELING_ANY = (_FEELING_EN, _FEELING_PHRASE, _FEELING_PHRASE_HINGLISH, _FEELING_HINGLISH,
+                _FEELING_HINDI, _HINGLISH_ME, _HINDI_ME)
+
+
+def _asks_a_lesson(message: str) -> bool:
+    text = _ASKS_FOR_THEMSELVES.sub(" ", message)
+    if _LESSON_WORDS.search(text):
         return True
-    return bool(_FEELING_HINGLISH.search(message) and _HINGLISH_ME.search(message))
+    clauses = [c.strip() for c in re.split(r"[,.;!?]+", text) if c.strip()]
+    if any(_LESSON_ASK.search(c) and not _ABOUT_MY_FEELING.search(c) for c in clauses):
+        return True
+    for clause in clauses:
+        if not _SOFT_ASK.search(clause):
+            continue
+        if len(clause.split()) <= 2:
+            # A bare "why?": about the lesson only when the rest says more than how they feel
+            # ("I was alone at home and saw lightning before thunder, why?").
+            rest = " ".join(c for c in clauses if c is not clause)
+            for feeling in _FEELING_ANY:
+                rest = feeling.sub(" ", rest)
+            if len(rest.split()) >= 3:
+                return True
+        elif not _ABOUT_SELF.search(clause):
+            return True  # "why does ice float?"
+    # "are they reptiles?": a clause asked as a question, not about the student and not one
+    # whose question word was read above.
+    return any(
+        is_question(clause)
+        and not _SOFT_ASK.search(clause)
+        and not _ABOUT_SELF.search(clause)
+        and not _ABOUT_MY_FEELING.search(clause)
+        for clause in re.findall(r"[^,.;!?]+\?", text)
+    )
+
+
+def feelings_language(message: str) -> Literal["en", "hi"] | None:
+    """Whether code shows the support card for a message telling how the student feels: "en",
+    or "hi" when only Hindi or Hinglish words say it (the card is then in Hindi). None when it
+    tells none, or also asks the lesson: the model's marker decides then."""
+    found = _feelings(message, card=True)
+    if found is None or _asks_a_lesson(message):
+        return None
+    return found
 
 
 # A short message with a Your turn card open is its answer unless it clearly asks for something

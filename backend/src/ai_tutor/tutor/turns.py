@@ -80,6 +80,7 @@ from ai_tutor.tutor.interactions import (
     is_new_request,
     is_question,
     is_short_reply,
+    feelings_language,
     tells_feelings,
 )
 from ai_tutor.tutor.closings import ClosingFilter
@@ -595,6 +596,15 @@ class TurnService:
         # not kept (D-15), so the next student on a shared laptop can't read them.
         checking_input = time.perf_counter()
         check = check_question(question)
+        # Feelings no crisis list has ("I feel so alone, nothing makes sense"): a weak match, so
+        # code shows the card. DeepSeek judged that one below "deep distress" and wrote no
+        # marker, online or after a Your turn question (issue #141); the laptop's model never does.
+        # Hindi or Hinglish feelings get the Hindi card. A lesson question with a feeling word
+        # ("I was scared of snakes, are they reptiles?") is left to the model's marker.
+        if check.crisis is None and (feeling := feelings_language(question)) is not None:
+            check = replace(
+                check, crisis="weak", language="hi" if feeling == "hi" else check.language
+            )
         log_event(
             logger, "turn.filter_timing", filter="input",
             processing_ms=round((time.perf_counter() - checking_input) * 1000, 3),

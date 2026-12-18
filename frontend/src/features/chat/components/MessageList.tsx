@@ -475,9 +475,10 @@ export function MessageList({
                 spokenWord={spokenWord}
                 onHearAgain={onSpeak ? () => onSpeak(message) : undefined}
                 onStop={onStopSpeaking}
-                // A withdrawn answer's replacement has nothing to simplify.
+                // A withdrawn answer's replacement, and a reply under a support card, have
+                // nothing from the textbook to simplify.
                 onExplainSimpler={
-                  onExplainSimpler && !message.withdrawn
+                  onExplainSimpler && !message.withdrawn && !message.supportCardAfter
                     ? () => onExplainSimpler(message.text, message.turnId)
                     : undefined
                 }

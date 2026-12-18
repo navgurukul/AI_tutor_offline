@@ -88,23 +88,32 @@ export function MessageComposer({
     if (!stepBack) setRaised(hovering.current);
   }, [stepBack]);
   useEffect(() => () => clearTimeout(raiseTimer.current), []);
-  // A tap has no hover to end it: a tap anywhere else lets the mascot sink again.
-  useEffect(() => {
-    if (!raised) return;
-    const lower = (e: PointerEvent) => {
-      if (!hovering.current && !dockRef.current?.contains(e.target as Node)) setRaised(false);
-    };
-    document.addEventListener('pointerdown', lower);
-    return () => document.removeEventListener('pointerdown', lower);
-  }, [raised]);
   // The now reading bubble sits in the dock but doesn't raise it: raising slides the bubble up by
   // the sink, out from under a pointer that is reaching for its stop button (#132).
   const readingRef = useRef<HTMLDivElement>(null);
   const onBubble = (target: EventTarget | null) => !!readingRef.current?.contains(target as Node);
+  // Only the mascot itself raises it: its drawn body, and its mic and typing link once they show.
+  // The dock is a strip the width of the page, and a pointer crossing its empty part on the way to
+  // the bubble would raise the mascot and slide the bubble away from it.
+  const mascotRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const onMascot = (target: EventTarget | null) =>
+    !!(mascotRef.current?.contains(target as Node) || controlsRef.current?.contains(target as Node));
+  // A tap has no hover to end it: a tap anywhere else lets the mascot sink again.
+  useEffect(() => {
+    if (!raised) return;
+    const lower = (e: PointerEvent) => {
+      if (!hovering.current && !onMascot(e.target) && !onBubble(e.target)) setRaised(false);
+    };
+    document.addEventListener('pointerdown', lower);
+    return () => document.removeEventListener('pointerdown', lower);
+    // The refs behind onMascot and onBubble don't change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raised]);
   const raiseHandlers = {
     onPointerOver: (e: React.PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
-      if (onBubble(e.target)) {
+      if (!onMascot(e.target)) {
         hovering.current = false;
         clearTimeout(raiseTimer.current);
         return;
@@ -121,7 +130,7 @@ export function MessageComposer({
       if (!dockRef.current?.contains(document.activeElement)) setRaised(false);
     },
     onPointerDown: (e: React.PointerEvent) => {
-      if (!onBubble(e.target)) setRaised(true);
+      if (onMascot(e.target)) setRaised(true);
     },
     onFocus: (e: React.FocusEvent) => {
       if (!onBubble(e.target)) setRaised(true);
@@ -458,6 +467,7 @@ export function MessageComposer({
           {...(stepBack ? raiseHandlers : {})}
         >
           <div
+            ref={mascotRef}
             className={[
               styles.dockMascot,
               isExitingDock && styles.dockMascotLeaving,
@@ -476,6 +486,7 @@ export function MessageComposer({
             />
           </div>
           <div
+            ref={controlsRef}
             className={[
               styles.dockControls,
               isExitingDock && styles.dockControlsLeaving,

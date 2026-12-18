@@ -404,6 +404,12 @@
   transition: transform 500ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
+/* The mascot's box is wider than the mascot: only its drawn body and hair take the pointer, so
+   only the mascot itself raises it when it has stepped back (MessageComposer). */
+.dockMascot svg * {
+  pointer-events: visiblePainted;
+}
+
 .dockControls {
   position: absolute;
   top: calc(190px * var(--mascot-scale, 0.7));

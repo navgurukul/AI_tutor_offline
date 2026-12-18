@@ -29,6 +29,7 @@ vi.mock('../../../shared/components/Mascot', () => ({ default: () => <div /> }))
 
 const none = () => undefined;
 const dock = (container: HTMLElement) => container.querySelector<HTMLElement>('[class*="dockBody"]')!;
+const mascot = (container: HTMLElement) => container.querySelector<HTMLElement>('[class*="dockMascot"] > div')!;
 const isSunk = (container: HTMLElement) => /quiet/.test(dock(container).className);
 const mouse = { pointerType: 'mouse' };
 
@@ -53,7 +54,7 @@ describe('dock mascot while a Your turn card waits', () => {
 
   it('comes back up after a moment of hover, and sinks when the pointer leaves', () => {
     const { container } = render(<MessageComposer onSend={none} quiet />);
-    fireEvent.pointerEnter(dock(container), mouse);
+    fireEvent.pointerEnter(mascot(container), mouse);
     expect(isSunk(container)).toBe(true);
     act(() => vi.advanceTimersByTime(200));
     expect(isSunk(container)).toBe(false);
@@ -63,7 +64,7 @@ describe('dock mascot while a Your turn card waits', () => {
 
   it('stays down when the pointer only passes over it', () => {
     const { container } = render(<MessageComposer onSend={none} quiet />);
-    fireEvent.pointerEnter(dock(container), mouse);
+    fireEvent.pointerEnter(mascot(container), mouse);
     act(() => vi.advanceTimersByTime(80));
     fireEvent.pointerLeave(dock(container), mouse);
     act(() => vi.advanceTimersByTime(200));
@@ -72,9 +73,27 @@ describe('dock mascot while a Your turn card waits', () => {
 
   it('comes up on a tap, and sinks at a tap anywhere else', () => {
     const { container } = render(<MessageComposer onSend={none} quiet />);
-    fireEvent.pointerDown(dock(container), { pointerType: 'touch' });
+    fireEvent.pointerDown(mascot(container), { pointerType: 'touch' });
     expect(isSunk(container)).toBe(false);
     fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('stays down when the pointer or a tap only reaches the empty strip beside it', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerEnter(dock(container), mouse);
+    act(() => vi.advanceTimersByTime(300));
+    expect(isSunk(container)).toBe(true);
+    fireEvent.pointerDown(dock(container), { pointerType: 'touch' });
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('sinks again when the pointer moves off the mascot onto the empty strip before it rises', () => {
+    const { container } = render(<MessageComposer onSend={none} quiet />);
+    fireEvent.pointerOver(mascot(container), mouse);
+    act(() => vi.advanceTimersByTime(80));
+    fireEvent.pointerOver(dock(container), mouse);
+    act(() => vi.advanceTimersByTime(300));
     expect(isSunk(container)).toBe(true);
   });
 
@@ -150,7 +169,7 @@ describe('now reading player while a Your turn card waits (#132)', () => {
     const { container } = setup();
     fireEvent.pointerEnter(screen.getByRole('button', { name: 'Stop reading' }), mouse);
     act(() => vi.advanceTimersByTime(300));
-    fireEvent.pointerOver(screen.getByText('Ask something new'), mouse);
+    fireEvent.pointerOver(mascot(container), mouse);
     act(() => vi.advanceTimersByTime(200));
     expect(isSunk(container)).toBe(false);
   });

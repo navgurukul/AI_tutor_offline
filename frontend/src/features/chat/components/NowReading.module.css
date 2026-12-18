@@ -8,7 +8,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  max-width: 100%;
+  /* The full width of its place, whatever the phrase: a bubble that fits each phrase moves the stop
+     button on every one, so the student has to chase it (#132). Long phrases end in an ellipsis. */
+  width: 100%;
   padding: var(--space-xs);
   pointer-events: auto;
   padding-left: var(--space-xs);

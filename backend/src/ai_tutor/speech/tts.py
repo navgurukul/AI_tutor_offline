@@ -250,6 +250,8 @@ def normalize_speech_text(text: str) -> str:
     # Consume paired dollar delimiters before the currency regex below. The
     # currency pass must only see dollar signs that remain as actual symbols.
     text = normalize_latex_for_speech(text)
+    text = re.sub(r"(?<![\w])1\s*½", "one and a half", text)
+    text = text.replace("½", "one half")
     for token, spoken_operator in math_span_operator_tokens.items():
         text = text.replace(token, spoken_operator)
     text = text.replace("×", " times ").replace("÷", " divided by ").replace("·", " times ")

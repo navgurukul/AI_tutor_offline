@@ -337,7 +337,6 @@ def _safe_latex_fallback(expression: str) -> str:
 
 def _normalize_unicode_math(text: str) -> str:
     text = _normalize_contextual_ring_operator(text)
-    text = text.replace("½", r"\frac{1}{2}")
     text = text.replace("4π", "four π")
     text = text.replace("−", "-")
     text = text.replace("∠", r"\angle ")
@@ -406,6 +405,29 @@ def _normalize_contextual_ring_operator(text: str) -> str:
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
     text = _LATEX_DEGREE_SCRIPT.sub("°", text)
+    text = re.sub(
+        r"(?<![\w])(?P<expression>-?\d+\s*[+\-−×÷*/]\s*½[^\n,.;]*)",
+        lambda match: _ExpressionParser(
+            match["expression"]
+            .replace("½", r"\frac{1}{2}")
+            .replace("−", "-")
+            .replace("×", "*")
+            .replace("÷", "/")
+        ).parse(),
+        text,
+    )
+    text = re.sub(
+        r"(?<![\w])(?P<expression>½(?:\s*[×÷*/]\s*[A-Za-z]+)+)",
+        lambda match: (
+            match["expression"]
+            .replace("½", "one half")
+            .replace("×", " times ")
+            .replace("*", " times ")
+            .replace("/", " divided by ")
+            .replace("÷", " divided by ")
+        ),
+        text,
+    )
     # A nearby explicit "fraction" label disambiguates a plain numeric slash.
     # Otherwise, slash remains the consistent spoken division fallback.
     text = re.sub(
@@ -936,7 +958,7 @@ class _ExpressionParser:
     """Recursive scanner for basic operators, groups, fractions, roots and powers."""
 
     def __init__(self, source: str) -> None:
-        self.source = source.replace("**", "^")
+        self.source = source.replace("**", "^").replace("½", r"\frac{1}{2}")
         self.index = 0
 
     def parse(self, stop: str | None = None) -> str:

@@ -590,6 +590,19 @@ def test_numeric_equations_touching_closing_dollar_are_not_currency(
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("10 - ½mv²", "ten minus one half m v squared"),
+        ("The area is ½ × base × height", "The area is one half times base times height"),
+        ("½ cup", "one half cup"),
+        ("1½ hours", "one and a half hours"),
+    ],
+)
+def test_half_fraction_math_and_ordinary_text(source: str, expected: str) -> None:
+    assert normalize_speech_text(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
         ("$5 and $10 more", "five dollars and ten dollars more"),
         ("**$7.50** left", "seven dollars and fifty cents left"),
         ("$5 and $5 + tax", "five dollars and five dollars + tax"),

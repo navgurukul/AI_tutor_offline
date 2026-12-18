@@ -20,6 +20,7 @@ function render(answer: ChatMessage): string {
   return renderToStaticMarkup(
     <MessageList
       messages={[QUESTION, answer]}
+      onExplainSimpler={() => undefined}
       thinking={null}
       error={null}
       speakingId={null}
@@ -55,6 +56,17 @@ function renderMessageList(error: Problem | null, speechNotice: string | null): 
 }
 
 describe('MessageList support card', () => {
+  it('shows Make It Simpler on an ordinary answer but not under or as a support card', () => {
+    const text = 'Photosynthesis makes food from light.';
+    expect(render({ id: 'a', role: 'tutor', text, at: 1 })).toContain('Make It Simpler');
+    expect(render({ id: 'a', role: 'tutor', text, supportCardAfter: CARD, at: 1 })).not.toContain(
+      'Make It Simpler',
+    );
+    expect(
+      render({ id: 'a', role: 'tutor', text: CARD.spoken, supportCard: CARD, at: 1 }),
+    ).not.toContain('Make It Simpler');
+  });
+
   it('shows the card above the reply when the model sensed distress', () => {
     const html = render({
       id: 'a',

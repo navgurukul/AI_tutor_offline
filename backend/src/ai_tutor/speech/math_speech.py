@@ -337,6 +337,7 @@ def _safe_latex_fallback(expression: str) -> str:
 
 def _normalize_unicode_math(text: str) -> str:
     text = _normalize_contextual_ring_operator(text)
+    text = text.replace("½", r"\frac{1}{2}")
     text = text.replace("4π", "four π")
     text = text.replace("−", "-")
     text = text.replace("∠", r"\angle ")
@@ -815,7 +816,7 @@ def classify_dollar_span(text: str, start: int) -> str:
         if re.match(r"\$\d+(?:,\d{3})*(?:\.\d+)?", text[closing:]):
             return "currency"
         classification_remainder = remainder
-        classification_remainder = re.sub(r"(?m)^[ \t]*[*+-][ \t]+", " ", classification_remainder)
+        classification_remainder = re.sub(r"\n[ \t]*[*+-][ \t]+", " ", classification_remainder)
         classification_remainder = re.sub(r"\*\*(?=[A-Za-z])|(?<=[A-Za-z])\*\*", "", classification_remainder)
         classification_remainder = re.sub(r"__(?=[A-Za-z])|(?<=[A-Za-z])__", "", classification_remainder)
         if classification_remainder != remainder and contains_ordinary_math_prose(classification_remainder):
@@ -935,7 +936,7 @@ class _ExpressionParser:
     """Recursive scanner for basic operators, groups, fractions, roots and powers."""
 
     def __init__(self, source: str) -> None:
-        self.source = source.replace("**", "*")
+        self.source = source.replace("**", "^")
         self.index = 0
 
     def parse(self, stop: str | None = None) -> str:

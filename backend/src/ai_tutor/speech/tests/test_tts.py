@@ -575,6 +575,8 @@ def test_math_and_currency_normalization(source: str, expected: str) -> None:
         (r"$100 = mgh$", "one hundred equals m g h"),
         (r"$0 = u + at$", "zero equals u plus a t"),
         (r"$1 + 2ab + a^2b^2$", "one plus two a b plus a squared b squared"),
+        (r"$10 - ½mv²$", "ten minus one half m v squared"),
+        (r"$5 + mgh = 10$", "five plus m g h equals ten"),
     ],
 )
 def test_numeric_equations_touching_closing_dollar_are_not_currency(
@@ -785,9 +787,9 @@ def test_bold_markdown_prices_and_variables_keep_exact_segment_types() -> None:
     [
         (
             "$5**2$",
-            "five times two",
+            "five squared",
             [
-                {"kind": "formula", "visible": "$5**2$", "spoken": "five times two"},
+                {"kind": "formula", "visible": "$5**2$", "spoken": "five squared"},
             ],
         ),
         (

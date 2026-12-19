@@ -34,6 +34,22 @@
   animation: rise 300ms var(--ease-ui) backwards;
 }
 
+/* The release number: a small white pill in the top right corner, over the paper. */
+.picker .version {
+  position: absolute;
+  top: var(--space-l);
+  right: var(--space-l);
+  z-index: 5;
+  padding: var(--space-xs) var(--space-m);
+  border: var(--border-1) solid var(--gray-200);
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  box-shadow: var(--shadow-1);
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  animation: rise 300ms var(--ease-ui) backwards;
+}
+
 /* ---------- The hill ---------- */
 .hill {
   position: absolute;
@@ -217,7 +233,8 @@
   transition: transform 520ms var(--fall, cubic-bezier(0.5, 0, 0.8, 0.2));
 }
 
-.leaving .title {
+.leaving .title,
+.leaving .version {
   opacity: 0;
   transition: opacity 220ms var(--ease-ui), transform 260ms var(--ease-ui);
 }

@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import AppVersion from '../../../shared/components/AppVersion';
 import Mascot from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { animalOf } from '../../../shared/utils/animals';
@@ -289,6 +290,9 @@ export default function ProfilePickerPage() {
       data-inspect="ProfilePicker"
     >
       <h1 className={`display-l ${styles.title}`}>Who&rsquo;s Learning Today?</h1>
+
+      {/* Which release this is, in the top right corner, so a tester can name it. */}
+      <AppVersion className={styles.version} />
 
       {/* Mascot placed on the far right of the hill, behind the hill curves */}
       <div

@@ -17,14 +17,15 @@ function appVersion(): Promise<string | null> {
   return request
 }
 
-/** "Version 0.1.0+e612ab0", so a tester can say which build they used. Nothing until it is known. */
+/** "Version 1.0.0": the release number alone, without the "+e612ab0" commit that system/info
+ *  adds, so a student sees a plain number. Nothing until it is known. */
 export default function AppVersion({ className }: { className?: string }) {
   const [version, setVersion] = useState<string | null>(null)
 
   useEffect(() => {
     let shown = true
     void appVersion().then((value) => {
-      if (shown) setVersion(value)
+      if (shown) setVersion(value ? (value.split('+')[0] ?? value) : null)
     })
     return () => {
       shown = false

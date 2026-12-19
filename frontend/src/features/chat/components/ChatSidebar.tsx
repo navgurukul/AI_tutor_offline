@@ -7,7 +7,6 @@ import { Avatar } from '../../profiles/components/Avatar';
 import type { Animal } from '../../../shared/utils/animals';
 import Button from '../../../shared/components/Button';
 import IconButton from '../../../shared/components/IconButton';
-import AppVersion from '../../../shared/components/AppVersion';
 import ChatHistoryList from './ChatHistoryList';
 import PreferencesNudge from './PreferencesNudge';
 import styles from './Sidebar.module.css';
@@ -175,8 +174,6 @@ export function ChatSidebar({
             Switch
           </Button>
         </div>
-        {/* Which build this is, so a tester can name it when they report a problem. */}
-        <AppVersion className={styles.appVersion} />
       </div>
     </aside>
   );

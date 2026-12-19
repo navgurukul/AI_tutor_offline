@@ -80,18 +80,6 @@
   line-height: var(--caption-line);
 }
 
-/* A small pill under the profile, in the app's own lilac and rounded like the links above. */
-.footer .appVersion {
-  align-self: flex-start;
-  margin-top: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border: var(--border-1) solid var(--purple-tint);
-  border-radius: var(--radius-pill);
-  background: var(--purple-wash);
-  color: var(--purple-dark);
-  line-height: var(--caption-line);
-}
-
 /* Rail */
 .rail {
   align-items: center;

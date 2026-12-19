@@ -469,6 +469,7 @@ export function MessageList({
                 provisional={message.provisional}
                 previewMode={message.previewMode}
                 source={message.source}
+                notFromBooks={message.notFromBooks}
                 fresh={!known.has(message.id)}
                 model={message.model}
                 speaking={message.id === speakingId}

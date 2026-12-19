@@ -1,4 +1,4 @@
-import { Cpu, ShieldCheck } from 'lucide-react';
+import { BookX, Cpu, ShieldCheck } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
@@ -13,6 +13,9 @@ type Props = {
   provisional?: string
   previewMode?: boolean
   source?: { label: string; detail: string }
+  // Textbook pages were sent, and the online model said it used none: the answer is from its
+  // general knowledge, so the student is told to check it (#139).
+  notFromBooks?: boolean
   // The model that wrote it, shown under the answer: DeepSeek online, or Ollama on the laptop.
   model?: string
   speaking?: boolean
@@ -42,6 +45,7 @@ export default function TutorAnswer({
   provisional,
   previewMode,
   source,
+  notFromBooks = false,
   model,
   speaking = false,
   spokenWord = -1,
@@ -57,6 +61,8 @@ export default function TutorAnswer({
 }: Props) {
   const blocks = useMemo(() => text.split(/\n{2,}/), [text])
   const writer = answeredBy(model)
+  // Never with a book line: an answer that cites a page used it.
+  const unsourced = notFromBooks && !source
   const hasActions = onHearAgain || onExplainSimpler
   const body = speaking ? `text weight-medium ${styles.body} ${styles.speaking} speaking` : `text weight-medium ${styles.body}`
   return (
@@ -100,10 +106,16 @@ export default function TutorAnswer({
         )}
       </div>
 
-      {(source || writer) && (
+      {(source || unsourced || writer) && (
         <div className={styles.metaRow}>
           {source && <SourceLine label={source.label} detail={source.detail} />}
-          {source && writer && (
+          {unsourced && (
+            <p className={`text-sm ${styles.notFromBooks}`} data-inspect="NotFromBooks">
+              <BookX aria-hidden="true" />
+              Not from your textbook. Check it with your book or teacher.
+            </p>
+          )}
+          {(source || unsourced) && writer && (
             <span className={styles.metaDivider} aria-hidden="true">
               ·
             </span>

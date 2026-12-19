@@ -87,6 +87,7 @@ export function turnMessages(turn: Turn): ChatMessage[] {
       // and without pages no questions to ask next are fetched.
       source: card || cardAfter ? undefined : first ? formatSource(first) : undefined,
       rawSources: card || cardAfter ? undefined : turn.sources,
+      notFromBooks: (!card && !cardAfter && turn.not_from_books) || undefined,
       model: card ? undefined : turn.model,
       at: turn.completed_at ? Date.parse(turn.completed_at) : at,
     });
@@ -616,6 +617,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let matchingDeltas = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
+    let notFromBooks = false;
     let answeredBy: string | undefined;
     // The guardrails (docs/architecture/Guardrails for Online Answers.md, 5).
     let turnId: string | undefined;
@@ -639,6 +641,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
+        notFromBooks: (!supportCard && !supportCardAfter && notFromBooks) || undefined,
         model: supportCard ? undefined : answeredBy,
         supportCard,
         supportCardAfter,
@@ -884,6 +887,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             rawSources = cited.length ? cited : undefined;
             retrievedSource = cited[0] ? formatSource(cited[0]) : undefined;
           }
+          // It was sent pages and used none: said under the answer, in place of the book line.
+          notFromBooks = event.data.not_from_books === true;
           showAnswer();
           if (event.data.finish_reason === 'length') {
             setError({

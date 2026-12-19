@@ -36,7 +36,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
-from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, now
+from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, not_from_books, now
 from ai_tutor.tutor.turns import QUIZ_OFFLINE, AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
@@ -1659,6 +1659,7 @@ async def test_online_the_student_sees_only_the_pages_the_answer_says_it_used() 
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.cited == (SECOND_LAW,)
+    assert not finished.not_from_books
     assert "<<<APP" not in finished.answer
     stored = tutor.sessions.turn(
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
@@ -1677,6 +1678,7 @@ async def test_an_answer_that_used_no_excerpt_cites_none_yet_a_follow_up_keeps_i
     finished = (await tutor.ask("What is inertia?"))[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.cited == ()
+    assert finished.not_from_books  # the app says the answer is not from the textbook
     simpler = await tutor.service.start(
         tutor.profile.profile_id, tutor.session.session_id, "Explain it more simply",
         keep_pages=True,
@@ -1689,6 +1691,7 @@ async def test_an_answer_that_used_no_excerpt_cites_none_yet_a_follow_up_keeps_i
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
     )
     assert (stored.cited_sources(), stored.sources) == ((), (INERTIA, SECOND_LAW))
+    assert stored.not_from_books()  # so a reload says it too
 
 
 @pytest.mark.parametrize("used", ["", "[7]"])
@@ -1700,10 +1703,27 @@ async def test_an_answer_that_names_no_page_it_was_sent_cites_all_it_read(used: 
 
     assert isinstance(finished, AnswerFinished)
     assert finished.cited is None
+    assert not finished.not_from_books
     stored = tutor.sessions.turn(
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
     )
     assert stored.cited is None and stored.cited_sources() == (INERTIA, SECOND_LAW)
+
+
+@pytest.mark.parametrize(
+    ("cited", "sent", "guardrail", "said"),
+    [
+        ((), (INERTIA,), None, True),  # sent a page, used none
+        (("c1",), (INERTIA,), None, False),  # used a page
+        (None, (INERTIA,), None, False),  # offline: the model does not say
+        ((), (), None, False),  # no page sent: a greeting
+        ((), (INERTIA,), "distress_card:en", False),  # a guardrail wrote the reply
+    ],
+)
+def test_not_from_books_only_when_sent_pages_went_unused(
+    cited: tuple[str, ...] | None, sent: tuple[Passage, ...], guardrail: str | None, said: bool
+) -> None:
+    assert not_from_books(cited, sent, guardrail) is said
 
 
 async def test_the_laptops_answer_cites_every_page_it_read() -> None:
@@ -1714,6 +1734,7 @@ async def test_the_laptops_answer_cites_every_page_it_read() -> None:
 
     assert isinstance(finished, AnswerFinished)
     assert finished.cited is None
+    assert not finished.not_from_books  # the laptop's model does not say what it used
 
 
 async def test_a_follow_ups_app_block_is_stripped_and_its_question_never_shown() -> None:

@@ -165,6 +165,34 @@ describe('MessageList support card', () => {
     expect(html.indexOf('SourceLine')).toBeGreaterThan(metaStart);
     expect(html.indexOf('AnsweredBy')).toBeGreaterThan(html.indexOf('SourceLine'));
   });
+  it('says an answer is not from the textbook, in place of the book line', () => {
+    const html = render({
+      id: 'a',
+      role: 'tutor',
+      text: 'Inertia resists change.',
+      notFromBooks: true,
+      model: 'openai_compat:deepseek-flash',
+      at: 1,
+    });
+
+    expect(html).toContain('Not from your textbook. Check it with your book or teacher.');
+    expect(html.indexOf('AnsweredBy')).toBeGreaterThan(html.indexOf('NotFromBooks'));
+    expect(html).not.toContain('SourceLine');
+  });
+
+  it('never says it beside a book line', () => {
+    const html = render({
+      id: 'a',
+      role: 'tutor',
+      text: 'Inertia resists change.',
+      source: { label: 'NCERT · Class 9 Science · Ch 9 · p. 116', detail: 'Science, Chapter 9 · p. 116' },
+      notFromBooks: true,
+      at: 1,
+    });
+
+    expect(html).toContain('SourceLine');
+    expect(html).not.toContain('Not from your textbook');
+  });
 });
 
 describe('MessageList status notices', () => {

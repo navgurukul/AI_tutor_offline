@@ -145,6 +145,12 @@ class Turn(BaseModel):
         default=None,
         description="Turn id of the answered practice card when this turn explains a practice answer.",
     )
+    not_from_books: bool = Field(
+        default=False,
+        description="true: textbook pages were sent, and the online model said it used none of "
+        "them, so the answer is from its general knowledge: the app says so under it. false "
+        "offline, where the model does not say which pages it used.",
+    )
 
 
 class TurnList(BaseModel):
@@ -199,6 +205,7 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
         description="The pages the answer cites, when the online model named the ones it used: "
         "they replace retrieval.completed's under the answer, and may be none. null: keep those.",
     )
+    not_from_books: bool = Field(default=False, description="As Turn.not_from_books.")
 
 
 class SupportCardEvent(BaseModel):  # support.card

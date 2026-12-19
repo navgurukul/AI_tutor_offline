@@ -1362,6 +1362,13 @@ components:
             - { type: 'null' }
           default: null
           description: Turn id of the answered practice card when this turn explains a practice answer.
+        not_from_books:
+          type: boolean
+          default: false
+          description: >-
+            true: textbook pages were sent, and the online model said it used none of them, so
+            the answer is from its general knowledge: the app says so under it. false offline,
+            where the model does not say which pages it used.
         usage:
           oneOf:
             - $ref: '#/components/schemas/Usage'
@@ -1621,6 +1628,10 @@ components:
             The pages the answer cites, when the online model named the ones it used: they
             replace retrieval.completed's under the answer, and may be none. null: keep those.
           items: { $ref: '#/components/schemas/Source' }
+        not_from_books:
+          type: boolean
+          default: false
+          description: As Turn.not_from_books.
 
     Transcript:
       type: object

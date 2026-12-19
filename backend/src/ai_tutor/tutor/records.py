@@ -9,6 +9,7 @@ The records are plain values; TutorStore persists them. Timestamps are UTC with
 microseconds (so "most recent first" holds within a second), ids are UUIDv7 as 32 hex characters (common/ids.py).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Literal, Protocol
@@ -182,6 +183,20 @@ class PastTurn:
         if self.cited is None:
             return self.sources
         return tuple(passage for passage in self.sources if passage.chunk_id in self.cited)
+
+    def not_from_books(self) -> bool:
+        """As the module's not_from_books, for this turn."""
+        return not_from_books(self.cited, self.sources, self.guardrail)
+
+
+def not_from_books(
+    cited: Sequence[str] | None, sent: Sequence[Passage], guardrail: str | None
+) -> bool:
+    """The model was sent textbook pages and said it used none of them (`cited` is ()): the
+    answer is from its general knowledge, and the app says so under it (#139: "What is inertia?"
+    found only English and Social Science pages). False offline, where the model names no pages
+    (`cited` is None), with no pages sent (a greeting), and where a guardrail wrote the reply."""
+    return cited is not None and not cited and bool(sent) and guardrail is None
 
 
 PracticeOutcome = Literal["right", "shown"]  # right: proved by code; shown: the answer was shown

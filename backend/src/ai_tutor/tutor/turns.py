@@ -103,7 +103,7 @@ from ai_tutor.tutor.prompts import (
     student_context,
     system_prefix,
 )
-from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
+from ai_tutor.tutor.records import InputMode, PastTurn, Session, not_from_books, now
 from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
 
@@ -497,6 +497,9 @@ class AnswerFinished:
     # The pages the answer cites, when they are fewer than SourcesFound's: the online model named
     # the excerpts it used (PastTurn.cited). None: as SourcesFound.
     cited: tuple[Passage, ...] | None = None
+    # Sent textbook pages, the online model said it used none: answered from general knowledge
+    # (records.not_from_books). The app says so under the answer.
+    not_from_books: bool = False
 
 
 TurnEvent = (
@@ -1405,6 +1408,7 @@ class TurnService:
                         None if cited is None
                         else tuple(page for page in sent if page.chunk_id in cited)
                     ),
+                    not_from_books=not_from_books(cited, sent, guardrail),
                 )
             except TutorError as error:
                 meter.failed(error.code)

@@ -540,6 +540,7 @@ def test_a_turn_shows_only_the_pages_its_answer_cites(client: TestClient) -> Non
         sessions.finish_turn(read)
         got = client.get(url).json()
         assert [(s["book_id"], s["page_start"]) for s in got["sources"]] == shown
+        assert got["not_from_books"] is (cited == ())  # sent pages, used none
         assert client.post(f"{url}/next").json()["questions"] == (
             ["What is friction?"] if shown else []
         )
@@ -561,6 +562,7 @@ def test_answer_completed_carries_the_cited_pages_only_when_the_answer_named_the
         event = AnswerFinished(
             "0" * 32, "A force is a push.", "stop", UsageReport(1, 1, None, None, None),
             TurnTimings(1, None, 1, 1), "openai_compat:deepseek-flash", cited=cited,
+            not_from_books=cited == (),
         )
         name, data = _on_the_wire(event, None)  # type: ignore[arg-type]
         assert name == "answer.completed"
@@ -568,6 +570,7 @@ def test_answer_completed_carries_the_cited_pages_only_when_the_answer_named_the
 
     assert wire(None)["sources"] is None  # keep retrieval.completed's
     assert wire(())["sources"] == []
+    assert wire(())["not_from_books"] and not wire(None)["not_from_books"]
     assert [s["heading"] for s in wire((page,))["sources"]] == ["Force"]
 
 

@@ -1,4 +1,5 @@
 import { send } from '../../api/http';
+import { clearVoiceLevelReader, setVoiceLevelReader } from '../../shared/utils/voiceLevel';
 
 export interface SpeechPlayer {
   unlock(): void;
@@ -534,13 +535,35 @@ export class SentenceChunker {
   static readonly MIN_CHUNK_CHARS = 16;
   static readonly MAX_CHUNK_CHARS = 180;
   private pending = '';
+  private rawTail = '';
 
   feed(fragment: string): string[] {
-    this.pending = normalizeWhitespace(this.pending + fragment);
+    if (!fragment) return [];
+    const combined = this.rawTail + fragment;
+    if (hasNonMathPipe(combined)) {
+      const lastNewline = combined.lastIndexOf('\n');
+      if (lastNewline >= 0) {
+        const completeLines = combined.slice(0, lastNewline + 1);
+        this.rawTail = combined.slice(lastNewline + 1);
+        this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(completeLines));
+      } else if (combined.length >= SentenceChunker.MAX_CHUNK_CHARS) {
+        this.rawTail = '';
+        this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(combined));
+      } else {
+        this.rawTail = combined;
+      }
+    } else {
+      this.rawTail = '';
+      this.pending = normalizeWhitespace(this.pending + combined);
+    }
     return this.drain(false);
   }
 
   flush(): string[] {
+    if (this.rawTail) {
+      this.pending = normalizeWhitespace(this.pending + cleanTableChunkText(this.rawTail));
+      this.rawTail = '';
+    }
     return this.drain(true);
   }
 
@@ -647,6 +670,17 @@ export class BoundedQueue<T> {
 export class BrowserAudioPlayer implements SpeechPlayer {
   private context: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
+  // Sits between the voice and the speakers, passing it through unchanged, so the mascot's mouth
+  // can follow how loud it is (shared/utils/voiceLevel).
+  private analyser: AnalyserNode | null = null;
+  private samples: Float32Array<ArrayBuffer> | null = null;
+  private readonly readLevel = (): number => {
+    if (!this.source || !this.analyser || !this.samples) return 0;
+    this.analyser.getFloatTimeDomainData(this.samples);
+    let sum = 0;
+    for (const sample of this.samples) sum += sample * sample;
+    return Math.sqrt(sum / this.samples.length);
+  };
   private disposed = false;
   private sourceStartedAtSeconds = 0;
   private nextAudioSourceId = 1;
@@ -687,7 +721,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     const source = context.createBufferSource();
     this.source = source;
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(this.output(context));
     await new Promise<void>((resolve, reject) => {
       source.onended = () => {
         if (this.source === source) this.source = null;
@@ -702,6 +736,7 @@ export class BrowserAudioPlayer implements SpeechPlayer {
       try {
         source.start();
         this.sourceStartedAtSeconds = context.currentTime;
+        if (this.analyser) setVoiceLevelReader(this.readLevel);
         diagnosticLog('audio_source_started_in_browser', {
           ...playbackDiagnosticFields(diagnostics),
           audio_source_id: audioSourceId,
@@ -727,8 +762,22 @@ export class BrowserAudioPlayer implements SpeechPlayer {
     return Boolean(this.source && this.context?.state === 'running');
   }
 
+  // Where a voice source plays into: the level analyser when the browser has one, else the speakers.
+  private output(context: AudioContext): AudioNode {
+    if (typeof context.createAnalyser !== 'function') return context.destination;
+    if (!this.analyser) {
+      this.analyser = context.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.analyser.connect(context.destination);
+      this.samples = new Float32Array(this.analyser.fftSize);
+    }
+    return this.analyser;
+  }
+
   close(): void {
     this.disposed = true;
+    clearVoiceLevelReader(this.readLevel);
+    this.analyser = null;
     try {
       this.source?.stop();
     } catch {
@@ -814,6 +863,75 @@ async function synthesizeSpeech(
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ');
+}
+
+const TABLE_DIVIDER_LINE_RE =
+  /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
+const TABLE_DIVIDER_INLINE_RE = /\|(?:\s*:?-{2,}:?\s*\|)+/g;
+// Inline math as Markdown reads it: no space just inside the dollars, so prices in a table row
+// ("| Pen | $5 | $6 |") are not one formula across the cell border (review of #55).
+const MATH_SPAN_RE = /(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)/g;
+
+function hasNonMathPipe(text: string): boolean {
+  return text.includes('|') && text.replace(MATH_SPAN_RE, '').includes('|');
+}
+
+function cleanTableChunkText(text: string): string {
+  if (!text.includes('|')) return text;
+  const mathSpans: string[] = [];
+  const masked = text.replace(MATH_SPAN_RE, (match) => {
+    const token = `\u0000MATH${mathSpans.length}\u0000`;
+    mathSpans.push(match);
+    return token;
+  });
+  if (!masked.includes('|')) return text;
+
+  const lines = masked.split('\n');
+  const isDivider = (index: number) => TABLE_DIVIDER_LINE_RE.test(lines[index] ?? '');
+  // A table row: next to a divider row, or pipes at both ends and cell breaks inside spaced the
+  // same on both sides ("| A | B |", "|3|4|"). Not "the value |x| is 2", "A || B" (review of
+  // #55) or a line of absolute values such as "|−5| = |5|" (review of bacccb3). Each line is
+  // judged alone, so a row streamed without its divider is still a row.
+  const rows = new Set<number>();
+  lines.forEach((line, index) => {
+    if (isDivider(index) || !line.includes('|')) return;
+    if (isDivider(index - 1) || isDivider(index + 1) || isBoundedRow(line.trim())) rows.add(index);
+  });
+  const cleaned = lines
+    .map((rawLine, index) => {
+      if (isDivider(index)) return '';
+      if (!rows.has(index)) return rawLine;
+      let line = rawLine.replace(TABLE_DIVIDER_INLINE_RE, ' ');
+      line = line.replace(/([.?!,:;])?\s*\|\s+\|\s*/g, (_, punct: string | undefined) => `${punct ?? '.'} `);
+      const hadTrailingPipe = /\|\s*$/.test(line);
+      line = line.replace(/^\s*\|\s*|\s*\|\s*$/g, '');
+      line = line.replace(/\s*\|\s*/g, ', ').replace(/\s+,/g, ',').trim();
+      if (line && hadTrailingPipe && !/[.?!,:;]$/.test(line)) {
+        line += '.';
+      }
+      return line;
+    })
+    .filter((line) => line !== '')
+    .join(' ');
+
+  let restored = cleaned;
+  for (let i = 0; i < mathSpans.length; i += 1) {
+    restored = restored.replace(`\u0000MATH${i}\u0000`, () => mathSpans[i] ?? '');
+  }
+  return restored ? `${restored} ` : '';
+}
+
+/** Pipes at both ends, and every pipe inside spaced alike on its two sides. */
+function isBoundedRow(line: string): boolean {
+  if (line.length < 3 || !line.startsWith('|') || !line.endsWith('|')) return false;
+  const inner = line.slice(1, -1);
+  let breaks = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] !== '|') continue;
+    breaks += 1;
+    if ((inner[i - 1] === ' ') !== (inner[i + 1] === ' ')) return false;
+  }
+  return breaks > 0;
 }
 
 function firstSpeakableBoundary(text: string, minimum: number, maximum: number): number | null {

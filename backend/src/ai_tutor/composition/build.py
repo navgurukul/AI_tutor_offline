@@ -240,7 +240,9 @@ def _online_prompts(
         if not bundled.interactions:  # an older, single-file set: never in the database
             return None
         return OnlinePrompts(
-            bundled, url=url, token=token, cache_dir=tutor_db_path().parent / "prompts"
+            bundled, url=url, token=token, cache_dir=tutor_db_path().parent / "prompts",
+            channel=policy.online.prompts.channel,
+            min_version=policy.online.prompts.min_version,
         )
     except Exception as error:  # noqa: BLE001 - the bundled set is used, as before
         logger.warning("Online prompt fetching is off: %s", error)

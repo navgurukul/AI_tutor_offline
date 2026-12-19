@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as sessionsApi from '../../../api/endpoints/sessions';
 import * as practiceCardModule from '../../practice/PracticeCard';
+import PrivacyGate from '../../privacy/PrivacyGate';
 import { OPEN_ABOUT_ME } from '../../privacy/switchChoice';
 import * as profileStoreModule from '../../profiles/profileStore';
 import type { UserProfile } from '../../profiles/profileTypes';
@@ -10,6 +11,19 @@ import * as chatStoreModule from '../chatStore';
 import * as messageListModule from '../components/MessageList';
 import * as tutorAnswerModule from '../components/TutorAnswer';
 import ChatPage from './ChatPage';
+
+const navigatedTo: Array<{ to: string; replace?: boolean }> = [];
+
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+  return {
+    ...actual,
+    Navigate: (props: { to: string; replace?: boolean }) => {
+      navigatedTo.push({ to: props.to, replace: props.replace });
+      return <div data-redirect={props.to} />;
+    },
+  };
+});
 
 const mockProfile: UserProfile = {
   id: 'profile-1',
@@ -36,6 +50,7 @@ function mockChatStore(overrides: Partial<chatStoreModule.ChatStoreContextType> 
     chats: [],
     activeChatId: null,
     activeChat: null,
+    isRestoringChat: false,
     phase: 'idle',
     thinking: null,
     error: null,
@@ -44,6 +59,7 @@ function mockChatStore(overrides: Partial<chatStoreModule.ChatStoreContextType> 
     retryAllowed: true,
     voiceSettings: { voiceOn: false, speed: 'normal' },
     speakingId: null,
+    spokeToEnd: null,
     spokenWord: -1,
     openChat: vi.fn(),
     newChat: vi.fn(),
@@ -77,6 +93,7 @@ function mockProfileStore(overrides: Partial<profileStoreModule.ProfileStoreCont
 }
 
 afterEach(() => {
+  navigatedTo.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -351,5 +368,164 @@ describe('ChatPage after switching to "I\'m in" (#34)', () => {
 
   it('opens the chat as usual otherwise', () => {
     expect(render(null)).not.toContain('id="my-preferences"');
+  });
+});
+
+describe('ChatPage profile hydration guard', () => {
+  it('waits in a loading state instead of redirecting while profiles are hydrating', () => {
+    mockChatStore();
+    mockProfileStore({ isLoading: true, activeProfile: null });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <Routes>
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/profiles" element={<div>Profile Picker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('aria-busy="true"');
+    expect(navigatedTo).toEqual([]);
+  });
+
+  it('redirects to /profiles after hydration finishes with no active profile', () => {
+    mockChatStore();
+    mockProfileStore({ isLoading: false, activeProfile: null });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <Routes>
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/profiles" element={<div>Profile Picker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('data-redirect="/profiles"');
+    expect(navigatedTo).toEqual([{ to: '/profiles', replace: true }]);
+  });
+
+  it('stays on /chat and renders the restored student profile after hydration', () => {
+    mockChatStore();
+    mockProfileStore({
+      isLoading: false,
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <Routes>
+          <Route
+            path="/chat"
+            element={
+              <PrivacyGate>
+                <ChatPage />
+              </PrivacyGate>
+            }
+          />
+          <Route path="/profiles" element={<div>Profile Picker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('Asha');
+    expect(html).toContain('Class 9');
+    expect(html).not.toContain('Profile Picker');
+  });
+
+  it('keeps PrivacyGate in a loading state while profiles are hydrating', () => {
+    mockProfileStore({ isLoading: true, activeProfile: null });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <PrivacyGate>
+          <div>Chat Content</div>
+        </PrivacyGate>
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain('Chat Content');
+  });
+
+  it('persists and clears active chat session ID scoped by profileId', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+
+    chatStoreModule.writeStoredChatId('profile-1', 'session-abc');
+    chatStoreModule.writeStoredChatId('profile-2', 'session-xyz');
+
+    expect(chatStoreModule.readStoredChatId('profile-1')).toBe('session-abc');
+    expect(chatStoreModule.readStoredChatId('profile-2')).toBe('session-xyz');
+    expect(store.has('ai_tutor_active_chat_profile-1')).toBe(true);
+
+    chatStoreModule.writeStoredChatId('profile-1', null);
+    expect(chatStoreModule.readStoredChatId('profile-1')).toBeNull();
+    expect(chatStoreModule.readStoredChatId('profile-2')).toBe('session-xyz');
+  });
+
+  it('waits while restoring the active chat instead of flashing the New Chat landing prompt', () => {
+    mockChatStore({ isRestoringChat: true });
+    mockProfileStore({
+      isLoading: false,
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('aria-label="Loading chat"');
+    expect(html).not.toContain('What do you want to understand today?');
+  });
+
+  it('renders the restored chat conversation and highlights it in the sidebar', () => {
+    const restoredChat = {
+      id: 'session-1',
+      profileId: 'profile-1',
+      title: 'What is inertia?',
+      titled: true,
+      messages: [
+        { id: 'm1', role: 'student' as const, text: 'What is inertia?', at: 1000 },
+        { id: 'm2', role: 'tutor' as const, text: 'Inertia is resistance to motion change.', at: 1001 },
+      ],
+      createdAt: 1000,
+      updatedAt: 1001,
+    };
+
+    mockChatStore({
+      chats: [restoredChat],
+      activeChatId: 'session-1',
+      activeChat: restoredChat,
+      isRestoringChat: false,
+    });
+    mockProfileStore({
+      isLoading: false,
+      activeProfile: mockProfile,
+      profiles: [mockProfile],
+      hasProfiles: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('What is inertia?');
+    expect(html).toContain('resistance');
+    expect(html).not.toContain('What do you want to understand today?');
   });
 });

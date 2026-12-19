@@ -3,8 +3,9 @@ import { flushSync } from 'react-dom';
 import { listPractice, listProfileSessions, listTurns } from '../../api/endpoints/sessions';
 import { askQuestion, primeTutor } from '../../api/endpoints/turns';
 import { ApiError, toProblem } from '../../api/http';
-import type { Problem, Session, Source, SupportCard, Turn } from '../../api/types';
+import type { PracticeHistory, Problem, Session, Source, SupportCard, Turn } from '../../api/types';
 import { useProfileStore } from '../profiles/profileStore';
+import { activeChatStorageKey, readStoredChatId, writeStoredChatId } from './activeChatStorage';
 import { BrowserAudioPlayer, SpeechPipeline, type SpokenChunk } from './speechPipeline';
 import { countAnswerWords, playbackSegmentIndex } from '../../shared/utils/answerText';
 import { cancelSpeech, speakText } from '../../shared/utils/ttsHelper';
@@ -17,6 +18,8 @@ import { useOnline } from './useOnline';
 const NEW_CHAT = '';
 
 const OFFLINE_WORD_REVEAL_INTERVAL_MS = 80;
+
+export { activeChatStorageKey, readStoredChatId, writeStoredChatId };
 
 // How long a withdrawn answer fades before its replacement takes its place (--t-fade).
 const WITHDRAW_FADE_MS = 200;
@@ -128,6 +131,7 @@ export interface ChatStoreContextType {
   chats: ChatItem[];
   activeChatId: string | null;
   activeChat: ChatItem | null;
+  isRestoringChat?: boolean;
   phase: ChatPhase;
   thinking: ThinkingState | null;
   error: Problem | null;
@@ -135,6 +139,8 @@ export interface ChatStoreContextType {
   retryAllowed: boolean;
   voiceSettings: VoiceSettings;
   speakingId: string | null;
+  /** The answer the voice read to its end, until anything is read again; not one it was stopped on. */
+  spokeToEnd: string | null;
   spokenWord: number;
   online: ReturnType<typeof useOnline>;
   openChat: (id: string | null) => void;
@@ -153,6 +159,52 @@ export interface ChatStoreContextType {
 
 const ChatContext = createContext<ChatStoreContextType | null>(null);
 
+type PracticeAttemptItem = PracticeHistory['attempts'][number];
+
+/** Loads every saved practice attempt for a profile, newest first, across all pages. */
+export async function loadAllPractice(profileId: string): Promise<PracticeAttemptItem[]> {
+  const all: PracticeAttemptItem[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    try {
+      const page = await listPractice(profileId, 100, offset);
+      all.push(...page.attempts);
+      hasMore = page.has_more && page.attempts.length > 0;
+      offset += page.attempts.length;
+    } catch {
+      break;
+    }
+  }
+  return all;
+}
+
+/** Loads a chat's turns and attaches all saved practice attempts for that session. */
+export async function hydrateChatHistory(profileId: string, sessionId: string): Promise<ChatMessage[]> {
+  const practicePromise = loadAllPractice(profileId);
+  const turns: Turn[] = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    const page = await listTurns(profileId, sessionId, 100, offset);
+    turns.push(...page.turns);
+    hasMore = page.has_more && page.turns.length > 0;
+    offset += page.turns.length;
+  }
+  const practiceAttempts = await practicePromise;
+  const attempts = new Map<string, { attemptId: string; reply?: string; selfCheck: 'got_it' | 'missed' | null }>();
+  for (const a of practiceAttempts) {
+    if (a.session_id === sessionId && !attempts.has(a.turn_id)) {
+      attempts.set(a.turn_id, { attemptId: a.attempt_id, reply: a.reply, selfCheck: a.self_check ?? null });
+    }
+  }
+  return turns.flatMap(turnMessages).map((msg) =>
+    msg.role === 'tutor' && msg.turnId && attempts.has(msg.turnId)
+      ? { ...msg, practiceAttempt: attempts.get(msg.turnId) }
+      : msg,
+  );
+}
+
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfileStore();
   // The profile's chats, most recently active first, as the API lists them.
@@ -160,6 +212,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Each chat's conversation, loaded from its history when it is first opened.
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({});
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [isRestoringChat, setIsRestoringChat] = useState(false);
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [thinking, setThinking] = useState<ThinkingState | null>(null);
   const [error, setError] = useState<Problem | null>(null);
@@ -171,11 +224,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [spokenWord, setSpokenWord] = useState<number>(-1);
+  const [spokeToEnd, setSpokeToEnd] = useState<string | null>(null);
+  // Counts stops, so a Web Speech fallback that ends because it was cancelled doesn't count as read to its end.
+  const stopsRef = useRef(0);
   const online = useOnline(phase);
 
   const runningController = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
   const requestGenerationRef = useRef(0);
+  const selectionVersionRef = useRef(0);
   const speechRef = useRef<SpeechPipeline | null>(null);
   const revealRef = useRef<AnswerReveal | null>(null);
   // Chats in which the student has been told not to share personal details: once a chat.
@@ -223,7 +280,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   /** The profile's saved chats, most recently active first. */
-  const refreshSessions = async (profileId: string) => {
+  const refreshSessions = async (
+    profileId: string,
+    options: { restoreActiveChat?: boolean } = {},
+  ) => {
+    const selectionVersion = selectionVersionRef.current;
     try {
       const list: Session[] = [];
       let offset = 0;
@@ -234,52 +295,50 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         hasMore = page.has_more;
         offset += page.sessions.length;
       }
-      if (profileIdRef.current === profileId) setSessions(list);
+      if (profileIdRef.current !== profileId) return;
+      setSessions(list);
+
+      if (options.restoreActiveChat && selectionVersionRef.current === selectionVersion) {
+        const savedChatId = readStoredChatId(profileId);
+        if (savedChatId) {
+          const exists = list.some((s) => s.session_id === savedChatId);
+          if (exists) {
+            setActiveChatId(savedChatId);
+            await loadHistory(profileId, savedChatId);
+          } else {
+            writeStoredChatId(profileId, null);
+          }
+        }
+      }
     } catch (err) {
       if (profileIdRef.current !== profileId) return;
       // A previously selected profile may have been removed from the backend.
       if (err instanceof ApiError && err.problem.code === 'PROFILE_NOT_FOUND') setSessions([]);
       else setError(toProblem(err));
+    } finally {
+      if (options.restoreActiveChat && profileIdRef.current === profileId) {
+        setIsRestoringChat(false);
+      }
     }
   };
 
   /** Loads a chat's questions and answers from its history, oldest first. */
   const loadHistory = async (profileId: string, sessionId: string) => {
     try {
-      const practicePromise = listPractice(profileId, 100).catch(() => null);
-      const turns: Turn[] = [];
-      let offset = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const page = await listTurns(profileId, sessionId, 100, offset);
-        turns.push(...page.turns);
-        hasMore = page.has_more;
-        offset += page.turns.length;
-      }
-      const practiceHistory = await practicePromise;
+      const hydrated = await hydrateChatHistory(profileId, sessionId);
       if (profileIdRef.current !== profileId) return;
-      const attempts = new Map<string, { attemptId: string; selfCheck: 'got_it' | 'missed' | null }>();
-      for (const a of practiceHistory?.attempts ?? []) {
-        if (a.session_id === sessionId && !attempts.has(a.turn_id)) {
-          attempts.set(a.turn_id, { attemptId: a.attempt_id, selfCheck: a.self_check ?? null });
-        }
-      }
-      const hydrated = turns.flatMap(turnMessages).map((msg) =>
-        msg.role === 'tutor' && msg.turnId && attempts.has(msg.turnId)
-          ? { ...msg, practiceAttempt: attempts.get(msg.turnId) }
-          : msg,
-      );
       setMessages((prev) => ({ ...prev, [sessionId]: hydrated }));
     } catch (err) {
       if (profileIdRef.current === profileId) setError(toProblem(err));
     }
   };
 
-  // A different profile: its own chat list, and a fresh new chat.
+  // A different profile: its own chat list, and its saved active chat (if any).
   useEffect(() => {
     runningController.current?.abort();
     runningController.current = null;
     requestGenerationRef.current += 1;
+    selectionVersionRef.current += 1;
     submittingRef.current = false;
     setSessions([]);
     setMessages({});
@@ -290,7 +349,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
     stopSpeaking();
-    if (activeProfile) void refreshSessions(activeProfile.id);
+    if (activeProfile) {
+      setIsRestoringChat(Boolean(readStoredChatId(activeProfile.id)));
+      void refreshSessions(activeProfile.id, { restoreActiveChat: true });
+    } else {
+      setIsRestoringChat(false);
+    }
   }, [activeProfile?.id]);
 
   // The model reads the start every prompt shares once, for this student's class, so the first
@@ -307,6 +371,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   const openChat = (id: string | null) => {
+    selectionVersionRef.current += 1;
+    setIsRestoringChat(false);
     stopSpeaking();
     runningController.current?.abort();
     runningController.current = null;
@@ -318,11 +384,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setError(null);
     dispatchSpeechNotice({ type: 'clear' });
     setRetryAllowed(true);
-    if (id && activeProfile && messages[id] === undefined) void loadHistory(activeProfile.id, id);
+    if (id && activeProfile) {
+      writeStoredChatId(activeProfile.id, id);
+      if (messages[id] === undefined) void loadHistory(activeProfile.id, id);
+    }
   };
 
   // Nothing is made yet: the first question makes the chat.
   const newChat = () => {
+    if (activeProfile) writeStoredChatId(activeProfile.id, null);
     openChat(null);
     setMessages((prev) => ({ ...prev, [NEW_CHAT]: [] }));
   };
@@ -339,9 +409,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const stopSpeaking = () => {
     speechRef.current?.cancel();
     speechRef.current = null;
+    stopsRef.current += 1;
     cancelSpeech();
     stopTicker();
     setSpeakingId(null);
+    setSpokeToEnd(null);
     setSpokenWord(-1);
   };
 
@@ -411,6 +483,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         stopTicker();
         speechRef.current = null;
         setSpeakingId(null);
+        setSpokeToEnd(messageId);
         setSpokenWord(-1);
       },
     });
@@ -451,6 +524,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         pipeline.cancel();
         if (speechRef.current === pipeline) speechRef.current = null;
         let fallbackActive = true;
+        const stops = stopsRef.current;
         void speakText(message.text, {
           rate,
           onStart: () => {
@@ -460,6 +534,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             if (!fallbackActive) return;
             fallbackActive = false;
             setSpeakingId(null);
+            if (stopsRef.current === stops) setSpokeToEnd(message.id);
             setSpokenWord(-1);
           },
         });
@@ -534,6 +609,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Speech starts with the first sentence, while the rest of the answer is still streaming.
     let speech = voiceSettings.voiceOn ? startSpeech(tutorMsgId) : null;
     let displayedText = '';
+    let previewMode = false;
+    let preview = '';
+    let previewVerified = 0;
+    let previewPending = false;
+    let matchingDeltas = '';
     let retrievedSource: ChatSource | undefined;
     let rawSources: Source[] | undefined;
     let answeredBy: string | undefined;
@@ -553,7 +633,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         turnId,
         ...(practiceTurnId ? { practiceTurnId } : {}),
         role: 'tutor',
-        text: displayedText,
+        text: previewPending ? displayedText.slice(0, previewVerified) : displayedText,
+        provisional: previewPending ? displayedText.slice(previewVerified) || undefined : undefined,
+        previewMode: previewMode || undefined,
         // The card under an answer arrives after the sources: from then on they are hidden.
         source: supportCard || supportCardAfter ? undefined : retrievedSource,
         rawSources: supportCard || supportCardAfter ? undefined : rawSources,
@@ -579,6 +661,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       flushSync(showAnswer);
     }, controller.signal, online.state?.online ? 0 : OFFLINE_WORD_REVEAL_INTERVAL_MS);
     revealRef.current = reveal;
+    const clearProvisional = () => {
+      if (!previewPending) return;
+      reveal.clear();
+      displayedText = displayedText.slice(0, previewVerified);
+      previewPending = false;
+      preview = '';
+      matchingDeltas = '';
+      if (
+        profileIdRef.current === profileId &&
+        requestGenerationRef.current === requestGeneration
+      ) showAnswer();
+    };
+    controller.signal.addEventListener('abort', clearProvisional);
 
     try {
       const stream = askQuestion(
@@ -619,11 +714,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             sessionId = newSessionId;
             const draft = chatKey;
             chatKey = newSessionId;
+            selectionVersionRef.current += 1;
             setMessages((prev) => {
               const { [draft]: moved = [], ...rest } = prev;
               return { ...rest, [newSessionId]: moved };
             });
             setActiveChatId(newSessionId);
+            writeStoredChatId(profileId, newSessionId);
             setRetryAllowed(true);
           }
           speech?.beginTurn(event.data.turn_id);
@@ -652,6 +749,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (event.type === 'answer.withdrawn') {
           // Take back everything shown and stop speaking at once; then the replacement takes
           // the answer's place, read aloud when the voice is on.
+          clearProvisional();
           reveal.clear();
           if (speech) {
             speech.cancel();
@@ -722,11 +820,56 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               slow: prev?.slow ?? false,
             }));
           }
+        } else if (event.type === 'answer.provisional') {
+          previewMode = true;
+          if (previewPending && !event.data.text.startsWith(preview)) {
+            console.warn('Provisional answer did not extend the previous preview.');
+            clearProvisional();
+          }
+          const added = event.data.text.slice(preview.length);
+          preview = event.data.text;
+          if (!previewPending) previewVerified = 0;
+          previewPending = true;
+          setPhase('answering');
+          setThinking(null);
+          for (const word of added.match(/\S+\s*|\s+/g) ?? []) reveal.push(word, true);
+        } else if (event.type === 'answer.retract') {
+          clearProvisional();
         } else if (event.type === 'answer.delta') {
           setPhase('answering');
           setThinking(null);
           if (withdrawn) continue; // never after answer.withdrawn; ignored if it ever is
-          reveal.push(event.data.text);
+          if (previewPending) {
+            matchingDeltas += event.data.text;
+            const comparable = matchingDeltas.trimStart();
+            if (preview.startsWith(comparable)) {
+              previewVerified = comparable.length;
+              showAnswer();
+            } else if (comparable.startsWith(preview)) {
+              previewVerified = preview.length;
+            } else {
+              console.warn('Verified answer did not match the provisional preview.');
+              const verified = matchingDeltas.trimStart();
+              let common = 0;
+              while (common < preview.length && preview[common] === verified[common]) common++;
+              previewVerified = common;
+              const shown = displayedText.slice(0, common);
+              clearProvisional();
+              for (const word of verified.slice(shown.length).match(/\s*\S+|\s+/g) ?? []) {
+                reveal.push(word);
+              }
+            }
+            if (previewPending && comparable.length >= preview.length) {
+              const remainder = comparable.slice(preview.length);
+              previewPending = false;
+              reveal.verifyProvisional();
+              showAnswer();
+              for (const word of remainder.match(/\s*\S+|\s+/g) ?? []) reveal.push(word);
+              matchingDeltas = '';
+            }
+          } else {
+            reveal.push(event.data.text);
+          }
           await speech?.push(event.data.text);
         } else if (event.type === 'answer.completed') {
           await reveal.finish();
@@ -752,6 +895,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             });
           }
         } else if (event.type === 'error') {
+          clearProvisional();
           setError(event.data);
         }
       }
@@ -759,6 +903,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw new Error('The answer stream ended before the chat session was confirmed.');
       }
     } catch (err: unknown) {
+      clearProvisional();
       const requestIsCurrent =
         profileIdRef.current === profileId &&
         requestGenerationRef.current === requestGeneration;
@@ -775,6 +920,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       } else if (err instanceof ApiError && err.problem.code === 'SESSION_NOT_FOUND') {
         // The chat is gone (a chat of an earlier run, after a restart): drop it from the list.
         setSessions((prev) => prev.filter((s) => s.session_id !== chatKey));
+        if (readStoredChatId(profileId) === chatKey) writeStoredChatId(profileId, null);
         setError(err.problem);
       } else {
         const prob = toProblem(err);
@@ -782,6 +928,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       clearTimeout(slowTimer);
+      controller.signal.removeEventListener('abort', clearProvisional);
+      clearProvisional();
       await reveal.finish();
       reveal.dispose();
       if (revealRef.current === reveal) revealRef.current = null;
@@ -822,6 +970,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     chats,
     activeChatId,
     activeChat,
+    isRestoringChat,
     phase,
     thinking,
     error,
@@ -829,6 +978,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     retryAllowed,
     voiceSettings,
     speakingId,
+    spokeToEnd,
     spokenWord,
     online,
     openChat,

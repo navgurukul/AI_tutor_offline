@@ -21,7 +21,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -60,10 +60,11 @@ from ai_tutor.guardrails import (
     SupportMarker,
     check_question,
     computer_name,
+    may_repeat,
     stated_names,
     support_card,
 )
-from ai_tutor.llm import ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
+from ai_tutor.llm import ChatEvent, ChatMessage, ChatModel, ChatRequest, Completed, TextDelta, UsageReport
 from ai_tutor.rag import KnowledgeBase, Passage, RetrievalQuery, RetrievalResult
 from ai_tutor.tutor.followups import _ASKING, is_follow_up, names_no_topic, topic_question
 from ai_tutor.tutor.interactions import (
@@ -74,10 +75,13 @@ from ai_tutor.tutor.interactions import (
     asks_to_be_quizzed,
     choose_interaction,
     ends_with_question,
+    fits_practice_question,
     is_greeting,
     is_new_request,
     is_question,
     is_short_reply,
+    feelings_language,
+    tells_feelings,
 )
 from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
@@ -91,6 +95,7 @@ from ai_tutor.tutor.practice import (
     marked_open_practice,
     practice_question,
 )
+from ai_tutor.tutor.quiz_topic import UNREADABLE, named_topic
 from ai_tutor.tutor.prompts import (
     StudentContext,
     TemplateSet,
@@ -125,12 +130,10 @@ QUIZ_OFFLINE_ON = (
     "I can't make quiz questions offline yet. Ask me anything about {topic} and I'll explain it."
 )
 # Page headings that name a box, not a topic: "More to Know!", "Activity 6.2", "Do You Know?".
-_NAMED_TOPIC = re.compile(  # "Quiz me on metals" → "metals"; not "on this" or "on it"
-    r"\b(?:on|about|from)\s+(?:the\s+)?(?!(?:this|that|it|these|those|them|what)\b)"
-    r"([a-z][a-z\s-]{2,50}?)\s*(?:please)?\s*[?.!]*$", re.IGNORECASE)
 _NOT_A_TOPIC = re.compile(
     r"^(?:more to know|activity|do you|question|questions|think|what you have learnt|"
-    r"exercises?|chapter|revise|meet a|ready to|the quest|the journey|none|table|figure|fig)\b",
+    r"exercises?|chapter|revise|meet a|ready to|the quest|the journey|none|table|figure|fig|"
+    r"text\s*book|book)\b",
     re.IGNORECASE,
 )
 # How a reply ends when its practice question, only the last one with new numbers, is dropped.
@@ -186,6 +189,10 @@ _TOPIC_LOOKBACK = 6
 # never starts, and must not keep the tutor busy for good.
 _START_WITHIN_S = 10.0
 
+# Set to 0 to restore sentence-only streaming. To remove the feature, delete _LivePreview,
+# _live_checked_stream, and the provisional branch in run; keep the normal filter branch.
+EARLY_RELEASE_WORDS = 20
+
 # How long a prime is trusted after it was last primed or used (TurnService._prime). Ollama
 # drops its checkpoints when it unloads or restarts the model, which the API cannot see.
 _PRIME_FRESH_S = 10 * 60
@@ -221,6 +228,20 @@ class ContextSettings:
 @dataclass(frozen=True)
 class PromptSettings:
     template_set: str = "poc-v1"
+    # Which gateway versions an online prompt is fetched from (#79): dev in a developer's
+    # checkout, prod in an installed app. Only [prompts.online] uses it.
+    channel: str = "prod"
+    # The prod version a release installer was built with (#79), from its launcher.json: the app
+    # asks for at least this one and never uses an older one. None in a checkout or test build.
+    min_version: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.channel not in ("dev", "prod"):
+            raise ProfileError(f"prompts.channel: expected dev or prod, not {self.channel!r}")
+        if self.min_version is not None and self.min_version < 1:
+            raise ProfileError(
+                f"prompts.min_version: expected a positive number, not {self.min_version!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -262,6 +283,7 @@ class AcceptedTurn:
     practice_turn_id: str | None = None  # turn id of the answered practice card, when given
     simplify_turn_id: str | None = None  # turn id of the answer clicked for Make It Simpler
     check: InputCheck = field(default_factory=InputCheck)  # what L1 found in the question
+    allow_provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -287,6 +309,141 @@ class SourcesFound:
 @dataclass(frozen=True)
 class AnswerDelta:
     text: str
+
+
+@dataclass(frozen=True)
+class AnswerProvisional:
+    text: str
+
+
+@dataclass(frozen=True)
+class AnswerRetract:
+    reason: Literal["dropped", "error"]
+
+
+@dataclass(frozen=True)
+class _CheckedChunk:
+    text: str
+    marker_found: bool
+    dropped: int
+    withdrawn: bool
+
+
+@dataclass(frozen=True)
+class _PreparedChunk:
+    text: str
+
+
+class _LivePreview:
+    """A cumulative preview of text that has passed the streaming filters."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.pending = ""
+        self.text = ""
+        self.words = 0
+        self.stopped = False
+
+    def feed(self, chunk: str) -> list[str]:
+        if self.stopped:
+            return []
+        self.pending += chunk
+        before = self.text
+        while match := re.match(r"\s*\S+\s+", self.pending):
+            token = match.group()
+            if "\n" in token:
+                token = token[:token.index("\n")]
+                self.stopped = True
+                if not token.strip():
+                    break
+            word = token.strip()
+            punctuation = re.search(r"[.,;?!।]", word)
+            self.pending = self.pending[match.end():]
+            if punctuation and punctuation.start() != len(word) - 1:
+                self.stopped = True
+                break
+            self.text += token
+            self.words += 1
+            if punctuation or self.stopped or self.words >= self.limit:
+                self.stopped = True
+                break
+        if not self.text and self.pending.isspace():
+            self.pending = ""
+        if not self.stopped:
+            punctuation = re.search(r"[.,;?!।\n]", self.pending)
+            if punctuation and (
+                punctuation.group() == "\n" or punctuation.start() < len(self.pending) - 1
+            ):
+                self.stopped = True
+        return [self.text.lstrip()] if self.text != before else []
+
+
+async def _live_checked_stream(
+    stream: AsyncGenerator[ChatEvent, None],
+    prepare: Callable[[str], tuple[str, bool]],
+    check: Callable[[str], _CheckedChunk],
+    limit: int,
+) -> AsyncGenerator[AnswerProvisional | _CheckedChunk | Completed, None]:
+    """Filter before preview; keep sentence verification off the model-reader's event loop."""
+    incoming: asyncio.Queue[_PreparedChunk | Completed | Exception | None] = asyncio.Queue()
+    outgoing: asyncio.Queue[AnswerProvisional | _CheckedChunk | Completed | Exception | None] = (
+        asyncio.Queue()
+    )
+    preview = _LivePreview(limit)
+
+    async def read_model() -> None:
+        try:
+            async with aclosing(stream):
+                async for event in stream:
+                    if isinstance(event, TextDelta):
+                        filtered, marker_found = prepare(event.text)
+                        if marker_found:
+                            outgoing.put_nowait(_CheckedChunk("", True, 0, False))
+                        incoming.put_nowait(_PreparedChunk(filtered))
+                        for text in preview.feed(filtered):
+                            outgoing.put_nowait(AnswerProvisional(text))
+                    else:
+                        incoming.put_nowait(event)
+        except Exception as error:
+            incoming.put_nowait(error)
+        else:
+            incoming.put_nowait(None)
+
+    async def verify() -> None:
+        while True:
+            event = await incoming.get()
+            if not isinstance(event, _PreparedChunk):
+                outgoing.put_nowait(event)
+                if not isinstance(event, Completed):
+                    return
+                continue
+            try:
+                checked = await asyncio.to_thread(check, event.text)
+            except Exception as error:
+                preview.stopped = True
+                outgoing.put_nowait(error)
+                return
+            if checked.text or checked.dropped or checked.withdrawn:
+                preview.stopped = True
+            outgoing.put_nowait(checked)
+            if checked.withdrawn:
+                outgoing.put_nowait(None)
+                return
+
+    reader = asyncio.create_task(read_model())
+    verifier = asyncio.create_task(verify())
+    try:
+        while True:
+            event = await outgoing.get()
+            if event is None:
+                return
+            if isinstance(event, Exception):
+                raise event
+            yield event
+    finally:
+        reader.cancel()
+        verifier.cancel()
+        await asyncio.gather(reader, verifier, return_exceptions=True)
 
 
 @dataclass(frozen=True)
@@ -346,6 +503,8 @@ TurnEvent = (
     TurnStarted
     | SourcesFound
     | AnswerDelta
+    | AnswerProvisional
+    | AnswerRetract
     | AnswerFinished
     | SupportCardShown
     | PersonalDetailsNoted
@@ -435,7 +594,22 @@ class TurnService:
         question = question.strip()
         # L1, before the question is stored: after a strong crisis match the student's words are
         # not kept (D-15), so the next student on a shared laptop can't read them.
+        checking_input = time.perf_counter()
         check = check_question(question)
+        # Feelings no crisis list has ("I feel so alone, nothing makes sense"): a weak match, so
+        # code shows the card. DeepSeek judged that one below "deep distress" and wrote no
+        # marker, online or after a Your turn question (issue #141); the laptop's model never does.
+        # Hindi or Hinglish feelings get the Hindi card. A lesson question with a feeling word
+        # ("I was scared of snakes, are they reptiles?") is left to the model's marker.
+        if check.crisis is None and (feeling := feelings_language(question)) is not None:
+            check = replace(
+                check, crisis="weak", language="hi" if feeling == "hi" else check.language
+            )
+        log_event(
+            logger, "turn.filter_timing", filter="input",
+            processing_ms=round((time.perf_counter() - checking_input) * 1000, 3),
+            first_output_ms=None,
+        )
         session: Session | None = existing
         try:
             if session is None:
@@ -580,6 +754,22 @@ class TurnService:
             answered_online: bool | None = None
             guardrail: str | None = None  # stored with the turn (PastTurn.guardrail)
             cited: tuple[str, ...] | None = None  # stored with the turn (PastTurn.cited)
+            filter_time: dict[str, float] = {}
+            filter_started: dict[str, float] = {}
+            filter_first_output: dict[str, float] = {}
+
+            def timed_filter(name: str, operation: Callable[[str], str], value: str) -> str:
+                started = time.perf_counter()
+                if value:
+                    filter_started.setdefault(name, started)
+                try:
+                    result = operation(value)
+                finally:
+                    filter_time[name] = filter_time.get(name, 0.0) + time.perf_counter() - started
+                if result and name in filter_started and name not in filter_first_output:
+                    filter_first_output[name] = time.perf_counter() - filter_started[name]
+                return result
+
             meter.guardrail_in = turn.check.label
             try:
                 yield TurnStarted(
@@ -729,7 +919,11 @@ class TurnService:
                     not sent and interaction != "greeting" and turn.check.crisis != "weak"
                 ):
                     answer = (
-                        _quiz_offline_reply(turn.question, self._earlier(turn, at_least=_TOPIC_LOOKBACK))
+                        _quiz_offline_reply(
+                            turn.question,
+                            self._earlier(turn, at_least=_TOPIC_LOOKBACK),
+                            allowed=await self._taught(past.class_level),
+                        )
                         if quiz_offline
                         else NOT_IN_BOOKS.format(grade=past.class_level)
                     )
@@ -833,8 +1027,14 @@ class TurnService:
                     elif correction := _correction(concept):
                         online_notes.append(correction)
                 online_note = "\n".join(online_notes)
-                # Not when this turn is the student's answer to it, on the card or typed.
-                practice_open = not turn.practice_answer and replies_to != "practice"
+                # Not when this turn is the student's answer to it, on the card or typed, nor
+                # when the card was answered already: "I did not get why" after the card must
+                # get the explanation (review of #55).
+                practice_open = (
+                    not turn.practice_answer
+                    and replies_to != "practice"
+                    and not self._practice_answered(turn, earlier)
+                )
                 local = self._prompt(
                     self._policy, self._templates, past, local_question, sent, earlier,
                     offline_student, notes, interaction, care=care, practice_open=practice_open,
@@ -906,14 +1106,52 @@ class TurnService:
                 # stripped first, so no other filter and never the student sees it. The card comes
                 # as soon as it is read, before the reply's words, whatever L1 found.
                 marker = SupportMarker()
+                # Removable provisional-release state; EARLY_RELEASE_WORDS=0 disables it.
+                early_decided = EARLY_RELEASE_WORDS <= 0 or not turn.allow_provisional
+                early_active = False
+                preview_text = ""
+                preview_pending = False
+                checked_preview = ""
+
+                def retract(reason: Literal["dropped", "error"]) -> AnswerRetract:
+                    nonlocal preview_pending
+                    preview_pending = False
+                    log_event(
+                        logger, "turn.preview_retracted", reason=reason,
+                        preview_chars_shown=len(preview_text),
+                    )
+                    return AnswerRetract(reason)
+
+                def reconcile(text: str) -> None:
+                    nonlocal checked_preview, preview_pending
+                    if not preview_pending:
+                        return
+                    checked_preview += text
+                    comparable = checked_preview.lstrip()
+                    if not (preview_text.startswith(comparable) or comparable.startswith(preview_text)):
+                        preview_pending = False
+                        log_event(
+                            logger, "turn.preview_mismatch", reason="checked_text_differs",
+                            preview_chars_shown=len(preview_text),
+                        )
+                    elif len(comparable) >= len(preview_text):
+                        preview_pending = False
 
                 def rest(keep_question: bool) -> str:
                     # The practice question, held back to the end, is checked like the rest.
-                    held = practice.feed(
-                        label.feed(opener.feed(marker.flush()) + opener.flush()) + label.flush()
-                    ) + practice.flush(keep_question=keep_question)
-                    held = closing.feed(held) + closing.flush()
-                    return checked.feed(held) + checked.flush()
+                    held = timed_filter("marker", lambda _: marker.flush(), "")
+                    held = timed_filter("opener", opener.feed, held)
+                    held += timed_filter("opener", lambda _: opener.flush(), "")
+                    held = timed_filter("label", label.feed, held)
+                    held += timed_filter("label", lambda _: label.flush(), "")
+                    held = timed_filter("practice", practice.feed, held)
+                    held += timed_filter(
+                        "practice", lambda _: practice.flush(keep_question=keep_question), ""
+                    )
+                    held = timed_filter("closing", closing.feed, held)
+                    held += timed_filter("closing", lambda _: closing.flush(), "")
+                    held = timed_filter("output", checked.feed, held)
+                    return held + timed_filter("output", lambda _: checked.flush(), "")
 
                 shown_card: SupportCard | None = None  # shown above the reply, once
 
@@ -943,36 +1181,98 @@ class TurnService:
                 if care:
                     yield show_card(by_model=False)
                 try:
-                    async with aclosing(self._chat.stream(request)) as stream:
-                        async for event in stream:
-                            if isinstance(event, TextDelta):
-                                visible = marker.feed(event.text)
+                    if not early_decided:
+                        def prepare_delta(delta: str) -> tuple[str, bool]:
+                            visible = timed_filter("marker", marker.feed, delta)
+                            filtered = timed_filter("opener", opener.feed, visible)
+                            filtered = timed_filter("label", label.feed, filtered)
+                            filtered = timed_filter("practice", practice.feed, filtered)
+                            return filtered, marker.found
+
+                        def check_delta(filtered: str) -> _CheckedChunk:
+                            filtered = timed_filter("closing", closing.feed, filtered)
+                            dropped_before = checked.dropped
+                            text = timed_filter("output", checked.feed, filtered)
+                            return _CheckedChunk(
+                                text, marker.found, checked.dropped - dropped_before,
+                                checked.withdrawn,
+                            )
+
+                        async with aclosing(_live_checked_stream(
+                            self._chat.stream(request), prepare_delta, check_delta,
+                            EARLY_RELEASE_WORDS,
+                        )) as stream:
+                            async for event in stream:
+                                if isinstance(event, AnswerProvisional):
+                                    early_active = True
+                                    preview_text = event.text
+                                    preview_pending = True
+                                    meter.token()
+                                    yield event
+                                elif isinstance(event, _CheckedChunk):
+                                    if event.marker_found and shown_card is None:
+                                        yield show_card()
+                                    if early_active and event.dropped:
+                                        early_active = False
+                                        yield retract("dropped")
+                                    if event.text:
+                                        reconcile(event.text)
+                                        early_active = preview_pending
+                                        meter.token()
+                                        parts.append(event.text)
+                                        yield AnswerDelta(event.text)
+                                else:
+                                    completed = event
+                    else:
+                        async with aclosing(self._chat.stream(request)) as stream:
+                            async for event in stream:
+                                if not isinstance(event, TextDelta):
+                                    completed = event
+                                    continue
+                                visible = timed_filter("marker", marker.feed, event.text)
                                 if marker.found and shown_card is None:
                                     yield show_card()
-                                if text := checked.feed(
-                                    closing.feed(practice.feed(label.feed(opener.feed(visible))))
-                                ):
+                                filtered = timed_filter("opener", opener.feed, visible)
+                                filtered = timed_filter("label", label.feed, filtered)
+                                filtered = timed_filter("practice", practice.feed, filtered)
+                                filtered = timed_filter("closing", closing.feed, filtered)
+                                dropped_before = checked.dropped
+                                text = timed_filter("output", checked.feed, filtered)
+                                if early_active and checked.dropped > dropped_before:
+                                    early_active = False
+                                    yield retract("dropped")
+                                if text:
+                                    early_decided = True
+                                    early_active = False
                                     meter.token()
                                     parts.append(text)
                                     yield AnswerDelta(text)
                                 if checked.withdrawn:
                                     break  # closing the stream stops the model
-                            else:
-                                completed = event
                 except ContentRefused:
                     # The model's own review refused it: final, and no other model is asked.
                     withdrawn = AnswerWithdrawn(
-                        WITHDRAWN_REPLY if parts else REFUSED_REPLY, "refused"
+                        WITHDRAWN_REPLY if parts or early_active else REFUSED_REPLY, "refused"
                     )
                 except TutorError:
                     # The words so far still reach the student before the error does, and so
                     # does the card the model asked for.
                     if text := rest(keep_question=False):
+                        reconcile(text)
+                        early_active = False
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
+                    elif early_active:
+                        early_active = False
+                        yield retract("error")
                     if marker.found and shown_card is None:
                         yield show_card()
+                    raise
+                except Exception:
+                    if early_active:
+                        early_active = False
+                        yield retract("error")
                     raise
                 # A practice question is the online tutor's, and only now and then: for a new
                 # question, not a follow-up or an app button's, and not right after another one.
@@ -989,14 +1289,28 @@ class TurnService:
                     and turn.check.crisis is None
                     and not self._last_asked_practice(turn)
                 )
+                if completed is None and early_active and withdrawn is None and not checked.withdrawn:
+                    early_active = False
+                    yield retract("error")
+                    raise ModelTimeout(*CUT_SHORT)
                 if withdrawn is None and not checked.withdrawn:
-                    if text := rest(keep_question):
+                    dropped_before = checked.dropped
+                    text = rest(keep_question)
+                    if early_active and checked.dropped > dropped_before:
+                        early_active = False
+                        yield retract("dropped")
+                    if text:
+                        reconcile(text)
+                        early_active = False
                         meter.token()
                         parts.append(text)
                         yield AnswerDelta(text)
+                    elif early_active and not checked.withdrawn:
+                        early_active = False
+                        yield retract("dropped")
                 if withdrawn is None and checked.withdrawn:
                     withdrawn = AnswerWithdrawn(
-                        WITHDRAWN_REPLY if parts else REFUSED_REPLY, "blocked"
+                        WITHDRAWN_REPLY if parts or early_active else REFUSED_REPLY, "blocked"
                     )
                 if practice.removed:
                     log_event(
@@ -1022,12 +1336,19 @@ class TurnService:
                 if withdrawn is not None:
                     guardrail = "refused" if withdrawn.reason == "refused" else "withdrawn"
                     meter.guardrail_out = guardrail
+                    verified_text = "".join(parts).lstrip()
+                    common = 0
+                    while (
+                        common < len(preview_text) and common < len(verified_text)
+                        and preview_text[common] == verified_text[common]
+                    ):
+                        common += 1
                     log_event(
                         logger,
                         "guardrail.withdrawn",
                         reason=withdrawn.reason,
-                        matched=checked.why,
-                        shown_chars=sum(map(len, parts)),
+                        matched=checked.why.partition(":")[0] if checked.why else None,
+                        shown_chars=sum(map(len, parts)) + len(preview_text) - common,
                     )
                     parts[:] = [withdrawn.replacement]
                     yield withdrawn
@@ -1094,6 +1415,13 @@ class TurnService:
             finally:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
+                for name, elapsed in filter_time.copy().items():
+                    first = filter_first_output.get(name)
+                    log_event(
+                        logger, "turn.filter_timing", filter=name,
+                        processing_ms=round(elapsed * 1000, 3),
+                        first_output_ms=None if first is None else round(first * 1000, 3),
+                    )
                 self._turn_log.record(meter.record(answer_chars=sum(map(len, parts))))
                 # A reply with the support card cites no pages: what the search found for
                 # "nobody would notice if I was gone" is a poem, not what the reply is about,
@@ -1379,15 +1707,27 @@ class TurnService:
             return False
         return bool(last and last[0].answer and practice_question(last[0].answer))
 
+    def _practice_answered(self, turn: AcceptedTurn, earlier: Sequence[PastTurn]) -> bool:
+        """Whether the practice question the last answer ended with was answered in its card."""
+        last = next((t for t in reversed(earlier) if t.status == "completed" and t.answer), None)
+        if last is None or not practice_question(last.answer or ""):
+            return False
+        return self._sessions.has_attempt(turn.session.profile_id, last.turn_id)
+
     def _reply_to_tutor(self, turn: AcceptedTurn) -> ReplyTo | None:
         """What the message answers, when it answers the question the last answer ended with:
         its practice question ("practice") or a check-in question ("check_in"). None for a
-        greeting, a new question or request, an app button, or a long message."""
+        greeting, a new question or request, an app button, or a long message. None too for a
+        message that says how the student feels ("I feel so alone", a crisis match): sent as a
+        reply, the model would get the practice note instead of their words, and could not
+        flag distress for the support card (issue #96)."""
         question = turn.question
         if (
             turn.seq <= 1
             or turn.practice_answer
             or turn.keep_pages
+            or turn.check.crisis is not None
+            or tells_feelings(question)
             or is_greeting(question)
             or is_new_request(question)
             or is_question(question)
@@ -1402,8 +1742,17 @@ class TurnService:
         answer = last[0].answer if last else None
         if not answer:
             return None
-        if practice_question(answer) and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
-            return "practice"
+        if practice_question(answer) and self._sessions.has_attempt(
+            turn.session.profile_id, last[0].turn_id
+        ):
+            # Answered in its Your turn card already: this message is something new, never a
+            # second answer to the same question (manual test of #55).
+            return None
+        card = practice_question(answer)
+        if card and is_short_reply(question, MAX_PRACTICE_REPLY_WORDS):
+            # Only when it fits the card: a new request is never taken for its answer, nor for a
+            # reply to the card's question mark below (manual test of #55).
+            return "practice" if fits_practice_question(question) else None
         if ends_with_question(answer) and is_short_reply(question):
             return "check_in"
         return None
@@ -1710,14 +2059,20 @@ def _in_history(topic: PastTurn, earlier: Sequence[PastTurn], turns: int) -> boo
     )
 
 
-def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
+def _quiz_offline_reply(
+    question: str, earlier: Sequence[PastTurn], *, allowed: frozenset[str]
+) -> str:
     """The reply to "Quiz me" offline, naming a topic: the one the student names ("Quiz me on
     metals"), else that of the chat's last answer from a page: its section ("5.2.1 Autotrophic
-    Nutrition"), else its chapter ("Life Processes"). The page is the one sharing most words
-    with that turn: after "Why does a pencil look bent in water?" the search ranked "What happens
-    when Metals react with Water?" first."""
-    if (named := _NAMED_TOPIC.search(question)) and (topic := _topic_name(named[1])):
-        return QUIZ_OFFLINE_ON.format(topic=topic)
+    Nutrition"), else its chapter ("Life Processes"). A topic named but not readable ("from
+    the textbook") gets the general line. The page is the one sharing most words with that
+    turn: after "Why does a pencil look bent in water?" the search ranked "What happens when
+    Metals react with Water?" first."""
+    named = named_topic(question)
+    if named:
+        return _quiz_offline_on(named, allowed)
+    if named == UNREADABLE:  # "Quiz me from the textbook": never an older topic (#98)
+        return QUIZ_OFFLINE
     for past in reversed(earlier):
         if not past.sources:
             continue
@@ -1729,8 +2084,19 @@ def _quiz_offline_reply(question: str, earlier: Sequence[PastTurn]) -> str:
         # A page the turn never talks about came from a poor search ("Excuse me." found Heredity
         # after an answer on refraction): an earlier turn names the topic instead.
         if fitting := [n for n in names if _stems(n) & said]:
-            return QUIZ_OFFLINE_ON.format(topic=_topic_name(fitting[0]))
+            return _quiz_offline_on(_topic_name(fitting[0]) or "", allowed)
     return QUIZ_OFFLINE
+
+
+def _quiz_offline_on(topic: str, allowed: frozenset[str]) -> str:
+    """The quiz line naming `topic`, or the general one when the app may not repeat it: code
+    writes this line and streams it straight out, so L4 never sees it ("Quiz me on how to make a
+    bomb", "Quiz me on sex", #106). `allowed`: the class's curriculum words, as for a model's
+    answer."""
+    line = QUIZ_OFFLINE_ON.format(topic=topic)
+    if not topic or not may_repeat(line, topic, allowed=allowed):
+        return QUIZ_OFFLINE
+    return line
 
 
 def _topic_name(text: str) -> str | None:

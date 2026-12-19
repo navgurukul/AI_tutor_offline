@@ -510,6 +510,14 @@ def test_v2_keeps_the_fix_lines_when_the_prompt_is_shortened() -> None:
     assert "An example from something they enjoy: as HOW YOU TEACH says." in V2.interactions["follow_up"]
 
 
+@pytest.mark.parametrize("name", ["deepseek-v1", "deepseek-v2"])
+def test_online_template_sets_instruct_markdown_tables_for_comparisons(name: str) -> None:
+    system = TemplateSet.load(name).system
+    assert "| Item | Attribute 1 | Attribute 2 |" in system
+    assert "concise GitHub-Flavored Markdown (GFM) table" in system
+    assert "outside the table" in system
+
+
 # A modular set's fixed text as PromptParts: what the online prompt's database row holds.
 
 
@@ -548,3 +556,8 @@ def test_parts_of_the_wrong_shape_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match=why):
         PromptParts.from_json(change(PromptParts.read("deepseek-v2").as_json()))
+
+
+def test_offline_template_set_does_not_ask_for_tables() -> None:
+    # The 2B offline model writes broken tables, so only online prompts ask for them.
+    assert "table" not in TemplateSet.load("poc-v1").system.lower()

@@ -13,6 +13,9 @@ down, a refused token, a row edited by hand, a version this app cannot fill) is 
 current set is kept. Only the gateway saying there is no live version (version null) goes back to
 the bundled set, so removing the row in tutor_prompt_active switches every laptop back.
 
+Each version belongs to a channel (#79): a developer's checkout asks for `dev`, to try a change
+it stored there; an installed app asks for `prod` ([prompts.online] channel in its profile).
+
 The offline (Ollama) prompt never comes from here: without internet there is nothing to fetch.
 """
 
@@ -42,6 +45,8 @@ logger = logging.getLogger(__name__)
 # <<<SUPPORT>>>). Raise it with any change to those, and publish the prompt that needs the change
 # under the new number: laptops with this app keep getting this contract's live version.
 PROMPT_CONTRACT = 1
+
+CHANNELS = ("dev", "prod")
 
 REFRESH_S = 6 * 3600.0  # how often a running backend asks for a newer version
 RETRY_S = 15 * 60.0  # after a failed fetch
@@ -80,15 +85,27 @@ class OnlinePrompts:
         url: str,
         token: str,
         cache_dir: Path,
+        channel: str = "prod",
+        min_version: int | None = None,
         client: httpx.AsyncClient | None = None,
         refresh_s: float = REFRESH_S,
         retry_s: float = RETRY_S,
     ) -> None:
+        if channel not in CHANNELS:
+            raise ProfileError(f"prompts.online.channel: expected dev or prod, not {channel!r}")
         self._bundled = bundled
         self._current = bundled
         self._version: int | None = None
         self._url = url
-        self._cache = cache_dir / f"{bundled.name}.json"
+        self._channel = channel
+        # A release installer's own prod version (#79): the gateway serves at least this one,
+        # and an older one, cached or fetched, is never used: the bundled set is this release's
+        # text. Only prod has release versions, so a dev checkout ignores it.
+        self._min_version = min_version if channel == "prod" else None
+        # Each channel keeps its own copy, so switching a checkout to prod never starts on dev's.
+        # Prod keeps the name it had before channels, so installed laptops keep their copy.
+        suffix = "" if channel == "prod" else f".{channel}"
+        self._cache = cache_dir / f"{bundled.name}{suffix}.json"
         self._client = client or httpx.AsyncClient(
             timeout=FETCH_TIMEOUT_S,
             headers={"Authorization": f"Bearer {token}", "X-Tutor-App-Version": _APP_VERSION},
@@ -130,6 +147,9 @@ class OnlinePrompts:
                 params={
                     "set": self._bundled.name,
                     "contract": str(PROMPT_CONTRACT),
+                    "channel": self._channel,
+                    **({"min_version": str(self._min_version)}
+                       if self._min_version is not None else {}),
                     **({"have": str(self._version)} if self._version is not None else {}),
                 },
             )
@@ -184,6 +204,11 @@ class OnlinePrompts:
         version = body.get("version")
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             raise PromptRejected("version: expected a positive number")
+        if self._min_version is not None and version < self._min_version:
+            raise PromptRejected(
+                f"version {version} is older than v{self._min_version}, which this release was "
+                "built with: its bundled prompt is that text"
+            )
         if body.get("template_set") != self._bundled.name:
             raise PromptRejected(f"template_set: expected {self._bundled.name!r}")
         if body.get("contract") != PROMPT_CONTRACT:

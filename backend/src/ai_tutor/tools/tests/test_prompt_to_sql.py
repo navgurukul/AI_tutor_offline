@@ -33,9 +33,18 @@ def test_the_sql_holds_the_bundled_text_and_its_sha256() -> None:
 
 
 def test_activate_points_laptops_at_the_version() -> None:
-    sql = build_sql("deepseek-v2", 7, activate=True)
+    sql = build_sql("deepseek-v2", 7, activate=True, channel="prod")
     assert "insert into public.tutor_prompt_active" in sql
-    assert "values ('deepseek-v2', 1, 7)" in sql
+    assert "values ('deepseek-v2', 1, 'prod', 7)" in sql
+    assert "on conflict (template_set, contract, channel)\n  do update" in sql
+
+
+def test_a_dev_version_is_stored_and_made_live_for_dev_only() -> None:
+    sql = build_sql("deepseek-v2", 8, activate=True)  # dev unless told prod
+    assert "values (\n  'deepseek-v2', 8, 1, 'dev'," in sql
+    assert "values ('deepseek-v2', 1, 'dev', 8)" in sql
+    with pytest.raises(ProfileError, match="dev or prod"):
+        build_sql("deepseek-v2", 9, channel="staging")
 
 
 def test_a_set_without_modules_is_not_written() -> None:

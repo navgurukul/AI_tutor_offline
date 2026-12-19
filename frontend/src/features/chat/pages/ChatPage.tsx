@@ -1,5 +1,5 @@
 import { PanelLeftOpen } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   answerPractice,
@@ -26,19 +26,21 @@ import { opensAboutMe } from '../../privacy/switchChoice';
 import ChatSidebar from '../components/ChatSidebar';
 import { asksForPreferences } from '../components/PreferencesNudge';
 import MessageComposer from '../components/MessageComposer';
+import NowReading from '../components/NowReading';
 import MessageList from '../components/MessageList';
 import OnlineStatus from '../components/OnlineStatus';
 import VoiceControl from '../components/VoiceControl';
-import { useChatStore } from '../chatStore';
+import { useChatStore, writeStoredChatId } from '../chatStore';
 import styles from './ChatPage.module.css';
 
 export default function ChatPage() {
-  const { activeProfile, setActiveProfile, saveAbout, updateActive, applyProfile } =
+  const { activeProfile, isLoading, setActiveProfile, saveAbout, updateActive, applyProfile } =
     useProfileStore();
   const {
     chats,
     activeChatId,
     activeChat,
+    isRestoringChat = false,
     phase,
     thinking,
     error,
@@ -46,6 +48,7 @@ export default function ChatPage() {
     retryAllowed,
     voiceSettings,
     speakingId,
+    spokeToEnd,
     spokenWord,
     online,
     openChat,
@@ -59,6 +62,9 @@ export default function ChatPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The sentence being read while the student has scrolled away from it, and their taps to go back.
+  const [readingAway, setReadingAway] = useState<string | null>(null);
+  const [jumpToReading, setJumpToReading] = useState(0);
   const [windowWidth, setWindowWidth] = useState(
     typeof window !== 'undefined' ? window.innerWidth : 1200,
   );
@@ -105,8 +111,21 @@ export default function ChatPage() {
       : null;
   // My practice, opened from the sidebar or after a practice answer.
   const [showPractice, setShowPractice] = useState(false);
-  // The Your turn card is waiting for an answer: the dock steps back so the card leads.
-  const [practiceWaiting, setPracticeWaiting] = useState(false);
+  // Open Your turn cards waiting for an answer (the latest, or an earlier one opened again): while
+  // any waits, the dock steps back so the card leads.
+  const [waitingCards, setWaitingCards] = useState<ReadonlySet<string>>(() => new Set());
+  const practiceWaiting = waitingCards.size > 0;
+  const setCardWaiting = useCallback((id: string, waiting: boolean) => {
+    setWaitingCards((prev) => {
+      if (prev.has(id) === waiting) return prev;
+      const next = new Set(prev);
+      if (waiting) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  // Starting the dock's mic for a new question folds the waiting card away.
+  const [practiceCollapse, setPracticeCollapse] = useState(0);
   const answerCount = shown.filter((message) => message.role === 'tutor').length;
 
   // The answer key is made as the question appears, so the student's answer is marked at once.
@@ -149,6 +168,10 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, activeProfile?.id, activeChatId, lastAnswer?.id, fromBooks]);
 
+  if (isLoading) {
+    return <div className={styles.loading} aria-busy="true" aria-label="Loading profile" />;
+  }
+
   if (!activeProfile) {
     return <Navigate to="/profiles" replace />;
   }
@@ -156,6 +179,7 @@ export default function ChatPage() {
   const mode = windowWidth >= 1200 ? 'full' : windowWidth >= 1024 ? 'rail' : 'drawer';
 
   const handleSwitch = () => {
+    writeStoredChatId(activeProfile.id, null);
     setActiveProfile(null);
     navigate('/profiles', { state: { from: 'chat' } });
   };
@@ -301,6 +325,8 @@ export default function ChatPage() {
               setEditingAbout(false);
             }}
           />
+        ) : isRestoringChat ? (
+          <div className={styles.loading} aria-busy="true" aria-label="Loading chat" />
         ) : (
         <>
         <MessageList
@@ -310,7 +336,10 @@ export default function ChatPage() {
           error={error}
           speechNotice={speechNotice}
           speakingId={speakingId}
+          spokeToEnd={spokeToEnd}
           spokenWord={spokenWord}
+          onReadingAway={setReadingAway}
+          jumpToReading={jumpToReading}
           busy={phase !== 'idle'}
           animal={animalOf(activeProfile.animalId)}
           onSpeak={speak}
@@ -337,9 +366,11 @@ export default function ChatPage() {
                 question={question}
                 explanation={explanation}
                 isActiveTurn={isActiveTurn}
+                offline={!(online.state?.online ?? message.model?.startsWith('openai_compat:'))}
                 busy={phase !== 'idle'}
                 onStopSpeaking={stopSpeaking}
-                onWaiting={isActiveTurn ? setPracticeWaiting : undefined}
+                onWaiting={(waiting) => setCardWaiting(message.id, waiting)}
+                collapseSignal={practiceCollapse}
                 onAnswer={(reply) =>
                   answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
                 }
@@ -389,6 +420,17 @@ export default function ChatPage() {
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
           quiet={practiceWaiting}
+          onMicStart={() => {
+            if (practiceWaiting) setPracticeCollapse((n) => n + 1);
+          }}
+          nowReading={
+            // Kept mounted, so it can fade out when the voice stops.
+            <NowReading
+              line={speakingId ? readingAway : null}
+              onJump={() => setJumpToReading((n) => n + 1)}
+              onStop={stopSpeaking}
+            />
+          }
           lastChat={
             lastChat ? { title: lastChat.title, onOpen: () => openChat(lastChat.id) } : undefined
           }

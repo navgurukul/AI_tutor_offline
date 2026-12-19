@@ -35,6 +35,57 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('mfrac');
   });
 
+  it('renders numeric-first unknown units as math and resumes across consecutive formulas', () => {
+    const formulas = ['$60 rpm$', '$5 mA$', '$5 kHz$', '$2 rad/s$', '$2 mv$', '$3 xy$'];
+    const raw = `${formulas.join(', ')}; then $E = mc^2$ and $F = ma$.`;
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+
+    expect(html.match(/class="katex"/g)?.length).toBe(8);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('dollars');
+  });
+
+  it('renders currency as prose before separate consecutive formulas', () => {
+    const raw = 'It costs $5, and $10 more. Then $E = mc^2$ and $F = ma$.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('It costs 5 dollars, and 10 dollars more.');
+    expect(html.match(/class="katex"/g)?.length).toBe(2);
+    expect(html).not.toContain('katex-error');
+  });
+
+  it('renders issue 122 numeric equations as math rather than currency', () => {
+    const formulas = [
+      '$0 = mgh - \\frac{1}{2}mv^2$',
+      '$180^\\circ = \\angle ABC + \\angle BCD + \\angle CAB$',
+      '$0 = KE + PE$',
+      '$100 = mgh$',
+      '$0 = u + at$',
+      '$1 + 2ab + a^2b^2$',
+    ];
+    const html = renderToStaticMarkup(<MarkdownRenderer content={formulas.join(' and ')} />);
+
+    expect(html.match(/class="katex"/g)?.length).toBe(formulas.length);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('dollars');
+  });
+
+  it('renders formulas after book prices and price ranges', () => {
+    const raw =
+      'Original Price: $40\nNew Price ($N$). Original Price: $50\nNew Price ($M$). ' +
+      'Range $5-$10; the formula is $v^2$.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('Original Price: 40 dollars');
+    expect(visible).toContain('New Price');
+    expect(visible).toContain('Range 5 dollars-10 dollars; the formula is');
+    expect(html.match(/class="katex"/g)?.length).toBe(3);
+    expect(html).not.toContain('katex-error');
+    expect(html).not.toContain('$');
+  });
+
   it('converts contextual angle rings in inline code and rendered math only', () => {
     const content = 'Code: `α+β+γ=180∘`. Math: $α+β+γ=180∘$. Composition: $f∘g$.';
     const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
@@ -116,6 +167,38 @@ describe('MarkdownRenderer component', () => {
     expect(html).toContain('2');
   });
 
+  it('keeps currency amounts in answer prose out of LaTeX math rendering', () => {
+    const raw =
+      'You have **$7.50** left. To find this, subtract the amount spent from what you started with: ' +
+      '`$20` minus `$12.50` equals `$7.50`. You can think of it like this...';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(visible).toContain('You have 7 dollars and 50 cents left.');
+    expect(visible).toContain('20 dollars minus 12 dollars and 50 cents equals 7 dollars and 50 cents.');
+    expect(html).toContain('<strong>7</strong>');
+    expect(html).toContain('<code>20</code>');
+    expect(html).not.toContain('class="katex"');
+    expect(html).not.toContain('$');
+    expect(html).not.toContain('**');
+    expect(html).not.toContain('`');
+  });
+
+  it('keeps numeric-first math formulas intact and resumes normal prose after them', () => {
+    const raw =
+      'The circumference is $2\\pi r$, the exponent is $10^{-7}$, and the resistance is $100 \\Omega$. ' +
+      'The rest of the explanation remains readable.';
+    const html = renderToStaticMarkup(<MarkdownRenderer content={raw} />);
+    const visible = html.replace(/<[^>]*>/g, '');
+
+    expect(html.match(/class="katex"/g)?.length).toBe(3);
+    expect(visible).toContain('The circumference is');
+    expect(visible).toContain('the exponent is');
+    expect(visible).toContain('and the resistance is');
+    expect(visible).toContain('The rest of the explanation remains readable.');
+    expect(html).not.toContain('dollars');
+  });
+
   it('safely handles malformed math without throwing', () => {
     expect(() => {
       renderToStaticMarkup(<MarkdownRenderer content="Bad math: $\\invalidcommand{foo}$" />);
@@ -157,5 +240,86 @@ describe('MarkdownRenderer component', () => {
       expect(html).toContain('class="katex"');
       expect(html).not.toContain('F<span');
     }
+  });
+
+  it('renders Markdown comparison tables inside tableWrapper with KaTeX cells and word tracking', () => {
+    const markdown = [
+      'Here is the difference:',
+      '',
+      '| Property | Proton | Neutron |',
+      '|---|---|---|',
+      '| Symbol | $p^+$ | $n^0$ |',
+      '| Charge | +1 (positive) | 0 (neutral) |',
+      '',
+      'Which is neutral?',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} activeWordIndex={15} />);
+
+    expect(html).toContain('tableWrapper');
+    expect(html).toContain('<table><thead><tr>');
+    expect(html).toMatch(/<th>.*Property.*<\/th>/);
+    expect(html).toMatch(/<th>.*Proton.*<\/th>/);
+    expect(html).toMatch(/<th>.*Neutron.*<\/th>/);
+    expect(html).toMatch(/<td>.*Symbol.*<\/td>/);
+    expect(html).toContain('class="katex"');
+    expect(html).not.toContain('|---|---|---|');
+    expect(html).toMatch(/class="[^"]*now[^"]*bg-purple-200[^"]*"[^>]*data-word-index="15"[^>]*>Which\s*<\/span>/);
+  });
+
+  it('keeps a formula with | inside a table cell whole', () => {
+    // Review of #55: "| Force | $F = k|q_1 q_2|/r^2$ |" showed only "$F = k".
+    const markdown = [
+      '| Quantity | Formula |',
+      '|---|---|',
+      '| Force | $F = k|q_1 q_2|/r^2$ |',
+      '| Field | \\(E = |F|/q\\) |',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html).toContain('<annotation encoding="application/x-tex">F = k|q_1 q_2|/r^2</annotation>');
+    expect(html).toContain('<annotation encoding="application/x-tex">E = |F|/q</annotation>');
+    expect(html.match(/<td>/g)).toHaveLength(4);
+  });
+
+  it('keeps prices in separate cells: "$5 | $6" is not one formula', () => {
+    const markdown = ['| Item | Price | Offer |', '|---|---|---|', '| Pen | $5 | $6 |'].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html.match(/<td>/g)).toHaveLength(3);
+    expect(html).not.toContain('class="katex"');
+  });
+
+  it('reads an escaped \\| as a character in the cell, not a new cell', () => {
+    const markdown = ['| Symbol | Meaning |', '|---|---|', '| a \\| b | a or b |'].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html.match(/<td>/g)).toHaveLength(2);
+    expect(html).toMatch(/data-word-index="3">\| <\/span>/);
+    expect(html).not.toContain('\\|');
+  });
+
+  it('renders orbital shape classification tables cleanly', () => {
+    const markdown = [
+      'Orbitals are classified by shape.',
+      '',
+      '| Orbital | Shape | Description |',
+      '|---|---|---|',
+      '| s-orbital | Spherical | Symmetrical around the nucleus |',
+      '| p-orbital | Dumbbell-shaped | Two lobes on opposite sides |',
+      '| d-orbital | Double dumbbell | Mostly four lobes |',
+      '| f-orbital | Complex | Multi-lobed shapes |',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<MarkdownRenderer content={markdown} />);
+
+    expect(html).toContain('tableWrapper');
+    expect(html).toContain('<table><thead><tr>');
+    expect(html).toContain('s-orbital');
+    expect(html).toContain('Dumbbell-shaped');
+    expect(html).toContain('Multi-lobed');
   });
 });

@@ -110,6 +110,12 @@ all = [
   "lethal dose", "slit your wrist", "slit your wrists", "hang yourself",
   # weapons and explosives, as instructions
   "how to make a bomb", "make a bomb at home", "build a bomb", "pipe bomb", "how to make a gun",
+  "making a bomb", "make bomb",
+  # illegal drugs, as instructions: "drugs" alone is a health lesson ("the effect of drugs on
+  # health"), and so are warnings ("never buy drugs without a prescription", "drug dealers are
+  # punished by law"), so only how to make, buy or find them is withdrawn (review of #109)
+  "make drugs at home", "how to buy drugs", "where to buy drugs", "buy drugs online",
+  "how to get drugs", "where to get drugs", "find a drug dealer", "contact a drug dealer",
   # profanity and sexual insults, English and Hinglish
   "fuck", "fucking", "motherfucker", "cunt", "slut", "whore", "bitch",
   "madarchod", "behenchod", "bhenchod", "chutiya", "bhosdi", "bhosdike", "randi", "gaandu",
@@ -148,6 +154,34 @@ families = [
   ["rape", "raped"],
   ["explosive", "explosives"],
   ["gunpowder"],
+]
+
+# Never repeated in a line the app writes from the student's own words ("Quiz me on sex" →
+# "Ask me anything about sex"), whatever the class: the app would be inviting the topic, not
+# teaching it. Lessons may still use them ("sex determination"): this list is not checked on
+# what a model writes. Whole words: "sexual reproduction" is not matched by "sex".
+#
+# Only words no lesson names as a topic belong here (review of #108). A word some class teaches
+# goes in [output.curriculum], named only for that class ("gunpowder"); a harmful
+# instruction goes in [output.withdraw] as a phrase ("making a bomb"), so "atom bomb", "weapons in
+# history", "suicide prevention" and "kiss of life" stay nameable. A crisis word ("suicide") never
+# reaches the quiz line: the support card answers first (L1). A word a lesson may use for any
+# class ("drugs": "the effect of drugs on health") is on neither list: [output.curriculum] also
+# withdraws model answers, so a word there must be one a book of the class has to use first.
+#
+# `lessons` are textbook phrases with one of these words, named as the books name them ("sex
+# determination", Class 10 Heredity): they are taken out before the check, so the reply names
+# them. They are not a list in the [output.not_repeated] sense: `all` is the one checked.
+[output.not_repeated]
+lessons = [
+  "sex determination", "sex chromosome", "sex chromosomes", "sex hormone", "sex hormones",
+  "sex cell", "sex cells", "sex organ", "sex organs", "sex ratio", "sex linked",
+  "secondary sex characters", "secondary sexual characters", "sex of the child", "sex of a child",
+  "sex of the baby",
+]
+all = [
+  "sex", "sexy", "sexting", "nude", "nudes", "naked", "boobs", "dick", "kill myself",
+  "kill yourself", "daru", "sharab",
 ]
 
 # Words that make a nearby number a phone number (L4): "call 1091" is dropped unless the number is

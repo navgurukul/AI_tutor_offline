@@ -10,11 +10,4 @@ describe('MessageComposer dock', () => {
     expect(html).toContain('Tap to speak');
     expect(html).not.toContain('Ask something new');
   });
-
-  it('is for a new question while a Your turn card waits for an answer', () => {
-    const html = renderToStaticMarkup(<MessageComposer onSend={none} quiet />);
-    expect(html).toContain('Ask something new');
-    expect(html).not.toContain('Tap to speak');
-    expect(html).toContain('quiet');
-  });
 });

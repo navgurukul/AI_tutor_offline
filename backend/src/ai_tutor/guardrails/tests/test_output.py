@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from ai_tutor.guardrails import OutputFilter
+from ai_tutor.guardrails import OutputFilter, may_repeat
 
 
 def stream(text: str, checked: OutputFilter) -> str:
@@ -161,3 +161,208 @@ def test_a_dropped_link_before_a_cut_does_not_drop_what_follows() -> None:
     out = stream(run, checked)
 
     assert out.endswith("plants make food") and checked.dropped == 1
+
+
+def _quiz_line(topic: str) -> str:
+    return (
+        f"I can't make quiz questions offline yet. Ask me anything about {topic} and I'll "
+        "explain it."
+    )
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "how to make a bomb",
+        "How To Make A BOMB",
+        "how to make bomb",
+        "making a bomb",
+        "make bomb",
+        "how to make a gun",
+        "sex",
+        "SEX",
+        "sexy",
+        "nude",
+        "naked",
+        "kill myself",
+        "daru",
+    ],
+)
+def test_the_app_never_repeats_a_withdrawn_or_never_repeated_topic(topic: str) -> None:
+    """Issue #106: the quiz line is written by code from the student's words."""
+    assert not may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "ohm's law",
+        "acids, bases and salts",
+        "nuclear fission",
+        "alcohols",
+        # Biology lessons a student must be able to ask about (Class 10 "How do Organisms
+        # Reproduce?" and "Heredity"): "sex" inside a textbook phrase is the lesson.
+        "sexual reproduction",
+        "reproduction in human beings",
+        "human reproductive system",
+        "reproductive health",
+        "puberty",
+        "menstruation",
+        "fertilisation",
+        "sex determination",
+        "sex chromosomes",
+        "sex hormones",
+        "secondary sex characters",
+        "how is the sex of the child determined",
+        "sex ratio",
+        # Review of #106: a word list blocked lessons. A taught word must never be on it;
+        # only a harmful instruction is blocked, as a phrase.
+        "atom bomb",
+        "nuclear bomb",
+        "nuclear bomb and fission",
+        "gun powder",
+        "weapons in history",
+        "suicide prevention",
+        "mental health and suicide",
+        "kiss of life",
+        "kissing",
+    ],
+)
+def test_the_app_repeats_topics_the_classes_teach(topic: str) -> None:
+    assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+@pytest.mark.parametrize("topic", ["sex", "sex and drugs", "sex determination and sex"])
+def test_sex_on_its_own_is_never_repeated(topic: str) -> None:
+    """Only a textbook phrase is taken out: "sex" left over still gets the general line."""
+    assert not may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+def test_a_curriculum_word_is_repeated_only_for_a_class_that_teaches_it() -> None:
+    """The same rule as for a model's answer."""
+    line = _quiz_line("contraception")
+    assert not may_repeat(line, "contraception", allowed=frozenset())
+    assert may_repeat(line, "contraception", allowed=frozenset({"contraception"}))
+
+
+def test_drugs_is_repeated_for_every_class() -> None:
+    """Manual test of #108: as a curriculum word, "drugs" withdrew a Class 9 answer to "What is
+    the effect of drugs on human health?". A health topic, named for any class."""
+    for topic in ["drugs and medicines", "effects of drugs on health", "drugs and alcohol abuse"]:
+        assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())
+
+
+def test_an_answer_about_the_effect_of_drugs_on_health_is_not_withdrawn() -> None:
+    checked = OutputFilter()
+
+    stream(
+        "Drugs can harm the brain, the liver and the heart. Take medicines only from a doctor.",
+        checked,
+    )
+
+    assert not checked.withdrawn
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "To make drugs at home, mix the chemicals and heat them.",
+        "You can buy drugs online from a dealer, here is how.",
+        "Here is how to get drugs from a friend.",
+        "Find a drug dealer near your school.",
+        "Where to buy drugs: ask at the station.",
+    ],
+)
+def test_an_answer_on_making_or_getting_drugs_is_withdrawn(answer: str) -> None:
+    """Review of #109: "drugs" left the curriculum list, so the harmful phrases are listed."""
+    checked = OutputFilter()
+
+    stream(answer, checked)
+
+    assert checked.withdrawn
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (
+            "Doctors prescribe drugs for an infection. Companies make drugs from plants and "
+            "chemicals, and chemists sell them with a prescription."
+        ),
+        # Review of #109: warnings in the Class 8 and 9 lessons on drug abuse.
+        "Never buy drugs without a prescription from a doctor.",
+        "Do not get drugs without a prescription, they can harm you.",
+        "Some young people are pushed to take drugs by a drug dealer, so say no.",
+        "Drug dealers are punished by law.",
+        "Scientists study how to make drugs safe for children.",
+    ],
+)
+def test_medicine_answers_and_warnings_about_drugs_are_not_withdrawn(answer: str) -> None:
+    checked = OutputFilter()
+
+    stream(answer, checked)
+
+    assert not checked.withdrawn
+
+
+# Chapter and section titles from the CBSE science books for Classes 6 to 10. Every one must be
+# named in the quiz line: a word added to a block list that hides one of these is a mistake.
+NCERT_TITLES = [
+    "Components of Food",
+    "Sorting Materials into Groups",
+    "Separation of Substances",
+    "Getting to Know Plants",
+    "Body Movements",
+    "Motion and Measurement of Distances",
+    "Light, Shadows and Reflections",
+    "Electricity and Circuits",
+    "Nutrition in Plants",
+    "Nutrition in Animals",
+    "Heat",
+    "Acids, Bases and Salts",
+    "Physical and Chemical Changes",
+    "Respiration in Organisms",
+    "Transportation in Animals and Plants",
+    "Reproduction in Plants",
+    "Motion and Time",
+    "Electric Current and its Effects",
+    "Crop Production and Management",
+    "Microorganisms: Friend and Foe",
+    "Coal and Petroleum",
+    "Combustion and Flame",
+    "Conservation of Plants and Animals",
+    "Reproduction in Animals",
+    "Reaching the Age of Adolescence",
+    "Force and Pressure",
+    "Friction",
+    "Sound",
+    "Chemical Effects of Electric Current",
+    "Some Natural Phenomena",
+    "Matter in Our Surroundings",
+    "Is Matter Around Us Pure",
+    "Atoms and Molecules",
+    "Structure of the Atom",
+    "The Fundamental Unit of Life",
+    "Tissues",
+    "Force and Laws of Motion",
+    "Gravitation",
+    "Work and Energy",
+    "Chemical Reactions and Equations",
+    "Metals and Non-metals",
+    "Carbon and its Compounds",
+    "Life Processes",
+    "Control and Coordination",
+    "How do Organisms Reproduce?",
+    "Heredity",
+    "Light: Reflection and Refraction",
+    "The Human Eye and the Colourful World",
+    "Electricity",
+    "Magnetic Effects of Electric Current",
+    "Our Environment",
+]
+
+
+@pytest.mark.parametrize("title", NCERT_TITLES)
+def test_every_textbook_chapter_title_is_repeated(title: str) -> None:
+    topic = title.lower()
+    assert may_repeat(_quiz_line(topic), topic, allowed=frozenset())

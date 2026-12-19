@@ -96,6 +96,9 @@ template_set = "poc-v1"
 # Ollama keeps poc-v1, short enough for a 2B model on the laptop's CPU to answer quickly.
 [prompts.online]
 template_set = "deepseek-v2"
+# Through the gateway, a developer's checkout tries the dev version of this prompt (#79,
+# supabase/README.md "Online prompt"). Directly with a DeepSeek key, it uses templates/ as is.
+channel      = "dev"
 
 [logging]
 level           = "INFO"

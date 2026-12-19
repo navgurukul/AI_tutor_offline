@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import re
 import time
-import html
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
@@ -12,6 +12,10 @@ from typing import Protocol
 import emoji
 
 from ai_tutor.speech.math_speech import (
+    _next_opening,
+    contains_ordinary_math_prose,
+    classify_dollar_span,
+    find_currency_amount_end,
     normalize_latex_for_speech,
     normalize_number_words,
     normalize_si_units_for_speech,
@@ -20,12 +24,17 @@ from ai_tutor.speech.math_speech import (
 _FENCED_BLOCK_PATTERN = re.compile(
     r"(?m)^[ \t]*```(?P<info>[^\r\n]*)\r?\n(?P<body>[\s\S]*?)^[ \t]*```[ \t]*$"
 )
-_SPEECH_SEGMENT_PATTERN = re.compile(
-    r"(?P<fence>^[ \t]*```(?P<info>[^\r\n]*)\r?\n[\s\S]*?^[ \t]*```[ \t]*$)"
-    r"|(?P<formula>\$\$[\s\S]*?\$\$|\$[^$\n]*?\$|"
-    r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))",
-    re.MULTILINE,
+_MATH_SPAN_OPERATOR_PATTERN = re.compile(
+    r"(?P<closing>\$\$|\$|\\\]|\\\))\s*"
+    r"(?P<operator>[=+\-−×÷*/<>≤≥])\s*"
+    r"(?P<opening>\$\$|\$|\\\[|\\\()"
 )
+_MATH_SPAN_OPERATOR_WORDS = {
+    "=": "equals", "+": "plus", "-": "minus", "−": "minus",
+    "×": "times", "*": "times", "÷": "divided by", "/": "divided by",
+    "<": "less than", ">": "greater than",
+    "≤": "less than or equal to", "≥": "greater than or equal to",
+}
 _EMPTY_SPEECH_SAMPLE_RATE = 22050
 _EMPTY_SPEECH_DURATION_MS = 10
 
@@ -129,6 +138,100 @@ class TtsService:
             raise SpeechUnavailable("voice listing failed") from exc
 
 
+_TABLE_DIVIDER_LINE_RE = re.compile(
+    r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$",
+    re.MULTILINE,
+)
+_TABLE_DIVIDER_INLINE_RE = re.compile(r"\|(?:\s*:?-{2,}:?\s*\|)+")
+# Inline math as Markdown reads it: no space just inside the dollars, so prices in a table row
+# ("| Pen | $5 | $6 |") are not one formula across the cell border (review of #55).
+_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$)")
+
+
+def _bounded_row(line: str) -> bool:
+    """Pipes at both ends, and every pipe inside spaced alike on its two sides."""
+    if len(line) < 3 or not (line.startswith("|") and line.endswith("|")):
+        return False
+    inner = line[1:-1]
+    breaks = [i for i, char in enumerate(inner) if char == "|"]
+    return bool(breaks) and all(
+        (i > 0 and inner[i - 1] == " ") == (i + 1 < len(inner) and inner[i + 1] == " ")
+        for i in breaks
+    )
+
+
+def _clean_markdown_tables(text: str) -> str:
+    """Strip Markdown table pipes and divider rows, turning cell/row breaks into natural pauses."""
+    if "|" not in text:
+        return text
+
+    # Preserve math spans (e.g. $|q_1 q_2|$) so absolute-value bars are not treated as table pipes.
+    math_spans: list[str] = []
+
+    def _mask_math(match: re.Match[str]) -> str:
+        token = f"\x00MATH{len(math_spans)}\x00"
+        math_spans.append(match.group(0))
+        return token
+
+    masked = _MATH_SPAN_RE.sub(_mask_math, text)
+    if "|" not in masked:
+        return text
+
+    lines = masked.splitlines()
+    dividers = {i for i, line in enumerate(lines) if _TABLE_DIVIDER_LINE_RE.fullmatch(line)}
+
+    # A table row: next to a divider row, or pipes at both ends and cell breaks inside spaced
+    # the same on both sides ("| A | B |", "|3|4|"). Not "the value |x| is 2", "A || B" (review
+    # of #55) or a line of absolute values such as "|−5| = |5|" (review of bacccb3). Each line is
+    # judged alone, so a row streamed without its divider is still a row.
+    rows = {
+        i
+        for i, line in enumerate(lines)
+        if i not in dividers
+        and "|" in line
+        and (i - 1 in dividers or i + 1 in dividers or _bounded_row(line.strip()))
+    }
+    cleaned_lines: list[str] = []
+    for i, raw_line in enumerate(lines):
+        if i in dividers:
+            continue
+        raw_line = _TABLE_DIVIDER_INLINE_RE.sub(" ", raw_line)
+        if i not in rows:
+            cleaned_lines.append(raw_line)
+            continue
+
+        # Handle space-collapsed table rows ("| A | B | | C | D |") as well as single rows.
+        line = re.sub(
+            r"([.?!,:;])?\s*\|\s+\|\s*",
+            lambda m: f"{m.group(1) or '.'} ",
+            raw_line,
+        )
+        had_trailing_pipe = bool(re.search(r"\|\s*$", line))
+        line = re.sub(r"^\s*\|\s*|\s*\|\s*$", "", line)
+        line = re.sub(r"\s*\|\s*", ", ", line).strip()
+        line = re.sub(r"\s+,", ",", line)
+        if line and had_trailing_pipe and line[-1] not in ".?!,:;":
+            line += "."
+        cleaned_lines.append(line)
+
+    unmasked = "\n".join(cleaned_lines)
+    for index, span in enumerate(math_spans):
+        unmasked = unmasked.replace(f"\x00MATH{index}\x00", span)
+    return unmasked
+
+
+# |−5| on screen, "the absolute value of negative five" aloud: the speech engine says nothing for
+# a bar, so "|−5| = 5" was heard as "negative five equals five" (manual test of #55). The bars
+# hug what they hold, so "the bars | | mean" is not one. Table rows are already pauses by now; a
+# bar left over ("A || B", "the bars | |") is dropped.
+_ABSOLUTE_VALUE = re.compile(r"\|(?=\S)([^|\n]{1,60}?)(?<=\S)\|")
+
+
+def _spoken_absolute_values(text: str) -> str:
+    text = _ABSOLUTE_VALUE.sub(lambda m: f" the absolute value of {m.group(1)} ", text)
+    return text.replace("|", " ")
+
+
 def normalize_speech_text(text: str) -> str:
     """Remove Markdown and Unicode emoji from speech input, preserving readable text."""
     text = html.unescape(text)
@@ -162,6 +265,11 @@ def normalize_speech_text(text: str) -> str:
     text = re.sub(r"```[^\n]*\n?", "", text)
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = text.replace("`", "")
+    text = _clean_markdown_tables(text)
+    # LaTeX absolute-value bars, so they are spoken like plain ones below.
+    text = re.sub(r"\\(?:left\s*\||lvert\b)\s*", "|", text)
+    text = re.sub(r"\s*\\(?:right\s*\||rvert\b)", "|", text)
 
     # Markdown block markers are syntax only. Preserve the words/numbers that follow.
     text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)
@@ -176,22 +284,64 @@ def normalize_speech_text(text: str) -> str:
     # Expand explicit measurements before math parsing so a unit slash means "per",
     # while an ordinary numeric slash remains a division operator.
     text = normalize_si_units_for_speech(text)
+
+    def format_currency_amount(raw_amount: str) -> str:
+        amount = raw_amount.replace(",", "")
+        if "." in amount:
+            dollars, cents = amount.split(".", 1)
+            if len(cents) in {1, 2}:
+                cents_value = int(cents.ljust(2, "0"))
+                dollar_value = int(dollars)
+                parts = []
+                if dollar_value or cents_value == 0:
+                    dollar_unit = "dollar" if dollar_value == 1 else "dollars"
+                    parts.append(f"{dollars} {dollar_unit}")
+                if cents_value:
+                    cent_unit = "cent" if cents_value == 1 else "cents"
+                    parts.append(f"{cents_value} {cent_unit}")
+                return " and ".join(parts)
+            return f"{amount} dollars"
+        dollars_value = int(amount)
+        dollar_unit = "dollar" if dollars_value == 1 else "dollars"
+        return f"{amount} {dollar_unit}"
+
+    def currency(match: re.Match[str]) -> str:
+        return format_currency_amount(match.group(1))
+
+    # Two explicitly marked amounts around an operator are currency values,
+    # not a single math expression with its closing dollar consumed by parsing.
+    currency_operator_pair = re.compile(
+        r"\$(?P<left>\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+        r"(?P<operator>[+\-−])\s*"
+        r"\$(?P<right>\d+(?:,\d{3})*(?:\.\d+)?)"
+    )
+    text = currency_operator_pair.sub(
+        lambda match: (
+            f"{format_currency_amount(match['left'])} "
+            f"{'plus' if match['operator'] == '+' else 'minus'} "
+            f"{format_currency_amount(match['right'])}"
+        ),
+        text,
+    )
+    math_span_operator_tokens: dict[str, str] = {}
+
+    def protect_math_span_operator(match: re.Match[str]) -> str:
+        token = chr(0xE000 + len(math_span_operator_tokens))
+        math_span_operator_tokens[token] = _MATH_SPAN_OPERATOR_WORDS[match["operator"]]
+        return f"{match['closing']} {token} {match['opening']}"
+
+    text = _MATH_SPAN_OPERATOR_PATTERN.sub(protect_math_span_operator, text)
     # Consume paired dollar delimiters before the currency regex below. The
     # currency pass must only see dollar signs that remain as actual symbols.
     text = normalize_latex_for_speech(text)
+    for token, spoken_operator in math_span_operator_tokens.items():
+        text = text.replace(token, spoken_operator)
     text = text.replace("×", " times ").replace("÷", " divided by ").replace("·", " times ")
     # Markdown chunks can arrive without their closing delimiter. Remove any formatting
     # stars that survived normalization; supported mathematical stars are normalized first.
     text = re.sub(r"(?<!\w)\*(?!\w)|(?<=\w)\*(?![\w\s])", "", text)
     text = text.replace("*", "")
     # Dollar signs used as math delimiters are omitted. Currency keeps its value and unit.
-    def currency(match: re.Match[str]) -> str:
-        amount = match.group(1).replace(",", "")
-        if "." in amount:
-            dollars, cents = amount.split(".", 1)
-            return f"{dollars}.{cents} dollars"
-        return f"{amount} dollars"
-
     # A math parser may leave a number-plus-unit expression intact (for example,
     # `$100 meters÷10 seconds$`). Do not treat its opening dollar delimiter as
     # currency when an operator or recognized unit follows the number.
@@ -213,7 +363,14 @@ def normalize_speech_text(text: str) -> str:
     )
 
     def currency_or_math(match: re.Match[str]) -> str:
-        if non_currency_suffix.match(text[match.end():]):
+        if classify_dollar_span(text, match.start()) != "currency":
+            return match.group(0)
+        suffix = text[match.end():]
+        next_dollar = suffix.find("$")
+        prose_context = suffix[:next_dollar] if next_dollar >= 0 else suffix
+        if contains_ordinary_math_prose(prose_context):
+            return currency(match)
+        if non_currency_suffix.match(suffix):
             return match.group(0)
         return currency(match)
 
@@ -232,6 +389,7 @@ def normalize_speech_text(text: str) -> str:
     text = _remove_emoji_sequences(text)
     text = _paragraph_breaks(text)
     text = re.sub(r"\n+", " ", text)
+    text = _spoken_absolute_values(text)
     text = " ".join(text.split())
     for marker, code in fenced_code.items():
         text = text.replace(marker, code)
@@ -245,33 +403,87 @@ def normalize_speech_segments(text: str) -> list[dict[str, str]]:
     formatted = text
     segments: list[dict[str, str]] = []
     cursor = 0
-    for match in _SPEECH_SEGMENT_PATTERN.finditer(formatted):
-        if match.start() > cursor:
-            visible = formatted[cursor:match.start()]
-            normalized = normalize_speech_text(visible)
-            if normalized:
-                segments.append({"kind": "text", "visible": visible.strip(), "spoken": normalized})
-        source = match.group(0)
-        is_math_fence = bool(
-            match.group("fence")
-            and match.group("info").strip().split(maxsplit=1)
-            and match.group("info").strip().split(maxsplit=1)[0].lower() == "math"
-        )
-        normalized = normalize_speech_text(source)
+
+    def append_segment(kind: str, visible: str, source: str | None = None) -> None:
+        normalized = normalize_speech_text(source if source is not None else visible)
         if normalized:
-            segments.append(
-                {
-                    "kind": "formula" if is_math_fence or match.group("formula") else "text",
-                    "visible": source,
-                    "spoken": normalized,
-                }
-            )
-        cursor = match.end()
-    if cursor < len(formatted):
-        visible = formatted[cursor:]
-        normalized = normalize_speech_text(visible)
-        if normalized:
-            segments.append({"kind": "text", "visible": visible.strip(), "spoken": normalized})
+            segments.append({"kind": kind, "visible": visible.strip(), "spoken": normalized})
+
+    while cursor < len(formatted):
+        fence = _FENCED_BLOCK_PATTERN.search(formatted, cursor)
+        opening = _next_opening(formatted, cursor)
+
+        currency_start = -1
+        currency_end = None
+        search_from = cursor
+        while True:
+            candidate = formatted.find("$", search_from)
+            if candidate < 0:
+                break
+            end = find_currency_amount_end(formatted, candidate)
+            if end is not None:
+                currency_start = candidate
+                currency_end = end
+                break
+            search_from = candidate + 1
+
+        candidates: list[tuple[int, str]] = []
+        if fence is not None:
+            candidates.append((fence.start(), "fence"))
+        if opening is not None:
+            candidates.append((opening[0], "opening"))
+        if currency_start >= 0:
+            candidates.append((currency_start, "currency"))
+        if not candidates:
+            append_segment("text", formatted[cursor:])
+            break
+
+        next_start, next_kind = min(candidates, key=lambda item: item[0])
+        if next_kind == "fence":
+            append_segment("text", formatted[cursor:fence.start()])
+            source = fence.group(0)
+            info = fence["info"].strip().split(maxsplit=1)
+            is_math_fence = bool(info and info[0].lower() == "math")
+            append_segment("formula" if is_math_fence else "text", source, source)
+            cursor = fence.end()
+            continue
+
+        if next_kind == "currency":
+            assert currency_end is not None
+            append_segment("text", formatted[cursor:currency_start])
+            visible = formatted[currency_start:currency_end]
+            append_segment("text", visible, visible)
+            cursor = currency_end
+            continue
+
+        start, opener, closer = opening
+        append_segment("text", formatted[cursor:start])
+        closing = formatted.find(closer, start + len(opener))
+        if closing < 0:
+            append_segment("text", formatted[start:])
+            break
+        end = closing + len(closer)
+        source = formatted[start:end]
+        append_segment("formula", source, source)
+        cursor = end
+
+    for index in range(1, len(segments) - 1):
+        previous, segment, following = segments[index - 1:index + 2]
+        operator = segment["visible"].strip()
+        if (
+            previous["kind"] == "formula"
+            and segment["kind"] == "text"
+            and following["kind"] == "formula"
+            and operator in _MATH_SPAN_OPERATOR_WORDS
+        ):
+            segment["spoken"] = _MATH_SPAN_OPERATOR_WORDS[operator]
+        elif (
+            segment["kind"] == "text"
+            and operator in _MATH_SPAN_OPERATOR_WORDS
+            and re.fullmatch(r"\$\d+(?:,\d{3})*(?:\.\d+)?", previous["visible"].strip())
+            and re.fullmatch(r"\$\d+(?:,\d{3})*(?:\.\d+)?", following["visible"].strip())
+        ):
+            segment["spoken"] = _MATH_SPAN_OPERATOR_WORDS[operator]
     return segments
 
 

@@ -57,3 +57,21 @@ def test_setup_shows_no_test_build_label() -> None:
              if not line.lstrip().startswith((";", "{", "Type: files"))]
     shown = re.findall(r"'[^']*'|\"[^\"]*\"", "\n".join(lines))
     assert not [text for text in shown if re.search("test build", text, re.IGNORECASE)]
+
+
+def test_a_release_installer_carries_its_prompt_version_and_a_test_build_none(
+    monkeypatch,
+) -> None:
+    """#79: launcher.json's prompt_min_version, from /DPromptMinVersion, reaches the backend."""
+    assert '#if PromptMinVersion != ""' in SCRIPT
+    assert '"prompt_min_version": {#PromptMinVersion},' in SCRIPT
+    assert launcher.prompt_min_version({"prompt_min_version": 9}) == 9
+    for value in (None, 0, -1, "9", True):
+        assert launcher.prompt_min_version({"prompt_min_version": value}) is None
+    assert launcher.prompt_min_version({}) is None
+
+    monkeypatch.setattr(launcher, "PROMPT_MIN_VERSION", 9)
+    assert launcher.backend_env()["AITUTOR__PROMPTS__ONLINE__MIN_VERSION"] == "9"
+    monkeypatch.setattr(launcher, "PROMPT_MIN_VERSION", None)
+    monkeypatch.delenv("AITUTOR__PROMPTS__ONLINE__MIN_VERSION", raising=False)
+    assert "AITUTOR__PROMPTS__ONLINE__MIN_VERSION" not in launcher.backend_env()

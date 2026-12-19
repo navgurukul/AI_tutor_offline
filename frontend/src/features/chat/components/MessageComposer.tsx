@@ -1,5 +1,5 @@
 import { ArrowUp, Keyboard, Mic, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import Mascot from '../../../shared/components/Mascot';
 import { cancelSpeech } from '../../../shared/utils/ttsHelper';
@@ -18,10 +18,21 @@ interface MessageComposerProps {
   onStopSpeaking?: () => void;
   // On an empty chat: the last chat, to go back to it.
   lastChat?: { title: string; onOpen: () => void };
-  // The Your turn card is waiting for an answer: the dock steps back (faded) so the card leads.
-  // It still works, and hover or focus shows it as normal.
+  // The Your turn card is waiting for an answer: the dock mascot sinks to its face, with "Ask
+  // something new" under it, so the card leads. Hover, focus or a tap brings it back as normal.
   quiet?: boolean;
+  // The student starts the dock's mic, for a new question.
+  onMicStart?: () => void;
+  // Over the docked mascot's head: the sentence it is reading, when the student scrolled away from it.
+  nowReading?: ReactNode;
 }
+
+// A pointer passing over the sunk mascot on its way to the card doesn't bring it up.
+const RAISE_DELAY_MS = 150;
+// Clearing a spoken question: how long the box takes to fade out, then the mascot to rise back.
+// Match .typingLeaving and .dockMascotEntering in Conversation.module.css.
+const LEAVE_TYPING_MS = 240;
+const DOCK_RISE_MS = 700;
 
 export function MessageComposer({
   onSend,
@@ -32,11 +43,18 @@ export function MessageComposer({
   onStopSpeaking,
   lastChat,
   quiet = false,
+  onMicStart,
+  nowReading,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
   const [isTypingMode, setIsTypingMode] = useState(false);
   const [isExitingDock, setIsExitingDock] = useState(false);
+  // A spoken question cleared to nothing: the box fades out, then the mascot rises back in.
+  const [isLeavingTyping, setIsLeavingTyping] = useState(false);
+  const [isDockEntering, setIsDockEntering] = useState(false);
+  const backTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => backTimers.current.forEach(clearTimeout), []);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -59,6 +77,71 @@ export function MessageComposer({
   const micBusy = busy || transcriber.micElsewhere;
   // The card has its own mic for the answer, so this one is for a new question: it sinks and says so.
   const stepBack = quiet && !listening;
+
+  // Hover, keyboard focus or a tap brings the sunk mascot back up, with its mic and "Tap to speak".
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [raised, setRaised] = useState(false);
+  const hovering = useRef(false);
+  const raiseTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const sunk = stepBack && !raised;
+  useEffect(() => {
+    if (!stepBack) setRaised(hovering.current);
+  }, [stepBack]);
+  useEffect(() => () => clearTimeout(raiseTimer.current), []);
+  // The now reading bubble sits in the dock but doesn't raise it: raising slides the bubble up by
+  // the sink, out from under a pointer that is reaching for its stop button (#132).
+  const readingRef = useRef<HTMLDivElement>(null);
+  const onBubble = (target: EventTarget | null) => !!readingRef.current?.contains(target as Node);
+  // Only the mascot itself raises it: its drawn body, and its mic and typing link once they show.
+  // The dock is a strip the width of the page, and a pointer crossing its empty part on the way to
+  // the bubble would raise the mascot and slide the bubble away from it.
+  const mascotRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const onMascot = (target: EventTarget | null) =>
+    !!(mascotRef.current?.contains(target as Node) || controlsRef.current?.contains(target as Node));
+  // A tap has no hover to end it: a tap anywhere else lets the mascot sink again.
+  useEffect(() => {
+    if (!raised) return;
+    const lower = (e: PointerEvent) => {
+      if (!hovering.current && !onMascot(e.target) && !onBubble(e.target)) setRaised(false);
+    };
+    document.addEventListener('pointerdown', lower);
+    return () => document.removeEventListener('pointerdown', lower);
+    // The refs behind onMascot and onBubble don't change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raised]);
+  const raiseHandlers = {
+    onPointerOver: (e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      if (!onMascot(e.target)) {
+        hovering.current = false;
+        clearTimeout(raiseTimer.current);
+        // Off the mascot it sinks again, but not for the bubble, which would sink away from the
+        // pointer.
+        if (!onBubble(e.target) && !dockRef.current?.contains(document.activeElement)) setRaised(false);
+        return;
+      }
+      if (hovering.current) return;
+      hovering.current = true;
+      clearTimeout(raiseTimer.current);
+      raiseTimer.current = setTimeout(() => setRaised(true), RAISE_DELAY_MS);
+    },
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      hovering.current = false;
+      clearTimeout(raiseTimer.current);
+      if (!dockRef.current?.contains(document.activeElement)) setRaised(false);
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (onMascot(e.target)) setRaised(true);
+    },
+    onFocus: (e: React.FocusEvent) => {
+      if (!onBubble(e.target)) setRaised(true);
+    },
+    onBlur: (e: React.FocusEvent) => {
+      if (!hovering.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) setRaised(false);
+    },
+  };
 
   const focusFieldEnd = () => {
     setTimeout(() => {
@@ -87,6 +170,30 @@ export function MessageComposer({
     }
     wasListening.current = listening;
   }, [listening, isEmpty]);
+
+  const editDraft = (val: string) => {
+    setDraft(val);
+    draftRef.current = val;
+    draftBeforeMic.current = val.trim();
+    // A spoken question cleared to nothing: back to the mascot and its mic, as before speaking.
+    if (!val.trim() && isVoiceTranscript.current && !listening) backToDock();
+  };
+
+  const backToDock = () => {
+    setIsLeavingTyping(true);
+    backTimers.current.push(
+      setTimeout(() => {
+        setIsLeavingTyping(false);
+        // The student started typing again while the box faded: it stays.
+        if (draftRef.current.trim()) return;
+        isVoiceTranscript.current = false;
+        setIsTypingMode(false);
+        setTyping(false);
+        setIsDockEntering(true);
+        backTimers.current.push(setTimeout(() => setIsDockEntering(false), DOCK_RISE_MS));
+      }, LEAVE_TYPING_MS),
+    );
+  };
 
   const canSend = !busy && !listening && draft.trim() !== '';
 
@@ -120,6 +227,7 @@ export function MessageComposer({
     e?.stopPropagation();
     e?.preventDefault();
     if (micBusy || transcriber.status !== 'idle') return;
+    onMicStart?.();
 
     // Immediately stop/cancel any active or pending TTS speech so mic doesn't pick up speaker output
     onStopSpeaking?.();
@@ -170,7 +278,7 @@ export function MessageComposer({
           ? 'Finishing what you said…'
           : micBusy
             ? ''
-            : transcriber.error || (stepBack ? 'Ask something new' : 'Tap to speak');
+            : transcriber.error || 'Tap to speak';
 
   if (isEmpty) {
     return (
@@ -266,7 +374,7 @@ export function MessageComposer({
 
           {typing && (
             <form
-              className={styles.review}
+              className={[styles.review, isLeavingTyping && styles.typingLeaving].filter(Boolean).join(' ')}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (canSend) handleSend();
@@ -281,11 +389,7 @@ export function MessageComposer({
               </p>
               <EditField
                 value={draft}
-                onChange={(val) => {
-                  setDraft(val);
-                  draftRef.current = val;
-                  draftBeforeMic.current = val.trim();
-                }}
+                onChange={editDraft}
                 onEnter={() => {
                   if (canSend) handleSend();
                 }}
@@ -355,16 +459,23 @@ export function MessageComposer({
           </div>
         )}
         <div
+          ref={dockRef}
           className={[
             styles.dockBody,
             isExitingDock && styles.dockBodyLeaving,
-            stepBack && !isExitingDock && styles.quiet,
+            sunk && !isExitingDock && styles.quiet,
           ]
             .filter(Boolean)
             .join(' ')}
+          {...(stepBack ? raiseHandlers : {})}
         >
           <div
-            className={[styles.dockMascot, isExitingDock && styles.dockMascotLeaving]
+            ref={mascotRef}
+            className={[
+              styles.dockMascot,
+              isExitingDock && styles.dockMascotLeaving,
+              isDockEntering && styles.dockMascotEntering,
+            ]
               .filter(Boolean)
               .join(' ')}
           >
@@ -378,7 +489,12 @@ export function MessageComposer({
             />
           </div>
           <div
-            className={[styles.dockControls, isExitingDock && styles.dockControlsLeaving]
+            ref={controlsRef}
+            className={[
+              styles.dockControls,
+              isExitingDock && styles.dockControlsLeaving,
+              isDockEntering && styles.dockControlsEntering,
+            ]
               .filter(Boolean)
               .join(' ')}
           >
@@ -422,6 +538,12 @@ export function MessageComposer({
               </div>
             )}
           </div>
+          {stepBack && (
+            <p className={`caption ${styles.quietCaption}`} aria-hidden="true">
+              Ask something new
+            </p>
+          )}
+          {!isExitingDock && nowReading && <div ref={readingRef} className={styles.readingByDock}>{nowReading}</div>}
         </div>
       </>
     );
@@ -430,7 +552,11 @@ export function MessageComposer({
   // State 2: Green composer box with small mascot sliding in and peeking over top-left corner.
   // Space below the green container is completely empty.
   return (
-    <div className={[styles.dock, stepBack && styles.quiet].filter(Boolean).join(' ')}>
+    <div
+      className={[styles.dock, stepBack && styles.quiet, isLeavingTyping && styles.typingLeaving]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <div className={styles.voice}>
         <div className={styles.typeBox}>
           <div className={styles.perchMascot}>
@@ -445,11 +571,7 @@ export function MessageComposer({
           </div>
           <Composer
             value={draft}
-            onChange={(val) => {
-              setDraft(val);
-              draftRef.current = val;
-              draftBeforeMic.current = val.trim();
-            }}
+            onChange={editDraft}
             onSend={handleSend}
             onMic={listening ? handleStopMic : handleStartMic}
             onCancel={handleCancelMic}
@@ -459,6 +581,7 @@ export function MessageComposer({
             micBusy={transcriber.micElsewhere}
             inputRef={fieldRef}
           />
+          {nowReading && <div className={styles.readingByPerch}>{nowReading}</div>}
         </div>
       </div>
     </div>

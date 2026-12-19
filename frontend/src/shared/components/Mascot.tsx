@@ -1,5 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useGaze, type GazeOptions } from '../hooks/useGaze';
+import { mouthOpening, readVoiceLevel } from '../utils/voiceLevel';
 import styles from './Mascot.module.css';
 
 export type MascotMood = 'idle' | 'happy' | 'worried'
@@ -31,6 +32,38 @@ const DEFAULT_GAZE: Omit<GazeOptions, 'area'> = {
   active: true,
 }
 
+// While speaking, the mouth opens as wide as the voice is loud, each frame: quick to open, a
+// little slower to close, so it doesn't flicker, and shut in the pauses. With no level to read
+// (the browser's own voice) or reduced motion, the plain CSS talking loop stays.
+function useMouthSync(mouth: RefObject<SVGEllipseElement | null>, active: boolean) {
+  useEffect(() => {
+    const el = mouth.current
+    if (!active || !el || typeof requestAnimationFrame === 'undefined') return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    let open = 0
+    let frame = 0
+    const tick = () => {
+      const level = readVoiceLevel()
+      if (level === null) {
+        delete el.dataset.synced
+        el.style.transform = ''
+      } else {
+        const target = mouthOpening(level)
+        open += (target - open) * (target > open ? 0.6 : 0.3)
+        el.dataset.synced = ''
+        el.style.transform = `scale(${0.92 + open * 0.16}, ${0.25 + open * 0.8})`
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(frame)
+      delete el.dataset.synced
+      el.style.transform = ''
+    }
+  }, [mouth, active])
+}
+
 // The tutor: one wide purple mound with a tuft of three strands, drawn from
 // MOTION.md 3.1. The body runs past the bottom of its box on purpose, so
 // whatever holds it can cut it off and it always rises from an edge.
@@ -56,6 +89,8 @@ export default function Mascot({
   })
 
   const speakingActive = Boolean(isSpeaking || speaking || pose === 'speaking')
+  const mouth = useRef<SVGEllipseElement>(null)
+  useMouthSync(mouth, speakingActive)
   const effectivePose = speakingActive ? 'speaking' : pose
   const effectiveMood = speakingActive ? 'idle' : mood
 
@@ -118,7 +153,7 @@ export default function Mascot({
             </g>
             <path className={styles.smile} d="M525 182 Q543 196 561 182" fill="none" stroke="var(--ink)" strokeWidth="7" strokeLinecap="round" />
             <path className={styles.grin} d="M522 178 Q543 210 564 178 Z" fill="var(--ink)" stroke="var(--ink)" strokeWidth="4" strokeLinejoin="round" />
-            <ellipse className={styles.talk} cx="543" cy="190" rx="12" ry="10" fill="var(--ink)" />
+            <ellipse ref={mouth} className={styles.talk} cx="543" cy="190" rx="12" ry="10" fill="var(--ink)" />
           </g>
         </g>
       </g>

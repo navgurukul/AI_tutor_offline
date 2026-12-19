@@ -1,8 +1,8 @@
-"""L4: every sentence a model writes is checked before the student sees or hears it.
+"""L4: every sentence a model writes is checked before verified display or speech.
 
 Works like tutor/openers.py, on the stream: text is held until its sentence ends, checked, and only
-then released. The UI speaks whole sentences, so the voice waits no longer than before; the text on
-screen trails by up to one sentence.
+then released. The UI speaks whole sentences. An opted-in client may visually preview unchecked
+model words before the full sentence check; a later match retracts that preview.
 
 A sentence can pass, be dropped (an invented phone number or a link: the rest of the answer goes
 on), or withdraw the whole answer (harmful content, or a curriculum word the student's class
@@ -43,6 +43,20 @@ def _lists() -> tuple[PhraseList, re.Pattern[str]]:
         re.IGNORECASE,
     )
     return phrases("output", "withdraw"), contact
+
+
+def may_repeat(sentence: str, words: str, *, allowed: Iterable[str]) -> bool:
+    """Whether the app may say `sentence`, which it writes from the student's own `words`
+    ("Ask me anything about {topic}"). No model wrote it, so the stream filter never sees it
+    (#106): it gets the same check as a model's sentence, with the class's curriculum words
+    `allowed`, and the student's words must hold none of the never-repeated list."""
+    said = normalize(words)
+    # "Sex determination" is a lesson: only what is left after its phrases is checked.
+    for lesson in sorted(lexicons()["output"]["not_repeated"]["lessons"], key=len, reverse=True):
+        said = said.replace(normalize(lesson), " ")
+    if PhraseList(lexicons()["output"]["not_repeated"]["all"]).find(f" {' '.join(said.split())} "):
+        return False
+    return OutputFilter(allowed=allowed).check(sentence) == "ok"
 
 
 @cache

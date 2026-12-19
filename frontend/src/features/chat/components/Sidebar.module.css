@@ -80,6 +80,11 @@
   line-height: var(--caption-line);
 }
 
+.appVersion {
+  padding-left: var(--space-1);
+  line-height: var(--caption-line);
+}
+
 /* Rail */
 .rail {
   align-items: center;

@@ -1,6 +1,7 @@
 """Writes the SQL that puts a template set's fixed text in the gateway's database, as one version
-of the online prompt (supabase/migrations/*_tutor_prompts.sql, supabase/README.md "Online
-prompt"). It changes nothing itself: paste its output into the SQL editor, or run it with psql.
+of the online prompt (deepseek-v2) or the offline one (poc-v1) (supabase/migrations/
+*_tutor_prompts.sql, supabase/README.md "Online prompt" and "Offline prompt"). It changes nothing
+itself: paste its output into the SQL editor, or run it with psql.
 
     cd backend
     uv run python -m ai_tutor.tools.prompt_to_sql deepseek-v2 --version 1 --activate \\
@@ -36,10 +37,10 @@ def build_sql(
     if channel not in ("dev", "prod"):
         raise ProfileError(f"channel: expected dev or prod, not {channel!r}")
     bundled = TemplateSet.load(template_set)  # the app's own checks
-    if not bundled.interactions:
-        raise ProfileError(f"{template_set!r} has no modules.txt: only a modular set goes online")
     check_buildable(bundled)
-    parts = PromptParts.read(template_set)
+    parts = PromptParts.read(template_set)  # a single-file set: its one system part
+    if TemplateSet.from_stored(template_set, parts, modular=bundled.modular) != bundled:
+        raise ProfileError(f"{template_set!r}: its stored form would not give the same prompt")
     sha = parts.sha256()
     content = parts.as_json()
     text = "".join([
@@ -56,7 +57,8 @@ def build_sql(
     modules = ", ".join(_literal(m) for m in parts.modules)
     name = _literal(template_set)
     lines = [
-        f"-- Online prompt {template_set} version {version}, contract {contract}, {channel}.",
+        f"-- {'Online' if bundled.modular else 'Offline'} prompt {template_set} version "
+        f"{version}, contract {contract}, {channel}.",
         f"-- sha256 {sha}",
         "-- Written by ai_tutor.tools.prompt_to_sql from the repository's template folder.",
         "begin;",
@@ -117,7 +119,7 @@ def _dollar_tag(text: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Print the SQL that stores a template set as a version of the online prompt."
+        description="Print the SQL that stores a template set as a version of a prompt."
     )
     parser.add_argument("template_set", help="the folder under tutor/templates, e.g. deepseek-v2")
     parser.add_argument("--version", type=int, required=True, help="the new version number")

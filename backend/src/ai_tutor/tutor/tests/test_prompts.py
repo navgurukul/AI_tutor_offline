@@ -561,3 +561,26 @@ def test_parts_of_the_wrong_shape_are_refused(
 def test_offline_template_set_does_not_ask_for_tables() -> None:
     # The 2B offline model writes broken tables, so only online prompts ask for them.
     assert "table" not in TemplateSet.load("poc-v1").system.lower()
+
+
+def test_a_single_file_set_is_stored_as_its_system_part_and_rebuilt_the_same() -> None:
+    """poc-v1, the offline prompt, has no modules.txt: stored in the gateway's database it is
+    one 'system' part and no interactions, and rebuilt as a single-file set (empty paragraphs
+    kept), so it is the same prompt as the bundled one."""
+    bundled = TemplateSet.load("poc-v1")
+    parts = PromptParts.read("poc-v1")
+    assert parts.modules == ("system",) and parts.interactions == {}
+    assert parts.parts["system"] == bundled.system and parts.context == bundled.context
+    assert PromptParts.from_json(parts.as_json()) == parts
+    assert TemplateSet.from_stored("poc-v1", parts, modular=False) == bundled
+    assert not bundled.modular and TemplateSet.load("deepseek-v2").modular
+
+    with pytest.raises(ValueError, match="single-file"):
+        TemplateSet.from_stored("poc-v1", PromptParts.read("deepseek-v2"), modular=False)
+
+
+def test_a_modular_set_is_still_stored_and_rebuilt_as_before() -> None:
+    parts = PromptParts.read("deepseek-v2")
+    assert TemplateSet.from_stored("deepseek-v2", parts, modular=True) == TemplateSet.load(
+        "deepseek-v2"
+    )

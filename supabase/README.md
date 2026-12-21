@@ -159,7 +159,8 @@ waits for it (`backend/src/ai_tutor/tutor/remote_prompts.py`).
 (`modules.txt`), the parts (`core`, `guardrails`, `teaching`, `app_block`, `class`), the six reply
 types (`interactions/*.txt`) and the per-question layout (`context.txt`). What fills it for each
 question (class, excerpts, conversation, the student's profile) stays on the laptop. The offline
-(Ollama) prompt is never here: without internet there is nothing to fetch. `safety_preamble` in
+(Ollama) prompt is stored the same way, as its own template set (see "Offline prompt" below).
+`safety_preamble` in
 `tutor_settings` stays as it is, put first by `tutor-llm` whatever the laptop sends.
 
 **Which prompt an online answer uses:** the fetched version once it passes every check, else the
@@ -343,6 +344,46 @@ version until a newer prod version is live. A rollback reaches only laptops with
 
 `tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
 urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.
+
+## Offline prompt
+
+The offline (Ollama) prompt, `poc-v1`, is in the same tables as its own template set: no other
+table and no migration. A laptop fetches it whenever it has internet, with the same checks,
+channels, contract and release pin as the online prompt, keeps it in its data folder
+(`prompts/poc-v1.json`, or `poc-v1.dev.json` on dev) and answers offline with it from then on. A
+question never waits for the fetch. Without a kept copy it uses the set bundled in its app.
+
+- **What is stored:** `templates/poc-v1/system.txt` as the one part `system` (`modules` is
+  `{system}`), `context.txt` as `context`, and no `interactions`. The laptop rebuilds it as the
+  single-file set it bundles, so the same text gives exactly the same prompt.
+- **Who fetches it:** a laptop with the gateway and its token (enrolled), whichever model answers.
+  A laptop that never enrolled, or a checkout with its own DeepSeek key, uses its bundled copy.
+- **Its log:** `prompts.version` "Offline prompt: poc-v1@v2" at the fetch, and `template_set`
+  `poc-v1@v2` in each offline turn of `turn.completed` and `turns-backend.csv`.
+- **Its own release version:** `offline_prompt_min_version` in `launcher.json`, given to the
+  backend as `AITUTOR__PROMPTS__MIN_VERSION`. The online one stays `prompt_min_version`
+  (`AITUTOR__PROMPTS__ONLINE__MIN_VERSION`); neither is ever taken for the other.
+- **Apps before this:** 1.0.0 and older never ask for it and keep their bundled offline prompt,
+  so storing or changing `poc-v1` here changes nothing for them.
+
+Every command of the online prompt works with `poc-v1` in place of `deepseek-v2`. The first time,
+store the bundled text on dev (the seed) and make it live there:
+
+```bash
+cd backend
+uv run python -m ai_tutor.tools.publish_prompt publish poc-v1 --notes "Offline prompt as bundled" --activate --dry-run
+uv run python -m ai_tutor.tools.publish_prompt publish poc-v1 --notes "Offline prompt as bundled" --activate
+# Without the key, the same as SQL for the SQL editor:
+uv run python -m ai_tutor.tools.prompt_to_sql poc-v1 --version 1 --channel dev --activate \
+    --notes "Offline prompt as bundled" > /tmp/poc-v1-v1.sql
+```
+
+**Before the next release tag:** the release job stores `poc-v1` as prod too, copied from the dev
+version with the same text, and builds no installer when there is none. So publish `poc-v1` to
+dev (above) in the project the installers use before tagging, as for `deepseek-v2`.
+
+Change the offline wording only after the Ollama evals (`content/eval/`), quality and latency:
+every extra line costs the 2B model time on every turn, on every laptop that fetches it.
 
 ## Usage
 

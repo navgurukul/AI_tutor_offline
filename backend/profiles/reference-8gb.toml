@@ -77,6 +77,7 @@ history_answer_max_chars = 600   # older answers trimmed in the history; the las
 
 [prompts]
 template_set = "poc-v1"
+channel      = "prod"           # installed apps get the prod offline prompt, kept for offline use
 
 # DeepSeek's own wording, as in dev.toml: the tutor that teaches, built from modules
 # (templates/deepseek-v2/modules.txt) with one reply instruction per interaction. Its app block

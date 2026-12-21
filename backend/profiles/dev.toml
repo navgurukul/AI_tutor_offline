@@ -89,6 +89,9 @@ history_answer_max_chars = 600   # older answers trimmed in the history; the las
 
 [prompts]
 template_set = "poc-v1"
+# The offline prompt is fetched from the gateway too, when this checkout goes through it: the dev
+# version, as for the online prompt (supabase/README.md "Offline prompt").
+channel      = "dev"
 
 # DeepSeek's own wording: the tutor that teaches, built from modules (templates/deepseek-v2/
 # modules.txt) with one reply instruction per interaction (tutor/interactions.py). deepseek-v1,

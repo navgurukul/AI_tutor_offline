@@ -75,3 +75,26 @@ def test_a_release_installer_carries_its_prompt_version_and_a_test_build_none(
     monkeypatch.setattr(launcher, "PROMPT_MIN_VERSION", None)
     monkeypatch.delenv("AITUTOR__PROMPTS__ONLINE__MIN_VERSION", raising=False)
     assert "AITUTOR__PROMPTS__ONLINE__MIN_VERSION" not in launcher.backend_env()
+
+
+def test_a_release_installer_carries_its_offline_prompt_version_and_a_test_build_none(
+    monkeypatch,
+) -> None:
+    """The offline prompt's own release version: launcher.json's offline_prompt_min_version,
+    from /DOfflinePromptMinVersion, reaches the backend as [prompts] min_version, never as the
+    online prompt's."""
+    assert '#if OfflinePromptMinVersion != ""' in SCRIPT
+    assert '"offline_prompt_min_version": {#OfflinePromptMinVersion},' in SCRIPT
+    settings = {"prompt_min_version": 9, "offline_prompt_min_version": 3}
+    assert launcher.prompt_min_version(settings, "offline_prompt_min_version") == 3
+    online_only = {"prompt_min_version": 9}
+    assert launcher.prompt_min_version(online_only, "offline_prompt_min_version") is None
+
+    monkeypatch.setattr(launcher, "PROMPT_MIN_VERSION", 9)
+    monkeypatch.setattr(launcher, "OFFLINE_PROMPT_MIN_VERSION", 3)
+    env = launcher.backend_env()
+    assert env["AITUTOR__PROMPTS__MIN_VERSION"] == "3"
+    assert env["AITUTOR__PROMPTS__ONLINE__MIN_VERSION"] == "9"
+    monkeypatch.setattr(launcher, "OFFLINE_PROMPT_MIN_VERSION", None)
+    monkeypatch.delenv("AITUTOR__PROMPTS__MIN_VERSION", raising=False)
+    assert "AITUTOR__PROMPTS__MIN_VERSION" not in launcher.backend_env()

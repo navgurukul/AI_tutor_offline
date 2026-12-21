@@ -17,7 +17,9 @@
 # secret (a prompt-prod environment with a reviewer, where the GitHub plan offers one, takes
 # precedence). The job fails when nothing is stored, and then no installer is built. The
 # installers are built with that version (prompt_min_version in launcher.json): laptops they are
-# installed on get it at once, and laptops not yet updated stay on the live version.
+# installed on get it at once, and laptops not yet updated stay on the live version. The offline
+# prompt (poc-v1) is stored and pinned the same way (offline_prompt_min_version), so its dev
+# version must exist before a release too (supabase/README.md "Offline prompt").
 name: Installers
 
 on:
@@ -54,8 +56,8 @@ jobs:
             echo "Test build ($REF_TYPE $TAG): the online prompt is not touched."
           fi
 
-  # Stores this commit's online prompt as prod, not live, and says which version for the
-  # installers to ask for.
+  # Stores this commit's online and offline prompts as prod, not live, and says which versions
+  # for the installers to ask for.
   prompt-prod:
     needs: release
     if: needs.release.outputs.is_release == 'true'
@@ -64,6 +66,7 @@ jobs:
     environment: prompt-prod
     outputs:
       version: ${{ steps.store.outputs.version }}
+      offline_version: ${{ steps.store-offline.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -89,6 +92,23 @@ jobs:
             --notes "$NOTES" | tee -a "$GITHUB_STEP_SUMMARY"
           if ! grep -q '^version=[0-9]' "$GITHUB_OUTPUT"; then
             echo "::error::No prod prompt version was stored; the installers would not be pinned."
+            exit 1
+          fi
+
+      # The offline (Ollama) prompt, the same way (supabase/README.md "Offline prompt"): it must
+      # have been published to dev from this text first.
+      - id: store-offline
+        working-directory: backend
+        env:
+          AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          PROMPT_PUBLISH_SECRET: ${{ secrets.PROMPT_PUBLISH_SECRET }}
+          NOTES: ${{ github.ref_name }} (${{ github.sha }})
+        shell: bash
+        run: |
+          uv run --frozen python -m ai_tutor.tools.publish_prompt release poc-v1 \
+            --notes "$NOTES" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! grep -q '^version=[0-9]' "$GITHUB_OUTPUT"; then
+            echo "::error::No prod offline prompt version was stored; the installers would not be pinned."
             exit 1
           fi
 
@@ -172,6 +192,7 @@ jobs:
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
+          OFFLINE_PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.offline_version }}
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
@@ -183,6 +204,7 @@ jobs:
               "/DOutputDir=$PWD\build\installer\$variant",
               "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
             if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
+            if ($env:OFFLINE_PROMPT_MIN_VERSION) { $defines += "/DOfflinePromptMinVersion=$env:OFFLINE_PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
             } else {
@@ -264,6 +286,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           AITUTOR_PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
+          AITUTOR_OFFLINE_PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.offline_version }}
         run: python backend/tools/payload/build_payload.py --target ${{ matrix.target }} --out build/payload
 
       - uses: actions/cache/save@v4

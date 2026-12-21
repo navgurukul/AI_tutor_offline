@@ -630,13 +630,18 @@ def step_app(payload: Path, cache: Path) -> None:
         }
         # The prod prompt a release was built with (#79), set by the Installers workflow on a
         # release tag only; a test build has none and gets the live version.
-        min_version = os.environ.get("AITUTOR_PROMPT_MIN_VERSION", "")
-        if min_version:
-            if not min_version.isdigit() or int(min_version) < 1:
-                raise SystemExit(
-                    f"AITUTOR_PROMPT_MIN_VERSION: expected a version number, not {min_version!r}"
-                )
-            settings["prompt_min_version"] = int(min_version)
+        # The online prompt's, then the offline prompt's.
+        for variable, key in (
+            ("AITUTOR_PROMPT_MIN_VERSION", "prompt_min_version"),
+            ("AITUTOR_OFFLINE_PROMPT_MIN_VERSION", "offline_prompt_min_version"),
+        ):
+            min_version = os.environ.get(variable, "")
+            if min_version:
+                if not min_version.isdigit() or int(min_version) < 1:
+                    raise SystemExit(
+                        f"{variable}: expected a version number, not {min_version!r}"
+                    )
+                settings[key] = int(min_version)
         (config / "launcher.json").write_text(json.dumps(settings, indent=2) + "\n",
                                               encoding="utf-8")
     else:

@@ -228,11 +228,13 @@ class ContextSettings:
 @dataclass(frozen=True)
 class PromptSettings:
     template_set: str = "poc-v1"
-    # Which gateway versions an online prompt is fetched from (#79): dev in a developer's
-    # checkout, prod in an installed app. Only [prompts.online] uses it.
+    # Which gateway versions the prompt is fetched from (#79): dev in a developer's checkout,
+    # prod in an installed app. [prompts] names the offline prompt's, [prompts.online] the online
+    # prompt's; neither is taken from the other.
     channel: str = "prod"
     # The prod version a release installer was built with (#79), from its launcher.json: the app
     # asks for at least this one and never uses an older one. None in a checkout or test build.
+    # Each prompt has its own, as channel.
     min_version: int | None = None
 
     def __post_init__(self) -> None:
@@ -525,6 +527,7 @@ class TurnService:
         curriculum: Curriculum | None = None,
         memory: MemoryService | None = None,
         online_prompts: OnlinePrompts | None = None,
+        offline_prompts: OnlinePrompts | None = None,
     ) -> None:
         self._chat = chat
         self._curriculum = curriculum or Curriculum()
@@ -534,6 +537,9 @@ class TurnService:
         self._turn_log = turn_log or NoTurnLog()
         self._memory = memory
         self._templates = TemplateSet.load(policy.prompts.template_set)
+        # The offline set fetched from the gateway when there is one (remote_prompts.py), kept on
+        # disk so it is used without internet; the bundled one above otherwise.
+        self._offline_prompts = offline_prompts
         self._online_templates = (
             TemplateSet.load(policy.online.prompts.template_set) if policy.online else None
         )
@@ -956,6 +962,7 @@ class TurnService:
                     self._online_prompts.current() if self._online_prompts is not None
                     else self._online_templates
                 )
+                local_templates = self._local_templates()
                 noted = _takes_app_note(online_templates)
                 in_history = bool(
                     topic and self._policy.online is not None
@@ -1036,7 +1043,7 @@ class TurnService:
                     and not self._practice_answered(turn, earlier)
                 )
                 local = self._prompt(
-                    self._policy, self._templates, past, local_question, sent, earlier,
+                    self._policy, local_templates, past, local_question, sent, earlier,
                     offline_student, notes, interaction, care=care, practice_open=practice_open,
                 )
                 online: _Prompt | None = None
@@ -1070,7 +1077,7 @@ class TurnService:
                 # which costs about what one would; the next ones read only their own text. When
                 # the online model answers, the local one is primed beside it, not before it.
                 prefix = system_prefix(
-                    self._templates, grade=past.class_level, subject=past.subject
+                    local_templates, grade=past.class_level, subject=past.subject
                 )
                 if await self._chat.online_ready():
                     self._prime_soon(prefix)
@@ -1458,7 +1465,7 @@ class TurnService:
         grade = self._sessions.class_level(profile_id)
         if self._busy():
             return
-        await self._prime(system_prefix(self._templates, grade=grade, subject=None))
+        await self._prime(system_prefix(self._local_templates(), grade=grade, subject=None))
 
     def _prime_soon(self, prefix: str) -> None:
         """Primes in the background: the answer does not wait for it."""
@@ -1813,7 +1820,14 @@ class TurnService:
 
     def _meter(self, turn: AcceptedTurn) -> "_TurnMeter":
         idle_s = None if self._last_ended is None else turn.received - self._last_ended
-        return _TurnMeter(turn, self._chat.id, self._templates.name, idle_s)
+        return _TurnMeter(turn, self._chat.id, self._local_templates().name, idle_s)
+
+    def _local_templates(self) -> TemplateSet:
+        """The offline (local model's) set now: the fetched one, else the bundled one."""
+        return (
+            self._offline_prompts.current() if self._offline_prompts is not None
+            else self._templates
+        )
 
 
 class _TurnMeter:

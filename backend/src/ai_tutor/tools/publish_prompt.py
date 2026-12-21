@@ -1,5 +1,6 @@
-"""Publishes the online (DeepSeek) prompt to the gateway's database, and switches or rolls back
-the version laptops get (supabase/README.md, "Online prompt"). Run by a person, never by the app.
+"""Publishes a prompt to the gateway's database, and switches or rolls back the version laptops
+get (supabase/README.md, "Online prompt" and "Offline prompt"): the online one (deepseek-v2) or
+the offline one (poc-v1), each its own template set. Run by a person, never by the app.
 
 It talks to the project's REST API with the service role key, read from the environment and
 never stored:
@@ -12,6 +13,7 @@ never stored:
     uv run python -m ai_tutor.tools.publish_prompt publish deepseek-v2 --notes "..." --activate
     uv run python -m ai_tutor.tools.publish_prompt activate deepseek-v2 1   # live, or roll back
     uv run python -m ai_tutor.tools.publish_prompt off deepseek-v2          # bundled prompt again
+    uv run python -m ai_tutor.tools.publish_prompt publish poc-v1 --notes "..." --activate  # offline
 
 Each version belongs to a channel (#79). `dev` is a developer's: `publish` and `off` use it
 unless told --channel prod, and a developer's checkout asks for it. `prod` is what installed apps
@@ -148,12 +150,15 @@ class Gateway:
 
 
 def bundled_parts(template_set: str) -> PromptParts:
-    """The set's text as the app would use it; refuses one the app would not."""
+    """The set's text as the app would use it; refuses one the app would not. A single-file set
+    (poc-v1, the offline prompt) is stored as its one system part (PromptParts.read)."""
     bundled = TemplateSet.load(template_set)
-    if not bundled.interactions:
-        raise PublishError(f"{template_set!r} has no modules.txt: only a modular set goes online")
     check_buildable(bundled)
-    return PromptParts.read(template_set)
+    parts = PromptParts.read(template_set)
+    # What a laptop builds from the stored copy must be the prompt it bundles.
+    if TemplateSet.from_stored(template_set, parts, modular=bundled.modular) != bundled:
+        raise PublishError(f"{template_set!r}: its stored form would not give the same prompt")
+    return parts
 
 
 def publish(

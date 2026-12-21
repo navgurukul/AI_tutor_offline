@@ -52,7 +52,10 @@ class FakeRest:
         body = json.loads(request.content) if request.content else {}
         self.writes.append(f"{request.method} {table}")
         if request.method == "POST" and table == "tutor_prompt_versions":
-            if any(r["version"] == body["version"] for r in self.versions):
+            if any(  # the table's primary key: (template_set, version)
+                (r["template_set"], r["version"]) == (body["template_set"], body["version"])
+                for r in self.versions
+            ):
                 return httpx.Response(409, json={"message": "duplicate key"})
             self.versions.append({**body, "created_at": "2026-12-08T00:00:00Z"})
         elif request.method == "POST" and table == "tutor_prompt_active":
@@ -583,3 +586,32 @@ def test_release_on_the_command_line_finds_the_gateway_and_writes_the_version_fo
     )
     assert outputs.read_text() == "version=4\n"
     assert "prod v4" in capsys.readouterr().out
+
+
+OFFLINE_SHA = PromptParts.read("poc-v1").sha256()
+
+
+def test_the_offline_prompt_is_published_as_its_own_set() -> None:
+    """poc-v1 is numbered on its own beside deepseek-v2, stored as one system part, and the
+    sha is the one a laptop checks for it."""
+    rest = FakeRest([_row(1, SHA), _row(2, SHA, channel="prod")])
+
+    message = publish(rest.gateway(), "poc-v1", notes="Offline as bundled", activate=True)
+
+    assert "poc-v1: added dev version 1" in message
+    stored = rest.versions[-1]
+    assert stored["template_set"] == "poc-v1" and stored["sha256"] == OFFLINE_SHA
+    assert stored["modules"] == ["system"] and stored["interactions"] == {}
+    assert PromptParts.from_json(stored).sha256() == OFFLINE_SHA
+    assert rest.active == {("poc-v1", PROMPT_CONTRACT, "dev"): 1}
+
+
+def test_release_stores_the_offline_prompt_by_its_own_hash() -> None:
+    gateway = FakePublishFunction({OFFLINE_SHA: 1})
+
+    version, message = release(
+        "poc-v1", notes="installer-1.1.0", url=PUBLISH_URL, secret="s" * 64,
+        client=gateway.client(),
+    )
+    assert version is not None and message.startswith("poc-v1: stored as prod")
+    assert json.loads(gateway.asked[0].content)["sha256"] == OFFLINE_SHA

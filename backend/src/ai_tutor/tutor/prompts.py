@@ -54,6 +54,9 @@ class TemplateSet:
     # Every interaction's instructions are in the system message (`@interactions`), so the
     # turn's {interaction} only names its reply type.
     interactions_in_system: bool = False
+    # Built from a modules.txt (from_parts). A single-file set (system.txt and context.txt, such
+    # as poc-v1) is not: one stored in the gateway's database is rebuilt as one (from_stored).
+    modular: bool = False
 
     @classmethod
     def load(cls, name: str) -> "TemplateSet":
@@ -86,7 +89,23 @@ class TemplateSet:
             dict(parts.interactions),
             drops_empty=True,
             interactions_in_system=_INTERACTIONS_MODULE in parts.modules,
+            modular=True,
         )
+
+    @classmethod
+    def from_stored(cls, name: str, parts: "PromptParts", *, modular: bool) -> "TemplateSet":
+        """A set from the gateway's database, built as the app builds its bundled set of the same
+        kind: modular, or single-file (only a system part, no interactions), so a stored copy of
+        poc-v1 gives the same prompt as templates/poc-v1/. Raises ValueError for a single-file
+        set stored in another shape. Not checked: the caller calls check()."""
+        if modular:
+            return cls.from_parts(name, parts)
+        if parts.modules != (SINGLE_FILE_MODULE,) or parts.interactions:
+            raise ValueError(
+                f"a single-file set is stored as one {SINGLE_FILE_MODULE!r} part and no "
+                "interactions"
+            )
+        return cls(name, parts.parts[SINGLE_FILE_MODULE], parts.context)
 
     def check(self) -> None:
         """Refuses, at startup, a template naming a field no turn fills: otherwise every
@@ -117,6 +136,8 @@ class TemplateSet:
 
 
 _INTERACTIONS_MODULE = "@interactions"
+# A single-file set's system.txt, as its one module when it is stored (PromptParts.read).
+SINGLE_FILE_MODULE = "system"
 
 
 def _read_part(folder: Path, part: str) -> str:
@@ -135,8 +156,16 @@ class PromptParts:
 
     @classmethod
     def read(cls, name: str) -> "PromptParts":
-        """From templates/<name>/, which has a modules.txt. Raises OSError for a missing file."""
+        """From templates/<name>/. A single-file set (no modules.txt) is its system.txt as the one
+        module and no interactions. Raises OSError for a missing file."""
         folder = TEMPLATES / name
+        if not (folder / "modules.txt").is_file():
+            return cls(
+                modules=(SINGLE_FILE_MODULE,),
+                parts={SINGLE_FILE_MODULE: _read_part(folder, "system")},
+                context=_read_part(folder, "context"),
+                interactions={},
+            )
         listed = tuple(
             line.strip()
             for line in (folder / "modules.txt").read_text(encoding="utf-8").splitlines()

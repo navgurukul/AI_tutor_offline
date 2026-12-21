@@ -47,9 +47,14 @@ def test_a_dev_version_is_stored_and_made_live_for_dev_only() -> None:
         build_sql("deepseek-v2", 9, channel="staging")
 
 
-def test_a_set_without_modules_is_not_written() -> None:
-    with pytest.raises(ProfileError):
-        build_sql("poc-v1", 1)
+def test_the_offline_set_is_written_as_its_one_system_part() -> None:
+    """poc-v1 has no modules.txt: it is stored as one 'system' part and no interactions, under
+    the sha a laptop computes for its bundled copy."""
+    sql = build_sql("poc-v1", 1, activate=True, notes="Offline prompt as bundled")
+    assert sql.startswith("-- Offline prompt poc-v1 version 1, contract 1, dev.")
+    assert "array['system']::text[]" in sql
+    assert f"-- sha256 {PromptParts.read('poc-v1').sha256()}" in sql
+    assert "values ('poc-v1', 1, 'dev', 1)" in sql
 
 
 def test_the_dollar_tag_never_appears_in_the_text() -> None:

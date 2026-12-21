@@ -11,10 +11,10 @@ import httpx
 import pytest
 
 from ai_tutor.common.profile import ProfileError
-from ai_tutor.tutor.prompts import PromptParts, TemplateSet
+from ai_tutor.tutor.prompts import PromptParts, TemplateSet, build_messages
 from ai_tutor.tutor.remote_prompts import PROMPT_CONTRACT, OnlinePrompts, prompt_url
 from ai_tutor.tutor.tests.test_turns import ONLINE_POLICY, AnsweredOnline, Tutor
-from ai_tutor.tutor.turns import PromptSettings, TurnService
+from ai_tutor.tutor.turns import PromptSettings, TurnPolicy, TurnService
 
 SET = "deepseek-v2"
 URL = "https://gateway.example/functions/v1/tutor-prompt"
@@ -313,3 +313,130 @@ async def test_a_test_build_or_a_dev_checkout_sends_no_min_version(tmp_path: Pat
 def test_a_min_version_that_is_not_a_version_is_refused() -> None:
     with pytest.raises(ProfileError, match="min_version"):
         PromptSettings(template_set=SET, min_version=0)
+
+
+# The offline (Ollama) prompt, poc-v1: a single-file set, fetched the same way and kept on disk
+# so the laptop uses it without internet (supabase/README.md "Offline prompt").
+OFFLINE_SET = "poc-v1"
+OFFLINE_BUNDLED = TemplateSet.load(OFFLINE_SET)
+
+
+def _offline_body(version: int = 2, system: str | None = None, **overrides: Any) -> dict[str, Any]:
+    parts = PromptParts.read(OFFLINE_SET)
+    if system is not None:
+        parts = replace(parts, parts={"system": system})
+    body: dict[str, Any] = {
+        "template_set": OFFLINE_SET, "version": version, "contract": PROMPT_CONTRACT,
+        "sha256": parts.sha256(), "content": parts.as_json(),
+    }
+    body.update(overrides)
+    return body
+
+
+def _offline(gateway: Gateway, cache_dir: Path, min_version: int | None = None) -> OnlinePrompts:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(gateway.handle))
+    return OnlinePrompts(
+        OFFLINE_BUNDLED, url=URL, token="t", cache_dir=cache_dir, client=client,
+        min_version=min_version, kind="offline",
+    )
+
+
+async def test_the_offline_prompt_as_bundled_gives_the_same_prompt(tmp_path: Path) -> None:
+    """The stored copy of poc-v1 is rebuilt as a single-file set: empty paragraphs are kept,
+    exactly as the bundled set builds them."""
+    gateway = Gateway((200, _offline_body(1)))
+    prompts = _offline(gateway, tmp_path)
+    assert await prompts.refresh()
+
+    fetched = prompts.current()
+    assert fetched.name == "poc-v1@v1" and not fetched.modular and not fetched.drops_empty
+    assert dict(gateway.requests[0].url.params) == {
+        "set": OFFLINE_SET, "contract": str(PROMPT_CONTRACT), "channel": "prod"
+    }
+    for history in ("", "Earlier: what is force?"):
+        assert build_messages(
+            fetched, grade=9, subject="science", question="q", excerpts="", history=history
+        ) == build_messages(
+            OFFLINE_BUNDLED, grade=9, subject="science", question="q", excerpts="",
+            history=history,
+        )
+    await prompts.aclose()
+
+
+async def test_a_new_offline_wording_is_kept_and_used_without_internet(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    gateway = Gateway((200, _offline_body(3, "You are a calm teacher for Class {grade}.")))
+    prompts = _offline(gateway, tmp_path)
+    with caplog.at_level("INFO"):
+        assert await prompts.refresh()
+    assert prompts.current().system == "You are a calm teacher for Class {grade}."
+    assert "Offline prompt: poc-v1@v3" in caplog.text
+    await prompts.aclose()
+    assert (tmp_path / "poc-v1.json").exists()  # beside deepseek-v2.json, never in its place
+
+    no_internet = _offline(Gateway(httpx.ConnectError("no internet")), tmp_path)
+    assert no_internet.version == 3
+    assert no_internet.current().system == "You are a calm teacher for Class {grade}."
+    assert not await no_internet.refresh()
+    assert no_internet.version == 3
+    await no_internet.aclose()
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        (_offline_body(2, content={**PromptParts.read("poc-v1").as_json(),
+                                   "modules": ["core"], "parts": {"core": "x"}}),
+         "modular shape for a single-file set"),
+        (_body(2, template_set=OFFLINE_SET), "the online prompt's text under poc-v1"),
+        (_offline_body(2, "Class {grade}, {nickname}"), "a field nothing fills"),
+        (_offline_body(2, sha256="0" * 64), "edited by hand"),
+        (_body(2), "the online prompt"),
+    ],
+)
+async def test_an_offline_version_this_app_cannot_use_is_refused(
+    tmp_path: Path, body: dict[str, Any], why: str
+) -> None:
+    prompts = _offline(Gateway((200, body)), tmp_path)
+    assert not await prompts.refresh(), why
+    assert prompts.current() is OFFLINE_BUNDLED and prompts.version is None
+    await prompts.aclose()
+
+
+async def test_an_offline_release_never_uses_an_older_offline_version(tmp_path: Path) -> None:
+    old = _offline(Gateway((200, _offline_body(2, "Old offline wording {grade}."))), tmp_path)
+    assert await old.refresh()
+    await old.aclose()
+
+    updated = _offline(Gateway(httpx.ConnectError("no internet")), tmp_path, min_version=4)
+    assert updated.version is None and updated.current() is OFFLINE_BUNDLED
+    await updated.aclose()
+
+
+async def test_an_offline_turn_uses_the_fetched_set_and_records_its_version(
+    tmp_path: Path,
+) -> None:
+    gateway = Gateway((200, _offline_body(5, "FETCHED OFFLINE for Class {grade}.")))
+    prompts = _offline(gateway, tmp_path)
+    tutor = Tutor()
+    tutor.service = TurnService(
+        tutor.chat, tutor.knowledge, tutor.sessions, TurnPolicy(), tutor.log,
+        offline_prompts=prompts,
+    )
+
+    await tutor.ask("What is inertia?")  # before the fetch: bundled
+    await prompts.refresh()
+    await tutor.ask("What is mass?")
+
+    first, second = (r.messages[0].content for r in tutor.chat.requests if r.messages)
+    assert not first.startswith("FETCHED OFFLINE")
+    assert second.startswith("FETCHED OFFLINE for Class 9.")
+    assert tutor.log.records[0].template_set == "poc-v1"
+    assert tutor.log.records[-1].template_set == "poc-v1@v5"
+    await prompts.aclose()
+
+
+def test_an_unknown_kind_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="online or offline"):
+        OnlinePrompts(OFFLINE_BUNDLED, url=URL, token="t", cache_dir=tmp_path, kind="local")

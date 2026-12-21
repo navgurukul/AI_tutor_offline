@@ -59,6 +59,10 @@
 #ifndef PromptMinVersion
   #define PromptMinVersion ""
 #endif
+; The same for the offline prompt (/DOfflinePromptMinVersion=3), which laptops fetch and keep.
+#ifndef OfflinePromptMinVersion
+  #define OfflinePromptMinVersion ""
+#endif
 ; What the first start downloads, from config\models.ini, which the payload build writes.
 #define ModelsIni Payload + "\config\models.ini"
 #if !FileExists(ModelsIni)
@@ -738,6 +742,9 @@ begin
     '  "chat_model": "' + ChatModel + '",' + #13#10 +
 #if PromptMinVersion != ""
     '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
+#endif
+#if OfflinePromptMinVersion != ""
+    '  "offline_prompt_min_version": {#OfflinePromptMinVersion},' + #13#10 +
 #endif
     '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
 end;

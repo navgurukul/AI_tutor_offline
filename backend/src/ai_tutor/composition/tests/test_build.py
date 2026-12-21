@@ -219,3 +219,111 @@ async def test_a_release_installers_launcher_pins_the_prompt_version(
     )
     assert prompts is not None and prompts._min_version == 9
     await prompts.aclose()
+
+
+# The offline prompt (poc-v1) is fetched from the gateway too, whichever model answers, and kept
+# on disk for offline use; anything but the gateway with a token keeps the bundled set.
+@pytest.mark.parametrize(
+    ("base_url", "token", "fetches"),
+    [
+        ("https://x.supabase.co/functions/v1/tutor-llm", "tok", True),
+        ("https://x.supabase.co/functions/v1/tutor-llm", None, False),  # not enrolled yet
+        ("https://api.deepseek.com", "tok", False),  # a developer's DeepSeek key
+    ],
+)
+async def test_the_offline_prompt_is_fetched_only_from_the_gateway(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, base_url: str, token: str | None,
+    fetches: bool,
+) -> None:
+    from ai_tutor.composition.build import _offline_prompts
+    from ai_tutor.tutor import TurnPolicy
+
+    if token is None:
+        monkeypatch.delenv("TEST_GATEWAY_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("TEST_GATEWAY_TOKEN", token)
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+
+    prompts = _offline_prompts(_gateway_profile(base_url), TurnPolicy(), None)  # no online policy
+
+    assert (prompts is not None) is fetches
+    if prompts is not None:
+        assert prompts._kind == "offline" and prompts._bundled.name == "poc-v1"
+        assert prompts._cache == tmp_path / "prompts" / "poc-v1.json"
+        await prompts.aclose()
+    assert _offline_prompts(_gateway_profile(base_url), TurnPolicy(), ":memory:") is None
+
+
+@pytest.mark.parametrize(
+    ("profile", "channel"), [("dev.toml", "dev"), ("reference-8gb.toml", "prod")]
+)
+async def test_the_offline_prompt_channel_follows_the_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str, channel: str
+) -> None:
+    from ai_tutor.common.profile import load_profile
+    from ai_tutor.composition.build import _offline_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    prompts_section = dict(load_profile(
+        Path(__file__).resolve().parents[4] / "profiles" / profile
+    ).section("prompts"))
+    prompts_section.pop("online")
+    assert prompts_section == {"template_set": "poc-v1", "channel": channel}
+
+    monkeypatch.setenv("TEST_GATEWAY_TOKEN", "tok")
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    prompts = _offline_prompts(
+        _gateway_profile("https://x.supabase.co/functions/v1/tutor-llm"),
+        TurnPolicy(prompts=PromptSettings(**prompts_section)), None,
+    )
+    assert prompts is not None and prompts._channel == channel
+    suffix = "" if channel == "prod" else ".dev"
+    assert prompts._cache == tmp_path / "prompts" / f"poc-v1{suffix}.json"
+    await prompts.aclose()
+
+
+async def test_each_prompt_keeps_its_own_release_version_and_channel() -> None:
+    """[prompts] min_version is the offline prompt's (AITUTOR__PROMPTS__MIN_VERSION from the
+    launcher): it must never become the online prompt's, or a test build would refuse every
+    online version below it. Other [prompts] values still reach [prompts.online]."""
+    profile = Profile("test", {
+        "chat_model": {"provider": "fake", "reply": "Hello."},
+        "knowledge_base": {"provider": "sample"},
+        "prompts": {
+            "template_set": "poc-v1", "channel": "dev", "min_version": 7,
+            "online": {"template_set": "deepseek-v2"},
+        },
+    })
+    services = await build(profile, tutor_db=":memory:")
+    try:
+        policy = services.turns._policy
+        assert policy.online is not None
+        assert (policy.prompts.min_version, policy.prompts.channel) == (7, "dev")
+        assert (policy.online.prompts.min_version, policy.online.prompts.channel) == (None, "prod")
+        assert policy.online.prompts.template_set == "deepseek-v2"
+    finally:
+        await services.aclose()
+
+
+async def test_a_release_installers_launcher_pins_the_offline_prompt_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ai_tutor.common.profile import load_profile
+    from ai_tutor.composition.build import _offline_prompts
+    from ai_tutor.tutor import PromptSettings, TurnPolicy
+
+    profile = Path(__file__).resolve().parents[4] / "profiles" / "reference-8gb.toml"
+    section = dict(load_profile(profile, {
+        "AITUTOR__PROMPTS__MIN_VERSION": "3", "AITUTOR__PROMPTS__ONLINE__MIN_VERSION": "9",
+    }).section("prompts"))
+    online = section.pop("online")
+    assert (section["min_version"], online["min_version"]) == (3, 9)
+
+    monkeypatch.setenv("TEST_GATEWAY_TOKEN", "tok")
+    monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "tutor.db"))
+    prompts = _offline_prompts(
+        _gateway_profile("https://x.supabase.co/functions/v1/tutor-llm"),
+        TurnPolicy(prompts=PromptSettings(**section)), None,
+    )
+    assert prompts is not None and prompts._min_version == 3
+    await prompts.aclose()

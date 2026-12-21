@@ -65,6 +65,7 @@ class Services:
     memory: MemoryService | None = None
     suggestions: SuggestionService | None = None
     online_prompts: OnlinePrompts | None = None
+    offline_prompts: OnlinePrompts | None = None
 
     async def aclose(self) -> None:
         try:
@@ -72,6 +73,8 @@ class Services:
         finally:
             if self.online_prompts is not None:
                 await self.online_prompts.aclose()
+            if self.offline_prompts is not None:
+                await self.offline_prompts.aclose()
             try:
                 if self.memory is not None:
                     await self.memory.aclose()
@@ -103,21 +106,29 @@ async def build(
         if knowledge_settings.get("provider") == "local" else None
     )
 
-    def policy_section(cls: Any, key: str) -> tuple[Any, Any | None]:
+    def policy_section(
+        cls: Any, key: str, own: tuple[str, ...] = ()
+    ) -> tuple[Any, Any | None]:
         """The section's settings, and those of its [<key>.online] part: the same values with
-        the ones it names replaced, or None when it has none."""
+        the ones it names replaced, or None when it has none. The settings in `own` are never
+        taken from the section: the online part has them only if it names them."""
         section = dict(profile.section(key, required=False))
         online = section.pop("online", None)
         if online is not None and not isinstance(online, Mapping):
             raise ProfileError(f"{key}.online: expected a [{key}.online] section")
         local = read_settings(cls, section, key)
+        shared = {name: value for name, value in section.items() if name not in own}
         return local, None if online is None else read_settings(
-            cls, {**section, **online}, f"{key}.online"
+            cls, {**shared, **online}, f"{key}.online"
         )
 
     generation, online_generation = policy_section(GenerationSettings, "generation")
     context, online_context = policy_section(ContextSettings, "context")
-    prompts, online_prompts = policy_section(PromptSettings, "prompts")
+    # Each prompt has its own gateway channel and release version: [prompts] min_version is the
+    # offline prompt's, and must never become the online prompt's.
+    prompts, online_prompts = policy_section(
+        PromptSettings, "prompts", own=("channel", "min_version")
+    )
     # What a hybrid chat model's online model is asked; every other model ignores it.
     online = (
         TurnPolicy(
@@ -173,6 +184,7 @@ async def build(
     )
     rag: RagComponents | None = None
     remote_prompts: OnlinePrompts | None = None
+    offline_prompts: OnlinePrompts | None = None
     try:
         knowledge_base: KnowledgeBase
         if local_settings is not None:
@@ -190,16 +202,21 @@ async def build(
                 await memory.aclose()
                 memory = None
         remote_prompts = _online_prompts(profile, policy, tutor_db)
+        offline_prompts = _offline_prompts(profile, policy, tutor_db)
         turns = TurnService(
             chat_model, knowledge_base, sessions, policy, turn_log, curriculum=curriculum,
-            memory=memory, online_prompts=remote_prompts,
+            memory=memory, online_prompts=remote_prompts, offline_prompts=offline_prompts,
         )
         if remote_prompts is not None:
             remote_prompts.start()
+        if offline_prompts is not None:
+            offline_prompts.start()
     except BaseException:
         try:
             if remote_prompts is not None:
                 await remote_prompts.aclose()
+            if offline_prompts is not None:
+                await offline_prompts.aclose()
             if memory is not None:
                 await memory.aclose()
             await chat_model.aclose()
@@ -214,7 +231,7 @@ async def build(
     return Services(
         profile.name, chat_model, store, profiles, sessions, turns, rag, practice, curriculum,
         ProfileLearner(chat_model, profiles), memory,
-        SuggestionService(chat_model, knowledge_base), remote_prompts,
+        SuggestionService(chat_model, knowledge_base), remote_prompts, offline_prompts,
     )
 
 
@@ -227,14 +244,10 @@ def _online_prompts(
     leaves the bundled set."""
     if policy.online is None or tutor_db is not None:  # tests pass their own database
         return None
-    chat = profile.section("chat_model")
-    primary = chat.get("primary") if chat.get("provider") == "hybrid" else chat
-    if not isinstance(primary, Mapping) or primary.get("provider") != "openai_compat":
+    gateway = _gateway(profile)
+    if gateway is None:
         return None
-    url = prompt_url(str(primary.get("base_url") or ""))
-    token = os.environ.get(str(primary.get("api_key_env") or "AITUTOR_LLM_API_KEY"))
-    if url is None or not token:
-        return None
+    url, token = gateway
     try:
         bundled = TemplateSet.load(policy.online.prompts.template_set)
         if not bundled.interactions:  # an older, single-file set: never in the database
@@ -247,6 +260,44 @@ def _online_prompts(
     except Exception as error:  # noqa: BLE001 - the bundled set is used, as before
         logger.warning("Online prompt fetching is off: %s", error)
         return None
+
+
+def _offline_prompts(
+    profile: Profile, policy: TurnPolicy, tutor_db: Path | str | None
+) -> OnlinePrompts | None:
+    """The offline (Ollama) prompt fetched from the gateway, as the online one: when this laptop
+    has the gateway and its token, whichever model answers. Fetched whenever the laptop has
+    internet and kept on disk, so it is used offline too. None otherwise, and the bundled set
+    is used as before. Never fails the build."""
+    if tutor_db is not None:  # tests pass their own database
+        return None
+    gateway = _gateway(profile)
+    if gateway is None:
+        return None
+    url, token = gateway
+    try:
+        return OnlinePrompts(
+            TemplateSet.load(policy.prompts.template_set), url=url, token=token,
+            cache_dir=tutor_db_path().parent / "prompts", channel=policy.prompts.channel,
+            min_version=policy.prompts.min_version, kind="offline",
+        )
+    except Exception as error:  # noqa: BLE001 - the bundled set is used, as before
+        logger.warning("Offline prompt fetching is off: %s", error)
+        return None
+
+
+def _gateway(profile: Profile) -> tuple[str, str] | None:
+    """The tutor-prompt URL and this laptop's token, when the online model is NavGurukul's
+    gateway; None for any other (a developer's DeepSeek key) or before the laptop enrolled."""
+    chat = profile.section("chat_model")
+    primary = chat.get("primary") if chat.get("provider") == "hybrid" else chat
+    if not isinstance(primary, Mapping) or primary.get("provider") != "openai_compat":
+        return None
+    url = prompt_url(str(primary.get("base_url") or ""))
+    token = os.environ.get(str(primary.get("api_key_env") or "AITUTOR_LLM_API_KEY"))
+    if url is None or not token:
+        return None
+    return url, token
 
 
 def build_speech_service() -> SpeechService | None:

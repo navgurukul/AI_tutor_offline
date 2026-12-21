@@ -1,7 +1,8 @@
-"""The online (DeepSeek) prompt's fixed text, fetched from the gateway so it can change without a
-new installer (supabase/README.md, "Online prompt").
+"""The prompts' fixed text, fetched from the gateway so it can change without a new installer
+(supabase/README.md, "Online prompt" and "Offline prompt"): the online (DeepSeek) one, and the
+offline (Ollama) one.
 
-Which template set an online answer uses, best first:
+Which template set an answer uses, best first:
 
 1. the version fetched from the gateway's tutor-prompt function, once it passed every check;
 2. the last one that did, kept in the data folder, so a restart without internet keeps it;
@@ -16,7 +17,9 @@ the bundled set, so removing the row in tutor_prompt_active switches every lapto
 Each version belongs to a channel (#79): a developer's checkout asks for `dev`, to try a change
 it stored there; an installed app asks for `prod` ([prompts.online] channel in its profile).
 
-The offline (Ollama) prompt never comes from here: without internet there is nothing to fetch.
+The offline prompt is fetched the same way, whenever the laptop has the gateway and its token,
+and kept on disk: the laptop needs internet once, at any check, and then answers offline with it
+until a newer one arrives. A question never waits for a fetch, online or offline.
 """
 
 from __future__ import annotations
@@ -74,9 +77,12 @@ def prompt_url(base_url: str) -> str | None:
     return trimmed[: -len("tutor-llm")] + "tutor-prompt"
 
 
-class OnlinePrompts:
-    """The online template set to use now: `current()`. Bundled until a version is fetched or
-    found in `cache_dir`."""
+KINDS = ("online", "offline")
+
+
+class RemotePrompts:
+    """The template set to use now for one kind of answer (`kind`, online or offline):
+    `current()`. Bundled until a version is fetched or found in `cache_dir`."""
 
     def __init__(
         self,
@@ -90,9 +96,16 @@ class OnlinePrompts:
         client: httpx.AsyncClient | None = None,
         refresh_s: float = REFRESH_S,
         retry_s: float = RETRY_S,
+        kind: str = "online",
     ) -> None:
+        if kind not in KINDS:
+            raise ValueError(f"kind: expected online or offline, not {kind!r}")
+        section = "prompts.online" if kind == "online" else "prompts"
         if channel not in CHANNELS:
-            raise ProfileError(f"prompts.online.channel: expected dev or prod, not {channel!r}")
+            raise ProfileError(f"{section}.channel: expected dev or prod, not {channel!r}")
+        self._kind = kind
+        # How the log names it: "Online prompt: deepseek-v2@v5", "Offline prompt: poc-v1@v2".
+        self._label = f"{kind.capitalize()} prompt"
         self._bundled = bundled
         self._current = bundled
         self._version: int | None = None
@@ -127,7 +140,7 @@ class OnlinePrompts:
     def start(self) -> None:
         """Fetches now and every `refresh_s` in the background, until aclose()."""
         if self._task is None:
-            self._task = asyncio.create_task(self._run(), name="online-prompts")
+            self._task = asyncio.create_task(self._run(), name=f"{self._kind}-prompts")
 
     async def aclose(self) -> None:
         if self._task is not None:
@@ -155,7 +168,7 @@ class OnlinePrompts:
             )
         except httpx.HTTPError as error:
             log_event(
-                logger, "prompts.fetch_failed", f"Online prompt not fetched: {type(error).__name__}",
+                logger, "prompts.fetch_failed", f"{self._label} not fetched: {type(error).__name__}",
                 level=logging.INFO, error=type(error).__name__,
             )
             return False
@@ -164,7 +177,7 @@ class OnlinePrompts:
         if response.status_code != 200:
             log_event(
                 logger, "prompts.fetch_failed",
-                f"Online prompt not fetched: the gateway said {response.status_code}",
+                f"{self._label} not fetched: the gateway said {response.status_code}",
                 level=logging.WARNING, status=response.status_code,
             )
             return False
@@ -176,7 +189,7 @@ class OnlinePrompts:
             version, templates = self._accept(body)
         except (PromptRejected, ValueError) as error:
             log_event(
-                logger, "prompts.rejected", f"Online prompt refused, kept the current one: {error}",
+                logger, "prompts.rejected", f"{self._label} refused, kept the current one: {error}",
                 level=logging.WARNING, error=str(error)[:300],
             )
             return False
@@ -191,7 +204,7 @@ class OnlinePrompts:
                 ok = await self.refresh()
             except Exception as error:  # noqa: BLE001 - the loop must outlive any one failure
                 log_event(
-                    logger, "prompts.fetch_failed", f"Online prompt not fetched: {error!r}",
+                    logger, "prompts.fetch_failed", f"{self._label} not fetched: {error!r}",
                     level=logging.WARNING, error=type(error).__name__,
                 )
                 ok = False
@@ -221,7 +234,12 @@ class OnlinePrompts:
             raise PromptRejected(f"content: {error}") from error
         if parts.sha256() != body.get("sha256"):
             raise PromptRejected("sha256 does not match its content (was the row edited by hand?)")
-        templates = TemplateSet.from_parts(f"{self._bundled.name}@v{version}", parts)
+        try:
+            templates = TemplateSet.from_stored(
+                f"{self._bundled.name}@v{version}", parts, modular=self._bundled.modular
+            )
+        except ValueError as error:
+            raise PromptRejected(f"content: {error}") from error
         try:
             templates.check()
         except ProfileError as error:
@@ -236,14 +254,14 @@ class OnlinePrompts:
         previous = self._version
         self._current, self._version = templates, version
         log_event(
-            logger, "prompts.version", f"Online prompt: {templates.name}",
+            logger, "prompts.version", f"{self._label}: {templates.name}",
             template_set=self._bundled.name, version=version, previous=previous,
         )
 
     def _use_bundled(self) -> None:
         if self._version is not None:
             log_event(
-                logger, "prompts.version", f"Online prompt: bundled {self._bundled.name}",
+                logger, "prompts.version", f"{self._label}: bundled {self._bundled.name}",
                 template_set=self._bundled.name, version=None, previous=self._version,
             )
         self._current, self._version = self._bundled, None
@@ -257,7 +275,7 @@ class OnlinePrompts:
             return
         except (OSError, ValueError) as error:
             log_event(
-                logger, "prompts.cache_unreadable", f"Kept online prompt unreadable: {error}",
+                logger, "prompts.cache_unreadable", f"Kept {self._kind} prompt unreadable: {error}",
                 level=logging.WARNING,
             )
             return
@@ -267,7 +285,7 @@ class OnlinePrompts:
             # Such as a copy fetched for the contract of an app since updated: the next fetch
             # gets this app's.
             log_event(
-                logger, "prompts.rejected", f"Kept online prompt not used: {error}",
+                logger, "prompts.rejected", f"Kept {self._kind} prompt not used: {error}",
                 level=logging.INFO, error=str(error)[:300],
             )
             return
@@ -282,9 +300,13 @@ class OnlinePrompts:
             os.replace(partial, self._cache)
         except OSError as error:
             log_event(
-                logger, "prompts.cache_failed", f"Online prompt not kept on disk: {error}",
+                logger, "prompts.cache_failed", f"{self._label} not kept on disk: {error}",
                 level=logging.WARNING,
             )
+
+
+# The online prompt's name since #79; code and tests written before the offline prompt use it.
+OnlinePrompts = RemotePrompts
 
 
 def _markers(templates: TemplateSet) -> set[str]:

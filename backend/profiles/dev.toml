@@ -107,3 +107,5 @@ console         = "pretty"
 file            = true         # backend/logs/backend.log, or in AITUTOR_LOG_DIR
 turn_csv        = true         # backend/logs/turns-backend.csv
 capture_prompts = true         # backend/logs/prompts.jsonl: your own questions, on your machine
+
+#Test comment

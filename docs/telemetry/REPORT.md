@@ -140,8 +140,25 @@ fail at random at the baseline too (4 of 6 runs failed on the unmodified baselin
 The 2,610 include the 147 new telemetry tests (`src/ai_tutor/telemetry/tests`), which all pass.
 Frontend (source untouched; its generated API types were regenerated
 from the extended `openapi.yaml`): `pnpm lint` clean; `pnpm typecheck` clean; `pnpm build` ok; `pnpm test`
-`327 passed, 3 failed` (all in `PracticeCard.test.tsx`: `navigator is not defined`) plus 7 vitest worker start-up errors
+`327 passed, 3 failed` (all in `PracticeCard.test.tsx`: `navigator is not defined`; the same 3 fail with the baseline
+`openapi.yaml`) plus 7 vitest worker start-up errors
 (`Cannot read properties of undefined (reading 'bind')`): environment failures in code this work does not touch.
+
+## 8a. Removal check
+
+`REMOVAL.md` was followed literally on the local branch `scratch/remove-telemetry` (a worktree of the feature's last
+commit; not pushed): the package, docs, config blocks and every hook were removed by hand, step by step. Then:
+
+* `grep -rn "ai_tutor.telemetry\|telemetry-hook" backend/src` printed nothing;
+* `git diff cb4262c -- backend docs frontend` (the baseline commit) printed nothing: the removal restored the baseline tree
+  byte for byte, so the steps are complete and nothing else depended on the feature;
+* the backend suite on that tree, in the same clean-worktree conditions as the baseline run: `9 failed, 2455 passed,
+  4 skipped`, against the baseline's `8 failed, 2456 passed, 4 skipped`. The failures are the same 8 (2 log viewer, 6 that
+  need git-ignored model assets) plus the clock-resolution test `test_switching_to_im_in_mid_chat_...` that flaps at the
+  baseline too (section 8).
+
+(The `conftest.py`, profile TOML and `openapi.yaml` steps were done with `git checkout cb4262c -- <file>`, which is the
+same as deleting what the steps list for those three files.)
 
 ## 9. Benchmarks (this machine, Windows, Python 3.12)
 

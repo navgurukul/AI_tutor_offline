@@ -16,7 +16,7 @@ from ai_tutor.telemetry.tests.harness import (
     token_error,
     upstream_error,
 )
-from ai_tutor.common.errors import ContentRefused, ModelTimeout
+from ai_tutor.common.errors import ContentRefused, ModelTimeout, ModelUnavailable
 
 ONLINE, LOCAL = "tel:online", "tel:local"
 
@@ -148,6 +148,34 @@ def test_a_multi_turn_session_carries_history_and_memory(tmp_path: Path, monkeyp
         assert (session["class"], session["subject"]) == (9, "science")
         trace = h.rows("SELECT history_message_ids FROM turn_trace WHERE turn_id = ?", ids[2], db="trace.db")[0]
         assert json.loads(trace["history_message_ids"]) == ids[:2]
+
+
+def test_the_reason_mapping_is_pinned_to_the_providers_own_messages() -> None:
+    from ai_tutor.llm.providers.openai_compat.chat import NOT_REACHABLE, NOT_SET_UP
+    from ai_tutor.telemetry.constants import NETWORK_HINT, NOT_SET_UP_HINT, reason_for
+
+    assert NETWORK_HINT == NOT_REACHABLE[1] and NOT_SET_UP_HINT == NOT_SET_UP[1]
+    unreachable = ModelUnavailable(*NOT_REACHABLE)
+    not_set_up = ModelUnavailable(*NOT_SET_UP)
+    not_set_up.retry_after_s = 3600.0
+    assert reason_for(unreachable) == "network" and reason_for(not_set_up) == "upstream_error"
+    assert reason_for(TimeoutError()) == "timeout" and reason_for(StopAsyncIteration()) == "empty"
+
+
+def test_a_failure_is_one_warning_the_hybrid_owns_and_the_provider_line_is_debug(h: Harness) -> None:
+    import logging
+    import time
+
+    h.online.will(("raise", network_error()))
+    logging.getLogger("ai_tutor.telemetry.tests.harness").warning("provider: connection refused")
+    one_turn(h)
+    h.flush()
+    time.sleep(0.3)
+    warnings = [line for line in h.log_lines() if line["level"] == "WARNING"]
+    assert [w.get("event") for w in warnings] == ["llm.online_failed"]
+    debug = [line for line in h.log_lines("debug.log") if line["msg"] == "provider: connection refused"]
+    assert debug and debug[0]["level"] == "DEBUG"
+    assert h.rows("SELECT COUNT(*) AS n FROM events WHERE event = 'llm.online_failed'")[0]["n"] == 1
 
 
 def test_exactly_one_terminal_event_per_turn_and_few_info_lines(h: Harness) -> None:

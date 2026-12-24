@@ -42,7 +42,9 @@ def percentile(values: list[float], q: float) -> float | None:
 SESSION_VIEW = """
 CREATE TEMP VIEW v_session_summary AS
 SELECT
-    s.session_id, s.profile_id, s.device_id, s.created_ms, s.class AS class_level, s.subject, s.language,
+    t.session_id, MAX(t.profile_id) AS profile_id, MAX(t.device_id) AS device_id,
+    COALESCE(MIN(s.created_ms), MIN(t.started_ms)) AS created_ms,
+    MAX(s.class) AS class_level, MAX(s.subject) AS subject, MAX(s.language) AS language,
     COUNT(t.turn_id) AS turns,
     MIN(t.started_ms) AS first_started_ms,
     MAX(t.started_ms + t.total_ms) AS last_ended_ms,
@@ -70,9 +72,9 @@ SELECT
     SUM(t.memories_injected) AS memories_injected,
     (SELECT COALESCE(SUM(json_extract(e.payload, '$.accepted')), 0)
        FROM events e JOIN turns t2 ON t2.turn_id = e.turn_id
-      WHERE e.event = 'memory.job_finished' AND t2.session_id = s.session_id) AS memories_extracted
-FROM sessions s LEFT JOIN turns t ON t.session_id = s.session_id
-GROUP BY s.session_id
+      WHERE e.event = 'memory.job_finished' AND t2.session_id = t.session_id) AS memories_extracted
+FROM turns t LEFT JOIN sessions s ON s.session_id = t.session_id
+GROUP BY t.session_id
 """
 
 PROFILE_VIEW = """

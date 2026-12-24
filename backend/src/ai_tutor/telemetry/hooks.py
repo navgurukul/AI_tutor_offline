@@ -99,7 +99,7 @@ def profile_memories(memories: Sequence[tuple[str, str]]) -> None:
 def turn_accepted(turn_id: str, session: Any, seq: int) -> None:
     probe = recorder.accept(turn_id, session.session_id, seq)
     hub = runtime.state.hub
-    if probe is not None and hub is not None:
+    if probe is not None and hub is not None and recorder.first_sight(session.session_id):
         hub.submit(Item("session", HIGH_PRIORITY, {
             "session_id": session.session_id, "profile_id": session.profile_id,
             "device_id": runtime.state.extras.get("device_id"),

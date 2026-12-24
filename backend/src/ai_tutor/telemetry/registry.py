@@ -108,7 +108,6 @@ REGISTRY: dict[str, EventSpec] = {
     "llm.online_failed": _e(WARNING, True, "before_first_word chat_model code pause_s reason"),
     "llm.online_switched": _e(INFO, True, "online_enabled"),
     "llm.online_skipped": _e(DEBUG, False, "reason"),
-    "llm.provider_failed": _e(DEBUG, False, "chat_model reason status"),
     # retrieval
     "rag.curriculum_words_read": _e(DEBUG, False, "books read_ms"),
     "rag.retrieved": _e(DEBUG, False, "passages retrieval_ms subject subject_fallback thread_wait_ms"),
@@ -156,7 +155,6 @@ REGISTRY: dict[str, EventSpec] = {
     # telemetry itself
     "telemetry.started": _e(INFO, False, "trace_capture dir"),
     "telemetry.degraded": _e(WARNING, False, "reason error"),
-    "telemetry.dropped": _e(WARNING, False, "debug info other"),
     "telemetry.disk_low": _e(WARNING, False, "free_mb threshold_mb"),
     "telemetry.disk_ok": _e(INFO, False, "free_mb"),
     "telemetry.janitor": _e(INFO, False, "events_purged trace_purged vacuumed_mb"),

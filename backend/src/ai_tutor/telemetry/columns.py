@@ -82,7 +82,7 @@ COLUMNS: tuple[Column, ...] = (
     Column("model_chain", str, "when_answered", "Models tried in order, comma separated, such as the online model then the local one."),
     Column("status", str, "always", "completed | cancelled (stopped, or never opened) | failed."),
     Column("error_code", str, "on_failure", "The error code for a failed turn; 'CANCELLED' for a cancelled one."),
-    Column("failed_stage", str, "on_failed", "How far a failed turn got: accepted | retrieved | streaming | done."),
+    Column("failed_stage", str, "on_failed", "How far a failed turn got: accepted | retrieved (failed before the first word) | streaming | done."),
     Column("interaction", str, "when_retrieved", "How the tutor was told to reply (learning, follow_up, greeting...)."),
     Column("template_set", str, "always", "The prompt template set of the model that answered (or the local one)."),
     Column("question_chars", int, "always", "Length of the student's question in characters."),

@@ -121,6 +121,23 @@ def take(turn_id: str) -> Probe | None:
 def forget_all() -> None:
     with _lock:
         _probes.clear()
+        _sessions_seen.clear()
+
+
+_sessions_seen: "OrderedDict[str, None]" = OrderedDict()
+
+
+def first_sight(session_id: str) -> bool:
+    """True the first time a session is seen (a bounded memory: an old one seen again is
+    written again, which the INSERT OR IGNORE makes harmless)."""
+    with _lock:
+        if session_id in _sessions_seen:
+            _sessions_seen.move_to_end(session_id)
+            return False
+        _sessions_seen[session_id] = None
+        while len(_sessions_seen) > 512:
+            _sessions_seen.popitem(last=False)
+        return True
 
 
 # --- building the rows ----------------------------------------------------------------------

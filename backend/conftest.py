@@ -1,6 +1,15 @@
+import os
 from pathlib import Path
 
 import pytest
+
+# Telemetry's event registry is strict under test: an event or field it does not list raises.
+os.environ.setdefault("AITUTOR_TELEMETRY_STRICT", "1")
+
+from ai_tutor.telemetry import registry, runtime  # noqa: E402
+
+runtime.state.strict = registry.strict_from_environment()
+registry.install()
 
 
 @pytest.fixture(autouse=True)

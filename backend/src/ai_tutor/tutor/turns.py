@@ -106,6 +106,7 @@ from ai_tutor.tutor.prompts import (
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
 from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
+from ai_tutor.telemetry import hooks
 
 logger = logging.getLogger(__name__)
 
@@ -581,6 +582,7 @@ class TurnService:
         before anything has streamed.
         """
         received = time.perf_counter()
+        hooks.turn_begin(profile_id)  # telemetry-hook
         logs.profile_id.set(profile_id)
         logs.session_id.set(session_id)
         try:
@@ -647,6 +649,7 @@ class TurnService:
                     self._sessions.delete(profile_id, session.session_id)
             raise
         accept_ms = _ms_since(received, time.perf_counter())
+        hooks.turn_accepted(turn_id, session, seq)  # telemetry-hook
         log_event(
             logger,
             "turn.stage",
@@ -909,6 +912,7 @@ class TurnService:
                 )
                 past.concept_id = concept.concept_id if concept else None
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
+                hooks.turn_retrieved(turn.turn_id, found.passages)  # telemetry-hook
                 yield SourcesFound(
                     tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
                 )
@@ -1415,6 +1419,9 @@ class TurnService:
             finally:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
+                hooks.turn_finished(  # telemetry-hook
+                    turn.turn_id, past.question, "".join(parts), request
+                )
                 for name, elapsed in filter_time.copy().items():
                     first = filter_first_output.get(name)
                     log_event(
@@ -1611,6 +1618,11 @@ class TurnService:
             messages,
             temperature=policy.generation.temperature,
             max_tokens=policy.generation.max_tokens,
+        )
+        hooks.prompt_built(  # telemetry-hook
+            past.turn_id, policy is self._policy.online, [p.chunk_id for p in passages],
+            [t.turn_id for t in exchanges], len(history),
+            bool(limit) and any(len(t.answer or "") > limit for t in exchanges[:-1]),
         )
         return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
 
@@ -1883,6 +1895,9 @@ class _TurnMeter:
     ) -> None:
         self._prompt_chars = _chars(messages)
         self._prompt_sent = time.perf_counter()
+        hooks.prompt_timing(  # telemetry-hook
+            self._turn.turn_id, _ms_since(building, self._prompt_sent)
+        )
         log_event(
             logger,
             "turn.prompt",

@@ -18,6 +18,7 @@ from ai_tutor.api.routes.v1.speech_stream import stream_router
 from ai_tutor.api.schemas.speech import Transcript, TtsRequest, Voice, VoiceList
 from ai_tutor.speech import SpeechStreamBusy
 from ai_tutor.speech.tts import SpeechUnavailable, TtsService, normalize_speech_segments
+from ai_tutor.telemetry import hooks
 
 router = APIRouter(prefix="/speech", tags=["speech"])
 router.include_router(stream_router)
@@ -70,6 +71,7 @@ async def transcribe_clip(audio: UploadFile, request: Request) -> Transcript | R
                 break
         final = await service.finish(stream)
         decode_ms = max(decode_ms, final.decode_ms or 0)
+        hooks.stt_finished(duration_ms, decode_ms)  # telemetry-hook
         return Transcript(
             text=final.text,
             duration_ms=duration_ms,
@@ -117,8 +119,12 @@ async def synthesize(body: TtsRequest, request: Request) -> Response:
         if result is not None:
             payload["synthesis_ms"] = round(result.duration_ms, 3)
         _logger.error("%s", json.dumps(payload, separators=(",", ":"), sort_keys=True))
+        hooks.tts_finished(len(body.text), None, None, type(exc).__name__)  # telemetry-hook
         raise
 
+    hooks.tts_finished(  # telemetry-hook
+        len(body.text), round(result.duration_ms), round(duration_ms), None
+    )
     _logger.info(
         "%s",
         json.dumps(

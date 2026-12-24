@@ -106,4 +106,13 @@ levels          = ""           # per logger, such as "ai_tutor.tutor=DEBUG" for 
 console         = "pretty"
 file            = true         # backend/logs/backend.log, or in AITUTOR_LOG_DIR
 turn_csv        = true         # backend/logs/turns-backend.csv
-capture_prompts = true         # backend/logs/prompts.jsonl: your own questions, on your machine
+capture_prompts = true         # with [telemetry] on, prompts and answers go to trace.db instead (prompts.jsonl is not written)
+debug_log       = true         # backend/logs/debug.log: DEBUG, small and rotating, for following one turn stage by stage
+slow_ms         = 1000         # an http.request line is INFO only for an error, a request this slow, or a write to profiles/sessions/turns
+# quiet_routes = "/api/v2/online,/health,/api/v1/ready,/api/v2/telemetry,/api/v2/telemetry/*"   # always DEBUG, matched on the route template
+
+# Local logging, analytics and prompt traces (docs/telemetry/). Nothing leaves this computer.
+[telemetry]
+enabled       = true
+trace_capture = "all"          # off | failures | all: whether the exact question, prompt and answer are kept in trace.db
+sample_rate   = 0.1            # with "failures": the share of completed turns that are kept too

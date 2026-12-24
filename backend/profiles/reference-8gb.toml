@@ -93,3 +93,14 @@ console         = "off"        # nobody reads a console on a student's laptop
 file            = true         # backend.log in AITUTOR_LOG_DIR
 turn_csv        = true
 capture_prompts = false        # students' questions stay out of the logs (09 §4)
+debug_log       = false        # no DEBUG file on a student's laptop
+
+# Local logging, analytics and prompt traces (docs/telemetry/). Nothing leaves this computer.
+[telemetry]
+enabled       = true
+# Whether the exact question, prompt and answer of a turn are kept in trace.db (never in logs or telemetry.db).
+# A student's words are personal data, so the shipped default is "off": only counts, timings and ids are kept.
+# "failures" keeps failed turns (to debug them) plus `sample_rate` of the others; "all" keeps every turn.
+# Not yet in place: encryption of trace.db at rest, and a per-profile consent for capture (follow-ups).
+trace_capture = "off"
+sample_rate   = 0.0

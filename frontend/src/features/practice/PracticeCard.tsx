@@ -22,6 +22,8 @@ export interface PracticeExplanation {
   selfCheck?: 'got_it' | 'missed' | null;
 }
 
+export type CollapseSignal = number | { seq: number; exceptId?: string };
+
 type Props = {
   question: string;
   // Marks the reply. Rejects when the backend cannot be reached: the tutor explains instead.
@@ -37,9 +39,10 @@ type Props = {
   onStopSpeaking?: () => void;
   // Whether the card is waiting for an answer: meanwhile the dock below steps back.
   onWaiting?: (waiting: boolean) => void;
-  // Goes up each time the student starts the dock's mic for a new question: the card folds away,
-  // keeping what they had written.
-  collapseSignal?: number;
+  // Increments to fold the card away, keeping what was written. When `exceptId` matches
+  // `cardId`, this card stays open (used when submitting an answer to this card).
+  collapseSignal?: CollapseSignal;
+  cardId?: string;
   // Inline explanation & self-check state linked to this turn (live or loaded from history).
   explanation?: PracticeExplanation;
   // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
@@ -68,6 +71,7 @@ export default function PracticeCard({
   onStopSpeaking,
   onWaiting,
   collapseSignal = 0,
+  cardId,
   explanation,
   isActiveTurn = true,
   offline = false,
@@ -186,12 +190,15 @@ export default function PracticeCard({
     prevActiveTurnRef.current = isActiveTurn;
   }, [isActiveTurn, transcriber, explanationPending]);
 
-  const prevCollapseRef = useRef(collapseSignal);
+  const collapseSeq = typeof collapseSignal === 'number' ? collapseSignal : collapseSignal.seq;
+  const collapseExcept = typeof collapseSignal === 'number' ? undefined : collapseSignal.exceptId;
+  const prevCollapseRef = useRef(collapseSeq);
   useEffect(() => {
-    if (collapseSignal === prevCollapseRef.current) return;
-    prevCollapseRef.current = collapseSignal;
+    if (collapseSeq === prevCollapseRef.current) return;
+    prevCollapseRef.current = collapseSeq;
+    if (collapseExcept && collapseExcept === cardId) return;
     setIsExpanded(false);
-  }, [collapseSignal]);
+  }, [collapseSeq, collapseExcept, cardId]);
 
   // Bring a newly mounted active-turn card into view once (e.g. after a long answer finishes).
   useEffect(() => {

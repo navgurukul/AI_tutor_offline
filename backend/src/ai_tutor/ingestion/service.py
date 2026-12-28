@@ -13,6 +13,7 @@ from ai_tutor.ingestion import DocumentParser
 from ai_tutor.ingestion.jobs import TERMINAL, IngestionJob, JobFailure
 from ai_tutor.rag import LibraryKnowledgeBase
 from ai_tutor.storage import JobRepository
+from ai_tutor.telemetry import hooks
 
 logger = logging.getLogger(__name__)
 
@@ -151,3 +152,4 @@ class IngestionService:
             )
         job.finished_at = datetime.now(UTC).isoformat()
         self.jobs.save(job)
+        hooks.ingestion_finished(job)  # telemetry-hook

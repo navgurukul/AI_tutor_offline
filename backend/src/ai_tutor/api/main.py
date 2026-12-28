@@ -25,11 +25,14 @@ from ai_tutor.common.logs import log_event
 from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
-from ai_tutor.composition.build import build_speech_service
+from ai_tutor.composition.build import build_speech_service, tutor_db_path
 from ai_tutor.composition.rag import RagComponents
 from ai_tutor.composition.speech import create_tts_service
 from ai_tutor.rag.config import RagSettings
 from ai_tutor.speech.tts import TtsService
+from ai_tutor.telemetry import api as telemetry_api
+from ai_tutor.telemetry import lifecycle
+from ai_tutor.telemetry.config import TelemetrySettings
 
 logger = logging.getLogger(__name__)
 DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "profiles" / "dev.toml"
@@ -58,7 +61,12 @@ def create_app(
         log_dir = Path(os.environ.get("AITUTOR_LOG_DIR") or DEFAULT_LOG_DIR)
         run = RunIdentity.of(profile)
         logs = configure_logging(logging_settings, log_dir)
+        telemetry = lifecycle.start(  # telemetry-hook
+            profile, logging_settings, tutor_db_path(), log_dir, packaged=run.packaged
+        )
         turn_log = FileTurnLog(logging_settings, log_dir, run)
+        if telemetry is not None:  # telemetry-hook
+            turn_log = telemetry.wrap(turn_log)
         services: Services | None = None
         rag: RagComponents | None = None
         speech_service = None
@@ -67,6 +75,7 @@ def create_app(
         try:
             _log_start(run, log_dir)
             app.state.run = run
+            app.state.telemetry = telemetry  # telemetry-hook
             app.state.settings = ApiSettings.from_env()
             # The profile-driven tutor and library routes share the same local RAG instance.
             services = await build(profile, turn_log, rag_settings=rag_settings)
@@ -118,10 +127,13 @@ def create_app(
                         "services",
                         "settings",
                         "run",
+                        "telemetry",
                     ):
                         if hasattr(app.state, state_name):
                             delattr(app.state, state_name)
                     turn_log.close()
+                    if telemetry is not None:  # telemetry-hook
+                        telemetry.stop()
                     logs.close()
 
     packaged = is_packaged()
@@ -139,6 +151,8 @@ def create_app(
     # Preserve dependency injection for clients that exercise routes without entering lifespan.
     app.state.tts_service = tts_service
     errors.install(app)
+    if TelemetrySettings.of(profile).enabled:  # telemetry-hook
+        app.include_router(telemetry_api.router)
     app.include_router(health.router)
     app.include_router(internal.router)
     app.include_router(v1.router)

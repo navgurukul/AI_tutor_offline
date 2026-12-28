@@ -14,8 +14,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ai_tutor.common.logs import CONTEXT_IDS
+from ai_tutor.common.logs import CONTEXT_IDS, turn_id
 from ai_tutor.common.profile import ProfileError
+from ai_tutor.telemetry import runtime
+from ai_tutor.telemetry.redact import format_without_messages
 
 LOG_FILE = "backend.log"
 ROTATE_BYTES = 10 * 1024 * 1024
@@ -37,9 +39,24 @@ class LoggingSettings:
     capture_prompts: bool = False  # prompts.jsonl; refused in a packaged build (15 §8)
     slow_ttft_ms: int = 6500  # the p90 targets in 01 §5.1: a turn over either is a WARNING
     slow_total_ms: int = 20000
+    # Telemetry feature (docs/telemetry): a second, small file that keeps DEBUG so a failed turn
+    # can be followed stage by stage, while backend.log and the console stay at `level`.
+    debug_log: bool = False
+    debug_level: str = "DEBUG"
+    debug_file: str = "debug.log"
+    debug_rotate_mb: int = 5
+    debug_keep: int = 2
+    log_file: str = LOG_FILE
+    console_level: str = ""  # empty: the same as `level`
+    # `http.request` lines: INFO only for an error, a slow or a write request; the rest DEBUG.
+    slow_ms: int = 1000
+    quiet_routes: str = "/api/v2/online,/health,/api/v1/ready,/api/v2/telemetry,/api/v2/telemetry/*"
 
     def __post_init__(self) -> None:
         _check_level("logging.level", self.level)
+        _check_level("logging.debug_level", self.debug_level)
+        if self.console_level:
+            _check_level("logging.console_level", self.console_level)
         if self.console not in _CONSOLES:
             raise ProfileError(f"logging.console: expected one of {', '.join(_CONSOLES)}")
         self.logger_levels()
@@ -83,21 +100,42 @@ class Logging:
 
 def configure_logging(settings: LoggingSettings, log_dir: Path) -> Logging:
     handlers: list[logging.Handler] = []
+    floor = _Floor(settings) if settings.debug_log else None
     if settings.console != "off":
         console = logging.StreamHandler(sys.stderr)
         console.setFormatter(
             ConsoleFormatter() if settings.console == "pretty" else JsonFormatter()
         )
+        if floor is not None:
+            console.addFilter(floor.for_console())
         handlers.append(console)
     if settings.file:
         log_dir.mkdir(parents=True, exist_ok=True)
         file = logging.handlers.RotatingFileHandler(
-            log_dir / LOG_FILE, maxBytes=ROTATE_BYTES, backupCount=ROTATE_KEEP, encoding="utf-8"
+            log_dir / settings.log_file,
+            maxBytes=ROTATE_BYTES,
+            backupCount=ROTATE_KEEP,
+            encoding="utf-8",
         )
         file.setFormatter(JsonFormatter())
+        if floor is not None:
+            file.addFilter(floor.for_file())
         handlers.append(file)
+    if settings.debug_log:  # telemetry-hook
+        log_dir.mkdir(parents=True, exist_ok=True)
+        debug = logging.handlers.RotatingFileHandler(
+            log_dir / settings.debug_file,
+            maxBytes=settings.debug_rotate_mb * 1024 * 1024,
+            backupCount=settings.debug_keep,
+            encoding="utf-8",
+        )
+        debug.setLevel(settings.debug_level.upper())
+        debug.setFormatter(JsonFormatter())
+        handlers.append(debug)
 
     for name, level in settings.logger_levels().items():
+        if settings.debug_log and name.startswith("ai_tutor"):
+            level = "DEBUG"  # the handlers above apply `level` and `levels`; debug.log needs all
         logging.getLogger(name).setLevel(level)
     if not handlers:  # warnings still reach the console through logging's last resort
         return Logging(None, None, [], [])
@@ -112,6 +150,38 @@ def configure_logging(settings: LoggingSettings, log_dir: Path) -> Logging:
     root.addHandler(handoff)
     listener.start()
     return Logging(handoff, listener, handlers, uvicorn)
+
+
+class _Floor:
+    """With debug.log on, the loggers pass everything and each handler applies its own floor:
+    the profile's `level` and `levels` for backend.log, `console_level` for the console."""
+
+    def __init__(self, settings: LoggingSettings) -> None:
+        self._file = settings.logger_levels()
+        self._console = dict(self._file)
+        if settings.console_level:
+            self._console["ai_tutor"] = settings.console_level.upper()
+
+    def for_file(self) -> logging.Filter:
+        return _FloorFilter(self._file)
+
+    def for_console(self) -> logging.Filter:
+        return _FloorFilter(self._console)
+
+
+class _FloorFilter(logging.Filter):
+    def __init__(self, levels: dict[str, str]) -> None:
+        super().__init__()
+        self._levels = {name: logging.getLevelName(level) for name, level in levels.items()}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        name = record.name
+        while name:
+            level = self._levels.get(name)
+            if level is not None:
+                return record.levelno >= level
+            name = name.rpartition(".")[0]
+        return True
 
 
 class JsonFormatter(logging.Formatter):
@@ -166,6 +236,8 @@ class _ContextIds(logging.Filter):
         for name, variable in CONTEXT_IDS.items():
             if getattr(record, name, None) is None:
                 setattr(record, name, variable.get())
+        if record.device_id is None:  # telemetry-hook: set once at start, not per request
+            record.device_id = runtime.state.extras.get("device_id")
         return True
 
 
@@ -181,6 +253,9 @@ class _Handoff(logging.handlers.QueueHandler):
         record = copy.copy(record)
         record.msg, record.args = record.getMessage(), None
         if record.exc_info:
+            if runtime.state.enabled and turn_id.get():  # telemetry-hook
+                # On a turn the exception's message could hold the student's words: class names only.
+                record.exc_text = format_without_messages(record.exc_info)
             record.exc_text = record.exc_text or self._traceback.formatException(record.exc_info)
             record.exc_info = None
         return record

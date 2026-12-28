@@ -17,6 +17,7 @@ from ai_tutor.api.telemetry.logs import LoggingSettings
 from ai_tutor.api.telemetry.run import RunIdentity
 from ai_tutor.common.logs import log_event
 from ai_tutor.common.telemetry import PromptCapture, TurnRecord
+from ai_tutor.telemetry import runtime
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ class FileTurnLog:
         self._prompts = log_dir / PROMPTS_FILE
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn-log")
 
-    def record(self, turn: TurnRecord) -> None:
+    def record(self, turn: TurnRecord, extra: Mapping[str, object] | None = None) -> None:
         try:
             row = self.row(turn)
             slow = self._slow(turn)
@@ -86,7 +87,13 @@ class FileTurnLog:
             if slow:
                 fields["slow"] = slow
             level = logging.WARNING if slow else logging.INFO
-            log_event(logger, "turn.completed", _summary(turn), level=level, **fields)
+            event = "turn.completed"
+            if runtime.state.enabled:  # telemetry-hook: one event per turn, named by its outcome
+                fields.update(extra or {})
+                if turn.status != "completed":
+                    event = "turn.failed"
+                    level = logging.ERROR if turn.status == "failed" else logging.WARNING
+            log_event(logger, event, _summary(turn), level=level, **fields)
             if self._csv is not None:
                 self._writer.submit(self._csv.append, row)
         except Exception:  # recording a turn must never fail it

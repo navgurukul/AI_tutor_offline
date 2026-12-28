@@ -1,0 +1,54 @@
+# Removing telemetry
+
+Telemetry is one package plus thin hooks. This page lists every hook and the exact steps to take them out.
+The steps were followed on a scratch branch and the baseline test suites were run afterwards (see
+`REPORT.md`, "Removal check").
+
+**Switching it off needs no removal.** Set `[telemetry] enabled = false` (or delete the section) and nothing
+runs, no file is created and the telemetry routes do not exist. Remove the code only if you want it gone.
+
+## 1. Delete these
+
+| Path | What it is |
+|---|---|
+| `backend/src/ai_tutor/telemetry/` | The package, its `tests/` and `pricing.toml` |
+| `docs/telemetry/` | These docs |
+| `backend/conftest.py` | Only the block between `# Telemetry's event registry` and `registry.install()`, plus the `import os` it needed; keep the `_own_tutor_db` fixture |
+| `backend/profiles/dev.toml`, `backend/profiles/reference-8gb.toml` | The `[telemetry]` section; and in `[logging]` the keys `debug_log`, `slow_ms` and the `quiet_routes` comment |
+
+Runtime files that telemetry wrote can be deleted too: `telemetry.db*`, `trace.db*` and `device_id` beside
+`tutor.db`, and `debug.log*` in the log directory. (`docs/architecture/openapi.yaml` also has the
+`/api/v2/telemetry/*` paths, tag `telemetry`, and the `Telemetry*` schemas: delete those.)
+
+## 2. Remove each hook
+
+Every hook is a one-line call marked `# telemetry-hook` (`grep -rn telemetry-hook backend/src`). Delete the
+marked line **and** the `from ai_tutor.telemetry import ...` line in the same file. Where a hook is more than one
+line, the table says what to restore.
+
+| File | Hook(s) | To remove |
+|---|---|---|
+| `api/main.py` | `lifecycle.start(...)`, `telemetry.wrap(...)`, `app.state.telemetry = ...`, `telemetry.stop()`, `"telemetry"` in the state names to delete, `include_router(telemetry_api.router)`, the `tutor_db_path` import | Delete those lines; `turn_log = FileTurnLog(...)` stays; the `from ai_tutor.composition.build import build_speech_service` import goes back without `tutor_db_path` |
+| `api/middleware/request_id.py` | in `_log`: the `matched = ...` line and the `if status == 404 ... else: level = http_policy.level_for(...)` block | Delete them; `_log` goes back to computing `route` and `duration_ms` and logging at the `level` it was given |
+| `api/telemetry/turns.py` | `record(self, turn, extra=None)` and the `if runtime.state.enabled:` block | Restore `def record(self, turn: TurnRecord) -> None:` and log `"turn.completed"` unconditionally |
+| `api/telemetry/logs.py` | the `LoggingSettings` fields added after `slow_total_ms` and their checks in `__post_init__`; `_Floor` and `_FloorFilter`; the debug-log handler block and `floor` in `configure_logging`; `settings.log_file` (use `LOG_FILE`); the `device_id` fallback in `_ContextIds`; the `exc_text` redaction in `_Handoff.prepare` | Delete each; the file returns to its `dev` version |
+| `common/logs.py` | `device_id` (variable and entry in `CONTEXT_IDS`), `event_policy`, the `if event_policy ...` block, `level: int \| None = None` | Restore `level: int = logging.INFO` and drop the block |
+| `tutor/turns.py` | `hooks.turn_begin`, `hooks.turn_accepted`, `hooks.turn_retrieved`, `hooks.turn_finished`, `hooks.prompt_built`, `hooks.prompt_timing` | Delete the calls |
+| `tutor/profiles.py` | `hooks.profile_created`, `hooks.profile_updated`, `hooks.privacy_changed`, `hooks.profile_deleted` | Delete the calls; in `update` return the store call directly again (`updated = ...` / `return updated` becomes `return ...`); in `answer_privacy` likewise |
+| `tutor/sessions.py` | `hooks.session_created`, `hooks.session_deleted` | Delete the calls |
+| `tutor/memory/service.py` | `profile_id=` / `turn_id=` arguments on `memory.job_finished` and `memory.job_failed` | Delete those arguments |
+| `storage/providers/sqlite/tutor.py` | `hooks.profile_memories(...)` | Delete the call |
+| `ingestion/service.py` | `hooks.ingestion_finished(job)` | Delete the call |
+| `api/routes/v1/speech.py` | `hooks.stt_finished(...)`, two `hooks.tts_finished(...)` calls (a failed and a successful synthesis) | Delete the calls |
+| `llm/providers/hybrid/chat.py` | `hooks.hybrid_owns_failures`, `hooks.llm_attempt`, `hooks.llm_online_failed` (3), `hooks.llm_first_word`, `hooks.llm_skipped` and `hooks.llm_local_attempt`, the `NOT_SET_UP_HINT` import | Delete the calls. In `stream()` put the condition back to `if self._primary_due() and (await self._primary.health()).status != "unavailable":` and delete the `due`/`primary_health` lines and the `if not due: ... elif ...` block before the fallback |
+
+## 3. Check
+
+```
+cd backend
+uv run pytest -q          # the same results as before the feature
+cd ../frontend && pnpm lint && pnpm typecheck && pnpm test
+```
+
+`grep -rn "ai_tutor.telemetry\|telemetry-hook" backend/src` must print nothing. (`backend/src/ai_tutor/api/telemetry/`
+is the older logging package that shares the name; it stays, and after step 2 it no longer imports the new one.)

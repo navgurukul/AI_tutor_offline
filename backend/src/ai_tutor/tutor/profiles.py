@@ -6,6 +6,7 @@ how every answer is pitched, and its sessions and turns belong to it."""
 from collections.abc import Sequence
 
 from ai_tutor.common.ids import new_id
+from ai_tutor.telemetry import hooks
 from ai_tutor.tutor.records import (
     INTEREST_MAX_CHARS,
     NOTE_MAX_CHARS,
@@ -56,6 +57,7 @@ class ProfileService:
             onboarded_at=created if kept_interests and explain_style else None,
         )
         self._store.add_profile(profile)
+        hooks.profile_created(profile.profile_id, class_level)  # telemetry-hook
         return self._store.profile(profile.profile_id)
 
     def get(self, profile_id: str) -> StudentProfile:
@@ -89,7 +91,7 @@ class ProfileService:
         if isinstance(name, str):
             name = _clean(name)
         stamp = now()
-        return self._store.update_profile(
+        updated = self._store.update_profile(
             profile_id,
             name=name,
             class_level=class_level,
@@ -103,6 +105,16 @@ class ProfileService:
             movie_preferences=UNSET if isinstance(movie_preferences, Unset) else clean_interests(movie_preferences),
             updated_at=stamp,
         )
+        hooks.profile_updated(  # telemetry-hook
+            profile_id,
+            {
+                "name": name, "class_level": class_level, "avatar": avatar,
+                "interests": interests, "explain_style": explain_style, "onboarded": onboarded,
+                "notes": notes, "hobbies": hobbies, "favourite_games": favourite_games,
+                "movie_preferences": movie_preferences,
+            },
+        )
+        return updated
 
     def learn(self, profile_id: str, interests: Sequence[str] = ()) -> StudentProfile:
         """Adds new interests without applying the API's display cap."""
@@ -121,11 +133,14 @@ class ProfileService:
         self, profile_id: str, version: str, choice: PrivacyChoice
     ) -> StudentProfile:
         """Records the policy version the student was shown and their choice, as of now."""
-        return self._store.set_privacy(profile_id, PrivacyAnswer(version, choice, now()))
+        answered = self._store.set_privacy(profile_id, PrivacyAnswer(version, choice, now()))
+        hooks.privacy_changed(profile_id, choice, version)  # telemetry-hook
+        return answered
 
     def delete(self, profile_id: str) -> None:
         """Deletes the profile with all its sessions and turns."""
         self._store.delete_profile(profile_id)
+        hooks.profile_deleted(profile_id)  # telemetry-hook
 
 
 def clean_interests(interests: Sequence[str]) -> tuple[str, ...]:

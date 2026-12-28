@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ai_tutor.common import logs
 from ai_tutor.common.logs import log_event
+from ai_tutor.telemetry import http_policy
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,15 @@ def _route(scope: Scope) -> str:
 def _log(scope: Scope, status: int, started: float, *, client_gone: bool, level: int) -> None:
     route = _route(scope)
     duration_ms = round((time.perf_counter() - started) * 1000)
+    matched = "endpoint" in scope
+    if status == 404 and not matched and http_policy.unmatched(  # telemetry-hook
+        scope["method"], scope["path"], status
+    ):
+        route, level = "<unmatched>", logging.DEBUG
+    else:
+        level = http_policy.level_for(  # telemetry-hook
+            scope["method"], route, status, duration_ms, matched, level
+        )
     log_event(
         logger,
         "http.request",

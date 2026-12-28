@@ -37,6 +37,7 @@ from ai_tutor.tutor.memory.domains import (
     normalize_profile_value,
 )
 from ai_tutor.tutor.memory.validator import difficulty_topic
+from ai_tutor.telemetry import hooks
 from ai_tutor.tutor.memory.models import (
     JobStatus,
     MemoryCandidate,
@@ -1006,6 +1007,7 @@ class SqliteTutorStore:
                 key=lambda r: (r.last_seen_at, r.first_seen_at, r.memory_id),
                 reverse=True,
             )
+            hooks.profile_memories([(r.memory_id, r.value) for r in records])  # telemetry-hook
             interests, games, movies, _, style = _profile_values(records)
             return replace(
                 profile,

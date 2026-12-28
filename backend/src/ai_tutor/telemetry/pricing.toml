@@ -1,0 +1,12 @@
+# Prices used to turn tokens into a cost, read each time a cost is asked for. See telemetry/pricing.py.
+# No price is shipped: this project does not know what your gateway bills, and a guessed price would
+# make every cost look real. Without an entry for a model its cost is null, never 0. To get costs,
+# copy an entry, fill it in from your provider's price page, and set [telemetry] pricing_file if you
+# keep the file elsewhere.
+#
+# [[model]]
+# name = "deepseek-flash"      # the model name without its provider prefix ("openai_compat:")
+# effective = "2026-01-01"     # prices apply to turns from this date (UTC)
+# input = 0.0                  # USD per million prompt tokens that were not cached
+# output = 0.0                 # USD per million completion tokens
+# cache_hit = 0.0              # USD per million prompt tokens read from the provider's cache

@@ -22,15 +22,141 @@ name: Installers
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - ".github/workflows/installers.yml"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "packaging/installer/launcher/**"
+      - "packaging/installer/native/**"
+      - "packaging/installer/tests/**"
+      - "packaging/pins/runtime.json"
   push:
+    branches: [dev]
     tags: ["installer-*"]
 
 permissions:
   contents: read
 
 jobs:
+  windows-native-overlapped-pipe-tests:
+    name: Windows native overlapped pipe fixture
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate and validate native release test payload
+        shell: pwsh
+        run: |
+          python packaging\installer\tests\generate_native_release_package_fixture.py
+          if ($LASTEXITCODE -ne 0) { throw "Native release test payload generation or validation failed with exit code $LASTEXITCODE" }
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: lukka/run-vcpkg@v11
+        with:
+          runVcpkgInstall: false
+          vcpkgDirectory: ${{ runner.temp }}/vcpkg
+      - name: Build native supervisor test target and overlapped fixture
+        shell: pwsh
+        run: |
+          packaging\installer\native\windows\build.ps1 -OutputPath build\native\aitutor_supervisor_tests.exe -TestBuild
+          if ($LASTEXITCODE -ne 0) { throw "Native test build failed with exit code $LASTEXITCODE" }
+          $supervisor = "build\native\aitutor_supervisor_tests.exe"
+          $pipeTests = "build\native\aitutor_overlapped_pipe_tests.exe"
+          if (-not (Test-Path $supervisor -PathType Leaf)) { throw "Missing native supervisor test executable: $supervisor" }
+          if (-not (Test-Path $pipeTests -PathType Leaf)) { throw "Missing overlapped pipe test executable: $pipeTests" }
+          $supervisorPath = (Resolve-Path $supervisor).Path
+          "AITUTOR_TEST_SUPERVISOR_EXE=$supervisorPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run native supervisor tests
+        shell: pwsh
+        run: |
+          & build\native\aitutor_supervisor_tests.exe --run-native-tests packaging\installer\tests\fixtures
+          if ($LASTEXITCODE -ne 0) { throw "Native supervisor tests failed with exit code $LASTEXITCODE" }
+      - name: Run overlapped pipe fixture
+        shell: pwsh
+        run: |
+          & build\native\aitutor_overlapped_pipe_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Overlapped pipe fixture failed with exit code $LASTEXITCODE" }
+      - name: Collect Python Windows broker integration tests
+        shell: pwsh
+        run: |
+          $testFile = "packaging/installer/tests/test_aitutor_supervisor_broker_windows.py"
+          $supervisor = (Resolve-Path "build\native\aitutor_supervisor_tests.exe").Path
+          if (-not $env:AITUTOR_TEST_SUPERVISOR_EXE) { throw "AITUTOR_TEST_SUPERVISOR_EXE is not set" }
+          if ([System.IO.Path]::GetFullPath($env:AITUTOR_TEST_SUPERVISOR_EXE) -cne $supervisor) { throw "AITUTOR_TEST_SUPERVISOR_EXE does not point to the built test supervisor" }
+          $collection = & uv run --project backend --frozen python -m pytest --collect-only -q $testFile
+          $collectExit = $LASTEXITCODE
+          if ($collectExit -ne 0) { throw "Broker integration collection failed with exit code $collectExit" }
+          $expectedTests = @(
+            "test_real_broker_handoff_waits_for_launcher_exit_and_replay_is_refused",
+            "test_split_prefix_status_exchange",
+            "test_split_payload_status_exchange",
+            "test_actual_broker_rejects_bad_hmac",
+            "test_actual_broker_rejects_authenticated_installation_identity_mismatch",
+            "test_actual_broker_rechecks_sidecar_digest_after_authenticated_handoff",
+            "test_actual_broker_rejects_hardlinked_sidecar",
+            "test_actual_broker_rejects_non_launcher_parent_identity",
+            "test_broker_readiness_timeout_returns_and_pipe_handles_are_closed"
+          )
+          $collectedNodeIds = @($collection | ForEach-Object { "$($_)".Trim() } | Where-Object { $_.Contains("test_aitutor_supervisor_broker_windows.py::") })
+          if ($collectedNodeIds.Count -ne $expectedTests.Count) { throw "Expected exactly $($expectedTests.Count) collected broker node IDs; got $($collectedNodeIds.Count)" }
+          foreach ($testName in $expectedTests) {
+            $expectedSuffix = "::SupervisorBrokerWindowsTests::$testName"
+            $matches = @($collectedNodeIds | Where-Object { $_.EndsWith($expectedSuffix, [System.StringComparison]::Ordinal) })
+            if ($matches.Count -ne 1) { throw "Expected exactly one collected broker test ending with $expectedSuffix; got $($matches.Count)" }
+          }
+      - name: Run Python Windows broker integration tests
+        shell: pwsh
+        run: |
+          $testFile = "packaging/installer/tests/test_aitutor_supervisor_broker_windows.py"
+          $supervisor = (Resolve-Path "build\native\aitutor_supervisor_tests.exe").Path
+          if (-not $env:AITUTOR_TEST_SUPERVISOR_EXE) { throw "AITUTOR_TEST_SUPERVISOR_EXE is not set" }
+          if ([System.IO.Path]::GetFullPath($env:AITUTOR_TEST_SUPERVISOR_EXE) -cne $supervisor) { throw "AITUTOR_TEST_SUPERVISOR_EXE does not point to the built test supervisor" }
+          $report = Join-Path $env:RUNNER_TEMP "aitutor-broker-integration.xml"
+          & uv run --project backend --frozen python -m pytest -q --junitxml $report $testFile
+          $testExit = $LASTEXITCODE
+          if ($testExit -ne 0) { throw "Broker integration tests failed with exit code $testExit" }
+          if (-not (Test-Path $report -PathType Leaf)) { throw "Broker integration JUnit report was not created" }
+          [xml]$results = Get-Content $report -Raw
+          $expectedTests = @(
+            "test_real_broker_handoff_waits_for_launcher_exit_and_replay_is_refused",
+            "test_split_prefix_status_exchange",
+            "test_split_payload_status_exchange",
+            "test_actual_broker_rejects_bad_hmac",
+            "test_actual_broker_rejects_authenticated_installation_identity_mismatch",
+            "test_actual_broker_rechecks_sidecar_digest_after_authenticated_handoff",
+            "test_actual_broker_rejects_hardlinked_sidecar",
+            "test_actual_broker_rejects_non_launcher_parent_identity",
+            "test_broker_readiness_timeout_returns_and_pipe_handles_are_closed"
+          )
+          $testCases = @($results.SelectNodes("//testcase"))
+          if ($testCases.Count -ne $expectedTests.Count) { throw "Expected exactly $($expectedTests.Count) executed broker test cases; got $($testCases.Count)" }
+          $actualNames = @($testCases | ForEach-Object { $_.GetAttribute("name") })
+          foreach ($testName in $expectedTests) {
+            $matches = @($actualNames | Where-Object { $_ -ceq $testName })
+            if ($matches.Count -ne 1) { throw "Expected exactly one executed JUnit case named $testName; got $($matches.Count)" }
+          }
+          $unexpectedNames = @($actualNames | Where-Object { $_ -cnotin $expectedTests })
+          if ($unexpectedNames.Count -ne 0) { throw "Unexpected broker JUnit case(s): $($unexpectedNames -join ', ')" }
+          $skipped = @($results.SelectNodes("//testcase/skipped"))
+          $failures = @($results.SelectNodes("//testcase/failure"))
+          $errors = @($results.SelectNodes("//testcase/error"))
+          if ($skipped.Count -ne 0) { throw "Broker integration suite skipped $($skipped.Count) test(s)" }
+          if ($failures.Count -ne 0) { throw "Broker integration suite reported $($failures.Count) failed test(s)" }
+          if ($errors.Count -ne 0) { throw "Broker integration suite reported $($errors.Count) test error(s)" }
+
   # A release, or a test build? Uses no secret, so it decides before any secret is handed out.
   release:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

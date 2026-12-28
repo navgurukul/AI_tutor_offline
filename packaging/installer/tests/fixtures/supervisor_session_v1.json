@@ -1,0 +1,169 @@
+{
+  "protocol_version": 1,
+  "secret_hex": "69737375653134392d76312d746573742d7365637265742d33322d627974657321",
+  "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+  "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+  "session_id": "0123456789abcdef0123456789abcdef",
+  "cases": [
+    {
+      "name": "valid_status",
+      "message": {
+        "version": 1,
+        "type": "STATUS",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "authentication": "7554bc90db3d3dd1891fdb92235537121bd217939bcb24ef26e780419f50e80a"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"STATUS\",\"version\":1}",
+      "expected_valid": true
+    },
+    {
+      "name": "valid_complete",
+      "message": {
+        "version": 1,
+        "type": "COMPLETE",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "authentication": "4eec06c36bd1259bcaae8af98484b422f6134b1a9b3e4c860da3249621ac9251"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"COMPLETE\",\"version\":1}",
+      "expected_valid": true
+    },
+    {
+      "name": "valid_error",
+      "message": {
+        "version": 1,
+        "type": "ERROR",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "authentication": "84b8ad9d04a0f8e51071540d85e6856521f5f4ae8acee83cca0addde4b4084ef"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"ERROR\",\"version\":1}",
+      "expected_valid": true
+    },
+    {
+      "name": "invalid_hmac",
+      "message": {
+        "version": 1,
+        "type": "STATUS",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "authentication": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"STATUS\",\"version\":1}",
+      "expected_valid": false
+    },
+    {
+      "name": "wrong_session_id",
+      "message": {
+        "version": 1,
+        "type": "STATUS",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "fedcba9876543210fedcba9876543210",
+        "sequence": 1,
+        "authentication": "42556d51549ddb3857a80ab7685c218c290aa8f63312e5e1c94188cde6829deb"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"fedcba9876543210fedcba9876543210\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"STATUS\",\"version\":1}",
+      "expected_valid": false
+    },
+    {
+      "name": "replayed_sequence",
+      "messages": [
+        {
+          "version": 1,
+          "type": "HELLO",
+          "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "session_id": "0123456789abcdef0123456789abcdef",
+          "sequence": 1,
+          "authentication": "06b8f7e45a8bdc62d373556ce02b2f3c871903841a686d5a67136c9c05ba743d"
+        },
+        {
+          "version": 1,
+          "type": "HEARTBEAT",
+          "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "session_id": "0123456789abcdef0123456789abcdef",
+          "sequence": 1,
+          "authentication": "dd3476fa0404a32d559770156f130507a8ce9f4ba5a167f68b9d6f761d4dd7b0"
+        }
+      ],
+      "canonical_utf8": [
+        "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"HELLO\",\"version\":1}",
+        "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"HEARTBEAT\",\"version\":1}"
+      ],
+      "expected_valid": [
+        true,
+        false
+      ]
+    },
+    {
+      "name": "sequence_gap",
+      "message": {
+        "version": 1,
+        "type": "HEARTBEAT",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 2,
+        "authentication": "671ba70e3c7391d95e8109de1b3a3ebac3b119751ad3391d089e36f394728a4e"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":2,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"HEARTBEAT\",\"version\":1}",
+      "expected_valid": false
+    },
+    {
+      "name": "unknown_message_type",
+      "message": {
+        "version": 1,
+        "type": "UNKNOWN",
+        "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "sequence": 1,
+        "authentication": "7acf352e788f92a88d481bf111eb17010282c76c962d4ef7d2cb27b1610b5e42"
+      },
+      "canonical_utf8": "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"UNKNOWN\",\"version\":1}",
+      "expected_valid": false
+    },
+    {
+      "name": "message_after_terminal",
+      "messages": [
+        {
+          "version": 1,
+          "type": "COMPLETE",
+          "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "session_id": "0123456789abcdef0123456789abcdef",
+          "sequence": 1,
+          "authentication": "4eec06c36bd1259bcaae8af98484b422f6134b1a9b3e4c860da3249621ac9251"
+        },
+        {
+          "version": 1,
+          "type": "STATUS",
+          "installation_uuid": "ad8ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "transaction_id": "a48ef0a8-8372-4409-9fb5-abbfecdb2407",
+          "session_id": "0123456789abcdef0123456789abcdef",
+          "sequence": 2,
+          "authentication": "d740670569d018bf61eeeaf23ba61e1f2ca9c9e4af70c26c94884cc4f7bcdd09"
+        }
+      ],
+      "canonical_utf8": [
+        "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":1,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"COMPLETE\",\"version\":1}",
+        "{\"installation_uuid\":\"ad8ef0a8-8372-4409-9fb5-abbfecdb2407\",\"sequence\":2,\"session_id\":\"0123456789abcdef0123456789abcdef\",\"transaction_id\":\"a48ef0a8-8372-4409-9fb5-abbfecdb2407\",\"type\":\"STATUS\",\"version\":1}"
+      ],
+      "expected_valid": [
+        true,
+        false
+      ]
+    }
+  ]
+}

@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "tutor-api and its components for the offline AI Tutor."
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=46.0.3",
     "emoji==2.16.0",
     "fastapi>=0.142.2",
     "numpy==2.2.6",

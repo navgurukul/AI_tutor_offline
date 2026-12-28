@@ -6718,4 +6718,280 @@ x-websockets:
       '1011': internal error
       '4400': bad start message
       '4503': STT unavailable
+
+## Automatic Update Architecture
+
+This section records the Issue #149 implementation as it exists in the repository. It supplements
+the earlier deployment update model in §08.5; it does not imply that the full installation lifecycle
+is enabled. Windows is the active implementation target. The macOS supervisor is deferred. Production
+release trust is not configured, and package installation remains disabled.
+
+### Architecture overview and status
+
+The launcher coordinates update checks and starts the tutor. `aitutor_updates.py` discovers and
+validates release metadata; `aitutor_downloader.py` downloads and stages a package only after the
+release path authorizes it. `aitutor_update_engine.py` holds shared installation identity and update
+state rules. `aitutor_install.py` implements identity, lock, backup, transaction, and recovery
+primitives, but its direct installation path refuses mutation without a trusted platform supervisor.
+The Python broker starts the packaged native Windows supervisor. The supervisor validates the V2
+handoff and signed pending-release authorization, owns the native installation lock, and currently
+performs only a one-shot READY plus STATUS exchange. It returns the installation-disabled status;
+it does not execute Inno Setup.
+
+| Component | Responsibility | Dependencies | Platform | Current status |
+|---|---|---|---|---|
+| `packaging/installer/launcher/aitutor_launcher.py` | CLI, startup and fail-closed pending-install dispatch | updater modules, packaged supervisor broker | Windows and existing launcher platforms | PARTIALLY IMPLEMENTED |
+| `packaging/installer/launcher/aitutor_updates.py` | Release discovery, target eligibility and signature policy | manifest schema and configured trust store | Python | IMPLEMENTED; production trust DISABLED |
+| `packaging/installer/launcher/aitutor_downloader.py` | Package download, integrity checks and pending sidecar staging | updates, update engine | Python | IMPLEMENTED; installation is separate |
+| `packaging/installer/launcher/aitutor_update_engine.py` | Installation identity, state and transaction primitives | filesystem | Python | PARTIALLY IMPLEMENTED |
+| `packaging/installer/launcher/aitutor_install.py` | Lock, backup and recovery primitives; guarded install entry | update engine, platform APIs | Python | PARTIALLY IMPLEMENTED; installer execution DISABLED |
+| `packaging/installer/launcher/aitutor_supervisor_broker.py` | Authenticated V2 request, KDF and READY/STATUS transport | Windows inherited anonymous pipes | Windows | PARTIALLY IMPLEMENTED; one-shot exchange |
+| `packaging/installer/native/common/aitutor_release_auth.cpp` | Native signed-release verification | libsodium, JSON | Windows native | IMPLEMENTED; production trust unconfigured |
+| `packaging/installer/native/windows/aitutor_supervisor.cpp` | Lock ownership, process checks, authorization and broker exchange | common native auth, Win32, libsodium | Windows | PARTIALLY IMPLEMENTED; install DISABLED |
+| `packaging/installer/native/common/CMakeLists.txt` | Native production/test build targets | CMake, vcpkg dependencies | Windows | IMPLEMENTED |
+| `packaging/installer/native/windows/build.ps1` | MSVC build wrapper | CMake, MSVC, vcpkg | Windows | IMPLEMENTED; CI execution required |
+| `packaging/installer/tools/publish_signed_releases.py` | Sign package copies and write local envelope/signature files | release manifest/signing inputs, `cryptography` | Release tooling | PARTIALLY IMPLEMENTED; Supabase/GitHub publishing INCOMPLETE |
+| `supabase/functions/tutor-release/index.ts` | Release discovery endpoint | Supabase runtime and update tables | Supabase | PARTIALLY IMPLEMENTED |
+| `supabase/migrations/20261222120000_tutor_updates.sql` | Release metadata schema | Supabase database | Supabase | IMPLEMENTED as migration source |
+| `packaging/macos/native/aitutor_macos_supervisor.swift` | macOS lock/supervisor counterpart | Swift and macOS APIs | macOS | DEFERRED; not current target |
+
+### Update lifecycle
+
+The code has release-check, eligibility, download, signature, package-integrity and staging pieces.
+The requested six-hour schedule, fifteen-minute retry, automatic-update preference, and complete
+manual UI flow are not established by the files listed above and must not be inferred from the
+presence of downloader APIs. Rollout eligibility is checked in the release path where the signed
+manifest supplies rollout information. A download is verified against signed package size and SHA-256
+and staged with sidecar metadata. The launcher does not yet install that package.
+
+```mermaid
+flowchart TD
+  A[Launcher startup or manual check] --> B[Release discovery]
+  B --> C{Trust configured and signature valid?}
+  C -->|No| X[Fail closed; tutor remains usable]
+  C -->|Yes| D[Check channel, platform, architecture, variant and version]
+  D --> E{Eligible including rollout?}
+  E -->|No| N[No update]
+  E -->|Yes| F[Download in background]
+  F --> G[Check signed size and SHA-256]
+  G -->|Fail| X
+  G -->|Pass| H[Stage package and authenticated sidecar]
+  H --> I[Pending install command]
+  I --> J[Currently disabled; returns failure]
+```
+
+```mermaid
+sequenceDiagram
+  participant L as Python launcher
+  participant U as Update checker
+  participant S as Supabase release endpoint
+  participant D as Downloader
+  participant T as Trust verifier
+  L->>U: startup/manual check
+  U->>S: request eligible release metadata
+  S-->>U: signed release envelope
+  U->>T: verify envelope and release policy
+  T-->>U: authorized or fail closed
+  U->>D: eligible signed package metadata
+  D->>S: HTTPS package request
+  S-->>D: package bytes
+  D->>D: verify size and SHA-256; stage sidecar
+  D-->>L: pending package (no install)
+```
+
+```mermaid
+flowchart LR
+  P[Release owner signing process] -->|signed envelope| R[Release publication tool]
+  R --> A[Local package copies, envelope JSON and detached signature]
+  R -. publishing integration INCOMPLETE .-> DB[Supabase release records]
+  DB --> Q[Python release discovery]
+  Q --> V[Python signature and eligibility checks]
+  Q --> N[Native release verifier]
+  N -->|production trust absent| F[Reject; installation disabled]
+  V -->|production trust absent| F
+  V -->|authorized in configured build| D[Download and verify package]
+```
+
+### Windows supervisor and IPC
+
+Python creates a pair of inherited anonymous pipes and restricts child handle inheritance using the
+process startup handle list. It sends a random one-use secret before the native startup-ready byte.
+The V2 request binds protocol version, installation identity, transaction ID, session ID, pipe
+identifier, launcher PID, canonical roots and pending-sidecar identity under an HMAC. Native code
+verifies the request, sidecar digest, process identity and release authorization before creating the
+authenticated context. A keyed BLAKE2b derivation binds the session key to that context.
+
+Frames use a four-byte little-endian length prefix and an 8192-byte maximum. V1 session messages use
+compact sorted-key JSON and HMAC-SHA256 with exact sequence numbers. READY is server sequence 1;
+client STATUS is sequence 1 in the independent client direction; server STATUS is sequence 2 because
+READY already used server sequence 1. This is a single READY/STATUS exchange, not a persistent session:
+there is no heartbeat, ongoing liveness monitoring, or COMPLETE/ERROR lifecycle exchange. Native pipe
+I/O timeout/cancellation behavior still requires Windows validation and hardening. The HMAC proves
+message authenticity under the handoff secret, not OS lock ownership.
+
+```mermaid
+sequenceDiagram
+  participant P as Python launcher
+  participant B as Python broker
+  participant N as Native supervisor
+  P->>B: start broker with restricted inherited handles
+  B->>N: provision one-use secret on request pipe
+  N-->>B: startup-ready byte
+  B->>N: length-prefixed HMAC-authenticated V2 request
+  N->>N: validate request, sidecar, process and release authorization
+  N->>N: acquire/retain native installation lock
+  N-->>B: authenticated READY, server sequence 1
+  B->>N: authenticated STATUS, client sequence 1
+  N->>N: validate with SessionValidator
+  N-->>B: authenticated STATUS, server sequence 2
+  N-->>B: installation remains disabled; supervisor exits after launcher lifecycle
+```
+
+```mermaid
+flowchart TD
+  L[Launcher process] -->|restricted inherited read/write ends| S[Native supervisor]
+  S -->|LockFileEx byte 0| K[.aitutor-update.lock]
+  L -->|one-use secret then V2 request| S
+  S -->|startup byte, then READY/STATUS frames| L
+  S --> A[Authorization checks]
+  A --> D[Installer execution disabled]
+  S -->|process exits / handle closes| K
+```
+
+The native supervisor currently owns the OS lock during `broker_mode()`. Python does not acquire
+that lock, and there is no release/reacquire transfer. Python `msvcrt.locking` and native
+`LockFileEx` both target byte zero in the authoritative `<app_path.parent>/.aitutor-update.lock`
+file. The intended owner remains the supervisor process. This establishes exclusion while that
+process lives, but does not by itself implement recovery or a completed installation transaction.
+
+### Installation and recovery
+
+The Python installer module has backup and recovery primitives, but the native broker does not yet
+invoke a verified installer lifecycle. The launcher stub refuses pending installation and native
+broker returns its installation-disabled result. Consequently process shutdown, backup restoration,
+Inno Setup execution, restart, health verification, rollback and crash recovery are not an active
+end-to-end update path.
+
+```mermaid
+flowchart TD
+  A[Authenticated pending package] --> B[Supervisor process checks]
+  B --> C[Installation lock held]
+  C --> D[Installer authorization currently stops here]
+  D --> X[No application mutation]
+  D -. planned .-> E[Persist transaction and verified backup]
+  E -. planned .-> F[Run per-user Inno Setup]
+  F -. planned .-> G[Restart application]
+  G -. planned .-> H[Version/build and backend health check]
+  H -. success .-> I[Mark complete]
+  H -. failure .-> J[Verified rollback and recovery state]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Prepared: planned transaction
+  Prepared --> BackupCreated: planned verified backup
+  BackupCreated --> Installing: planned authorized installer
+  Installing --> Installed: planned installer success
+  Installed --> HealthCheck: planned bounded check
+  HealthCheck --> Complete: planned verified identity and service
+  HealthCheck --> RollbackRequired: planned failure
+  RollbackRequired --> RolledBack: planned allowlisted restoration verified
+  Installing --> RecoveryRequired: planned crash/interruption
+```
+
+The state diagram above describes the intended state sequence supported by transaction primitives;
+it is not evidence that the native installer lifecycle runs. Student data must remain outside any
+application-file replacement allowlist and must not be removed by future backup/rollback operations.
+
+### Security and data preservation
+
+Release authenticity is fail-closed while production signing trust is unconfigured. Test trust is
+isolated to native test builds. Package bytes are checked against signed size and SHA-256. Handoff
+authentication binds the request to installation and process context, and one-use request/replay
+guards exist. The native lock excludes competing updater operations while its owner process remains
+alive. Current authenticated messaging is finite and one-shot; it does not provide heartbeat or
+continuous session-loss protection. No authenticated message authorizes installation by itself.
+
+The updater is intended to replace only allowlisted managed application files. User data that must
+remain untouched includes:
+
+| Student data | Preservation boundary |
+|---|---|
+| Profiles and settings | Per-user data/configuration, outside managed application payload |
+| Chats and conversation history | User state store, not an installer target |
+| Downloaded models | Per-user model/cache directories, not an application backup target |
+| `config/online.json` and tokens | Per-user configuration; credentials must not be copied into release payloads |
+| Logs | Per-user logs retained across application replacement |
+| Browser profile | Per-user browser data outside the managed application tree |
+
+These are safety requirements, not a claim that successful installation/rollback preservation has
+been demonstrated end to end. Dedicated before/after update and rollback tests remain required.
+
+```mermaid
+flowchart LR
+  subgraph Managed[Managed application tree]
+    A[Launcher and backend files]
+    M[Allowlisted update targets]
+  end
+  subgraph UserData[Per-user data; preserve]
+    P[Profiles and settings]
+    C[Chats and history]
+    W[Downloaded models]
+    O[config/online.json and tokens]
+    G[Logs]
+    B[Browser profile]
+  end
+  A --> M
+  M -. update may replace only allowlisted files .-> A
+  P -. outside mutation allowlist .-> UserData
+  C -. preserved .-> UserData
+  W -. preserved .-> UserData
+  O -. preserved .-> UserData
+  G -. preserved .-> UserData
+  B -. preserved .-> UserData
+```
+
+```mermaid
+flowchart TD
+  A[Startup or manual request] --> B{Network available?}
+  B -->|No| C[Continue offline; no package means no required-update block]
+  B -->|Yes| D[Fetch release metadata]
+  D --> E{Trust and eligibility pass?}
+  E -->|No| F[Reject; log reason; keep tutor usable]
+  E -->|Yes| G[Download and verify package]
+  G -->|Failure| H[Keep current installation; retry policy is not implemented here]
+  G -->|Success| I[Stage pending metadata]
+  I --> J[Installation still disabled]
+```
+
+```mermaid
+flowchart LR
+  R[Release owner] -->|Ed25519 signed envelope| T[Configured trust store]
+  T --> V{Known, non-revoked key and valid signature?}
+  V -->|No / trust absent| X[Fail closed]
+  V -->|Yes| E{Target and rollout eligible?}
+  E -->|No| X
+  E -->|Yes| H{Package size and SHA-256 match?}
+  H -->|No| X
+  H -->|Yes| P[Verified pending package]
+  P --> S[Supervisor authorization required]
+  S --> D[Install remains disabled]
+```
+
+### Remaining implementation status
+
+| Capability | Status |
+|---|---|
+| Signed release discovery and eligibility code | IMPLEMENTED, subject to disabled production trust |
+| Package download, signed size/hash checks, pending staging | IMPLEMENTED in Python |
+| Startup/periodic schedule and retry policy | PLANNED or not verified in this implementation |
+| Automatic Updates profile preference and manual UI | NOT VERIFIED in these files |
+| Windows native request authorization and lock ownership | PARTIALLY IMPLEMENTED |
+| READY + STATUS exchange | PARTIALLY IMPLEMENTED; one-shot only |
+| Heartbeat and persistent liveness monitoring | NOT IMPLEMENTED |
+| Inno Setup execution under supervisor | DISABLED |
+| Restart and bounded backend health check | NOT IMPLEMENTED |
+| Automated rollback after installer failure/crash | NOT INTEGRATED |
+| macOS supervisor lifecycle | DEFERRED |
+| Production signing trust | DISABLED until approved production trust is configured |
 ```

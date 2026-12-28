@@ -1347,6 +1347,8 @@ def main() -> int:
                         help="start the tutor without a window or splash, for support and tests")
     parser.add_argument("--enroll", action="store_true",
                         help="register this laptop for the online model, then exit")
+    parser.add_argument("--install-pending", action="store_true",
+                        help="install a pending update if one is available")
     args = parser.parse_args()
     if args.enroll:
         setup_logging()
@@ -1357,7 +1359,15 @@ def main() -> int:
         return 0  # without internet now, the launcher registers on a later start
     if args.download_models:
         return download_models()
+    if args.install_pending:
+        return _install_pending_update()
     return check(args.models) if args.check else run(args.no_browser)
+
+
+def _install_pending_update() -> int:
+    """Installation remains fail-closed until the supervised lifecycle is complete."""
+    log.error("pending update installation is unavailable")
+    return 1
 
 
 if __name__ == "__main__":

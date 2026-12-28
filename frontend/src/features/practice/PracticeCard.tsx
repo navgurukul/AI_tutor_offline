@@ -4,6 +4,7 @@ import type { PracticeHint, PracticeResult } from '../../api/types';
 import Button from '../../shared/components/Button';
 import { Chip } from '../../shared/components/Chip';
 import MarkdownRenderer from '../../shared/components/MarkdownRenderer';
+import { containsLatexMath, formatLatexToUnicode } from '../../shared/utils/formatLatexToUnicode';
 import type { ChatSource } from '../chat/chatTypes';
 import MicButton from '../chat/components/MicButton';
 import SourceLine from '../chat/components/SourceLine';
@@ -80,6 +81,7 @@ export default function PracticeCard({
   const [inlineAttemptId, setInlineAttemptId] = useState<string | null>(null);
   const [inlineSelfCheck, setInlineSelfCheck] = useState<'got_it' | 'missed' | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
   const mic = useRef<HTMLButtonElement>(null);
 
   // The answer can be said: what is heard goes into the box after any words already there, and
@@ -222,6 +224,13 @@ export default function PracticeCard({
     }
   }, [stage.kind, transcriber.status, transcriber.error, isExpanded]);
 
+  useEffect(() => {
+    if (pendingCaret.current === null || !field.current) return;
+    const caret = pendingCaret.current;
+    pendingCaret.current = null;
+    field.current.setSelectionRange?.(caret, caret);
+  }, [reply]);
+
   const statusLabel =
     stage.kind === 'skipped'
       ? 'Skipped'
@@ -280,9 +289,41 @@ export default function PracticeCard({
 
   const yours = (text: string) => (
     <p className={`text-sm ${styles.yours}`}>
-      <span className={styles.yoursLabel}>Your answer:</span> {text}
+      <span className={styles.yoursLabel}>Your answer:</span> {formatLatexToUnicode(text)}
     </p>
   );
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = event.clipboardData?.getData('text/plain') ?? '';
+    if (!containsLatexMath(pasted)) return;
+
+    event.preventDefault();
+    const cleaned = formatLatexToUnicode(pasted);
+    const el = event.currentTarget;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+
+    // Prefer execCommand so browsers keep native Undo (Ctrl+Z / Cmd+Z) history.
+    let inserted = false;
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      try {
+        inserted = document.execCommand('insertText', false, cleaned);
+      } catch {
+        inserted = false;
+      }
+    }
+
+    if (inserted) {
+      setReply(el.value);
+      return;
+    }
+
+    const next = el.value.slice(0, start) + cleaned + el.value.slice(end);
+    const maxLen = el.maxLength > 0 ? el.maxLength : undefined;
+    const capped = maxLen !== undefined ? next.slice(0, maxLen) : next;
+    pendingCaret.current = Math.min(start + cleaned.length, capped.length);
+    setReply(capped);
+  };
 
   const micLine =
     transcriber.status === 'starting'
@@ -338,6 +379,7 @@ export default function PracticeCard({
               placeholder="Type or say your answer"
               readOnly={listening}
               onChange={(event) => setReply(event.target.value)}
+              onPaste={handlePaste}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();

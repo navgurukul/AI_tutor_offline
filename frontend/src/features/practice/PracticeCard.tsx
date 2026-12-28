@@ -294,6 +294,7 @@ export default function PracticeCard({
   );
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (listening) return;
     const pasted = event.clipboardData?.getData('text/plain') ?? '';
     if (!containsLatexMath(pasted)) return;
 

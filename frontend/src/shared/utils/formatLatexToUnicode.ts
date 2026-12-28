@@ -12,6 +12,7 @@ const LATEX_SYMBOLS: Record<string, string> = {
   ne: '≠',
   degree: '°',
   infty: '∞',
+  Rightarrow: '⇒',
   rightarrow: '→',
   to: '→',
   mu: 'μ',
@@ -22,6 +23,7 @@ const LATEX_SYMBOLS: Record<string, string> = {
   lambda: 'λ',
   Phi: 'Φ',
   Sigma: 'Σ',
+  Gamma: 'Γ',
   alpha: 'α',
   beta: 'β',
   gamma: 'γ',
@@ -29,6 +31,10 @@ const LATEX_SYMBOLS: Record<string, string> = {
   sigma: 'σ',
   omega: 'ω',
   phi: 'φ',
+  rho: 'ρ',
+  eta: 'η',
+  tau: 'τ',
+  nu: 'ν',
   epsilon: 'ε',
   varepsilon: 'ε',
 };
@@ -89,9 +95,12 @@ const SUBSCRIPT_MAP: Record<string, string> = {
 };
 
 const LATEX_MARKER_RE =
-  /\\\\?[()[\]]|\\(?:text|mathrm|operatorname|frac|sqrt)\s*\{|\^\s*(?:\{\\circ\}|\\circ)|\\(?:approx|times|cdot|div|pm|leq?|geq?|neq?|degree|infty|rightarrow|to|mu|theta|pi|Delta|Omega|lambda|Phi|Sigma|alpha|beta|gamma|delta|sigma|omega|phi|epsilon|varepsilon)(?![A-Za-z])/;
+  /\\\\?[()[\]]|\\%|\\\{|\\\}|\\(?:text|mathrm|operatorname|vec|mathbf|frac|dfrac|tfrac|sqrt)\s*\{|\^\s*(?:\{\\circ\}|\\circ)|\\(?:left|right|sin|cos|tan|log|ln|approx|times|cdot|div|pm|leq?|geq?|neq?|degree|infty|Rightarrow|rightarrow|to|mu|theta|pi|Delta|Omega|lambda|Phi|Sigma|Gamma|alpha|beta|gamma|delta|sigma|omega|phi|rho|eta|tau|nu|epsilon|varepsilon)(?![A-Za-z])/;
 
-const SIMPLE_TOKEN_RE = /^[A-Za-z0-9μθπΔΩλΦΣαβγδσωφε]+$/;
+const SIMPLE_TOKEN_RE = /^(?:[A-Za-z]|\d+(?:\.\d+)?)$/;
+const DOLLAR_MATH_CMD_RE = /\\[A-Za-z]+|\\[%{}()[\]]/;
+const ESCAPED_OPEN_BRACE = '\uE000';
+const ESCAPED_CLOSE_BRACE = '\uE001';
 
 /**
  * Returns true only when obvious LaTeX math delimiters or commands are present.
@@ -135,14 +144,49 @@ function toMappedScript(value: string, map: Record<string, string>, prefix: '^' 
   return mapped.join('');
 }
 
+function stripDollarMathDelimiters(text: string): string {
+  let out = '';
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === '$' && text[i - 1] !== '\\' && text[i + 1] !== '$') {
+      const newlineIndex = text.indexOf('\n', i + 1);
+      const searchEnd = newlineIndex === -1 ? text.length : newlineIndex;
+      let closeIndex = text.indexOf('$', i + 1);
+      while (closeIndex !== -1 && closeIndex < searchEnd && text[closeIndex - 1] === '\\') {
+        closeIndex = text.indexOf('$', closeIndex + 1);
+      }
+      if (closeIndex !== -1 && closeIndex < searchEnd) {
+        const inner = text.slice(i + 1, closeIndex);
+        const afterClose = text.slice(closeIndex + 1);
+        if (
+          inner &&
+          !/^\s|\s$/.test(inner) &&
+          !/^\d/.test(afterClose) &&
+          DOLLAR_MATH_CMD_RE.test(inner)
+        ) {
+          out += inner;
+          i = closeIndex + 1;
+          continue;
+        }
+      }
+    }
+
+    out += text[i];
+    i += 1;
+  }
+
+  return out;
+}
+
 function convertStructured(input: string): string {
   let out = '';
   let i = 0;
 
   while (i < input.length) {
     if (input[i] === '\\') {
-      // Unwrap \text{...}, \mathrm{...}, \operatorname{...} preserving inner whitespace.
-      const textCmd = /^(?:\\(?:text|mathrm|operatorname))/.exec(input.slice(i));
+      // Unwrap \text{...}, \mathrm{...}, \operatorname{...}, \vec{...}, \mathbf{...} preserving inner whitespace.
+      const textCmd = /^(?:\\(?:text|mathrm|operatorname|vec|mathbf))(?![A-Za-z])/.exec(input.slice(i));
       if (textCmd) {
         const braceIdx = skipSpaces(input, i + textCmd[0].length);
         const group = readBracedGroup(input, braceIdx);
@@ -153,9 +197,10 @@ function convertStructured(input: string): string {
         }
       }
 
-      // Convert \frac{a}{b} -> a/b for simple tokens or (a)/(b) otherwise.
-      if (input.startsWith('\\frac', i) && !/[A-Za-z]/.test(input[i + 5] ?? '')) {
-        const numIdx = skipSpaces(input, i + 5);
+      // Convert \frac{a}{b}, \dfrac{a}{b}, \tfrac{a}{b} -> bracket each side unless it is a single letter or plain number.
+      const fracCmd = /^\\(?:frac|dfrac|tfrac)(?![A-Za-z])/.exec(input.slice(i));
+      if (fracCmd) {
+        const numIdx = skipSpaces(input, i + fracCmd[0].length);
         const numGroup = readBracedGroup(input, numIdx);
         if (numGroup) {
           const denIdx = skipSpaces(input, numGroup.end);
@@ -163,11 +208,8 @@ function convertStructured(input: string): string {
           if (denGroup) {
             const num = convertInner(numGroup.content).trim();
             const den = convertInner(denGroup.content).trim();
-            if (SIMPLE_TOKEN_RE.test(num) && SIMPLE_TOKEN_RE.test(den)) {
-              out += `${num}/${den}`;
-            } else {
-              out += `(${num})/(${den})`;
-            }
+            const formatPart = (part: string) => (SIMPLE_TOKEN_RE.test(part) ? part : `(${part})`);
+            out += `${formatPart(num)}/${formatPart(den)}`;
             i = denGroup.end;
             continue;
           }
@@ -228,23 +270,41 @@ function convertScripts(input: string): string {
 }
 
 function convertInner(input: string): string {
-  // 1. Strip display/inline delimiters (double-escaped first, then single-escaped).
+  // 1. Strip display/inline delimiters (double-escaped first, then single-escaped) and
+  //    protect escaped braces before brace-delimited commands are parsed.
   let s = input
     .replace(/(?:\\\\|\\)[()[\]]/g, '')
-    // 2. Degree markers before general superscript handling.
+    .replace(/\\\{/g, ESCAPED_OPEN_BRACE)
+    .replace(/\\\}/g, ESCAPED_CLOSE_BRACE)
+    .replace(/\\%/g, '%')
+    // 2. Remove \left and \right without touching commands like \leftarrow or \leftrightarrow.
+    .replace(/\\(?:left|right)(?![A-Za-z])/g, '')
+    // 3. Degree markers before general superscript handling.
     .replace(/\^\s*\{\\circ\}|\^\s*\\circ/g, '°');
 
-  // 3. Named symbols and Greek letters before unwrapping \text{...} so e.g.
+  // 4. Named symbols and Greek letters before unwrapping \text{...} so e.g.
   //    \cdot\text{m} does not merge into \cdotm.
   s = s.replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, name: string) => LATEX_SYMBOLS[name] ?? match);
 
-  // 4. Structured commands (\text, \mathrm, \operatorname, \frac, \sqrt).
+  // 5. Common math functions (\sin, \cos, \tan, \log, \ln) with clean spacing.
+  s = s.replace(
+    /\\(sin|cos|tan|log|ln)(?![A-Za-z])/g,
+    (_match, fn: string, offset: number, source: string) => {
+      const prev = source[offset - 1] ?? '';
+      const next = source[offset + fn.length + 1] ?? '';
+      const before = /[A-Za-z0-9]/.test(prev) ? ' ' : '';
+      const after = next && !/[\s()[\]{}.,;:!?_^]/.test(next) ? ' ' : '';
+      return `${before}${fn}${after}`;
+    },
+  );
+
+  // 6. Structured commands (\text, \mathrm, \operatorname, \vec, \mathbf, \frac, \dfrac, \tfrac, \sqrt).
   s = convertStructured(s);
 
-  // 5. LaTeX spacing commands.
+  // 7. LaTeX spacing commands.
   s = s.replace(/\\(?:quad|qquad)/g, ' ').replace(/\\[,;:]/g, ' ').replace(/\\!/g, '');
 
-  // 6. Superscripts and subscripts.
+  // 8. Superscripts and subscripts.
   s = convertScripts(s);
 
   return s;
@@ -257,7 +317,9 @@ function convertInner(input: string): string {
  */
 export function formatLatexToUnicode(text: string): string {
   if (!text || !containsLatexMath(text)) return text;
-  return convertInner(text)
+  return convertInner(stripDollarMathDelimiters(text))
+    .replaceAll(ESCAPED_OPEN_BRACE, '{')
+    .replaceAll(ESCAPED_CLOSE_BRACE, '}')
     .split('\n')
     .map((line) => line.replace(/[ \t]{2,}/g, ' '))
     .join('\n');

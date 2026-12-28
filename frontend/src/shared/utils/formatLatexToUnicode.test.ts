@@ -15,6 +15,19 @@ describe('containsLatexMath', () => {
     expect(containsLatexMath('180^{\\circ}')).toBe(true);
     expect(containsLatexMath('\\theta = 30\\degree')).toBe(true);
     expect(containsLatexMath('\\Delta \\Phi')).toBe(true);
+    expect(containsLatexMath('\\dfrac{1}{2}')).toBe(true);
+    expect(containsLatexMath('\\tfrac{a}{b}')).toBe(true);
+    expect(containsLatexMath('\\vec{E}')).toBe(true);
+    expect(containsLatexMath('\\mathbf{F}')).toBe(true);
+    expect(containsLatexMath('\\sin x')).toBe(true);
+    expect(containsLatexMath('\\cos\\theta')).toBe(true);
+    expect(containsLatexMath('\\tan(x)')).toBe(true);
+    expect(containsLatexMath('\\log x')).toBe(true);
+    expect(containsLatexMath('\\ln(x)')).toBe(true);
+    expect(containsLatexMath('\\left(x\\right)')).toBe(true);
+    expect(containsLatexMath('\\rho, \\eta, \\tau, \\nu, \\Gamma, \\Rightarrow')).toBe(true);
+    expect(containsLatexMath('10\\%')).toBe(true);
+    expect(containsLatexMath('\\{a, b\\}')).toBe(true);
   });
 
   it('does not trigger on plain text, currency, parentheses, or file paths', () => {
@@ -29,6 +42,12 @@ describe('containsLatexMath', () => {
       'Minutes spent studying',
       'C:\\Users\\notes\\file.txt',
       '\\textbook notes',
+      '\\leftarrow',
+      '\\leftrightarrow',
+      '10%',
+      '{a, b}',
+      'sin(x)',
+      'cos theta',
       '<img src=x onerror=alert(1)>',
     ]) {
       expect(containsLatexMath(plain)).toBe(false);
@@ -72,6 +91,48 @@ describe('formatLatexToUnicode', () => {
     expect(formatLatexToUnicode('\\(10 \\div 2 \\pm 1, a \\leq b \\geq c \\neq d, 90^\\circ, 45^{\\circ}, 30\\degree, x \\to \\infty\\)'))
       .toBe('10 ÷ 2 ± 1, a ≤ b ≥ c ≠ d, 90°, 45°, 30°, x → ∞');
     expect(formatLatexToUnicode('\\(\\mathrm{H}_2\\mathrm{O}, x^{abc}, y_{12}\\)')).toBe('H₂O, x^(abc), y₁₂');
+  });
+
+  it('brackets fraction sides unless they are a single letter or plain number', () => {
+    expect(formatLatexToUnicode('\\(\\frac{1}{2x}\\)')).toBe('1/(2x)');
+    expect(formatLatexToUnicode('\\(\\frac{V}{IR}\\)')).toBe('V/(IR)');
+    expect(formatLatexToUnicode('\\(\\frac{ab}{cd}\\)')).toBe('(ab)/(cd)');
+    expect(formatLatexToUnicode('\\(\\frac{1}{2}\\)')).toBe('1/2');
+    expect(formatLatexToUnicode('\\(\\frac{a}{b}\\)')).toBe('a/b');
+    expect(formatLatexToUnicode('\\(\\frac{2.5}{x}\\)')).toBe('2.5/x');
+    expect(formatLatexToUnicode('\\(\\dfrac{1}{2x}\\)')).toBe('1/(2x)');
+    expect(formatLatexToUnicode('\\(\\tfrac{V}{IR}\\)')).toBe('V/(IR)');
+  });
+
+  it('converts functions, vectors, bold, left/right, missing Greek letters, and \\Rightarrow', () => {
+    expect(formatLatexToUnicode('\\(\\Phi = \\vec{E} \\cdot \\vec{A} = EA\\cos\\theta\\)')).toBe(
+      'Φ = E · A = EA cos θ',
+    );
+    expect(formatLatexToUnicode('\\(\\sin(x), \\cos\\theta, \\tan 45^\\circ, \\log_{10} x, \\ln(e)\\)')).toBe(
+      'sin(x), cos θ, tan 45°, log₁₀ x, ln(e)',
+    );
+    expect(formatLatexToUnicode('\\(\\mathbf{F} = \\left(a + b\\right)\\)')).toBe('F = (a + b)');
+    expect(formatLatexToUnicode('\\(\\leftarrow \\text{ and } \\leftrightarrow\\)')).toBe(
+      '\\leftarrow and \\leftrightarrow',
+    );
+    expect(formatLatexToUnicode('\\(\\rho, \\eta, \\tau, \\nu, \\Gamma, A \\Rightarrow B\\)')).toBe(
+      'ρ, η, τ, ν, Γ, A ⇒ B',
+    );
+  });
+
+  it('strips inline $...$ delimiters only when they contain a LaTeX command', () => {
+    expect(formatLatexToUnicode('$F = 5 \\times 10$')).toBe('F = 5 × 10');
+    expect(formatLatexToUnicode('$5 and $10')).toBe('$5 and $10');
+    expect(formatLatexToUnicode('Cost is $5 and $10')).toBe('Cost is $5 and $10');
+    expect(formatLatexToUnicode('pay $5 then $F = 5 \\times 10$')).toBe('pay $5 then F = 5 × 10');
+    expect(formatLatexToUnicode('$a$ and $10\\%$')).toBe('$a$ and 10%');
+  });
+
+  it('unescapes \\%, \\{, and \\} without breaking brace-delimited commands', () => {
+    expect(formatLatexToUnicode('10\\%')).toBe('10%');
+    expect(formatLatexToUnicode('\\{a, b\\}')).toBe('{a, b}');
+    expect(formatLatexToUnicode('\\text{set \\{a, b\\} at 10\\%}')).toBe('set {a, b} at 10%');
+    expect(formatLatexToUnicode('\\vec{\\{E\\}}')).toBe('{E}');
   });
 
   it('leaves plain text, currency, parentheses, and unclosed delimiters safe and readable', () => {

@@ -1,7 +1,26 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockTranscriber = {
+  status: 'idle' as 'idle' | 'starting' | 'listening' | 'stopping',
+  error: null as string | null,
+  level: 0,
+  start: vi.fn(),
+  stop: vi.fn(),
+  cancel: vi.fn(),
+};
+
+vi.mock('../voice/useTranscriber', () => ({
+  useTranscriber: () => mockTranscriber,
+}));
+
 import PracticeCard from './PracticeCard';
+
+beforeEach(() => {
+  mockTranscriber.status = 'idle';
+  mockTranscriber.error = null;
+});
 
 afterEach(cleanup);
 
@@ -121,5 +140,25 @@ describe('PracticeCard LaTeX paste and display', () => {
     );
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
+  });
+
+  it('ignores paste while the mic is listening and keeps the textarea readOnly', () => {
+    mockTranscriber.status = 'listening';
+    render(<PracticeCard {...makeProps()} />);
+    const textarea = screen.getByLabelText('Your answer') as HTMLTextAreaElement;
+    expect(textarea.readOnly).toBe(true);
+
+    const raw = '\\(20\\text{ N}\\cdot\\text{m}^2/\\text{C}\\)';
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: { getData: (type: string) => (type === 'text/plain' ? raw : '') },
+    });
+    let notCancelled = true;
+    act(() => {
+      notCancelled = textarea.dispatchEvent(pasteEvent);
+    });
+
+    expect(notCancelled).toBe(true);
+    expect(textarea.value).toBe('');
   });
 });

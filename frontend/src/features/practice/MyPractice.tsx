@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { listPractice } from '../../api/endpoints/sessions';
 import type { PracticeHistory } from '../../api/types';
 import Button from '../../shared/components/Button';
+import { formatLatexToUnicode } from '../../shared/utils/formatLatexToUnicode';
 import conversation from '../chat/components/Conversation.module.css';
 import styles from './Practice.module.css';
 
@@ -85,7 +86,7 @@ export default function MyPractice({ profileId, name, onClose }: Props) {
             <div key={item.attempt_id} className={styles.practiceItem}>
               <p className="text weight-medium">{item.question}</p>
               <p className={`text-sm ${styles.yours}`}>
-                <span className={styles.yoursLabel}>Your answer:</span> {item.reply}
+                <span className={styles.yoursLabel}>Your answer:</span> {formatLatexToUnicode(item.reply)}
               </p>
               <p className="text-sm">
                 <span className={`${styles.badge} ${styles[shown.tone]}`}>{shown.label}</span>

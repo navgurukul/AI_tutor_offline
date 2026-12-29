@@ -24,6 +24,14 @@ describe('LearnActions', () => {
     expect(html).toContain('I missed something');
   });
 
+  it('formats LaTeX to Unicode in Your answer was:', () => {
+    const html = chips({
+      onSelfCheck: none,
+      reply: 'The electric flux through the square is \\(20\\text{ N}\\cdot\\text{m}^2/\\text{C}\\).',
+    });
+    expect(html).toContain('The electric flux through the square is 20 N·m²/C.');
+  });
+
   it('takes the example from the next interest in turn, or an everyday one', () => {
     expect(chips({ interests: ['cricket', 'video games'], answerCount: 1 })).toContain(
       'Example from video games',
@@ -73,6 +81,28 @@ describe('PracticeCard', () => {
     );
     expect(html).toContain('aria-label="Say your answer"');
     expect(html).toContain('placeholder="Type or say your answer"');
+  });
+
+  it('formats LaTeX to Unicode in Your answer: on reloaded history', () => {
+    const html = renderToStaticMarkup(
+      <PracticeCard
+        question="What is the net electric flux?"
+        onAnswer={() => Promise.resolve({ right: false, answer: null, attempt_id: null })}
+        onExplain={none}
+        onSelfCheck={none}
+        onHint={() => Promise.resolve({ hint: null, source: null })}
+        explanation={{
+          reply:
+            'The net electric flux through the closed surface is \\(\\approx 5.65 \\times 10^5\\text{ N}\\cdot\\text{m}^2/\\text{C}\\) (or \\(\\text{V}\\cdot\\text{m}\\))',
+          text: 'Nice work!',
+          streaming: false,
+          attemptId: 'att-1',
+        }}
+      />,
+    );
+    expect(html).toContain(
+      'The net electric flux through the closed surface is ≈ 5.65 × 10⁵ N·m²/C (or V·m)',
+    );
   });
 });
 

@@ -195,12 +195,14 @@ export default function PracticeCard({
   const collapseSeq = typeof collapseSignal === 'number' ? collapseSignal : collapseSignal.seq;
   const collapseExcept = typeof collapseSignal === 'number' ? undefined : collapseSignal.exceptId;
   const prevCollapseRef = useRef(collapseSeq);
+  const cancelMic = transcriber.cancel;
   useEffect(() => {
     if (collapseSeq === prevCollapseRef.current) return;
     prevCollapseRef.current = collapseSeq;
     if (collapseExcept && collapseExcept === cardId) return;
+    cancelMic();
     setIsExpanded(false);
-  }, [collapseSeq, collapseExcept, cardId]);
+  }, [collapseSeq, collapseExcept, cardId, cancelMic]);
 
   // Bring a newly mounted active-turn card into view once (e.g. after a long answer finishes).
   useEffect(() => {

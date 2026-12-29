@@ -1,42 +1,32 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-type TranscriptFn = (text: string) => void;
 
 const micState = {
   status: 'idle' as 'idle' | 'starting' | 'listening' | 'stopping',
-  generation: 0,
-  lastCallback: null as TranscriptFn | null,
-  lastSessionGen: 0,
   start: vi.fn(),
   stop: vi.fn(),
   cancel: vi.fn(),
 };
 
 vi.mock('../voice/useTranscriber', () => ({
-  useTranscriber: (onTranscript: TranscriptFn) => {
-    micState.lastCallback = onTranscript;
-    return {
-      status: micState.status,
-      error: '',
-      micElsewhere: false,
-      start: () => {
-        micState.start();
-        micState.status = 'listening';
-        micState.lastSessionGen = ++micState.generation;
-      },
-      stop: () => {
-        micState.stop();
-        micState.status = 'idle';
-      },
-      cancel: () => {
-        micState.cancel();
-        micState.generation += 1;
-        micState.status = 'idle';
-      },
-    };
-  },
+  useTranscriber: () => ({
+    status: micState.status,
+    error: '',
+    micElsewhere: false,
+    start: () => {
+      micState.start();
+      micState.status = 'listening';
+    },
+    stop: () => {
+      micState.stop();
+      micState.status = 'idle';
+    },
+    cancel: () => {
+      micState.cancel();
+      micState.status = 'idle';
+    },
+  }),
 }));
 
 import PracticeCard from './PracticeCard';
@@ -57,9 +47,6 @@ function makeProps(overrides: Partial<Parameters<typeof PracticeCard>[0]> = {}) 
 
 beforeEach(() => {
   micState.status = 'idle';
-  micState.generation = 0;
-  micState.lastCallback = null;
-  micState.lastSessionGen = 0;
   micState.start.mockClear();
   micState.stop.mockClear();
   micState.cancel.mockClear();
@@ -68,7 +55,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('PracticeCard stops its mic when folding (#161)', () => {
-  it('cancels the mic, folds, ignores late speech, and keeps the trailing space in the draft on collapseSignal', () => {
+  it('cancels the mic, folds, and keeps the trailing space in the draft on collapseSignal', () => {
     const props = makeProps();
     const { rerender } = render(<PracticeCard {...props} />);
 
@@ -79,7 +66,6 @@ describe('PracticeCard stops its mic when folding (#161)', () => {
 
     // Start the card's mic.
     fireEvent.click(screen.getByRole('button', { name: 'Say your answer' }));
-    const activeGen = micState.lastSessionGen;
     expect(micState.start).toHaveBeenCalledTimes(1);
     expect(micState.status).toBe('listening');
 
@@ -89,13 +75,6 @@ describe('PracticeCard stops its mic when folding (#161)', () => {
     expect(micState.cancel).toHaveBeenCalledTimes(1);
     expect(micState.status).toBe('idle');
     expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
-
-    // Simulate a late transcript callback from the cancelled session (mirrors useTranscriber's live() guard).
-    act(() => {
-      if (micState.generation === activeGen) {
-        micState.lastCallback?.('What is gravity?');
-      }
-    });
 
     // Reopen the card and confirm the exact half-written answer (including trailing space) is intact.
     fireEvent.click(screen.getByRole('button', { expanded: false }));

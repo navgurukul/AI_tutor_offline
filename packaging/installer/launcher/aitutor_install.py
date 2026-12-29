@@ -423,32 +423,125 @@ def _windows_account_for_sid(sid_text: str) -> str:
         kernel.LocalFree(ctypes.cast(sid, wintypes.HLOCAL))
 
 
-def _verify_windows_recovery_acl(path: Path) -> None:
-    sid = _current_owner_sid()
-    account = _windows_account_for_sid(sid)
+def _windows_recovery_acl_snapshot(path: Path, sid: str, account: str) -> dict[str, object]:
     from ctypes import wintypes
+
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     kernel.GetSystemDirectoryW.restype = wintypes.UINT
     buffer = ctypes.create_unicode_buffer(32768)
     length = kernel.GetSystemDirectoryW(buffer, len(buffer))
     if length == 0 or length >= len(buffer):
         raise OSError(ctypes.get_last_error(), "GetSystemDirectoryW failed")
-    result = subprocess.run([str(Path(buffer.value) / "icacls.exe"), str(path)],
-        capture_output=True, text=True, check=False, timeout=10)
-    if result.returncode != 0:
-        raise OSError(result.stderr or result.stdout or "icacls ACL query failed")
+    command = [str(Path(buffer.value) / "icacls.exe"), str(path)]
+    snapshot: dict[str, object] = {
+        "file_path": str(path),
+        "parent_directory": str(path.parent),
+        "process_user_sid": sid,
+        "resolved_account": account,
+        "icacls_command": command,
+    }
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+        snapshot.update({
+            "icacls_exit_code": result.returncode,
+            "icacls_stdout": result.stdout,
+            "icacls_stderr": result.stderr,
+        })
+    except (OSError, subprocess.SubprocessError) as error:
+        snapshot["icacls_error"] = str(error)
+
+    owner = ctypes.c_void_p()
+    dacl = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    sid_text = wintypes.LPWSTR()
+    sddl_text = wintypes.LPWSTR()
+    advapi.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel.LocalFree.restype = wintypes.HLOCAL
+    try:
+        status = advapi.GetNamedSecurityInfoW(
+            str(path), 1, 0x1 | 0x4, ctypes.byref(owner), None,
+            ctypes.byref(dacl), None, ctypes.byref(descriptor),
+        )
+        if status:
+            snapshot["security_descriptor_error"] = f"GetNamedSecurityInfoW returned {status}"
+        else:
+            if owner.value and advapi.ConvertSidToStringSidW(owner, ctypes.byref(sid_text)):
+                snapshot["actual_owner_sid"] = sid_text.value
+            sddl_length = wintypes.DWORD()
+            if descriptor.value and advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor, 1, 0x1 | 0x4, ctypes.byref(sddl_text), ctypes.byref(sddl_length),
+            ):
+                snapshot["actual_owner_and_dacl_sddl"] = sddl_text.value
+            else:
+                snapshot["security_descriptor_error"] = (
+                    f"ConvertSecurityDescriptorToStringSecurityDescriptorW failed: {ctypes.get_last_error()}"
+                )
+    finally:
+        if sid_text:
+            kernel.LocalFree(ctypes.cast(sid_text, wintypes.HLOCAL))
+        if sddl_text:
+            kernel.LocalFree(ctypes.cast(sddl_text, wintypes.HLOCAL))
+        if descriptor.value:
+            kernel.LocalFree(ctypes.cast(descriptor, wintypes.HLOCAL))
+    return snapshot
+
+
+def _verify_windows_recovery_acl(path: Path, *, before: dict[str, object] | None = None) -> None:
+    sid = _current_owner_sid()
+    if not sid:
+        raise OSError("current process user SID is unavailable for recovery-state ACL validation")
+    account = _windows_account_for_sid(sid)
+    snapshot = _windows_recovery_acl_snapshot(path, sid, account)
+    rejection_conditions: list[str] = []
+    if "icacls_exit_code" not in snapshot:
+        rejection_conditions.append("icacls_command_failed")
+    elif snapshot["icacls_exit_code"] != 0:
+        rejection_conditions.append("icacls_returned_nonzero")
+    output = snapshot.get("icacls_stdout", "")
     ace_lines = []
-    for output_line in result.stdout.splitlines():
+    for output_line in str(output).splitlines():
         line = output_line.strip()
         if line.casefold().startswith(str(path).casefold()):
             line = line[len(str(path)):].strip()
         if ":(" in line:
             ace_lines.append(line)
+    if not ace_lines:
+        rejection_conditions.append("no_acl_entries_parsed")
     principals = [line.split(":(", 1)[0].strip().casefold() for line in ace_lines]
-    if (not ace_lines or any(principal != account.casefold() for principal in principals)
-            or any("(F)" not in line.upper() for line in ace_lines)):
-        raise OSError("recovery state ACL grants access beyond the current owner SID")
+    unexpected_principals = [principal for principal in principals if principal != account.casefold()]
+    if unexpected_principals:
+        rejection_conditions.append("acl_principal_does_not_match_resolved_current_user_account")
+    non_full_control = [line for line in ace_lines if "(F)" not in line.upper()]
+    if non_full_control:
+        rejection_conditions.append("acl_entry_does_not_grant_full_control")
+    if rejection_conditions:
+        diagnostic = {
+            "rejection_conditions": rejection_conditions,
+            "unexpected_principals": unexpected_principals,
+            "non_full_control_entries": non_full_control,
+            "before_acl_change": before,
+            "after_acl_change": snapshot,
+        }
+        raise OSError(
+            "recovery state ACL grants access beyond the current owner SID; diagnostics="
+            + json.dumps(diagnostic, sort_keys=True, default=str)
+        )
 
 
 def _atomic_json(target: Path, data: dict[str, object]) -> None:
@@ -471,6 +564,10 @@ def _atomic_json(target: Path, data: dict[str, object]) -> None:
             # Apply a current-user-only DACL before the temporary file is published.
             try:
                 sid = _current_owner_sid()
+                if not sid:
+                    raise OSError("current process user SID is unavailable for recovery-state ACL setup")
+                account = _windows_account_for_sid(sid)
+                before = _windows_recovery_acl_snapshot(temporary, sid, account)
                 from ctypes import wintypes
                 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
                 kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
@@ -480,13 +577,43 @@ def _atomic_json(target: Path, data: dict[str, object]) -> None:
                 if length == 0 or length >= len(buffer):
                     raise OSError(ctypes.get_last_error(), "GetSystemDirectoryW failed")
                 icacls = Path(buffer.value) / "icacls.exe"
-                result = subprocess.run(
-                    [str(icacls), str(temporary), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
-                    capture_output=True, text=True, check=False, timeout=10,
-                )
+                change_command = [str(icacls), str(temporary), "/inheritance:r", "/grant:r", f"*{sid}:(F)"]
+                try:
+                    result = subprocess.run(
+                        change_command, capture_output=True, text=True, check=False, timeout=10,
+                    )
+                except (OSError, subprocess.SubprocessError) as error:
+                    after = _windows_recovery_acl_snapshot(temporary, sid, account)
+                    diagnostic = {
+                        "rejection_conditions": ["icacls_acl_modification_did_not_complete"],
+                        "change_command": change_command,
+                        "change_exit_code": getattr(error, "returncode", None),
+                        "change_stdout": getattr(error, "stdout", None) or getattr(error, "output", None),
+                        "change_stderr": getattr(error, "stderr", None),
+                        "change_error": str(error),
+                        "before_acl_change": before,
+                        "after_acl_change": after,
+                    }
+                    raise OSError("icacls ACL modification did not complete; diagnostics=" +
+                                  json.dumps(diagnostic, sort_keys=True, default=str)) from error
+                change_diagnostic = {
+                    "change_command": change_command,
+                    "change_exit_code": result.returncode,
+                    "change_stdout": result.stdout,
+                    "change_stderr": result.stderr,
+                }
+                before["acl_change"] = change_diagnostic
                 if result.returncode != 0:
-                    raise OSError(result.stderr or result.stdout or "icacls failed")
-                _verify_windows_recovery_acl(temporary)
+                    after = _windows_recovery_acl_snapshot(temporary, sid, account)
+                    diagnostic = {
+                        "rejection_conditions": ["icacls_acl_modification_returned_nonzero"],
+                        **change_diagnostic,
+                        "before_acl_change": before,
+                        "after_acl_change": after,
+                    }
+                    raise OSError("icacls ACL modification failed; diagnostics=" +
+                                  json.dumps(diagnostic, sort_keys=True, default=str))
+                _verify_windows_recovery_acl(temporary, before=before)
                 secured_fd = os.open(temporary, os.O_RDWR)
                 try:
                     os.fsync(secured_fd)

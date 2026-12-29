@@ -254,6 +254,8 @@ def _wait_for_ready(process: subprocess.Popen[bytes], response_handle: int,
     """Wait without blocking forever if a launched broker never completes startup."""
     from ctypes import wintypes
 
+    print(f"NATIVE_DIAGNOSTIC readiness_wait=started pid={process.pid} timeout_seconds={timeout_seconds}",
+          file=sys.stderr, flush=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.PeekNamedPipe.argtypes = [
         wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
@@ -277,10 +279,15 @@ def _wait_for_ready(process: subprocess.Popen[bytes], response_handle: int,
             if (not kernel32.ReadFile(wintypes.HANDLE(response_handle), ctypes.byref(ready), 1,
                                       ctypes.byref(read), None) or read.value != 1 or ready.value != 1):
                 raise OSError(ctypes.get_last_error(), "supervisor did not authenticate startup")
+            print(f"NATIVE_DIAGNOSTIC readiness=authenticated pid={process.pid}",
+                  file=sys.stderr, flush=True)
             return
         if process.poll() is not None:
+            print(f"NATIVE_DIAGNOSTIC readiness=process_exited pid={process.pid} exit_code={process.returncode}",
+                  file=sys.stderr, flush=True)
             raise BrokerUnavailable("supervisor exited before authenticating startup")
         if time.monotonic() >= deadline:
+            print(f"NATIVE_DIAGNOSTIC readiness=timeout pid={process.pid}", file=sys.stderr, flush=True)
             raise BrokerUnavailable("supervisor startup timed out")
         time.sleep(0.01)
 
@@ -530,6 +537,8 @@ def start_broker(install_root: Path, installation_id: str, data_dir: Path, lock_
         if canonical_data == local_app_data:
             raise BrokerUnavailable("supervisor data must use an application-specific user directory")
         executable, executable_digest = _stage_broker_executable(packaged_executable, canonical_data)
+        print(f"NATIVE_DIAGNOSTIC broker_stage=validated executable={executable} sha256={executable_digest} "
+              f"cwd={root} parent_pid={os.getpid()}", file=sys.stderr, flush=True)
         from ctypes import wintypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -546,13 +555,29 @@ def start_broker(install_root: Path, installation_id: str, data_dir: Path, lock_
         process: subprocess.Popen[bytes] | None = None
         if not kernel32.CreatePipe(ctypes.byref(request_read), ctypes.byref(request_write),
                                    ctypes.byref(security), 0):
-            raise OSError(ctypes.get_last_error(), "CreatePipe(request) failed")
+            error = ctypes.get_last_error()
+            print(f"NATIVE_DIAGNOSTIC request_pipe=create_failed win32_error={error}", file=sys.stderr, flush=True)
+            raise OSError(error, "CreatePipe(request) failed")
+        print("NATIVE_DIAGNOSTIC request_pipe=create_success", file=sys.stderr, flush=True)
         if not kernel32.CreatePipe(ctypes.byref(response_read), ctypes.byref(response_write),
                                    ctypes.byref(security), 0):
+            error = ctypes.get_last_error()
             kernel32.CloseHandle(request_read); kernel32.CloseHandle(request_write)
-            raise OSError(ctypes.get_last_error(), "CreatePipe(response) failed")
-        kernel32.SetHandleInformation(request_write, 1, 0)
-        kernel32.SetHandleInformation(response_read, 1, 0)
+            print(f"NATIVE_DIAGNOSTIC response_pipe=create_failed win32_error={error}", file=sys.stderr, flush=True)
+            raise OSError(error, "CreatePipe(response) failed")
+        print("NATIVE_DIAGNOSTIC response_pipe=create_success", file=sys.stderr, flush=True)
+        kernel32.SetHandleInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+        kernel32.SetHandleInformation.restype = wintypes.BOOL
+        if not kernel32.SetHandleInformation(request_write, 1, 0):
+            error = ctypes.get_last_error()
+            print(f"NATIVE_DIAGNOSTIC request_pipe_parent_noninheritable=failed win32_error={error}",
+                  file=sys.stderr, flush=True)
+            raise OSError(error, "SetHandleInformation(request parent) failed")
+        if not kernel32.SetHandleInformation(response_read, 1, 0):
+            error = ctypes.get_last_error()
+            print(f"NATIVE_DIAGNOSTIC response_pipe_parent_noninheritable=failed win32_error={error}",
+                  file=sys.stderr, flush=True)
+            raise OSError(error, "SetHandleInformation(response parent) failed")
         child_handles = [int(request_read.value), int(response_write.value)]
         for handle in child_handles:
             os.set_handle_inheritable(handle, True)
@@ -562,8 +587,12 @@ def start_broker(install_root: Path, installation_id: str, data_dir: Path, lock_
         command = [str(executable), "--broker", str(child_handles[0]), str(child_handles[1]),
                    str(root), str(os.getpid()), canonical_id, str(canonical_data),
                    str(packaged_executable), executable_digest, str(lock_path)]
+        print(f"NATIVE_DIAGNOSTIC process_start=attempt executable={executable} sha256={executable_digest} "
+              f"arguments={command[1:]} cwd={root} parent_pid={os.getpid()} "
+              f"restricted_inherited_handle_count={len(child_handles)}", file=sys.stderr, flush=True)
         process = subprocess.Popen(command, close_fds=True, startupinfo=startup,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), cwd=str(root))
+        print(f"NATIVE_DIAGNOSTIC process_start=success child_pid={process.pid}", file=sys.stderr, flush=True)
         kernel32.CloseHandle(request_read); request_read = wintypes.HANDLE()
         kernel32.CloseHandle(response_write); response_write = wintypes.HANDLE()
         for handle in child_handles:
@@ -573,13 +602,21 @@ def start_broker(install_root: Path, installation_id: str, data_dir: Path, lock_
         source = ctypes.create_string_buffer(token)
         if not kernel32.WriteFile(request_write, source, len(token), ctypes.byref(written), None) \
                 or written.value != len(token):
-            raise OSError(ctypes.get_last_error(), "supervisor broker bootstrap failed")
+            error = ctypes.get_last_error()
+            print(f"NATIVE_DIAGNOSTIC bootstrap_pipe_write=failed win32_error={error} bytes={written.value}",
+                  file=sys.stderr, flush=True)
+            raise OSError(error, "supervisor broker bootstrap failed")
+        print(f"NATIVE_DIAGNOSTIC bootstrap_pipe_write=success bytes={written.value}",
+              file=sys.stderr, flush=True)
         _wait_for_ready(process, int(response_read.value))
         result = SupervisorBroker(process, int(request_write.value), int(response_read.value),
                                 token, root, canonical_id, canonical_data, executable)
         request_write = wintypes.HANDLE(); response_read = wintypes.HANDLE()
         return result
     except (OSError, ValueError, RuntimeError) as error:
+        winerror = getattr(error, "winerror", None)
+        print(f"NATIVE_DIAGNOSTIC broker_start=failed exception={type(error).__name__} "
+              f"winerror={winerror} message={error}", file=sys.stderr, flush=True)
         try:
             if process is not None and process.poll() is None:
                 process.terminate()

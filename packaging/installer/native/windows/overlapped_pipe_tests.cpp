@@ -334,6 +334,15 @@ private:
     bool retained_ = false;
 };
 
+void log_win32_failure(const char* stage, DWORD error) {
+    char* message = nullptr;
+    const DWORD count = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+        FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0, reinterpret_cast<char*>(&message), 0, nullptr);
+    std::cerr << "NATIVE_DIAGNOSTIC stage=" << stage << " win32_error=" << error << " message=\""
+              << (count && message ? message : "message unavailable") << "\"\n";
+    if (message) LocalFree(message);
+}
+
 bool check(bool ok, const char* name) { std::cout << (ok ? "PASS " : "FAIL ") << name << "\n"; return ok; }
 
 bool write_fixture_bytes(HANDLE pipe, const unsigned char* bytes, DWORD count) {
@@ -359,10 +368,18 @@ bool connect_fixture_pipe(const std::wstring& name, HANDLE& server, HANDLE& clie
     server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
         1, 4096, 4096, 0, nullptr);
-    if (server == INVALID_HANDLE_VALUE) return false;
+    if (server == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        log_win32_failure("CreateNamedPipeW", error);
+        return false;
+    }
     client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                          client_flags, nullptr);
-    if (client == INVALID_HANDLE_VALUE) { CloseHandle(server); server = INVALID_HANDLE_VALUE; return false; }
+    if (client == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        log_win32_failure("CreateFileW_pipe_client", error);
+        CloseHandle(server); server = INVALID_HANDLE_VALUE; return false;
+    }
     const std::size_t retained_before = OwnedConnect::retained_count();
     auto connect = std::make_shared<OwnedConnect>(server);
     const HANDLE operation_pipe = connect->pipe_handle();
@@ -558,6 +575,8 @@ bool pending_read_completes_after_peer_process_termination() {
     startup.cb = sizeof(startup);
     if (!CreateProcessW(executable, &command[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                         &startup, &child)) {
+        const DWORD error = GetLastError();
+        log_win32_failure("peer_CreateProcessW", error);
         CloseHandle(gate); CloseHandle(server); return false;
     }
 
@@ -855,6 +874,8 @@ bool pending_read_reports_io_pending_and_completes() {
 int wmain(int argc, wchar_t* argv[]) {
     if (argc == 4 && std::wstring(argv[1]) == L"--peer-child")
         return peer_child_main(argv[2], argv[3]);
+    std::cout << std::unitbuf << "NATIVE_DIAGNOSTIC suite_start executable=overlapped_pipe_tests parent_pid="
+              << GetCurrentProcessId() << "\n";
     bool ok = check(immediate_overlapped_write_is_reported_exactly(), "immediate overlapped write result and byte count");
     ok &= check(pending_read_reports_io_pending_and_completes(), "ERROR_IO_PENDING read completes asynchronously");
     ok &= check(successful_overlapped_exchange(), "overlapped read/write completes");

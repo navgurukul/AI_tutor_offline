@@ -63,6 +63,90 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType Directory -Force build\auto-update-test-results | Out-Null
 
+      - name: Prepare native diagnostic runner
+        shell: pwsh
+        run: |
+          $runner = @'
+          param(
+            [Parameter(Mandatory = $true)][string]$Label,
+            [Parameter(Mandatory = $true)][string]$Executable,
+            [string[]]$Arguments = @(),
+            [Parameter(Mandatory = $true)][string]$Log
+          )
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force (Split-Path -Parent $Log) | Out-Null
+          Set-Content -LiteralPath $Log -Value "Native diagnostic: $Label" -Encoding utf8
+          function Record([string]$Value) {
+            Add-Content -LiteralPath $Log -Value $Value -Encoding utf8
+            Write-Host $Value
+          }
+          $exePath = [System.IO.Path]::GetFullPath($Executable)
+          $cwd = (Get-Location).Path
+          $parentPid = $PID
+          Record "label=$Label"
+          Record "executable=$exePath"
+          Record "arguments=$($Arguments -join ' | ')"
+          Record "working_directory=$cwd"
+          Record "parent_pid=$parentPid"
+          try {
+            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Executable not found: $exePath" }
+            $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            Record "sha256=$hash"
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $exePath
+            $start.WorkingDirectory = $cwd
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($argument in $Arguments) { [void]$start.ArgumentList.Add($argument) }
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo = $start
+            try { $started = $process.Start() }
+            catch {
+              $nativeError = if ($_.Exception -is [System.ComponentModel.Win32Exception]) { $_.Exception.NativeErrorCode } else { $null }
+              Record "process_creation=failed win32_error=$nativeError hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
+              $blocked = $_.Exception.Message -like '*Application Control policy has blocked this file*'
+              $status = if ($blocked) { 'blocked' } else { 'failed' }
+              "runtime=$status" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              if ($blocked) {
+                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "$Label runtime: blocked by Windows Application Control (not executed). Executable: $exePath. Win32 error: $nativeError."
+                exit 0
+              }
+              exit 1
+            }
+            if (-not $started) {
+              Record 'process_creation=failed Start() returned false'
+              'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 1
+            }
+            Record "process_creation=success child_pid=$($process.Id)"
+            $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+            $stderrTask = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            $stdout = $stdoutTask.GetAwaiter().GetResult()
+            $stderr = $stderrTask.GetAwaiter().GetResult()
+            Record "child_exit_code=$($process.ExitCode)"
+            Record '----- stdout begin -----'
+            if ($stdout.Length) { Record $stdout.TrimEnd() } else { Record '<empty>' }
+            Record '----- stdout end -----'
+            Record '----- stderr begin -----'
+            if ($stderr.Length) { Record $stderr.TrimEnd() } else { Record '<empty>' }
+            Record '----- stderr end -----'
+            if ($process.ExitCode -eq 0) {
+              'runtime=passed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 0
+            }
+            'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit $process.ExitCode
+          } catch {
+            Record "runner_failure hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
+            'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 1
+          }
+          '@
+          Set-Content -LiteralPath build\auto-update-test-results\run-native-diagnostic.ps1 -Value $runner -Encoding utf8
+
       - name: Build native supervisor and test targets
         id: native-build
         shell: pwsh
@@ -98,48 +182,24 @@ jobs:
         shell: pwsh
         run: |
           $log = "build\auto-update-test-results\native-supervisor.log"
-          Start-Transcript -Path $log -Force
-          try {
-            try {
-              & build\native-test\aitutor_supervisor_tests.exe --run-native-tests packaging\installer\tests\fixtures
-              if ($LASTEXITCODE -ne 0) { throw "Native supervisor tests failed: $LASTEXITCODE" }
-              "runtime=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            } catch {
-              $blockedExecutable = (Resolve-Path "build\native-test\aitutor_supervisor_tests.exe").Path
-              $nativeError = $_.Exception.NativeErrorCode
-              if (-not $nativeError -and $_.Exception.InnerException) { $nativeError = $_.Exception.InnerException.NativeErrorCode }
-              $nativeErrorText = if ($nativeError) { "Windows error $nativeError (0x{0:X8})" -f [uint32]$nativeError } else { "Windows error code unavailable; HRESULT $($_.Exception.HResult)" }
-              if ($_.Exception.Message -like "*Application Control policy has blocked this file*") {
-                Write-Host "::notice title=Native supervisor runtime blocked::$blockedExecutable was blocked by Windows Application Control ($nativeErrorText). Compilation succeeded; runtime tests did not execute."
-                "runtime=blocked" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Native supervisor runtime: blocked. Executable: $blockedExecutable. $nativeErrorText. Compilation succeeded; runtime tests did not execute."
-              } else { throw }
-            }
-          } finally { Stop-Transcript }
+          & pwsh -NoProfile -File build\auto-update-test-results\run-native-diagnostic.ps1 `
+            -Label "native supervisor regression and transaction tests" `
+            -Executable build\native-test\aitutor_supervisor_tests.exe `
+            -Arguments @("--run-native-tests", "packaging\installer\tests\fixtures") `
+            -Log $log
+          if ($LASTEXITCODE -ne 0) { throw "Native supervisor tests failed: $LASTEXITCODE" }
 
       - name: Run native overlapped pipe tests
         id: native-pipes
+        if: always() && steps.native-build.outcome == 'success'
         shell: pwsh
         run: |
           $log = "build\auto-update-test-results\overlapped-pipe.log"
-          Start-Transcript -Path $log -Force
-          try {
-            try {
-              & build\native-test\aitutor_overlapped_pipe_tests.exe
-              if ($LASTEXITCODE -ne 0) { throw "Overlapped pipe tests failed: $LASTEXITCODE" }
-              "runtime=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            } catch {
-              $blockedExecutable = (Resolve-Path "build\native-test\aitutor_overlapped_pipe_tests.exe").Path
-              $nativeError = $_.Exception.NativeErrorCode
-              if (-not $nativeError -and $_.Exception.InnerException) { $nativeError = $_.Exception.InnerException.NativeErrorCode }
-              $nativeErrorText = if ($nativeError) { "Windows error $nativeError (0x{0:X8})" -f [uint32]$nativeError } else { "Windows error code unavailable; HRESULT $($_.Exception.HResult)" }
-              if ($_.Exception.Message -like "*Application Control policy has blocked this file*") {
-                Write-Host "::notice title=Overlapped pipe runtime blocked::$blockedExecutable was blocked by Windows Application Control ($nativeErrorText). Compilation succeeded; runtime tests did not execute."
-                "runtime=blocked" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Overlapped pipe runtime: blocked. Executable: $blockedExecutable. $nativeErrorText. Compilation succeeded; runtime tests did not execute."
-              } else { throw }
-            }
-          } finally { Stop-Transcript }
+          & pwsh -NoProfile -File build\auto-update-test-results\run-native-diagnostic.ps1 `
+            -Label "native overlapped pipe tests" `
+            -Executable build\native-test\aitutor_overlapped_pipe_tests.exe `
+            -Log $log
+          if ($LASTEXITCODE -ne 0) { throw "Overlapped pipe tests failed: $LASTEXITCODE" }
 
       - name: Run local signed HTTPS update-feed integration tests
         if: always()

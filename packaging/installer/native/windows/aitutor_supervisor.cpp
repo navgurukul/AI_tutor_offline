@@ -110,6 +110,23 @@ struct SupervisionResult {
     DWORD error = ERROR_SUCCESS;
 };
 
+std::wstring format_win32_error(DWORD error) {
+    wchar_t* message = nullptr;
+    const DWORD count = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+        FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0, reinterpret_cast<wchar_t*>(&message), 0, nullptr);
+    std::wstring result = count && message ? std::wstring(message, count) : L"message unavailable";
+    if (message) LocalFree(message);
+    while (!result.empty() && (result.back() == L'\r' || result.back() == L'\n' || result.back() == L' '))
+        result.pop_back();
+    return result;
+}
+
+void log_win32_failure(const wchar_t* stage, DWORD error) {
+    std::wcerr << L"NATIVE_DIAGNOSTIC stage=" << stage << L" win32_error=" << error
+               << L" (0x" << std::hex << error << std::dec << L") message=\""
+               << format_win32_error(error) << L"\"\n";
+}
+
 std::wstring quote_arg(const std::wstring& input) {
     std::wstring output = L"\"";
     unsigned slashes = 0;
@@ -144,19 +161,28 @@ SupervisionResult supervise_process(const std::wstring& executable,
                                     DWORD timeout_ms,
                                     bool terminate_on_timeout) {
     SupervisionResult result;
+    std::wstring command = quote_arg(executable);
+    if (!arguments.empty()) command += L" " + arguments;
+    wchar_t working_directory[32768]{};
+    const DWORD cwd_length = GetCurrentDirectoryW(static_cast<DWORD>(std::size(working_directory)), working_directory);
+    std::wcerr << L"NATIVE_DIAGNOSTIC supervise executable=\"" << executable
+               << L"\" arguments=\"" << arguments << L"\" cwd=\""
+               << (cwd_length && cwd_length < std::size(working_directory) ? working_directory : L"<unavailable>")
+               << L"\" parent_pid=" << GetCurrentProcessId() << L"\n";
     UniqueHandle job(CreateJobObjectW(nullptr, nullptr));
-    if (!job) { result.error = GetLastError(); return result; }
+    if (!job) { result.error = GetLastError(); log_win32_failure(L"CreateJobObjectW", result.error); return result; }
+    std::wcerr << L"NATIVE_DIAGNOSTIC job_create=success\n";
 
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation,
                                  &limits, sizeof(limits))) {
         result.error = GetLastError();
+        log_win32_failure(L"SetInformationJobObject", result.error);
         return result;
     }
+    std::wcerr << L"NATIVE_DIAGNOSTIC job_kill_on_close=success\n";
 
-    std::wstring command = quote_arg(executable);
-    if (!arguments.empty()) command += L" " + arguments;
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -164,20 +190,25 @@ SupervisionResult supervise_process(const std::wstring& executable,
                         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
                         nullptr, nullptr, &startup, &process)) {
         result.error = GetLastError();
+        log_win32_failure(L"CreateProcessW", result.error);
         return result;
     }
     UniqueHandle process_handle(process.hProcess);
     UniqueHandle thread_handle(process.hThread);
     result.created = true;
+    std::wcerr << L"NATIVE_DIAGNOSTIC process_create=success child_pid=" << process.dwProcessId << L"\n";
     if (!AssignProcessToJobObject(job.get(), process_handle.get())) {
         result.error = GetLastError();
+        log_win32_failure(L"AssignProcessToJobObject", result.error);
         TerminateProcess(process_handle.get(), ERROR_ACCESS_DENIED);
         WaitForSingleObject(process_handle.get(), 5000);
         return result;
     }
     result.assigned = true;
+    std::wcerr << L"NATIVE_DIAGNOSTIC process_job_assignment=success\n";
     if (ResumeThread(thread_handle.get()) == static_cast<DWORD>(-1)) {
         result.error = GetLastError();
+        log_win32_failure(L"ResumeThread", result.error);
         TerminateJobObject(job.get(), ERROR_PROCESS_ABORTED);
         WaitForSingleObject(process_handle.get(), 5000);
         DWORD active = 1;
@@ -186,6 +217,7 @@ SupervisionResult supervise_process(const std::wstring& executable,
         return result;
     }
     result.resumed = true;
+    std::wcerr << L"NATIVE_DIAGNOSTIC process_resume=success\n";
 
     const auto started = std::chrono::steady_clock::now();
     bool process_exited = false;
@@ -193,13 +225,20 @@ SupervisionResult supervise_process(const std::wstring& executable,
         DWORD active = 0;
         if (!query_active(job.get(), &active)) {
             result.error = GetLastError();
+            log_win32_failure(L"QueryInformationJobObject", result.error);
             break;
         }
         if (active > result.peak_active) result.peak_active = active;
         if (WaitForSingleObject(process_handle.get(), 0) == WAIT_OBJECT_0) process_exited = true;
         if (process_exited && active == 0) {
             result.zero_active_confirmed = true;
-            GetExitCodeProcess(process_handle.get(), &result.exit_code);
+            if (!GetExitCodeProcess(process_handle.get(), &result.exit_code)) {
+                result.error = GetLastError();
+                log_win32_failure(L"GetExitCodeProcess", result.error);
+                return result;
+            }
+            std::wcerr << L"NATIVE_DIAGNOSTIC process_exit_code=" << result.exit_code
+                       << L" active_processes=0\n";
             return result;
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -214,14 +253,17 @@ SupervisionResult supervise_process(const std::wstring& executable,
     if (terminate_on_timeout) {
         if (!TerminateJobObject(job.get(), ERROR_TIMEOUT)) {
             result.error = GetLastError();
+            log_win32_failure(L"TerminateJobObject", result.error);
         } else {
             result.terminated = true;
+            std::wcerr << L"NATIVE_DIAGNOSTIC job_termination=success reason=timeout\n";
         }
         const auto termination_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         do {
             DWORD active = 1;
             if (!query_active(job.get(), &active)) {
                 result.error = GetLastError();
+                log_win32_failure(L"QueryInformationJobObject_after_termination", result.error);
                 break;
             }
             if (active == 0) {
@@ -231,7 +273,13 @@ SupervisionResult supervise_process(const std::wstring& executable,
             Sleep(25);
         } while (std::chrono::steady_clock::now() < termination_deadline);
         WaitForSingleObject(process_handle.get(), 5000);
-        GetExitCodeProcess(process_handle.get(), &result.exit_code);
+        if (!GetExitCodeProcess(process_handle.get(), &result.exit_code)) {
+            result.error = GetLastError();
+            log_win32_failure(L"GetExitCodeProcess_after_termination", result.error);
+        } else {
+            std::wcerr << L"NATIVE_DIAGNOSTIC process_exit_code=" << result.exit_code
+                       << L" after_termination=1\n";
+        }
     }
     return result;
 }
@@ -1531,8 +1579,12 @@ std::vector<unsigned char> read_bytes(const std::filesystem::path& path) {
 int run_native_tests(const std::filesystem::path& fixture_dir) {
     // Keep native CI diagnostics visible even when a Windows API failure aborts the process.
     std::wcout << std::unitbuf;
+    std::wcerr << std::unitbuf;
     const std::wstring self = module_path();
     if (self.empty()) return 10;
+    std::wcerr << L"NATIVE_DIAGNOSTIC suite_start executable=\"" << self
+               << L"\" fixture_dir=\"" << fixture_dir.native()
+               << L"\" parent_pid=" << GetCurrentProcessId() << L"\n";
     bool ok = true;
 
     STARTUPINFOW child_startup{};
@@ -1542,6 +1594,13 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
     bool health_client_failure_stopped = CreateProcessW(self.c_str(), health_client_failure_command.data(),
         nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &child_startup,
         &health_client_failure_child) != 0;
+    if (!health_client_failure_stopped) {
+        const DWORD error = GetLastError();
+        log_win32_failure(L"health_client_failure_CreateProcessW", error);
+    } else {
+        std::wcerr << L"NATIVE_DIAGNOSTIC health_client_failure_child_pid="
+                   << health_client_failure_child.dwProcessId << L"\n";
+    }
     if (health_client_failure_stopped) {
         CloseHandle(health_client_failure_child.hThread);
         health_client_failure_stopped = stop_launched_child(health_client_failure_child.hProcess,
@@ -1779,24 +1838,59 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
     PROCESS_INFORMATION broker{};
     const bool broker_created = CreateProcessW(self.c_str(), broker_command.data(), nullptr, nullptr,
         FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &broker_start, &broker) != FALSE;
+    if (!broker_created) {
+        const DWORD error = GetLastError();
+        log_win32_failure(L"broker_ordering_CreateProcessW", error);
+    } else {
+        std::wcerr << L"NATIVE_DIAGNOSTIC broker_ordering_child_pid=" << broker.dwProcessId << L"\n";
+    }
     bool survives_launcher_job = false;
     if (broker_created) {
         UniqueHandle broker_process(broker.hProcess), broker_thread(broker.hThread);
         UniqueHandle launcher_job(CreateJobObjectW(nullptr, nullptr));
+        if (!launcher_job) {
+            const DWORD error = GetLastError();
+            log_win32_failure(L"launcher_ordering_CreateJobObjectW", error);
+        }
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        const bool job_ok = launcher_job && SetInformationJobObject(launcher_job.get(),
-            JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+        bool job_ok = false;
+        if (launcher_job) {
+            job_ok = SetInformationJobObject(launcher_job.get(), JobObjectExtendedLimitInformation,
+                &limits, sizeof(limits)) != FALSE;
+            if (!job_ok) {
+                const DWORD error = GetLastError();
+                log_win32_failure(L"launcher_ordering_SetInformationJobObject", error);
+            }
+        }
+        if (job_ok) std::wcerr << L"NATIVE_DIAGNOSTIC launcher_ordering_job_configuration=success\n";
         std::wstring launcher_command = quote_arg(self) + L" --test-child sleep 10000";
         PROCESS_INFORMATION launcher{};
-        bool launcher_ok = job_ok && CreateProcessW(self.c_str(), launcher_command.data(), nullptr,
-            nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr,
-            &broker_start, &launcher) != FALSE;
+        bool launcher_ok = false;
+        if (job_ok) {
+            launcher_ok = CreateProcessW(self.c_str(), launcher_command.data(), nullptr,
+                nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr,
+                &broker_start, &launcher) != FALSE;
+            if (!launcher_ok) {
+                const DWORD error = GetLastError();
+                log_win32_failure(L"launcher_ordering_CreateProcessW", error);
+            } else {
+                std::wcerr << L"NATIVE_DIAGNOSTIC launcher_ordering_child_pid=" << launcher.dwProcessId << L"\n";
+            }
+        }
         if (launcher_ok) {
             UniqueHandle launcher_process(launcher.hProcess), launcher_thread(launcher.hThread);
             launcher_ok = AssignProcessToJobObject(launcher_job.get(), launcher_process.get()) != FALSE;
+            if (!launcher_ok) {
+                const DWORD error = GetLastError();
+                log_win32_failure(L"launcher_ordering_AssignProcessToJobObject", error);
+            }
             if (launcher_ok) {
                 launcher_ok = ResumeThread(launcher_thread.get()) != static_cast<DWORD>(-1);
+                if (!launcher_ok) {
+                    const DWORD error = GetLastError();
+                    log_win32_failure(L"launcher_ordering_ResumeThread", error);
+                }
             }
             launcher_job.reset();
             if (!launcher_ok) TerminateProcess(launcher_process.get(), ERROR_PROCESS_ABORTED);
@@ -1831,9 +1925,19 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     UniqueHandle unrelated(CreateEventW(&inheritable, TRUE, FALSE, nullptr));
     bool handle_isolation = false;
-    if (unrelated && CreatePipe(&pipe_read, &pipe_write, &inheritable, 0)) {
+    const BOOL pipe_created = unrelated ? CreatePipe(&pipe_read, &pipe_write, &inheritable, 0) : FALSE;
+    if (unrelated && !pipe_created) {
+        const DWORD error = GetLastError();
+        log_win32_failure(L"restricted_handle_CreatePipe", error);
+    }
+    if (unrelated && pipe_created) {
         UniqueHandle read_handle(pipe_read), write_handle(pipe_write);
-        SetHandleInformation(write_handle.get(), HANDLE_FLAG_INHERIT, 0);
+        if (!SetHandleInformation(write_handle.get(), HANDLE_FLAG_INHERIT, 0)) {
+            const DWORD error = GetLastError();
+            log_win32_failure(L"restricted_handle_SetHandleInformation", error);
+        } else {
+            std::wcerr << L"NATIVE_DIAGNOSTIC restricted_handle_parent_write_noninheritable=success\n";
+        }
         SIZE_T attribute_size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
         std::vector<unsigned char> attribute_storage(attribute_size);
@@ -1842,6 +1946,12 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
             HANDLE allowed[] = {read_handle.get()};
             const bool attribute_ok = UpdateProcThreadAttribute(attributes, 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, allowed, sizeof(allowed), nullptr, nullptr) != FALSE;
+            if (!attribute_ok) {
+                const DWORD error = GetLastError();
+                log_win32_failure(L"UpdateProcThreadAttribute_handle_list", error);
+            } else {
+                std::wcerr << L"NATIVE_DIAGNOSTIC restricted_handle_allowlist_count=1\n";
+            }
             STARTUPINFOEXW startup_ex{}; startup_ex.StartupInfo.cb = sizeof(startup_ex);
             startup_ex.lpAttributeList = attributes;
             PROCESS_INFORMATION child{};
@@ -1851,10 +1961,14 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
             if (attribute_ok && CreateProcessW(self.c_str(), handles_command.data(), nullptr, nullptr,
                 TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr,
                 &startup_ex.StartupInfo, &child)) {
+                std::wcerr << L"NATIVE_DIAGNOSTIC restricted_handle_child_pid=" << child.dwProcessId << L"\n";
                 UniqueHandle child_process(child.hProcess), child_thread(child.hThread);
                 handle_isolation = WaitForSingleObject(child_process.get(), 3000) == WAIT_OBJECT_0;
                 DWORD code = STILL_ACTIVE;
                 handle_isolation = handle_isolation && GetExitCodeProcess(child_process.get(), &code) && code == 0;
+            } else if (attribute_ok) {
+                const DWORD error = GetLastError();
+                log_win32_failure(L"restricted_handle_CreateProcessW", error);
             }
             DeleteProcThreadAttributeList(attributes);
         }

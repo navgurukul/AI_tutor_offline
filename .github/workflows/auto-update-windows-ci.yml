@@ -1,0 +1,243 @@
+name: Windows auto-update feature validation
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - ".github/workflows/auto-update-windows-ci.yml"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "backend/src/ai_tutor/api/routes/v2/updates.py"
+      - "backend/tests/test_update_preferences.py"
+      - "frontend/pnpm-lock.yaml"
+      - "frontend/package.json"
+      - "frontend/src/api/endpoints/updates.ts"
+      - "frontend/src/features/profiles/pages/ProfileSettingsPage*"
+      - "packaging/installer/launcher/**"
+      - "packaging/installer/native/**"
+      - "packaging/installer/tests/**"
+  push:
+    branches: [feature/ai-tutor-auto-update]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-update-windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-auto-update:
+    name: Windows updater lifecycle checks
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Prepare isolated test results
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force build\auto-update-test-results | Out-Null
+
+      - name: Build native supervisor and test targets
+        id: native-build
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\native-build.log"
+          Start-Transcript -Path $log -Force
+          try {
+            packaging\installer\native\windows\build.ps1 -OutputPath build\native-production\aitutor_supervisor.exe
+            if ($LASTEXITCODE -ne 0) { throw "Production supervisor compilation failed: $LASTEXITCODE" }
+            packaging\installer\native\windows\build.ps1 -OutputPath build\native-test\aitutor_supervisor_tests.exe -TestBuild
+            if ($LASTEXITCODE -ne 0) { throw "Native test target compilation failed: $LASTEXITCODE" }
+            foreach ($path in @(
+              "build\native-production\aitutor_supervisor.exe",
+              "build\native-test\aitutor_supervisor_tests.exe",
+              "build\native-test\aitutor_overlapped_pipe_tests.exe"
+            )) {
+              if (-not (Test-Path $path -PathType Leaf)) { throw "Expected native target missing: $path" }
+            }
+          } finally { Stop-Transcript }
+
+      - name: Validate test-only signed release fixtures
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\signed-fixture.log"
+          Start-Transcript -Path $log -Force
+          try {
+            python packaging\installer\tests\generate_native_release_package_fixture.py
+            if ($LASTEXITCODE -ne 0) { throw "Test-only release fixture validation failed: $LASTEXITCODE" }
+          } finally { Stop-Transcript }
+
+      - name: Run native supervisor regression and transaction tests
+        id: native-supervisor
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\native-supervisor.log"
+          Start-Transcript -Path $log -Force
+          try {
+            try {
+              & build\native-test\aitutor_supervisor_tests.exe --run-native-tests packaging\installer\tests\fixtures
+              if ($LASTEXITCODE -ne 0) { throw "Native supervisor tests failed: $LASTEXITCODE" }
+              "runtime=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            } catch {
+              $blockedExecutable = (Resolve-Path "build\native-test\aitutor_supervisor_tests.exe").Path
+              $nativeError = $_.Exception.NativeErrorCode
+              if (-not $nativeError -and $_.Exception.InnerException) { $nativeError = $_.Exception.InnerException.NativeErrorCode }
+              $nativeErrorText = if ($nativeError) { "Windows error $nativeError (0x{0:X8})" -f [uint32]$nativeError } else { "Windows error code unavailable; HRESULT $($_.Exception.HResult)" }
+              if ($_.Exception.Message -like "*Application Control policy has blocked this file*") {
+                Write-Host "::notice title=Native supervisor runtime blocked::$blockedExecutable was blocked by Windows Application Control ($nativeErrorText). Compilation succeeded; runtime tests did not execute."
+                "runtime=blocked" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Native supervisor runtime: blocked. Executable: $blockedExecutable. $nativeErrorText. Compilation succeeded; runtime tests did not execute."
+              } else { throw }
+            }
+          } finally { Stop-Transcript }
+
+      - name: Run native overlapped pipe tests
+        id: native-pipes
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\overlapped-pipe.log"
+          Start-Transcript -Path $log -Force
+          try {
+            try {
+              & build\native-test\aitutor_overlapped_pipe_tests.exe
+              if ($LASTEXITCODE -ne 0) { throw "Overlapped pipe tests failed: $LASTEXITCODE" }
+              "runtime=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            } catch {
+              $blockedExecutable = (Resolve-Path "build\native-test\aitutor_overlapped_pipe_tests.exe").Path
+              $nativeError = $_.Exception.NativeErrorCode
+              if (-not $nativeError -and $_.Exception.InnerException) { $nativeError = $_.Exception.InnerException.NativeErrorCode }
+              $nativeErrorText = if ($nativeError) { "Windows error $nativeError (0x{0:X8})" -f [uint32]$nativeError } else { "Windows error code unavailable; HRESULT $($_.Exception.HResult)" }
+              if ($_.Exception.Message -like "*Application Control policy has blocked this file*") {
+                Write-Host "::notice title=Overlapped pipe runtime blocked::$blockedExecutable was blocked by Windows Application Control ($nativeErrorText). Compilation succeeded; runtime tests did not execute."
+                "runtime=blocked" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Overlapped pipe runtime: blocked. Executable: $blockedExecutable. $nativeErrorText. Compilation succeeded; runtime tests did not execute."
+              } else { throw }
+            }
+          } finally { Stop-Transcript }
+
+      - name: Run local signed HTTPS update-feed integration tests
+        if: always()
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\local-update-feed.log"
+          Start-Transcript -Path $log -Force
+          try {
+            uv run --project backend --frozen python -m pytest packaging/installer/tests/test_aitutor_local_update_feed.py -q `
+              --basetemp build/auto-update-test-results/local-feed-temp `
+              --junitxml build/auto-update-test-results/local-update-feed.xml
+            if ($LASTEXITCODE -ne 0) { throw "Local update-feed integration tests failed: $LASTEXITCODE" }
+          } finally { Stop-Transcript }
+
+      - name: Run installer and updater Python tests
+        if: always()
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\installer-python.log"
+          Start-Transcript -Path $log -Force
+          try {
+            uv run --project backend --frozen python -m pytest packaging/installer/tests -q `
+              --junitxml build/auto-update-test-results/installer-python.xml
+            if ($LASTEXITCODE -ne 0) { throw "Installer Python tests failed: $LASTEXITCODE" }
+          } finally { Stop-Transcript }
+
+      - name: Run update preference backend tests
+        if: always()
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\backend-update-preferences.log"
+          Start-Transcript -Path $log -Force
+          try {
+            uv run --project backend --frozen python -m pytest backend/tests/test_update_preferences.py -q `
+              --junitxml build/auto-update-test-results/backend-update-preferences.xml
+            if ($LASTEXITCODE -ne 0) { throw "Update preference backend tests failed: $LASTEXITCODE" }
+          } finally { Stop-Transcript }
+
+      - name: Run Profile Settings frontend tests
+        if: always()
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\frontend-profile-settings.log"
+          Start-Transcript -Path $log -Force
+          try {
+            pnpm --dir frontend install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { throw "Frontend dependency install failed: $LASTEXITCODE" }
+            pnpm --dir frontend test -- src/features/profiles/pages/ProfileSettingsPage.test.tsx
+            if ($LASTEXITCODE -ne 0) { throw "Profile Settings frontend tests failed: $LASTEXITCODE" }
+          } finally { Stop-Transcript }
+
+      - name: Run native supervisor broker integration tests
+        id: native-broker
+        if: steps.native-supervisor.outputs.runtime == 'passed' && steps.native-pipes.outputs.runtime == 'passed'
+        shell: pwsh
+        run: |
+          $log = "build\auto-update-test-results\native-broker-python.log"
+          Start-Transcript -Path $log -Force
+          try {
+            $env:AITUTOR_TEST_SUPERVISOR_EXE = (Resolve-Path "build\native-test\aitutor_supervisor_tests.exe").Path
+            uv run --project backend --frozen python -m pytest packaging/installer/tests/test_aitutor_supervisor_broker_windows.py -q --junitxml build/auto-update-test-results/native-broker-python.xml
+            if ($LASTEXITCODE -ne 0) { throw "Native supervisor broker integration tests failed: $LASTEXITCODE" }
+            "runtime=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } finally { Stop-Transcript }
+
+      - name: Summarize native validation status
+        if: always()
+        shell: pwsh
+        env:
+          NATIVE_BUILD_OUTCOME: ${{ steps.native-build.outcome }}
+          NATIVE_SUPERVISOR_OUTCOME: ${{ steps.native-supervisor.outcome }}
+          NATIVE_SUPERVISOR_RUNTIME: ${{ steps.native-supervisor.outputs.runtime }}
+          NATIVE_PIPES_OUTCOME: ${{ steps.native-pipes.outcome }}
+          NATIVE_PIPES_RUNTIME: ${{ steps.native-pipes.outputs.runtime }}
+          NATIVE_BROKER_OUTCOME: ${{ steps.native-broker.outcome }}
+          NATIVE_BROKER_RUNTIME: ${{ steps.native-broker.outputs.runtime }}
+        run: |
+          function RuntimeStatus($outcome, $runtime) {
+            if ($runtime -eq "passed") { return "passed (executed)" }
+            if ($runtime -eq "blocked") { return "blocked by Windows Application Control (not executed)" }
+            if ($outcome -eq "failure") { return "failed" }
+            if ($outcome -eq "skipped") { return "skipped (runtime prerequisite unavailable)" }
+            return "not reported"
+          }
+          $lines = @(
+            "Native build: $env:NATIVE_BUILD_OUTCOME (compile only)",
+            "Native supervisor runtime: $(RuntimeStatus $env:NATIVE_SUPERVISOR_OUTCOME $env:NATIVE_SUPERVISOR_RUNTIME)",
+            "Native overlapped pipe runtime: $(RuntimeStatus $env:NATIVE_PIPES_OUTCOME $env:NATIVE_PIPES_RUNTIME)",
+            "Native broker Python integration: $(RuntimeStatus $env:NATIVE_BROKER_OUTCOME $env:NATIVE_BROKER_RUNTIME)"
+          )
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines
+          $lines | ForEach-Object { Write-Host $_ }
+
+      - name: Upload test logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-auto-update-test-results-${{ github.run_id }}
+          path: build/auto-update-test-results/
+          if-no-files-found: warn
+          retention-days: 14

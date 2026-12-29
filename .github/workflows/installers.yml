@@ -28,6 +28,8 @@ on:
       - ".github/workflows/installers.yml"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
+      - "backend/tools/payload/**"
+      - "packaging/installer/AITutor.iss"
       - "packaging/installer/launcher/**"
       - "packaging/installer/native/**"
       - "packaging/installer/tests/**"
@@ -61,10 +63,6 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - uses: lukka/run-vcpkg@v11
-        with:
-          runVcpkgInstall: false
-          vcpkgDirectory: ${{ runner.temp }}/vcpkg
       - name: Build native supervisor test target and overlapped fixture
         shell: pwsh
         run: |
@@ -250,6 +248,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       # The downloads that resume a model download on a laptop, on Windows, where they run.
       - name: Test the first-start model download
         run: uv run --project backend --frozen pytest packaging/installer/tests -q
@@ -265,7 +267,7 @@ jobs:
       - name: Build the payload
         env:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
-        run: python backend/tools/payload/build_payload.py --out build/payload
+        run: python backend/tools/payload/build_payload.py --variant online --channel all --out build/payload
 
       # Saved before the compile, so a failing compile keeps the 1.5 GB of downloads.
       - uses: actions/cache/save@v4
@@ -297,6 +299,7 @@ jobs:
         # Ollama only.
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          AITUTOR_UPDATE_URL: ${{ vars.AITUTOR_UPDATE_URL }}
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
           $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
@@ -307,7 +310,8 @@ jobs:
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant",
-              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
+              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY",
+              "/DUpdateEndpoint=$env:AITUTOR_UPDATE_URL")
             if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
@@ -390,7 +394,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           AITUTOR_PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
-        run: python backend/tools/payload/build_payload.py --target ${{ matrix.target }} --out build/payload
+        run: python backend/tools/payload/build_payload.py --target ${{ matrix.target }} --variant standard --channel all --out build/payload
 
       - uses: actions/cache/save@v4
         if: steps.payload-cache.outputs.cache-hit != 'true'

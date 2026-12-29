@@ -26,7 +26,7 @@
 
 namespace {
 using Json = nlohmann::json;
-#if defined(AITUTOR_TEST_BUILD)
+#if defined(AITUTOR_TEST_BUILD) || defined(AITUTOR_RELEASE_TRUST_CONFIGURED)
 constexpr std::size_t kMaxDocumentBytes = 2 * 1024 * 1024;
 constexpr std::uint64_t kMaxPackageBytes = 8ull * 1024 * 1024 * 1024;
 constexpr char kEnvelopeDomain[] = "AI-TUTOR-RELEASE-ENVELOPE\0v2\0";
@@ -46,7 +46,7 @@ int refuse(int status, const char* reason, char* release_id, std::size_t release
     return status;
 }
 
-#if defined(AITUTOR_TEST_BUILD)
+#if defined(AITUTOR_TEST_BUILD) || defined(AITUTOR_RELEASE_TRUST_CONFIGURED)
 std::string digest_hex(const std::array<unsigned char, crypto_hash_sha256_BYTES>& digest) {
     static constexpr char hex[] = "0123456789abcdef";
     std::string result;
@@ -77,7 +77,7 @@ constexpr TestKey kTestKeys[] = {
 };
 #endif
 
-#if defined(AITUTOR_TEST_BUILD)
+#if defined(AITUTOR_TEST_BUILD) || defined(AITUTOR_RELEASE_TRUST_CONFIGURED)
 bool package_path_is_safe(const std::filesystem::path& path) {
 #if defined(_WIN32)
     std::filesystem::path current = path.root_path();
@@ -175,7 +175,7 @@ extern "C" int aitutor_authorize_release_v2(
     char* reason_out, std::size_t reason_capacity) {
     copy_text(release_id_out, release_id_capacity, "");
     copy_text(reason_out, reason_capacity, "authorization_refused");
-#if !defined(AITUTOR_TEST_BUILD)
+#if !defined(AITUTOR_TEST_BUILD) && !defined(AITUTOR_RELEASE_TRUST_CONFIGURED)
     (void)document; (void)document_size; (void)package_path; (void)expected_platform;
     (void)expected_architecture; (void)expected_variant; (void)expected_channel;
     return refuse(AITUTOR_TRUST_NOT_CONFIGURED, "production_trust_not_configured", release_id_out,
@@ -251,12 +251,42 @@ extern "C" int aitutor_authorize_release_v2(
             return refuse(AITUTOR_TARGET_MISMATCH, "target_mismatch", release_id_out,
                           release_id_capacity, reason_out, reason_capacity);
         }
-        const TestKey* selected = nullptr;
-        for (const auto& key : kTestKeys) if (key_id == key.key_id) selected = &key;
-        if (!selected) return refuse(AITUTOR_UNKNOWN_KEY, "unknown_key", release_id_out,
-                                     release_id_capacity, reason_out, reason_capacity);
-        if (selected->revoked) return refuse(AITUTOR_REVOKED_KEY, "revoked_key", release_id_out,
-                                             release_id_capacity, reason_out, reason_capacity);
+        std::array<unsigned char, crypto_sign_PUBLICKEYBYTES> selected_key{};
+        bool key_found = false;
+        bool key_revoked = false;
+#if defined(AITUTOR_TEST_BUILD)
+        for (const auto& key : kTestKeys) {
+            if (key_id == key.key_id) {
+                selected_key = key.public_key;
+                key_found = true;
+                key_revoked = key.revoked;
+                break;
+            }
+        }
+#else
+        if (key_id == AITUTOR_RELEASE_KEY_ID) {
+            constexpr char key_hex[] = AITUTOR_RELEASE_PUBLIC_KEY_HEX;
+            if (sizeof(key_hex) == crypto_sign_PUBLICKEYBYTES * 2 + 1) {
+                auto nibble = [](char value) -> int {
+                    if (value >= '0' && value <= '9') return value - '0';
+                    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+                    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+                    return -1;
+                };
+                key_found = true;
+                for (std::size_t i = 0; i < selected_key.size(); ++i) {
+                    const int high = nibble(key_hex[i * 2]);
+                    const int low = nibble(key_hex[i * 2 + 1]);
+                    if (high < 0 || low < 0) { key_found = false; break; }
+                    selected_key[i] = static_cast<unsigned char>((high << 4) | low);
+                }
+            }
+        }
+#endif
+        if (!key_found) return refuse(AITUTOR_UNKNOWN_KEY, "unknown_key", release_id_out,
+                                      release_id_capacity, reason_out, reason_capacity);
+        if (key_revoked) return refuse(AITUTOR_REVOKED_KEY, "revoked_key", release_id_out,
+                                       release_id_capacity, reason_out, reason_capacity);
         std::array<unsigned char, crypto_sign_BYTES> signature_bytes{};
         std::size_t signature_size = 0;
         if (sodium_base642bin(signature_bytes.data(), signature_bytes.size(), signature.c_str(), signature.size(),
@@ -269,7 +299,7 @@ extern "C" int aitutor_authorize_release_v2(
         std::memcpy(signed_message.data(), kEnvelopeDomain, sizeof(kEnvelopeDomain) - 1);
         std::memcpy(signed_message.data() + sizeof(kEnvelopeDomain) - 1, canonical.data(), canonical.size());
         if (crypto_sign_verify_detached(signature_bytes.data(), signed_message.data(), signed_message.size(),
-                                        selected->public_key.data()) != 0) {
+                                        selected_key.data()) != 0) {
             return refuse(AITUTOR_INVALID_SIGNATURE, "invalid_signature", release_id_out,
                           release_id_capacity, reason_out, reason_capacity);
         }

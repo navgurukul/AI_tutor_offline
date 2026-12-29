@@ -1,4 +1,4 @@
-import { PanelLeftOpen, Plus, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { PanelLeftOpen, Plus, Settings2, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProfileStore } from '../../profiles/profileStore';
@@ -160,6 +160,14 @@ export function ChatSidebar({
           onClick={() => navigate('/privacy')}
         >
           Account &amp; Privacy
+        </Button>
+        <Button
+          variant="text"
+          className={styles.footerLink}
+          icon={<Settings2 aria-hidden="true" />}
+          onClick={() => navigate('/settings')}
+        >
+          Profile Settings
         </Button>
 
         <div className={styles.profile}>

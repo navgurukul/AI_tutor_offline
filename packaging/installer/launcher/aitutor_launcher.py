@@ -58,6 +58,7 @@ from typing import BinaryIO
 
 import aitutor_models as models
 import aitutor_setup as setup
+import aitutor_update_runtime as update_runtime
 
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
@@ -101,6 +102,8 @@ APP_TITLE = "MITRA: My Interactive Tutor, Runs Anywhere"
 DATA = Path(
     os.environ.get("AITUTOR_DATA_DIR") or SETTINGS.get("data_dir") or local_app_data() / NAME
 )
+UPDATE_PREFERENCES = DATA / "config" / "update-preferences.json"
+UPDATE_STATUS = DATA / "config" / "update-status.json"
 LOGS = DATA / "logs"
 MODELS = DATA / "models"
 # Lite: the chat model is the one in an earlier AI Tutor's Ollama, never downloaded.
@@ -207,6 +210,10 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",  # .pyc files ship prebuilt, matching the manifest
         "PYTHONNOUSERSITE": "1",
+        "AITUTOR_UPDATE_PREFERENCES_PATH": str(UPDATE_PREFERENCES),
+        "AITUTOR_UPDATE_STATUS_PATH": str(UPDATE_STATUS),
+        "AITUTOR_UPDATE_APP_ROOT": str(APP),
+        "AITUTOR_LAUNCHER_PATH": str(APP / "launcher" / "aitutor_launcher.py"),
     }
 
 
@@ -1197,6 +1204,13 @@ def get_ready_in_window(stack: Stack, browser: Path, state: setup.SetupState,
 def run(no_browser: bool) -> int:
     setup_logging()
     log.info("launcher starting from %s", APP)
+    # A verified package can be installed without contacting the release feed. If a pending
+    # handoff is unavailable, keep the installed app usable offline and retry next launch.
+    if WINDOWS and _pending_update_sidecar() is not None:
+        result = _install_pending_update()
+        if result == 0:
+            return 0  # the native supervisor now owns restart and health verification
+        log.warning("pending update handoff was refused; continuing with the installed version")
     browser = find_browser()
     first = first_instance()
     if first:
@@ -1207,6 +1221,7 @@ def run(no_browser: bool) -> int:
             open_window(browser)
         return 0
     stack = Stack()
+    update_worker: update_runtime.UpdateWorker | None = None
     # Registers the laptop if it is not yet, and checks its token once a day, while the splash
     # shows: a network with no internet must not hold up the start.
     stack.online_setup = set_up_online_in_background()
@@ -1215,6 +1230,7 @@ def run(no_browser: bool) -> int:
     try:
         if no_browser:
             get_ready(stack, Quiet())
+            update_worker = _start_update_worker()
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
@@ -1225,6 +1241,9 @@ def run(no_browser: bool) -> int:
         else:
             with_splash(lambda ui: get_ready(stack, ui), downloading)
             window = open_window(browser)
+        # Model downloads complete before update traffic starts. The updater never shares or
+        # mutates the models directory, and first-run setup is not delayed by release checks.
+        update_worker = _start_update_worker()
         wait_for_window_to_close(window)
         log.info("window closed")
         return 0
@@ -1239,7 +1258,33 @@ def run(no_browser: bool) -> int:
         show_error(f"{APP_NAME} could not start ({type(error).__name__}).")
         return 1
     finally:
+        if update_worker is not None:
+            update_worker.stop()
         stack.stop()
+
+
+def _start_update_worker() -> update_runtime.UpdateWorker | None:
+    if not WINDOWS:
+        return None
+    worker = update_runtime.UpdateWorker(
+        app_root=APP, data_dir=DATA, settings=SETTINGS,
+        preference_path=UPDATE_PREFERENCES, status_path=UPDATE_STATUS,
+    )
+    worker.start()
+    return worker
+
+
+def update_action(*, download: bool) -> int:
+    """Manually check or download regardless of the automatic-download preference."""
+    setup_logging()
+    result = update_runtime.check_and_download(
+        app_root=APP, data_dir=DATA, settings=SETTINGS, status_path=UPDATE_STATUS,
+        download=download, automatic=False,
+    )
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result.get("status") in {
+        "up_to_date", "update_available", "downloaded", "already_verified"
+    } else 1
 
 
 def download_models() -> int:
@@ -1349,6 +1394,8 @@ def main() -> int:
                         help="register this laptop for the online model, then exit")
     parser.add_argument("--install-pending", action="store_true",
                         help="install a pending update if one is available")
+    parser.add_argument("--check-update", action="store_true", help="check for a signed application update")
+    parser.add_argument("--download-update", action="store_true", help="check and download a signed application update")
     args = parser.parse_args()
     if args.enroll:
         setup_logging()
@@ -1361,13 +1408,47 @@ def main() -> int:
         return download_models()
     if args.install_pending:
         return _install_pending_update()
+    if args.check_update:
+        return update_action(download=False)
+    if args.download_update:
+        return update_action(download=True)
     return check(args.models) if args.check else run(args.no_browser)
 
 
 def _install_pending_update() -> int:
-    """Installation remains fail-closed until the supervised lifecycle is complete."""
-    log.error("pending update installation is unavailable")
-    return 1
+    """Hand a cached, previously verified release to the native Windows supervisor."""
+    if not WINDOWS:
+        log.error("pending update installation is supported only on Windows")
+        return 1
+    sidecar = _pending_update_sidecar()
+    if sidecar is None:
+        log.info("no pending update package is available")
+        return 0
+    try:
+        import aitutor_supervisor_broker as broker_transport
+        import aitutor_update_engine
+
+        installation_id = aitutor_update_engine.load_or_create_installation_id(DATA)
+        broker = broker_transport.start_broker(
+            APP, installation_id, DATA, APP.parent / ".aitutor-update.lock"
+        )
+        broker.handoff(sidecar)
+        log.info("pending update handed to the Windows supervisor")
+        return 0
+    except (OSError, RuntimeError, ValueError) as error:
+        log.warning("pending update could not be handed to the Windows supervisor: %s", error)
+        return 1
+
+
+def _pending_update_sidecar() -> Path | None:
+    """Return a candidate only; the supervisor independently validates every byte and path."""
+    cache = DATA / "cache" / "updates"
+    try:
+        sidecars = sorted(path for path in cache.iterdir()
+                          if path.name.endswith(".release.json") and path.is_file())
+    except OSError:
+        return None
+    return sidecars[0] if len(sidecars) == 1 else None
 
 
 if __name__ == "__main__":

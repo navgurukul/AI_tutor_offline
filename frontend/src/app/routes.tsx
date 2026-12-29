@@ -4,6 +4,7 @@ import PrivacyGate from '../features/privacy/PrivacyGate';
 import PrivacyPage from '../features/privacy/PrivacyPage';
 import CreateProfilePage from '../features/profiles/pages/CreateProfilePage';
 import ProfilePickerPage from '../features/profiles/pages/ProfilePickerPage';
+import ProfileSettingsPage from '../features/profiles/pages/ProfileSettingsPage';
 import WelcomePage from '../features/profiles/pages/WelcomePage';
 import ScreenLayout from './ScreenLayout';
 
@@ -24,6 +25,7 @@ export function AppRoutes() {
           }
         />
         <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/settings" element={<ProfileSettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

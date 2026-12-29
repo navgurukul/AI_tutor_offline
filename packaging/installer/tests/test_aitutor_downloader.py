@@ -109,7 +109,7 @@ def test_download_accepts_metadata_signed_envelope_and_checks_package(tmp_path: 
         installation_id="d3b07384-d113-4ec4-b86a-35e24c9fb6a1",
         open_url=lambda request, timeout: Response(body, url=request.full_url),
     )
-    assert result.status == downloader.DownloadStatus.DOWNLOADED
+    assert result.status == downloader.DownloadStatus.DOWNLOADED, result.message
     assert result.path is not None and result.path.read_bytes() == body
     assert not result.path.with_name(
         result.path.name + downloader.PENDING_UPDATE_SIDECAR_SUFFIX
@@ -159,7 +159,7 @@ def _download_v2_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch | None 
         installation_id="d3b07384-d113-4ec4-b86a-35e24c9fb6a1",
         open_url=lambda request, timeout: Response(body, url=request.full_url),
     )
-    assert result.status == downloader.DownloadStatus.DOWNLOADED
+    assert result.status == downloader.DownloadStatus.DOWNLOADED, result.message
     assert result.path is not None
     if include_private:
         return result.path, envelope, signature, trust, private
@@ -794,6 +794,28 @@ def test_sha_mismatch_removes_partial_package(tmp_path: Path) -> None:
     assert not (tmp_path / f"{downloader._immutable_package_name(target, target.url)}.part").exists()
 
 
+def test_automatic_download_cancellation_removes_partial_without_staging(tmp_path: Path) -> None:
+    target = package()
+    preference_reads = 0
+
+    def automatic_was_disabled() -> bool:
+        nonlocal preference_reads
+        preference_reads += 1
+        return preference_reads >= 3
+
+    result = downloader.download_package(
+        target,
+        destination_dir=tmp_path,
+        trusted_public_key="unused",
+        open_url=lambda request, timeout: Response(b"test"),
+        cancelled=automatic_was_disabled,
+    )
+    partial = tmp_path / f"{downloader._immutable_package_name(target, target.url)}.part"
+    assert result.status == downloader.DownloadStatus.CANCELLED
+    assert not partial.exists()
+    assert not (tmp_path / partial.stem).exists()
+
+
 def test_valid_package_requires_and_verifies_ed25519_signature(tmp_path: Path) -> None:
     cryptography = pytest.importorskip("cryptography")
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -948,7 +970,12 @@ def test_partial_and_final_symlinks_are_rejected(tmp_path: Path) -> None:
     outside.write_text("outside")
     target = package()
     partial = tmp_path / f"{downloader._immutable_package_name(target, target.url)}.part"
-    partial.symlink_to(outside)
+    try:
+        partial.symlink_to(outside)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+        raise
 
     result = downloader.download_package(
         target,

@@ -1,7 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include <tlhelp32.h>
 #include <shellapi.h>
+#include <winhttp.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -19,6 +21,8 @@
 #include <regex>
 #include <tuple>
 #include <thread>
+#include <set>
+#include <functional>
 #include <sodium.h>
 #include <nlohmann/json.hpp>
 
@@ -27,6 +31,8 @@
 namespace {
 
 using Json = nlohmann::json;
+
+std::wstring process_image_path(DWORD process_id);
 
 class UniqueHandle {
 public:
@@ -40,8 +46,25 @@ public:
         if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_);
         value_ = nullptr;
     }
+    void reset(HANDLE value) {
+        if (value_ == value) return;
+        if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_);
+        value_ = value;
+    }
 private:
     HANDLE value_;
+};
+
+class WinHttpHandle {
+public:
+    explicit WinHttpHandle(HINTERNET value = nullptr) : value_(value) {}
+    ~WinHttpHandle() { if (value_) WinHttpCloseHandle(value_); }
+    WinHttpHandle(const WinHttpHandle&) = delete;
+    WinHttpHandle& operator=(const WinHttpHandle&) = delete;
+    HINTERNET get() const { return value_; }
+    explicit operator bool() const { return value_ != nullptr; }
+private:
+    HINTERNET value_;
 };
 
 std::wstring canonical_path(const std::wstring& value);
@@ -463,6 +486,10 @@ struct PendingAuthorization {
     int status = AITUTOR_INVALID_DOCUMENT;
     std::string reason = "invalid_pending_update";
     std::string release_id;
+    std::filesystem::path package_path;
+    std::string target_version;
+    std::string package_sha256;
+    std::uint64_t package_size = 0;
 };
 
 PendingAuthorization authorize_pending_sidecar(const std::filesystem::path& sidecar,
@@ -552,6 +579,7 @@ PendingAuthorization authorize_pending_sidecar(const std::filesystem::path& side
         return result;
     }
     const auto package = expected_cache / utf8_to_wide(expected_name);
+    result.package_path = package;
 
     std::vector<unsigned char> local_id_bytes;
     if (!read_regular_file(data_root / L"config" / L"update-installation-id", 64, &local_id_bytes)) {
@@ -602,6 +630,15 @@ PendingAuthorization authorize_pending_sidecar(const std::filesystem::path& side
 
     const std::string release_document = signed_release.dump(-1, ' ', false,
         Json::error_handler_t::strict);
+    try {
+        const auto& envelope = signed_release.at("envelope");
+        result.target_version = envelope.at("version").get<std::string>();
+        result.package_sha256 = envelope.at("sha256").get<std::string>();
+        result.package_size = envelope.at("size_bytes").get<std::uint64_t>();
+    } catch (...) {
+        result.reason = "malformed_signed_release";
+        return result;
+    }
     const std::string package_utf8 = wide_to_utf8(package.native());
     char release_id[160]{};
     char reason[160]{};
@@ -613,6 +650,411 @@ PendingAuthorization authorize_pending_sidecar(const std::filesystem::path& side
     result.reason = reason;
     result.release_id = release_id;
     return result;
+}
+
+bool write_transaction_record(const std::filesystem::path& journal, const Json& record) {
+    if (path_has_reparse_component(journal.parent_path()) ||
+        (std::filesystem::exists(journal) && path_has_reparse_component(journal))) return false;
+    const auto temporary = journal.parent_path() /
+        (L".aitutor-transaction-" + utf8_to_wide(sha256_text(record.dump()).substr(0, 24)) + L".tmp");
+    const auto bytes = record.dump(-1, ' ', false, Json::error_handler_t::strict);
+    UniqueHandle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr));
+    if (!file) return false;
+    DWORD written = 0;
+    const bool saved = WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
+        written == bytes.size() && FlushFileBuffers(file.get());
+    file.reset();
+    if (!saved) { DeleteFileW(temporary.c_str()); return false; }
+    if (!MoveFileExW(temporary.c_str(), journal.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool tree_digest(const std::filesystem::path& root, std::string* digest_out) {
+    if (!digest_out || path_has_reparse_component(root)) return false;
+    std::vector<std::filesystem::path> entries;
+    std::error_code error;
+    for (std::filesystem::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+        const auto path = it->path();
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            std::string ignored;
+            if (!sha256_regular_file(path, &ignored)) return false;
+        }
+        entries.push_back(path);
+    }
+    if (error) return false;
+    std::sort(entries.begin(), entries.end(), [&](const auto& left, const auto& right) {
+        return left.lexically_relative(root).native() < right.lexically_relative(root).native();
+    });
+    std::string material = "MITRA-WINDOWS-APP-TREE-v1\n";
+    for (const auto& path : entries) {
+        material += wide_to_utf8(path.lexically_relative(root).native());
+        material.push_back('\0');
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) material += "D\n";
+        else {
+            std::string digest;
+            if (!sha256_regular_file(path, &digest)) return false;
+            material += "F:" + digest + "\n";
+        }
+    }
+    *digest_out = sha256_text(material);
+    return true;
+}
+
+bool copy_application_tree(const std::filesystem::path& source, const std::filesystem::path& destination,
+                           std::string* digest_out) {
+    if (!digest_out || !tree_digest(source, digest_out) || path_has_reparse_component(destination.parent_path()) ||
+        std::filesystem::exists(destination)) return false;
+    std::error_code error;
+    std::filesystem::create_directory(destination, error);
+    if (error) return false;
+    for (std::filesystem::recursive_directory_iterator it(source, error), end; !error && it != end; it.increment(error)) {
+        const auto relative = it->path().lexically_relative(source);
+        const auto target = destination / relative;
+        const DWORD attributes = GetFileAttributesW(it->path().c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) { error = std::make_error_code(std::errc::permission_denied); break; }
+        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) std::filesystem::create_directory(target, error);
+        else if (!CopyFileW(it->path().c_str(), target.c_str(), TRUE)) error = std::error_code(GetLastError(), std::system_category());
+        if (error) break;
+    }
+    std::string copied;
+    if (error || !tree_digest(destination, &copied) || copied != *digest_out) {
+        std::filesystem::remove_all(destination, error);
+        return false;
+    }
+    return true;
+}
+
+bool restore_application_tree(const std::filesystem::path& backup, const std::filesystem::path& root,
+                              const std::string& expected_digest, const std::string& transaction_id) {
+    std::string actual;
+    if (!tree_digest(backup, &actual) || actual != expected_digest ||
+        path_has_reparse_component(root.parent_path()) ||
+        (std::filesystem::exists(root) && path_has_reparse_component(root))) return false;
+    const auto staged = root.parent_path() / (L"." + root.filename().native() + L".restore-" + utf8_to_wide(transaction_id));
+    const auto displaced = root.parent_path() / (L"." + root.filename().native() + L".failed-" + utf8_to_wide(transaction_id));
+    std::string current_digest;
+    if (std::filesystem::exists(root)) {
+        if (tree_digest(root, &current_digest) && current_digest == expected_digest) {
+            std::error_code ignored; std::filesystem::remove_all(displaced, ignored);
+            std::filesystem::remove_all(staged, ignored);
+            return !ignored;
+        }
+    }
+    std::string staged_digest;
+    if (std::filesystem::exists(staged)) {
+        if (!tree_digest(staged, &staged_digest) || staged_digest != expected_digest) return false;
+    } else if (!copy_application_tree(backup, staged, &staged_digest) || staged_digest != expected_digest) return false;
+    if (std::filesystem::exists(root) && !std::filesystem::exists(displaced) &&
+        !MoveFileExW(root.c_str(), displaced.c_str(), MOVEFILE_WRITE_THROUGH)) return false;
+    if (!std::filesystem::exists(root) &&
+        !MoveFileExW(staged.c_str(), root.c_str(), MOVEFILE_WRITE_THROUGH)) return false;
+    if (std::filesystem::exists(root) && !tree_digest(root, &current_digest)) return false;
+    if (current_digest != expected_digest) return false;
+    std::error_code ignored;
+    std::filesystem::remove_all(displaced, ignored);
+    return !ignored;
+}
+
+bool run_and_wait(const std::wstring& executable, const std::wstring& arguments,
+                  DWORD timeout_ms, DWORD* exit_code) {
+    std::wstring command = quote_arg(executable) + L" " + arguments;
+    STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, std::filesystem::path(executable).parent_path().c_str(), &startup, &process)) return false;
+    UniqueHandle child(process.hProcess), thread(process.hThread);
+    const DWORD waited = WaitForSingleObject(child.get(), timeout_ms);
+    if (waited != WAIT_OBJECT_0) { TerminateProcess(child.get(), ERROR_TIMEOUT); WaitForSingleObject(child.get(), 10000); return false; }
+    DWORD code = ERROR_GEN_FAILURE;
+    if (!GetExitCodeProcess(child.get(), &code)) return false;
+    if (exit_code) *exit_code = code;
+    return code == 0;
+}
+
+bool valid_application_health(DWORD http_status, const std::string& body) {
+    if (http_status != 200 || body.empty() || body.size() > 4096) return false;
+    try {
+        const auto health = Json::parse(body);
+        return health.is_object() && health.value("status", std::string{}) == "ok" &&
+               !health.value("version", std::string{}).empty();
+    } catch (...) { return false; }
+}
+
+bool wait_for_application_processes(const std::filesystem::path& root, DWORD timeout_ms) {
+    const auto canonical_root = canonical_path(root.native());
+    if (canonical_root.empty()) return false;
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    for (;;) {
+        bool found = false;
+        UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+        if (!snapshot || snapshot.get() == INVALID_HANDLE_VALUE) return false;
+        PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
+        if (!Process32FirstW(snapshot.get(), &entry)) return false;
+        do {
+            if (entry.th32ProcessID == GetCurrentProcessId()) continue;
+            const auto image = canonical_path(process_image_path(entry.th32ProcessID));
+            if (image.empty()) {
+                if (_wcsicmp(entry.szExeFile, L"python.exe") == 0 ||
+                    _wcsicmp(entry.szExeFile, L"pythonw.exe") == 0) return false;
+                continue;
+            }
+            const auto root_prefix = canonical_root.back() == L'\\' ? canonical_root : canonical_root + L'\\';
+            if (image.size() >= root_prefix.size() &&
+                CompareStringOrdinal(image.data(), static_cast<int>(root_prefix.size()),
+                                     root_prefix.data(), static_cast<int>(root_prefix.size()), TRUE) == CSTR_EQUAL) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snapshot.get(), &entry));
+        if (!found) return true;
+        if (GetTickCount64() >= deadline) return false;
+        Sleep(250);
+    }
+}
+
+bool stop_launched_child(HANDLE child, DWORD exit_code) {
+    if (!child || child == INVALID_HANDLE_VALUE) return false;
+    if (WaitForSingleObject(child, 0) == WAIT_OBJECT_0) return true;
+    if (!TerminateProcess(child, exit_code) && WaitForSingleObject(child, 0) != WAIT_OBJECT_0) return false;
+    return WaitForSingleObject(child, 10000) == WAIT_OBJECT_0;
+}
+
+bool launch_application(const std::filesystem::path& root, bool wait_for_stability) {
+    const auto pythonw = root / L"python" / L"pythonw.exe";
+    const auto launcher = root / L"launcher" / L"aitutor_launcher.py";
+    if (path_has_reparse_component(pythonw) || path_has_reparse_component(launcher) ||
+        !std::filesystem::is_regular_file(pythonw) || !std::filesystem::is_regular_file(launcher)) return false;
+    std::wstring command = quote_arg(pythonw.native()) + L" " + quote_arg(launcher.native());
+    STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(pythonw.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, root.c_str(), &startup, &process)) return false;
+    UniqueHandle child(process.hProcess), thread(process.hThread);
+    if (!wait_for_stability) return true;
+    WinHttpHandle session(WinHttpOpen(L"MITRA updater health check/1", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session) {
+        if (!stop_launched_child(child.get(), ERROR_WINHTTP_INTERNAL_ERROR))
+            WaitForSingleObject(child.get(), INFINITE);
+        return false;
+    }
+    WinHttpSetTimeouts(session.get(), 1000, 1000, 1000, 1000);
+    const ULONGLONG deadline = GetTickCount64() + 5 * 60 * 1000;
+    ULONGLONG healthy_since = 0;
+    while (GetTickCount64() < deadline) {
+        if (WaitForSingleObject(child.get(), 0) == WAIT_OBJECT_0) return false;
+        bool healthy = false;
+        WinHttpHandle connection(WinHttpConnect(session.get(), L"127.0.0.1", 8756, 0));
+        if (connection) {
+            WinHttpHandle request(WinHttpOpenRequest(connection.get(), L"GET", L"/health", nullptr,
+                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0));
+            if (request && WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                    WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(request.get(), nullptr)) {
+                DWORD status = 0, length = sizeof(status);
+                if (WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) && status == 200) {
+                    std::string body;
+                    std::array<char, 1024> buffer{};
+                    DWORD received = 0;
+                    while (WinHttpReadData(request.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &received) && received) {
+                        if (body.size() + received > 4096) { body.clear(); break; }
+                        body.append(buffer.data(), received);
+                    }
+                    healthy = valid_application_health(status, body);
+                }
+            }
+        }
+        if (healthy && WaitForSingleObject(child.get(), 0) == WAIT_TIMEOUT) {
+            if (healthy_since == 0) healthy_since = GetTickCount64();
+            if (GetTickCount64() - healthy_since >= 15 * 1000) return true;
+        } else healthy_since = 0;
+        Sleep(1000);
+    }
+    if (!stop_launched_child(child.get(), ERROR_TIMEOUT))
+        WaitForSingleObject(child.get(), INFINITE);
+    return false;
+}
+
+bool verify_installed_build(const std::filesystem::path& root, const std::string& expected_version) {
+    std::vector<unsigned char> bytes;
+    if (!read_regular_file(root / L"config" / L"build.json", 64 * 1024, &bytes)) return false;
+    try {
+        const auto build = Json::parse(std::string(bytes.begin(), bytes.end()));
+        if (!build.is_object() || !build.contains("app_version") ||
+            build.at("app_version").get<std::string>() != expected_version) return false;
+    } catch (...) { return false; }
+    DWORD exit_code = ERROR_GEN_FAILURE;
+    return run_and_wait((root / L"python" / L"python.exe").native(),
+        quote_arg((root / L"launcher" / L"aitutor_launcher.py").native()) + L" --check",
+        10 * 60 * 1000, &exit_code);
+}
+
+struct UpdateTransactionHooks {
+    std::function<bool()> install;
+    std::function<bool()> verify;
+    std::function<bool()> launch_and_check_health;
+};
+
+bool execute_update_transaction(const std::filesystem::path& root, const std::filesystem::path& data_root,
+                                const std::string& install_id, const std::string& transaction_id,
+                                const std::filesystem::path& sidecar, const std::filesystem::path& package,
+                                const std::string& package_digest, const std::string& previous_version,
+                                const std::string& target_version, const UpdateTransactionHooks& hooks) {
+    if (!hooks.install || !hooks.verify || !hooks.launch_and_check_health ||
+        !canonical_installation_id(install_id) || !canonical_installation_id(transaction_id) ||
+        package_digest.size() != 64 || previous_version.empty() || target_version.empty() ||
+        path_has_reparse_component(root) || path_has_reparse_component(data_root) ||
+        path_has_reparse_component(sidecar) || path_has_reparse_component(package)) return false;
+    const auto journal = data_root / L"cache" / L"updates" / L"transaction.json";
+    const auto backup = root.parent_path() /
+        (L"." + root.filename().native() + L".aitutor-update-backup-" + utf8_to_wide(transaction_id));
+    if (std::filesystem::exists(journal) || std::filesystem::exists(backup)) return false;
+    std::error_code log_error;
+    std::filesystem::create_directories(data_root / L"logs", log_error);
+    if (log_error) return false;
+    std::string backup_digest;
+    if (!copy_application_tree(root, backup, &backup_digest)) return false;
+    Json state = {{"schema", 1}, {"installation_id", install_id}, {"transaction_id", transaction_id},
+        {"root", wide_to_utf8(root.native())}, {"backup", wide_to_utf8(backup.native())},
+        {"backup_sha256", backup_digest}, {"package", wide_to_utf8(package.native())},
+        {"package_sha256", package_digest}, {"previous_version", previous_version},
+        {"target_version", target_version}, {"state", "backup_ready"}};
+    if (!write_transaction_record(journal, state)) {
+        std::error_code ignored; std::filesystem::remove_all(backup, ignored); return false;
+    }
+    state["state"] = "installer_running";
+    if (!write_transaction_record(journal, state)) {
+        std::error_code ignored; std::filesystem::remove_all(backup, ignored); DeleteFileW(journal.c_str()); return false;
+    }
+    const bool installed = hooks.install();
+    state["state"] = installed ? "installed" : "rollback_required";
+    if (!write_transaction_record(journal, state)) return false;
+    const bool healthy_build = installed && hooks.verify();
+    auto rollback = [&]() {
+        state["state"] = "rollback_in_progress";
+        if (!write_transaction_record(journal, state) ||
+            !restore_application_tree(backup, root, backup_digest, transaction_id)) return false;
+        state["state"] = "rolled_back";
+        if (!write_transaction_record(journal, state)) return false;
+        if (!DeleteFileW(journal.c_str())) return false;
+        DeleteFileW(sidecar.c_str());
+        DeleteFileW(package.c_str());
+        return hooks.launch_and_check_health();
+    };
+    if (!healthy_build) return rollback();
+    state["state"] = "health_check_passed";
+    if (!write_transaction_record(journal, state)) return false;
+    if (!hooks.launch_and_check_health()) return rollback();
+    state["state"] = "completed";
+    if (!write_transaction_record(journal, state)) return false;
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(backup, cleanup_error);
+    if (cleanup_error || !DeleteFileW(journal.c_str())) return false;
+    DeleteFileW(sidecar.c_str());
+    DeleteFileW(package.c_str());
+    return true;
+}
+
+bool install_authorized_update(const PendingAuthorization& authorization, const std::filesystem::path& root,
+                               const std::filesystem::path& data_root, const std::string& install_id,
+                               const std::filesystem::path& sidecar, const std::string& sidecar_digest,
+                               const std::string& transaction_id) {
+    if (authorization.status != AITUTOR_AUTHORIZED || authorization.package_path.empty() ||
+        authorization.target_version.empty() || authorization.package_sha256.size() != 64 ||
+        authorization.package_size == 0 ||
+        !canonical_installation_id(install_id) || transaction_id.empty() ||
+        path_has_reparse_component(authorization.package_path) || path_has_reparse_component(root) ||
+        path_has_reparse_component(data_root)) return false;
+    const auto checked = authorize_pending_sidecar(sidecar, root, data_root, install_id, sidecar_digest);
+    if (checked.status != AITUTOR_AUTHORIZED || checked.package_path != authorization.package_path ||
+        checked.package_sha256 != authorization.package_sha256 || checked.package_size != authorization.package_size ||
+        checked.target_version != authorization.target_version || checked.release_id != authorization.release_id) return false;
+    UniqueHandle package_guard(CreateFileW(authorization.package_path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION package_info{};
+    std::string locked_package_digest;
+    if (!package_guard || !GetFileInformationByHandle(package_guard.get(), &package_info) ||
+        (package_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+        package_info.nNumberOfLinks != 1 ||
+        (static_cast<std::uint64_t>(package_info.nFileSizeHigh) << 32 | package_info.nFileSizeLow) != authorization.package_size ||
+        !sha256_regular_file(authorization.package_path, &locked_package_digest) ||
+        locked_package_digest != authorization.package_sha256 || !wait_for_application_processes(root, 5 * 60 * 1000)) return false;
+    std::vector<unsigned char> old_build;
+    if (!read_regular_file(root / L"config" / L"build.json", 64 * 1024, &old_build)) return false;
+    std::string previous_version;
+    try { previous_version = Json::parse(std::string(old_build.begin(), old_build.end())).at("app_version").get<std::string>(); }
+    catch (...) { return false; }
+    const auto log = data_root / L"logs" / L"update-installer.log";
+    const auto args = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=" + quote_arg(log.native());
+    UpdateTransactionHooks hooks;
+    hooks.install = [&]() {
+        DWORD installer_exit = ERROR_GEN_FAILURE;
+        return run_and_wait(authorization.package_path.native(), args, 30 * 60 * 1000, &installer_exit);
+    };
+    hooks.verify = [&]() { return verify_installed_build(root, authorization.target_version); };
+    hooks.launch_and_check_health = [&]() { return launch_application(root, true); };
+    return execute_update_transaction(root, data_root, install_id, transaction_id, sidecar,
+        authorization.package_path, authorization.package_sha256, previous_version,
+        authorization.target_version, hooks);
+}
+
+bool recover_interrupted_update(const std::filesystem::path& data_root, const std::filesystem::path& root,
+                                const std::string& installation_id, const std::filesystem::path& sidecar,
+                                bool* recovered) {
+    if (!recovered) return false;
+    *recovered = false;
+    const auto journal = data_root / L"cache" / L"updates" / L"transaction.json";
+    if (!std::filesystem::exists(journal)) return true;
+    std::vector<unsigned char> bytes;
+    if (!read_regular_file(journal, 64 * 1024, &bytes)) return false;
+    try {
+        const auto state = Json::parse(std::string(bytes.begin(), bytes.end()));
+        if (!state.is_object() || state.at("schema") != 1 ||
+            state.at("installation_id").get<std::string>() != installation_id ||
+            state.at("root").get<std::string>() != wide_to_utf8(root.native())) return false;
+        const auto backup = std::filesystem::u8path(state.at("backup").get<std::string>());
+        const auto transaction_id = state.at("transaction_id").get<std::string>();
+        const auto digest = state.at("backup_sha256").get<std::string>();
+        const auto package = std::filesystem::u8path(state.at("package").get<std::string>());
+        const auto transaction_state = state.at("state").get<std::string>();
+        if (!canonical_installation_id(transaction_id) || digest.size() != 64 ||
+            !std::all_of(digest.begin(), digest.end(), [](unsigned char ch) { return std::isxdigit(ch) != 0; })) return false;
+        const auto expected_backup = root.parent_path() /
+            (L"." + root.filename().native() + L".aitutor-update-backup-" + utf8_to_wide(transaction_id));
+        if (!same_path(backup.native(), expected_backup.native())) return false;
+        const auto expected_cache = data_root / L"cache" / L"updates";
+        if ((std::filesystem::exists(backup) && path_has_reparse_component(backup)) ||
+            (transaction_state != "completed" && transaction_state != "rolled_back" && !std::filesystem::exists(backup)) ||
+            path_has_reparse_component(package.parent_path()) ||
+            (std::filesystem::exists(package) && path_has_reparse_component(package)) ||
+            !same_path(std::filesystem::path(canonical_path(package.parent_path().native())).native(),
+                       canonical_path(expected_cache.native()))) return false;
+        bool rolled_back = transaction_state != "completed" && transaction_state != "rolled_back";
+        if (rolled_back) {
+            if (!restore_application_tree(backup, root, digest, transaction_id)) return false;
+        }
+        std::vector<unsigned char> build_bytes;
+        if (!read_regular_file(root / L"config" / L"build.json", 64 * 1024, &build_bytes)) return false;
+        const auto expected_version = state.at(rolled_back ? "previous_version" : "target_version").get<std::string>();
+        try {
+            const auto build = Json::parse(std::string(build_bytes.begin(), build_bytes.end()));
+            if (!build.is_object() || build.at("app_version").get<std::string>() != expected_version) return false;
+        } catch (...) { return false; }
+        std::error_code ignored;
+        if (std::filesystem::exists(backup)) std::filesystem::remove_all(backup, ignored);
+        if (ignored || !DeleteFileW(journal.c_str())) return false;
+        DeleteFileW(sidecar.c_str());
+        DeleteFileW(package.c_str());
+        *recovered = true;
+        return launch_application(root, true);
+    } catch (...) { return false; }
 }
 
 std::wstring process_image_path(DWORD process_id) {
@@ -636,10 +1078,20 @@ bool valid_launcher_process(DWORD pid, const std::wstring& root) {
     const auto query = ntdll ? reinterpret_cast<NtQueryInformationProcessFn>(
         GetProcAddress(ntdll, "NtQueryInformationProcess")) : nullptr;
     if (!query) return false;
-    PROCESS_BASIC_INFORMATION supervisor_info{};
+    // The Windows SDK exposes the parent-process field as Reserved3 in some
+    // winternl.h versions; NtQueryInformationProcess still returns the stable
+    // PROCESS_BASIC_INFORMATION layout.
+    struct ProcessBasicInformationWithParent {
+        NTSTATUS exit_status;
+        PPEB peb_base_address;
+        ULONG_PTR affinity_mask;
+        LONG base_priority;
+        ULONG_PTR unique_process_id;
+        ULONG_PTR inherited_from_unique_process_id;
+    } supervisor_info{};
     if (query(GetCurrentProcess(), ProcessBasicInformation, &supervisor_info,
               sizeof(supervisor_info), nullptr) < 0 ||
-        static_cast<DWORD>(supervisor_info.InheritedFromUniqueProcessId) != pid) return false;
+        static_cast<DWORD>(supervisor_info.inherited_from_unique_process_id) != pid) return false;
 
     UniqueHandle launcher(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
     if (!launcher) return false;
@@ -967,25 +1419,39 @@ int broker_mode(int argc, wchar_t** argv) {
     status_body["authentication"] = status_auth;
     if (!write_bounded_frame(response.get(), status_body.dump(-1, ' ', false, Json::error_handler_t::strict))) return 36;
 
-        // A single frame is the whole lifetime authorization. Wait until the authenticated
-        // launcher exits; this broker still performs no installation in this milestone.
+        // The launcher owns all app processes. The broker remains outside that job and
+        // cannot replace application files until the launcher and every root process exit.
         UniqueHandle launcher(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, launcher_pid));
         if (!launcher) return 39;
         if (WaitForSingleObject(launcher.get(), 0) != WAIT_TIMEOUT) return 39;
         if (WaitForSingleObject(launcher.get(), 5 * 60 * 1000) != WAIT_OBJECT_0) return 39;
         BOOL still_in_job = FALSE;
         if (!IsProcessInJob(GetCurrentProcess(), nullptr, &still_in_job) || still_in_job) return 32;
+        bool recovered = false;
+        if (!recover_interrupted_update(std::filesystem::path(data_root), std::filesystem::path(root),
+                                        install_id, pending_sidecar, &recovered)) return 41;
+        if (recovered) return 0;
         const auto authorization = authorize_pending_sidecar(
             pending_sidecar, std::filesystem::path(root), std::filesystem::path(data_root), install_id,
             pending_sidecar_digest);
         if (authorization.status != AITUTOR_AUTHORIZED) {
             std::wcout << L"{\"status\":\"authorization_refused\",\"reason\":\""
                        << utf8_to_wide(authorization.reason) << L"\"}\n";
+            launch_application(std::filesystem::path(root), false);
             return authorization.status;
         }
-        // The native authorization boundary is now independently exercised. Installation
-        // remains deliberately disabled until the transaction and recovery lifecycle lands.
+#if defined(AITUTOR_SUPERVISOR_TEST_BUILD)
+        // Broker integration tests stop at authorization so test packages never reach Inno.
         return 40;
+#else
+        const bool installed = install_authorized_update(authorization, std::filesystem::path(root),
+            std::filesystem::path(data_root), install_id, pending_sidecar, pending_sidecar_digest,
+            authenticated_context.transaction_id);
+        if (installed) return 0;
+        const auto journal = std::filesystem::path(data_root) / L"cache" / L"updates" / L"transaction.json";
+        if (std::filesystem::exists(journal)) return 42;  // preserve recovery evidence; next launch recovers.
+        return launch_application(std::filesystem::path(root), true) ? 43 : 44;
+#endif
 }
 
 #if defined(AITUTOR_SUPERVISOR_TEST_BUILD)
@@ -1063,9 +1529,28 @@ std::vector<unsigned char> read_bytes(const std::filesystem::path& path) {
 }
 
 int run_native_tests(const std::filesystem::path& fixture_dir) {
+    // Keep native CI diagnostics visible even when a Windows API failure aborts the process.
+    std::wcout << std::unitbuf;
     const std::wstring self = module_path();
     if (self.empty()) return 10;
     bool ok = true;
+
+    STARTUPINFOW child_startup{};
+    child_startup.cb = sizeof(child_startup);
+    PROCESS_INFORMATION health_client_failure_child{};
+    std::wstring health_client_failure_command = quote_arg(self) + L" --test-child sleep 30000";
+    bool health_client_failure_stopped = CreateProcessW(self.c_str(), health_client_failure_command.data(),
+        nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &child_startup,
+        &health_client_failure_child) != 0;
+    if (health_client_failure_stopped) {
+        CloseHandle(health_client_failure_child.hThread);
+        health_client_failure_stopped = stop_launched_child(health_client_failure_child.hProcess,
+            ERROR_WINHTTP_INTERNAL_ERROR) &&
+            WaitForSingleObject(health_client_failure_child.hProcess, 0) == WAIT_OBJECT_0;
+        CloseHandle(health_client_failure_child.hProcess);
+    }
+    ok &= expect(health_client_failure_stopped,
+        L"health client initialization failure stops the launched application before rollback");
 
     bool handoff_auth = false;
     bool handoff_replay = false;
@@ -1185,18 +1670,18 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
             std::array<unsigned char, 32> candidate{};
             return derive_session_key(changed_secret, changed, &candidate) && sodium_memcmp(candidate.data(), kdf_output.data(), candidate.size()) != 0;
         };
-        auto changed = kdf_context; changed.session_id = "fedcba9876543210fedcba9876543210";
-        kdf_session_bound = differs(changed, kdf_secret);
-        changed = kdf_context; changed.transaction_id = "b48ef0a8-8372-4409-9fb5-abbfecdb2407";
-        kdf_transaction_bound = differs(changed, kdf_secret);
-        changed = kdf_context; changed.installation_uuid = "bd8ef0a8-8372-4409-9fb5-abbfecdb2407";
-        kdf_install_bound = differs(changed, kdf_secret);
+        auto changed_context = kdf_context; changed_context.session_id = "fedcba9876543210fedcba9876543210";
+        kdf_session_bound = differs(changed_context, kdf_secret);
+        changed_context = kdf_context; changed_context.transaction_id = "b48ef0a8-8372-4409-9fb5-abbfecdb2407";
+        kdf_transaction_bound = differs(changed_context, kdf_secret);
+        changed_context = kdf_context; changed_context.installation_uuid = "bd8ef0a8-8372-4409-9fb5-abbfecdb2407";
+        kdf_install_bound = differs(changed_context, kdf_secret);
         auto changed_secret = kdf_secret; changed_secret[0] ^= 0xff;
         kdf_secret_bound = differs(kdf_context, changed_secret);
-        changed = kdf_context; changed.protocol_version = 3;
-        kdf_bad_context_rejected = !derive_session_key(kdf_secret, changed, &kdf_output);
-        changed = kdf_context; changed.session_id = std::string(65536, 'a');
-        kdf_bad_length_rejected = !derive_session_key(kdf_secret, changed, &kdf_output);
+        changed_context = kdf_context; changed_context.protocol_version = 3;
+        kdf_bad_context_rejected = !derive_session_key(kdf_secret, changed_context, &kdf_output);
+        changed_context = kdf_context; changed_context.session_id = std::string(65536, 'a');
+        kdf_bad_length_rejected = !derive_session_key(kdf_secret, changed_context, &kdf_output);
 
         std::ifstream fixture_input(fixture_dir / L"supervisor_session_v1.json", std::ios::binary);
         if (fixture_input.is_open()) {
@@ -1718,6 +2203,158 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
     }
     ok &= expect(journal_preserved, L"unresolved recovery journal remains untouched on refusal");
 
+    const auto lifecycle_id = std::string("a48ef0a8-8372-4409-9fb5-abbfecdb2407");
+    const auto lifecycle_base = std::filesystem::temp_directory_path() /
+        (L"mitra-update-lifecycle-" + std::to_wstring(GetCurrentProcessId()));
+    const auto lifecycle_test_root = lifecycle_base / L"app";
+    const auto lifecycle_backup = lifecycle_base /
+        (L".app.aitutor-update-backup-" + utf8_to_wide(lifecycle_id));
+    const auto lifecycle_staged = lifecycle_base / (L".app.restore-" + utf8_to_wide(lifecycle_id));
+    const auto lifecycle_displaced = lifecycle_base / (L".app.failed-" + utf8_to_wide(lifecycle_id));
+    const auto lifecycle_data = lifecycle_base / L"student-data";
+    std::error_code lifecycle_error;
+    std::filesystem::remove_all(lifecycle_base, lifecycle_error);
+    lifecycle_error.clear();
+    std::filesystem::create_directories(lifecycle_test_root / L"launcher", lifecycle_error);
+    std::filesystem::create_directories(lifecycle_test_root / L"config", lifecycle_error);
+    std::filesystem::create_directories(lifecycle_data, lifecycle_error);
+    bool lifecycle_backup_ok = !lifecycle_error;
+    if (lifecycle_backup_ok) {
+        std::ofstream(lifecycle_test_root / L"launcher" / L"aitutor_launcher.py", std::ios::binary) << "previous-launcher";
+        std::ofstream(lifecycle_test_root / L"config" / L"build.json", std::ios::binary)
+            << R"({"app_version":"1.0.0"})";
+        std::ofstream(lifecycle_data / L"student-profile.json", std::ios::binary) << "keep-student-data";
+        std::string original_digest;
+        lifecycle_backup_ok = copy_application_tree(lifecycle_test_root, lifecycle_backup, &original_digest);
+        if (lifecycle_backup_ok) {
+            std::ofstream(lifecycle_test_root / L"launcher" / L"aitutor_launcher.py", std::ios::binary | std::ios::trunc)
+                << "partially-installed-launcher";
+            lifecycle_backup_ok = MoveFileExW(lifecycle_test_root.c_str(), lifecycle_displaced.c_str(), MOVEFILE_WRITE_THROUGH) != 0 &&
+                copy_application_tree(lifecycle_backup, lifecycle_staged, &original_digest) &&
+                restore_application_tree(lifecycle_backup, lifecycle_test_root, original_digest, lifecycle_id);
+            std::string restored_digest;
+            lifecycle_backup_ok = lifecycle_backup_ok && tree_digest(lifecycle_test_root, &restored_digest) &&
+                restored_digest == original_digest &&
+                read_bytes(lifecycle_data / L"student-profile.json") ==
+                    std::vector<unsigned char>({'k','e','e','p','-','s','t','u','d','e','n','t','-','d','a','t','a'});
+        }
+    }
+    ok &= expect(lifecycle_backup_ok, L"interrupted install restores verified app backup and preserves student data");
+    const auto lifecycle_install_id = std::string("bd8ef0a8-8372-4409-9fb5-abbfecdb2407");
+    const auto success_transaction_id = std::string("cd8ef0a8-8372-4409-9fb5-abbfecdb2407");
+    const auto tx_root = lifecycle_base / L"transaction-app";
+    const auto tx_data = lifecycle_base / L"transaction-data";
+    const auto tx_cache = tx_data / L"cache" / L"updates";
+    std::filesystem::create_directories(tx_root / L"launcher", lifecycle_error);
+    std::filesystem::create_directories(tx_root / L"config", lifecycle_error);
+    std::filesystem::create_directories(tx_cache, lifecycle_error);
+    std::filesystem::create_directories(tx_data / L"student", lifecycle_error);
+    std::ofstream(tx_root / L"launcher" / L"app.txt", std::ios::binary) << "old-app";
+    std::ofstream(tx_root / L"config" / L"build.json", std::ios::binary) << R"({"app_version":"1.0.0"})";
+    std::ofstream(tx_data / L"student" / L"profile.json", std::ios::binary) << "student-profile-preserved";
+    const auto tx_sidecar = tx_cache / L"release.release.json";
+    const auto tx_package = tx_cache / L"release.exe";
+    std::ofstream(tx_sidecar, std::ios::binary) << "sidecar";
+    std::ofstream(tx_package, std::ios::binary) << "signed-package-placeholder";
+    int successful_restarts = 0;
+    UpdateTransactionHooks successful_hooks;
+    successful_hooks.install = [&]() {
+        std::ofstream(tx_root / L"launcher" / L"app.txt", std::ios::binary | std::ios::trunc) << "new-app";
+        std::ofstream(tx_root / L"config" / L"build.json", std::ios::binary | std::ios::trunc)
+            << R"({"app_version":"2.0.0"})";
+        return true;
+    };
+    successful_hooks.verify = [&]() {
+        std::vector<unsigned char> build;
+        return read_regular_file(tx_root / L"config" / L"build.json", 1024, &build) &&
+            std::string(build.begin(), build.end()) == R"({"app_version":"2.0.0"})";
+    };
+    successful_hooks.launch_and_check_health = [&]() { ++successful_restarts; return true; };
+    const bool install_success = execute_update_transaction(tx_root, tx_data, lifecycle_install_id,
+        success_transaction_id, tx_sidecar, tx_package, std::string(64, 'a'), "1.0.0", "2.0.0",
+        successful_hooks) && successful_restarts == 1 && !std::filesystem::exists(tx_cache / L"transaction.json") &&
+        !std::filesystem::exists(tx_sidecar) && !std::filesystem::exists(tx_package);
+    ok &= expect(install_success, L"authorized transaction installs, verifies, restarts, and finalizes");
+    std::vector<unsigned char> student_profile;
+    const bool student_data_preserved = read_regular_file(
+        tx_data / L"student" / L"profile.json", 1024, &student_profile) &&
+        std::string(student_profile.begin(), student_profile.end()) == "student-profile-preserved";
+    ok &= expect(student_data_preserved, L"transaction leaves per-user student data outside the app tree");
+
+    const auto rollback_root = lifecycle_base / L"rollback-app";
+    const auto rollback_data = lifecycle_base / L"rollback-data";
+    const auto rollback_cache = rollback_data / L"cache" / L"updates";
+    const auto rollback_txid = std::string("dd8ef0a8-8372-4409-9fb5-abbfecdb2407");
+    std::filesystem::create_directories(rollback_root / L"launcher", lifecycle_error);
+    std::filesystem::create_directories(rollback_root / L"config", lifecycle_error);
+    std::filesystem::create_directories(rollback_cache, lifecycle_error);
+    std::ofstream(rollback_root / L"launcher" / L"app.txt", std::ios::binary) << "old-app";
+    std::ofstream(rollback_root / L"config" / L"build.json", std::ios::binary) << R"({"app_version":"1.0.0"})";
+    const auto rollback_sidecar = rollback_cache / L"release.release.json";
+    const auto rollback_package = rollback_cache / L"release.exe";
+    std::ofstream(rollback_sidecar, std::ios::binary) << "sidecar";
+    std::ofstream(rollback_package, std::ios::binary) << "signed-package-placeholder";
+    int rollback_launches = 0;
+    UpdateTransactionHooks rollback_hooks;
+    rollback_hooks.install = [&]() {
+        std::ofstream(rollback_root / L"launcher" / L"app.txt", std::ios::binary | std::ios::trunc) << "partial-install";
+        return false;
+    };
+    rollback_hooks.verify = []() { return false; };
+    rollback_hooks.launch_and_check_health = [&]() {
+        ++rollback_launches;
+        std::vector<unsigned char> old_file;
+        return read_regular_file(rollback_root / L"launcher" / L"app.txt", 1024, &old_file) &&
+            std::string(old_file.begin(), old_file.end()) == "old-app";
+    };
+    std::vector<unsigned char> rolled_back_file;
+    const bool install_rollback = execute_update_transaction(rollback_root, rollback_data, lifecycle_install_id,
+        rollback_txid, rollback_sidecar, rollback_package, std::string(64, 'b'), "1.0.0", "2.0.0",
+        rollback_hooks) && rollback_launches == 1 &&
+        read_regular_file(rollback_root / L"launcher" / L"app.txt", 1024, &rolled_back_file) &&
+        std::string(rolled_back_file.begin(), rolled_back_file.end()) == "old-app";
+    ok &= expect(install_rollback, L"failed installation restores the prior version and restarts it");
+
+    const auto health_root = lifecycle_base / L"health-rollback-app";
+    const auto health_data = lifecycle_base / L"health-rollback-data";
+    const auto health_cache = health_data / L"cache" / L"updates";
+    std::filesystem::create_directories(health_root / L"launcher", lifecycle_error);
+    std::filesystem::create_directories(health_root / L"config", lifecycle_error);
+    std::filesystem::create_directories(health_cache, lifecycle_error);
+    std::ofstream(health_root / L"launcher" / L"app.txt", std::ios::binary) << "old-app";
+    std::ofstream(health_root / L"config" / L"build.json", std::ios::binary) << R"({"app_version":"1.0.0"})";
+    const auto health_sidecar = health_cache / L"release.release.json";
+    const auto health_package = health_cache / L"release.exe";
+    std::ofstream(health_sidecar, std::ios::binary) << "sidecar";
+    std::ofstream(health_package, std::ios::binary) << "signed-package-placeholder";
+    int health_launches = 0;
+    UpdateTransactionHooks health_hooks;
+    health_hooks.install = [&]() {
+        std::ofstream(health_root / L"launcher" / L"app.txt", std::ios::binary | std::ios::trunc) << "new-app";
+        return true;
+    };
+    health_hooks.verify = []() { return true; };
+    health_hooks.launch_and_check_health = [&]() {
+        ++health_launches;
+        if (health_launches == 1) return false;
+        std::vector<unsigned char> old_file;
+        return read_regular_file(health_root / L"launcher" / L"app.txt", 1024, &old_file) &&
+            std::string(old_file.begin(), old_file.end()) == "old-app";
+    };
+    const bool health_rollback = execute_update_transaction(health_root, health_data, lifecycle_install_id,
+        "ed8ef0a8-8372-4409-9fb5-abbfecdb2407", health_sidecar, health_package,
+        std::string(64, 'c'), "1.0.0", "2.0.0", health_hooks) && health_launches == 2;
+    ok &= expect(health_rollback, L"failed restart health check rolls back and retries prior version");
+    const bool health_valid = valid_application_health(200, R"({"status":"ok","version":"1.0.0+build"})") &&
+        !valid_application_health(503, R"({"status":"ok","version":"1.0.0"})") &&
+        !valid_application_health(200, R"({"status":"starting"})") &&
+        !valid_application_health(200, "not-json");
+    ok &= expect(health_valid, L"restart health requires a successful versioned application response");
+    DWORD child_exit = ERROR_GEN_FAILURE;
+    const bool restart_process = run_and_wait(self, L"--test-child sleep 10", 5000, &child_exit) && child_exit == 0;
+    ok &= expect(restart_process, L"supervisor can launch and wait for the restarted application process");
+    std::filesystem::remove_all(lifecycle_base, lifecycle_error);
+
     std::wcout << (ok ? L"NATIVE_TESTS_PASSED\n" : L"NATIVE_TESTS_FAILED\n");
     return ok ? 0 : 1;
 }
@@ -1735,8 +2372,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc >= 2 && std::wstring(argv[1]) == L"--broker") return broker_mode(argc, argv);
     if (argc == 8 && std::wstring(argv[1]) == L"--verify-release") {
         std::ifstream input(std::filesystem::path(argv[2]), std::ios::binary);
-        std::vector<unsigned char> document(std::istreambuf_iterator<char>(input),
-                                            std::istreambuf_iterator<char>());
+        auto document = std::vector<unsigned char>(std::istreambuf_iterator<char>(input),
+                                                   std::istreambuf_iterator<char>());
         if (!input.is_open() || document.empty()) return AITUTOR_INVALID_DOCUMENT;
         const auto package_path = wide_to_utf8(argv[3]);
         const auto platform = wide_to_utf8(argv[4]);

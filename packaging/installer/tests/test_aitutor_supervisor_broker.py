@@ -27,6 +27,8 @@ def test_session_validator_shared_v1_fixtures() -> None:
     for case in fixture["cases"]:
         messages = case.get("messages", [case.get("message")])
         canonical_values = case.get("canonical_utf8", [case.get("canonical_utf8")])
+        if not isinstance(canonical_values, list):
+            canonical_values = [canonical_values]
         expected = case["expected_valid"]
         expected_values = expected if isinstance(expected, list) else [expected]
         validator = broker.SessionValidator(secret, fixture["installation_uuid"],
@@ -55,7 +57,8 @@ def test_session_kdf_is_bound_to_all_authenticated_context_fields() -> None:
     assert broker.derive_session_key(secret, INSTALL_UUID, TRANSACTION_UUID, "f" * 32, 2, pipe_id) != baseline
     assert broker.derive_session_key(secret, INSTALL_UUID, "b48ef0a8-8372-4409-9fb5-abbfecdb2407", SESSION_ID, 2, pipe_id) != baseline
     assert broker.derive_session_key(secret, "bd8ef0a8-8372-4409-9fb5-abbfecdb2407", TRANSACTION_UUID, SESSION_ID, 2, pipe_id) != baseline
-    assert broker.derive_session_key(secret, INSTALL_UUID, TRANSACTION_UUID, SESSION_ID, 2, pipe_id + "x") != baseline
+    with pytest.raises(broker.BrokerUnavailable, match="transport identifier"):
+        broker.derive_session_key(secret, INSTALL_UUID, TRANSACTION_UUID, SESSION_ID, 2, pipe_id + "x")
     assert broker.derive_session_key(bytes(reversed(range(32))), INSTALL_UUID, TRANSACTION_UUID, SESSION_ID, 2, pipe_id) != baseline
 
 

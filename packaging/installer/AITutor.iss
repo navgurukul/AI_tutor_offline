@@ -59,6 +59,9 @@
 #ifndef PromptMinVersion
   #define PromptMinVersion ""
 #endif
+#ifndef UpdateEndpoint
+  #define UpdateEndpoint ""
+#endif
 ; What the first start downloads, from config\models.ini, which the payload build writes.
 #define ModelsIni Payload + "\config\models.ini"
 #if !FileExists(ModelsIni)
@@ -719,16 +722,18 @@ end;
   model's gateway. }
 procedure WriteLauncherConfig(App: String);
 var
-  OllamaExe, OllamaModels, ChatModel: String;
+  OllamaExe, OllamaModels, ChatModel, UpdateVariant: String;
 begin
 #ifdef Lite
   OllamaExe := Clean(OllamaExeEdit.Text);
   OllamaModels := Clean(OllamaModelsEdit.Text);
   ChatModel := 'external';
+  UpdateVariant := 'lite';
 #else
   OllamaExe := App + '\ollama\ollama.exe';
   OllamaModels := DataDir + '\models\ollama';
   ChatModel := 'download';
+  UpdateVariant := 'online';
 #endif
   SaveStringToFile(App + '\config\launcher.json', '{' + #13#10 +
     '  "name": "{#InstallName}",' + #13#10 +
@@ -736,6 +741,9 @@ begin
     '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
     '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
     '  "chat_model": "' + ChatModel + '",' + #13#10 +
+    '  "update_channel": "all",' + #13#10 +
+    '  "install_variant": "' + UpdateVariant + '",' + #13#10 +
+    '  "update_url": ' + JsonString('{#UpdateEndpoint}') + ',' + #13#10 +
 #if PromptMinVersion != ""
     '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
 #endif

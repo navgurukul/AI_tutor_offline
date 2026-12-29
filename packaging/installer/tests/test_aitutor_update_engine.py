@@ -31,69 +31,74 @@ from aitutor_update_engine import (
     transition_transaction,
     installation_lock,
 )
+from aitutor_install import initialize_installation_identity
 
 
-def _hold_lock(lock_dir: str, install_id: str, ready, release) -> None:
+def _hold_lock(app_root: str, install_id: str, ready, release) -> None:
     from pathlib import Path
     from aitutor_update_engine import installation_lock
-    with installation_lock(Path(lock_dir), install_id):
+    with installation_lock(Path(app_root), install_id):
         ready.set(); release.wait(10)
 
 
-def _try_lock(lock_dir: str, install_id: str, output) -> None:
+def _try_lock(app_root: str, install_id: str, output) -> None:
     from pathlib import Path
     from aitutor_update_engine import installation_lock
     try:
-        with installation_lock(Path(lock_dir), install_id): output.put("acquired")
+        with installation_lock(Path(app_root), install_id): output.put("acquired")
     except Exception:
         output.put("blocked")
 
 
-def _die_with_lock(lock_dir: str, install_id: str, ready) -> None:
+def _die_with_lock(app_root: str, install_id: str, ready, release) -> None:
     from pathlib import Path
     from aitutor_update_engine import installation_lock
-    with installation_lock(Path(lock_dir), install_id):
+    with installation_lock(Path(app_root), install_id):
         ready.set()
-        time.sleep(0.2)
+        release.wait(10)
         os._exit(17)
 
 
 def test_multiprocess_lock_contention_release_and_independent_ids(tmp_path: Path) -> None:
     ctx = multiprocessing.get_context("spawn")
-    lock_dir = tmp_path / "locks"; first_id = str(uuid.uuid4()); other_id = str(uuid.uuid4())
+    first_root = tmp_path / "first" / "install"; other_root = tmp_path / "second" / "install"
+    first_root.parent.mkdir(); other_root.parent.mkdir()
+    first_id = initialize_installation_identity(first_root).installation_id
+    other_id = initialize_installation_identity(other_root).installation_id
     ready, release, output = ctx.Event(), ctx.Event(), ctx.Queue()
-    first = ctx.Process(target=_hold_lock, args=(str(lock_dir), first_id, ready, release)); first.start()
+    first = ctx.Process(target=_hold_lock, args=(str(first_root), first_id, ready, release)); first.start()
     assert ready.wait(5)
-    blocked = ctx.Process(target=_try_lock, args=(str(lock_dir), first_id, output)); blocked.start(); blocked.join(5)
+    blocked = ctx.Process(target=_try_lock, args=(str(first_root), first_id, output)); blocked.start(); blocked.join(5)
     assert output.get(timeout=2) == "blocked"
-    independent = ctx.Process(target=_try_lock, args=(str(lock_dir), other_id, output)); independent.start(); independent.join(5)
+    independent = ctx.Process(target=_try_lock, args=(str(other_root), other_id, output)); independent.start(); independent.join(5)
     assert output.get(timeout=2) == "acquired"
     release.set(); first.join(5); assert first.exitcode == 0
-    after = ctx.Process(target=_try_lock, args=(str(lock_dir), first_id, output)); after.start(); after.join(5)
+    after = ctx.Process(target=_try_lock, args=(str(first_root), first_id, output)); after.start(); after.join(5)
     assert output.get(timeout=2) == "acquired"
 
 
 def test_recovery_lock_failure_does_not_mutate_anything(tmp_path: Path) -> None:
     ctx = multiprocessing.get_context("spawn")
-    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; lockdir = tmp_path / "locks"; _app(app)
-    create_backup(app, backup, ("launcher/aitutor_launcher.py",)); tx = _transaction("rollback_required"); write_transaction(txpath, tx)
+    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; install_id = _app(app)
+    create_backup(app, backup, ("launcher/aitutor_launcher.py",)); tx = _transaction("rollback_required", install_id); write_transaction(txpath, tx)
     original_tx = txpath.read_bytes(); original_app = (app / "launcher/aitutor_launcher.py").read_bytes()
     ready, release, output = ctx.Event(), ctx.Event(), ctx.Queue()
-    first = ctx.Process(target=_hold_lock, args=(str(lockdir), tx.installation_id, ready, release)); first.start(); assert ready.wait(5)
-    assert inspect_supervisor_recovery(txpath, app, backup, installation_id=tx.installation_id, lock_dir=lockdir) == "recovery_required"
+    first = ctx.Process(target=_hold_lock, args=(str(app), tx.installation_id, ready, release)); first.start(); assert ready.wait(5)
+    assert inspect_supervisor_recovery(txpath, app, backup, installation_id=tx.installation_id) == "recovery_required"
     assert txpath.read_bytes() == original_tx and (app / "launcher/aitutor_launcher.py").read_bytes() == original_app
     release.set(); first.join(5)
 
 
 def test_abnormal_owner_termination_releases_lock(tmp_path: Path) -> None:
-    ctx = multiprocessing.get_context("spawn"); lockdir = tmp_path / "locks"; install_id = str(uuid.uuid4())
-    ready, output = ctx.Event(), ctx.Queue()
-    owner = ctx.Process(target=_die_with_lock, args=(str(lockdir), install_id, ready)); owner.start(); assert ready.wait(5)
+    ctx = multiprocessing.get_context("spawn"); app = tmp_path / "install"; install_id = initialize_installation_identity(app).installation_id
+    ready, release, output = ctx.Event(), ctx.Event(), ctx.Queue()
+    owner = ctx.Process(target=_die_with_lock, args=(str(app), install_id, ready, release)); owner.start(); assert ready.wait(5)
     # It remains locked while the owning process is alive.
-    contender = ctx.Process(target=_try_lock, args=(str(lockdir), install_id, output)); contender.start(); contender.join(5)
+    contender = ctx.Process(target=_try_lock, args=(str(app), install_id, output)); contender.start(); contender.join(5)
     assert output.get(timeout=2) == "blocked"
+    release.set()
     owner.join(5); assert owner.exitcode == 17
-    after = ctx.Process(target=_try_lock, args=(str(lockdir), install_id, output)); after.start(); after.join(5)
+    after = ctx.Process(target=_try_lock, args=(str(app), install_id, output)); after.start(); after.join(5)
     assert output.get(timeout=2) == "acquired"
 
 
@@ -102,12 +107,13 @@ def test_rollback_crash_points_resume_idempotently(tmp_path: Path, monkeypatch: 
     import aitutor_update_engine as engine
     app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"
     files = ("launcher/aitutor_launcher.py", "launcher/aitutor_updates.py")
+    install_id = initialize_installation_identity(app).installation_id
     for rel in files:
         path = app / rel; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(("old-" + rel).encode())
     student = app / "data/chats.json"; student.parent.mkdir(); student.write_text("preserve")
     create_backup(app, backup, files)
     for rel in files: (app / rel).write_bytes(b"new")
-    tx = _transaction("rollback_required"); write_transaction(txpath, tx)
+    tx = _transaction("rollback_required", install_id); write_transaction(txpath, tx)
     real_restore, real_write = engine.restore_backup, engine.write_transaction
     def crash_restore(root, snapshot):
         verified = engine._load_backup(snapshot)
@@ -137,14 +143,16 @@ def test_rollback_crash_points_resume_idempotently(tmp_path: Path, monkeypatch: 
     assert inspect_supervisor_recovery(txpath, app, backup, installation_id=tx.installation_id) == "none"
 
 
-def _transaction(state: str = "backup_created") -> UpdateTransaction:
-    return UpdateTransaction(str(uuid.uuid4()), "release-a", "1.0.0", "1.1.0", "a" * 64, state)
+def _transaction(state: str = "backup_created", installation_id: str | None = None) -> UpdateTransaction:
+    return UpdateTransaction(installation_id or str(uuid.uuid4()), "release-a", "1.0.0", "1.1.0", "a" * 64, state)
 
 
-def _app(root: Path) -> None:
+def _app(root: Path) -> str:
+    identity = initialize_installation_identity(root)
     path = root / "launcher" / "aitutor_launcher.py"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"old app")
+    return identity.installation_id
 
 
 def test_snapshot_restore_integrity_and_student_data_preservation(tmp_path: Path) -> None:
@@ -173,19 +181,19 @@ def test_snapshot_tampering_is_rejected(tmp_path: Path, damage: str) -> None:
 
 
 def test_recovery_persists_rollback_order_and_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; _app(app)
+    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; install_id = _app(app)
     create_backup(app, backup, ("launcher/aitutor_launcher.py",))
     (app / "launcher/aitutor_launcher.py").write_bytes(b"new")
-    write_transaction(txpath, _transaction("rollback_required"))
+    write_transaction(txpath, _transaction("rollback_required", install_id))
     assert inspect_supervisor_recovery(txpath, app, backup, installation_id=read_transaction(txpath).installation_id) == "rolled_back"
     assert read_transaction(txpath).state == "rolled_back"
     assert inspect_supervisor_recovery(txpath, app, backup, installation_id=read_transaction(txpath).installation_id) == "none"
 
 
 def test_recovery_failure_is_durable_and_preserves_transaction(tmp_path: Path) -> None:
-    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; _app(app)
+    app = tmp_path / "app"; backup = tmp_path / "backup"; txpath = tmp_path / "tx.json"; install_id = _app(app)
     create_backup(app, backup, ("launcher/aitutor_launcher.py",))
-    write_transaction(txpath, _transaction("rollback_required"))
+    write_transaction(txpath, _transaction("rollback_required", install_id))
     (backup / "launcher/aitutor_launcher.py").unlink()
     assert inspect_supervisor_recovery(txpath, app, backup, installation_id=read_transaction(txpath).installation_id) == "recovery_required"
     record = read_transaction(txpath)
@@ -193,30 +201,32 @@ def test_recovery_failure_is_durable_and_preserves_transaction(tmp_path: Path) -
 
 
 def test_ambiguous_recovery_is_persisted_and_corrupt_record_is_preserved(tmp_path: Path) -> None:
-    path = tmp_path / "tx.json"; tx = _transaction("installation_in_progress")
+    app = tmp_path / "app"; install_id = initialize_installation_identity(app).installation_id
+    path = tmp_path / "tx.json"; tx = _transaction("installation_in_progress", install_id)
     write_transaction(path, tx)
-    assert inspect_supervisor_recovery(path, tmp_path, tmp_path / "backup", installation_id=tx.installation_id) == "recovery_required"
+    assert inspect_supervisor_recovery(path, app, tmp_path / "backup", installation_id=tx.installation_id) == "recovery_required"
     assert read_transaction(path).state == "recovery_required"
     path.write_text("{bad", encoding="utf-8")
-    assert inspect_supervisor_recovery(path, tmp_path, tmp_path / "backup", installation_id=tx.installation_id) == "recovery_required"
+    assert inspect_supervisor_recovery(path, app, tmp_path / "backup", installation_id=tx.installation_id) == "recovery_required"
     assert path.read_text() == "{bad"
 
 
 def test_recovery_required_persistence_failure_retains_prior_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import aitutor_update_engine as engine
-    path = tmp_path / "tx.json"; tx = _transaction("installation_in_progress"); write_transaction(path, tx)
+    app = tmp_path / "app"; install_id = initialize_installation_identity(app).installation_id
+    path = tmp_path / "tx.json"; tx = _transaction("installation_in_progress", install_id); write_transaction(path, tx)
     original = path.read_bytes()
     monkeypatch.setattr(engine, "write_transaction", lambda *_: (_ for _ in ()).throw(OSError("disk full")))
     with pytest.raises(ManifestError, match="persisting recovery_required failed"):
-        inspect_supervisor_recovery(path, tmp_path, tmp_path / "backup", installation_id=tx.installation_id)
+        inspect_supervisor_recovery(path, app, tmp_path / "backup", installation_id=tx.installation_id)
     assert path.read_bytes() == original
 
 
 def test_crash_after_rollback_progress_resumes_after_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import aitutor_update_engine as engine
-    app = tmp_path / "app"; backup = tmp_path / "backup"; path = tmp_path / "tx.json"; _app(app)
+    app = tmp_path / "app"; backup = tmp_path / "backup"; path = tmp_path / "tx.json"; install_id = _app(app)
     create_backup(app, backup, ("launcher/aitutor_launcher.py",)); (app / "launcher/aitutor_launcher.py").write_bytes(b"new")
-    write_transaction(path, _transaction("rollback_required"))
+    write_transaction(path, _transaction("rollback_required", install_id))
     real_restore = engine.restore_backup
     monkeypatch.setattr(engine, "restore_backup", lambda *_: (_ for _ in ()).throw(OSError("crash")))
     assert inspect_supervisor_recovery(path, app, backup, installation_id=read_transaction(path).installation_id) == "recovery_required"
@@ -232,7 +242,13 @@ def test_backup_rejects_unsafe_links(tmp_path: Path, link_kind: str) -> None:
     app = tmp_path / "app"; backup = tmp_path / "backup"; _app(app)
     file = app / "launcher/aitutor_launcher.py"; target = tmp_path / "target"; target.write_bytes(b"external")
     file.unlink()
-    if link_kind == "symlink": file.symlink_to(target)
+    if link_kind == "symlink":
+        try:
+            file.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+            raise
     else:
         import os
         os.link(target, file)
@@ -291,7 +307,12 @@ def test_installation_id_rejects_symlink_and_corrupt_existing_value(tmp_path: Pa
     path.unlink()
     target = tmp_path / "id-target"
     target.write_text(str(uuid.uuid4()), encoding="ascii")
-    path.symlink_to(target)
+    try:
+        path.symlink_to(target)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+        raise
     with pytest.raises(ManifestError):
         load_or_create_installation_id(tmp_path)
 

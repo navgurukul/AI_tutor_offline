@@ -178,15 +178,17 @@ def installation_lock(app_root: Path, installation_id: str):
     except (ValueError, TypeError, AttributeError) as error:
         raise ManifestError("invalid installation lock identity") from error
     try:
-        from aitutor_install import install_lock, load_or_create_installation_identity
+        from aitutor_install import InstallLockError, install_lock, load_or_create_installation_identity
     except ImportError:
-        from .aitutor_install import install_lock, load_or_create_installation_identity
-    identity = load_or_create_installation_identity(app_root)
-    if identity.installation_id != canonical:
-        raise ManifestError("recovery installation identity mismatch")
+        from .aitutor_install import InstallLockError, install_lock, load_or_create_installation_identity
     try:
+        identity = load_or_create_installation_identity(app_root)
+        if identity.installation_id != canonical:
+            raise ManifestError("recovery installation identity mismatch")
         with install_lock(app_root):
             yield
+    except InstallLockError as error:
+        raise ManifestError(f"installation ownership unavailable: {error}") from error
     except Exception as error:
         raise ManifestError(f"installation ownership unavailable: {error}") from error
 

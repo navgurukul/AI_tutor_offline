@@ -43,6 +43,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -60,6 +61,13 @@ BACKEND = REPO / "backend"
 PINS = REPO / "packaging" / "pins"
 STEPS = ("python", "crt", "ollama", "packages", "web", "models", "library", "app", "manifest")
 TARGETS = ("windows", "macos", "macos-intel")
+UPDATE_IDENTITY_FIELDS = ("app_version", "update_channel", "install_variant", "platform", "architecture")
+TARGET_IDENTITY = {
+    "windows": ("windows", "x86_64", {"online", "lite"}),
+    "macos": ("macos", "arm64", {"standard"}),
+    "macos-intel": ("macos", "x86_64", {"standard"}),
+}
+UPDATE_CHANNELS = {"pilot", "all"}
 WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.12"]
 # uv's names for each Mac's CPU; Ollama needs macOS 14.
 MACOS_PLATFORMS = {"macos": "aarch64-apple-darwin", "macos-intel": "x86_64-apple-darwin"}
@@ -102,6 +110,8 @@ class Target:
     """What differs between the Windows and the Mac payloads. Set once, in main()."""
 
     name = "windows"
+    variant = "online"
+    channel = "all"
 
     @classmethod
     def macos(cls) -> bool:
@@ -652,19 +662,67 @@ def step_app(payload: Path, cache: Path) -> None:
     commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True).stdout
     dirty = run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO,
                 capture_output=True).stdout.strip()
-    (config / "build.json").write_text(json.dumps({
-        "app_version": app_version(),
-        "commit": commit.strip() + ("-dirty" if dirty else ""),
-        "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "target": Target.name,
-        "python": Target.runtime("python")["version"],
-        "ollama": Target.runtime("ollama")["version"],
-        "chat_model": pins()["chat_model"]["tag"],
-        "embedding_model": f"{pins()['embedding_model']['model_id']}@{pins()['embedding_model']['revision'][:12]}",
-        "vc_crt": json.loads(crt.read_text(encoding="utf-8"))["version"] if crt.is_file() else None,
-        "textbook_library": (f"{library['release']}: {library['books']} books"
-                             if (payload / "library" / "user-library.db").is_file() else None),
-    }, indent=2) + "\n", encoding="utf-8")
+    metadata = payload_build_metadata(
+        target=Target.name, variant=Target.variant, channel=Target.channel,
+        version=app_version(), commit=commit.strip() + ("-dirty" if dirty else ""),
+        built_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        python_version=Target.runtime("python")["version"],
+        ollama_version=Target.runtime("ollama")["version"],
+        chat_model=pins()["chat_model"]["tag"],
+        embedding_model=f"{pins()['embedding_model']['model_id']}@{pins()['embedding_model']['revision'][:12]}",
+        vc_crt=json.loads(crt.read_text(encoding="utf-8"))["version"] if crt.is_file() else None,
+        textbook_library=(f"{library['release']}: {library['books']} books"
+                          if (payload / "library" / "user-library.db").is_file() else None),
+    )
+    (config / "build.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
+def build_update_identity(*, target: str, variant: str, channel: str, version: str) -> dict[str, str]:
+    """Return the signed-update identity embedded in a payload build.json."""
+    if target not in TARGET_IDENTITY:
+        raise SystemExit(f"unsupported update target: {target}")
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?",
+        version,
+    ):
+        raise SystemExit(f"invalid application version: {version!r}")
+    platform_name, architecture, variants = TARGET_IDENTITY[target]
+    if variant not in variants:
+        raise SystemExit(f"variant {variant!r} is unsupported for {target}")
+    if channel not in UPDATE_CHANNELS:
+        raise SystemExit(f"update channel {channel!r} is unsupported")
+    return {
+        "app_version": version,
+        "update_channel": channel,
+        "install_variant": variant,
+        "platform": platform_name,
+        "architecture": architecture,
+    }
+
+
+def payload_build_metadata(*, target: str, variant: str, channel: str, version: str,
+                           commit: str, built_at: str, python_version: str,
+                           ollama_version: str, chat_model: str, embedding_model: str,
+                           vc_crt: str | None, textbook_library: str | None,
+                           payload_mb: int | None = None, models_mb: int | None = None) -> dict[str, object]:
+    """Combine update identity and payload diagnostics in the installed build record."""
+    result: dict[str, object] = {
+        **build_update_identity(target=target, variant=variant, channel=channel, version=version),
+        "commit": commit,
+        "built_at": built_at,
+        "target": target,
+        "python": python_version,
+        "ollama": ollama_version,
+        "chat_model": chat_model,
+        "embedding_model": embedding_model,
+        "vc_crt": vc_crt,
+        "textbook_library": textbook_library,
+    }
+    if payload_mb is not None:
+        result["payload_mb"] = payload_mb
+    if models_mb is not None:
+        result["models_mb"] = models_mb
+    return result
 
 
 def app_version() -> str:
@@ -731,6 +789,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--target", choices=TARGETS, default="windows",
                         help="the laptops the payload is for (default: windows)")
+    parser.add_argument("--variant", required=True, choices=("online", "lite", "standard"),
+                        help="the installed application variant")
+    parser.add_argument("--channel", required=True, choices=sorted(UPDATE_CHANNELS),
+                        help="the signed update channel")
     parser.add_argument("--out", type=Path, default=REPO / "build" / "payload")
     parser.add_argument("--cache", type=Path, default=REPO / "build" / "cache")
     parser.add_argument("--crt-dir", type=Path,
@@ -743,6 +805,8 @@ def main() -> int:
 
     need("uv")
     Target.name = args.target
+    Target.variant = args.variant
+    Target.channel = args.channel
     payload, cache = args.out.resolve(), args.cache.resolve()
     payload.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()

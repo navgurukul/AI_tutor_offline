@@ -257,10 +257,21 @@ class ReleaseTrustStore:
         object.__setattr__(self, "revoked_key_ids", revoked)
 
 
-# A release build may replace this with generated, reviewed source containing
-# pinned public keys. It intentionally remains None until an approved key is
-# configured; it is never populated from the update endpoint or environment.
-PRODUCTION_RELEASE_TRUST_STORE: ReleaseTrustStore | None = None
+# Release builds generate this module into the payload from the approved public-key repository
+# variable. It is part of the original installed application, never read from update metadata,
+# process environment, or writable user configuration.
+try:
+    from aitutor_release_trust import RELEASE_KEY_ID, RELEASE_PUBLIC_KEY_B64
+
+    if RELEASE_KEY_ID and RELEASE_PUBLIC_KEY_B64:
+        _release_public_key = base64.b64decode(RELEASE_PUBLIC_KEY_B64, validate=True)
+        PRODUCTION_RELEASE_TRUST_STORE: ReleaseTrustStore | None = ReleaseTrustStore(
+            {RELEASE_KEY_ID: _release_public_key}
+        )
+    else:
+        PRODUCTION_RELEASE_TRUST_STORE = None
+except (ImportError, ValueError, base64.binascii.Error):
+    PRODUCTION_RELEASE_TRUST_STORE = None
 
 
 def production_release_trust_store() -> ReleaseTrustStore | None:

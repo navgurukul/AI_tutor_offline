@@ -62,6 +62,7 @@ class DownloadStatus(str, Enum):
     INVALID_SIGNATURE = "invalid_signature"
     ALREADY_RUNNING = "already_running"
     INVALID_PACKAGE = "invalid_package"
+    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,10 @@ class PackageDownloadError(Exception):
     def __init__(self, status: DownloadStatus, message: str) -> None:
         super().__init__(message)
         self.status = status
+
+
+class _DownloadCancelled(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -206,7 +211,10 @@ def _write_pending_sidecar(package_path: Path, envelope: ReleaseEnvelope, signat
         "schema_version": PENDING_UPDATE_SCHEMA,
         "signed_release": signed,
     })
-    temporary = sidecar.with_name(f".{sidecar.name}.{uuid.uuid4().hex}.tmp")
+    # Keep the atomic-write temporary basename short. Signed package names already
+    # include a digest and signature fingerprint; repeating that name here can cross
+    # MAX_PATH on Windows pytest temp roots and standard per-user installs.
+    temporary = sidecar.with_name(f".aitutor-pending-{uuid.uuid4().hex}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -590,6 +598,7 @@ def download_authorized_update(
     timeout: float = 30.0,
     open_url: OpenUrl | None = None,
     progress: ProgressCallback | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> PackageDownload:
     """Download only a result authorized by the signed automatic checker."""
     if (update.status != CheckStatus.UPDATE_AVAILABLE or update.package is None
@@ -611,6 +620,7 @@ def download_authorized_update(
         timeout=timeout,
         open_url=open_url,
         progress=progress,
+        cancelled=cancelled,
     )
 
 
@@ -629,6 +639,7 @@ def download_package(
     timeout: float = 30.0,
     open_url: OpenUrl | None = None,
     progress: ProgressCallback | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> PackageDownload:
     """Stream, resume, hash and authenticate one application package.
 
@@ -710,6 +721,17 @@ def download_package(
     try:
         destination_dir.mkdir(parents=True, exist_ok=True)
         with _download_lock(destination_dir):
+            def cancellation_result() -> PackageDownload | None:
+                if cancelled is None or not cancelled():
+                    return None
+                # Automatic downloads are disposable. Never leave a partial file that
+                # could later be mistaken for a complete staged update.
+                partial.unlink(missing_ok=True)
+                return PackageDownload(DownloadStatus.CANCELLED, message="automatic download was disabled")
+
+            stopped = cancellation_result()
+            if stopped is not None:
+                return stopped
             if _reject_symlink(partial):
                 try:
                     partial.unlink(missing_ok=True)
@@ -741,6 +763,7 @@ def download_package(
                             verified_envelope,
                             envelope_signature,
                             installation_id,
+                            cancelled,
                         )
                         if verified.status == DownloadStatus.DOWNLOADED:
                             return PackageDownload(
@@ -777,6 +800,7 @@ def download_package(
                         verified_envelope,
                         envelope_signature,
                         installation_id,
+                        cancelled,
                     )
                 partial.unlink()
                 have = 0
@@ -806,6 +830,7 @@ def download_package(
                                 verified_envelope,
                                 envelope_signature,
                                 installation_id,
+                                cancelled,
                             )
                         partial.unlink(missing_ok=True)
                     else:
@@ -899,9 +924,13 @@ def download_package(
                 try:
                     with partial.open(mode) as output:
                         while True:
+                            if cancelled is not None and cancelled():
+                                raise _DownloadCancelled
                             chunk = response.read(CHUNK_SIZE)
                             if not chunk:
                                 break
+                            if cancelled is not None and cancelled():
+                                raise _DownloadCancelled
                             have += len(chunk)
                             downloaded_this_run += len(chunk)
                             if have > package.size:
@@ -923,6 +952,10 @@ def download_package(
                                 )
                         output.flush()
                         os.fsync(output.fileno())
+                except _DownloadCancelled:
+                    partial.unlink(missing_ok=True)
+                    return PackageDownload(DownloadStatus.CANCELLED,
+                                           message="automatic download was disabled")
                 except (OSError, http.client.HTTPException) as error:
                     if isinstance(error, OSError) and _is_disk_full(error):
                         return PackageDownload(
@@ -939,6 +972,9 @@ def download_package(
                     DownloadStatus.NETWORK_ERROR,
                     message=f"connection ended at {have} of {package.size} bytes",
                 )
+            stopped = cancellation_result()
+            if stopped is not None:
+                return stopped
             actual = digest.hexdigest()
             if actual != package.sha256:
                 partial.unlink(missing_ok=True)
@@ -957,6 +993,7 @@ def download_package(
                 verified_envelope,
                 envelope_signature,
                 installation_id,
+                cancelled,
             )
     except PackageDownloadError as error:
         return PackageDownload(error.status, message=str(error))
@@ -975,7 +1012,10 @@ def _verify_and_report_final(
     envelope: ReleaseEnvelope | None = None,
     envelope_signature: str | None = None,
     installation_id: str | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> PackageDownload:
+    if cancelled is not None and cancelled():
+        return PackageDownload(DownloadStatus.CANCELLED, message="automatic download was disabled")
     if envelope is not None:
         try:
             verify_release_package(final, envelope)
@@ -991,6 +1031,8 @@ def _verify_and_report_final(
         )
         verified_ok = verified.status == DownloadStatus.DOWNLOADED
     if verified_ok:
+        if cancelled is not None and cancelled():
+            return PackageDownload(DownloadStatus.CANCELLED, message="automatic download was disabled")
         if envelope is not None and envelope.schema_version == 2:
             if envelope_signature is None or installation_id is None:
                 return PackageDownload(

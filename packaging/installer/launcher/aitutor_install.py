@@ -799,16 +799,17 @@ def _validate_active_lock(lock: InstallationLockLease, path: Path) -> None:
     lock.validate(path)
 
 
-@contextlib.contextmanager
 def installation_lock_path(app_path: Path) -> Path:
     """Return the canonical lock pathname shared with native supervisors."""
-    canonical = _canonical_app_path(Path(app_path))
+    canonical = _canonical_app_path(Path(app_path), allow_missing=True)
     return canonical.parent / ".aitutor-update.lock"
 
 
+@contextlib.contextmanager
 def install_lock(app_path: Path):
     lock_path = installation_lock_path(app_path)
     handle = None
+    acquiring_windows_lock = False
     try:
         app_path.parent.mkdir(parents=True, exist_ok=True)
         if _is_symlink(lock_path):
@@ -828,6 +829,7 @@ def install_lock(app_path: Path):
             import msvcrt
 
             handle.seek(0)
+            acquiring_windows_lock = True
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
@@ -842,6 +844,10 @@ def install_lock(app_path: Path):
     except PermissionError as error:
         if handle is not None:
             handle.close()
+        if WINDOWS and acquiring_windows_lock:
+            raise InstallLockError(
+                f"another AI Tutor updater is already installing: {lock_path}"
+            ) from error
         raise InstallLockError(
             f"could not open updater lock due to permissions: {lock_path}: {error}"
         ) from error
@@ -1606,7 +1612,11 @@ def _verify_package(
 
 
 def _platform_architecture() -> str:
-    machine = (os.uname().machine if hasattr(os, "uname") else "").lower()
+    if hasattr(os, "uname"):
+        machine = os.uname().machine.lower()
+    else:
+        import platform
+        machine = platform.machine().lower()
     if machine in ("amd64", "x86_64", "x64"):
         return "x86_64"
     if machine in ("arm64", "aarch64"):

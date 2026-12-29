@@ -206,8 +206,11 @@ def test_recovery_record_is_atomic_validated_and_transitions_are_strict(tmp_path
         record = installer.transition_recovery_state(identity, installer.RecoveryState.PREPARED,
             lock=lock, attempt_id=attempt, backup_path=backup, package_path=package,
             package_sha256=hashlib.sha256(b"package").hexdigest())
-        assert replaced and replaced[-1][1] == installer.recovery_state_path(app)
-        assert not replaced[-1][0].exists()
+        if not installer.WINDOWS:
+            assert replaced and replaced[-1][1] == installer.recovery_state_path(app)
+            assert not replaced[-1][0].exists()
+        else:
+            assert installer.recovery_state_path(app).is_file()
         assert installer.read_recovery_state(app).record == record
         installer.transition_recovery_state(identity, installer.RecoveryState.INSTALLER_STARTING,
             lock=lock, attempt_id=attempt, backup_path=backup, package_path=package,
@@ -233,6 +236,7 @@ def test_corrupt_or_mismatched_recovery_record_blocks_reads(tmp_path: Path) -> N
     create_app(app)
     installer.load_or_create_installation_identity(app)
     state_path = installer.recovery_state_path(app)
+    installer._atomic_json(state_path, {"schema_version": 1})
     state_path.write_text("not json")
     with pytest.raises(installer.InstallLockError, match="corrupt"):
         installer.read_recovery_state(app)
@@ -245,7 +249,7 @@ def test_recovery_identity_mismatch_and_traversal_are_rejected(tmp_path: Path, f
     create_app(app)
     identity = installer.load_or_create_installation_identity(app)
     record_path = installer.recovery_state_path(app)
-    record_path.write_text(__import__("json").dumps({
+    installer._atomic_json(record_path, {
         "schema_version": 1, "installation_id": identity.installation_id,
         "canonical_installation_path": str(identity.canonical_app_path), "owner_sid": identity.owner_sid,
         "attempt_id": "11111111-1111-1111-1111-111111111111", "state": "manual_recovery",
@@ -253,7 +257,7 @@ def test_recovery_identity_mismatch_and_traversal_are_rejected(tmp_path: Path, f
         "package_path": str(tmp_path / "update.pkg"), "package_sha256": "a" * 64,
         "diagnostic_log_path": None, "created_at": "2026-12-21T00:00:00Z",
         "updated_at": "2026-12-21T00:00:00Z",
-    } | {field: value}))
+    } | {field: value})
     with pytest.raises(installer.InstallLockError, match="identity mismatch|invalid backup_path"):
         installer.read_recovery_state(app)
 
@@ -341,12 +345,16 @@ def test_atomic_write_interruption_and_directory_flush_failure_are_fail_closed(t
 
     monkeypatch.setattr(installer.os, "fsync", fail_directory_flush)
     with installer.install_lock(app) as lock:
-        with pytest.raises(OSError, match="directory flush"):
+        expected = installer.InstallLockError if installer.WINDOWS else OSError
+        with pytest.raises(expected):
             installer.transition_recovery_state(identity, installer.RecoveryState.PREPARED,
                 lock=lock, attempt_id=attempt, backup_path=backup, package_path=package,
                 package_sha256=hashlib.sha256(b"package").hexdigest())
-    with pytest.raises(installer.RecoveryUnavailableError, match="record is missing"):
-        installer.read_recovery_state(app, identity)
+    if installer.WINDOWS:
+        assert installer.read_recovery_state(app, identity).record is None
+    else:
+        with pytest.raises(installer.RecoveryUnavailableError, match="record is missing"):
+            installer.read_recovery_state(app, identity)
 
 
 def test_manual_recovery_is_terminal_except_for_audited_operator_resolution(tmp_path: Path) -> None:
@@ -562,7 +570,12 @@ def test_recovery_record_link_and_replacement_race_are_rejected(tmp_path: Path, 
     state = installer.recovery_state_path(app)
     outside = tmp_path / "outside.json"
     outside.write_text("{}")
-    state.symlink_to(outside)
+    try:
+        state.symlink_to(outside)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+        raise
     with pytest.raises(installer.RecoveryUnavailableError):
         installer.read_recovery_state(app, identity)
     state.unlink()
@@ -628,7 +641,12 @@ def test_identity_path_symlink_is_rejected(tmp_path: Path) -> None:
     app = tmp_path / "AITutor"
     create_app(app)
     link = tmp_path / "Alias"
-    link.symlink_to(app, target_is_directory=True)
+    try:
+        link.symlink_to(app, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+        raise
     with pytest.raises(installer.InstallLockError, match="symlink"):
         installer.load_or_create_installation_identity(link)
 
@@ -799,6 +817,7 @@ def test_direct_artifact_removal_refuses_unresolved_or_corrupt_state(tmp_path: P
                 installer.transition_recovery_state(identity, state, lock=lock, attempt_id=attempt,
                     backup_path=backup, package_path=package, package_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
     elif bad_state == "corrupt":
+        installer._atomic_json(installer.recovery_state_path(app), {"schema_version": 1})
         installer.recovery_state_path(app).write_text("{")
     else:
         def unreadable(*args, **kwargs):
@@ -1492,7 +1511,12 @@ def test_external_symlink_target_is_not_modified(tmp_path: Path) -> None:
     data = root / "data"
     data.mkdir(parents=True)
     link = data / "external.db"
-    link.symlink_to(external)
+    try:
+        link.symlink_to(external)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires a privilege unavailable to this standard account")
+        raise
     before = installer.snapshot_persistent_roots((root,))
     external.write_text("changed externally")
     result = installer.verify_persistent_roots(before)

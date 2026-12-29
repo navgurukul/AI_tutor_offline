@@ -47,9 +47,12 @@ class SupervisorBrokerWindowsTests(unittest.TestCase):
         shutil.copy2(self.launcher_source / "aitutor_supervisor_broker.py",
                      self.launcher_dir / "aitutor_supervisor_broker.py")
         self.python_exe = self.python_dir / "python.exe"
-        shutil.copy2(Path(sys.executable), self.python_exe)
+        # Copy the base interpreter, not the venv launcher: the latter requires its
+        # original pyvenv.cfg path and fails when staged into this isolated fixture.
+        base_executable = Path(getattr(sys, "_base_executable", sys.executable))
+        shutil.copy2(base_executable, self.python_exe)
         copied_dlls: set[str] = set()
-        for source_dir in {Path(sys.executable).resolve().parent, Path(sys.base_prefix)}:
+        for source_dir in {base_executable.resolve().parent, Path(sys.base_prefix)}:
             if source_dir.is_dir():
                 for dll in source_dir.glob("*.dll"):
                     destination = self.python_dir / dll.name

@@ -173,10 +173,12 @@ jobs:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
-          $build = Get-Content build/payload/config/build.json -Raw | ConvertFrom-Json
+          # The version and runtime folders the payload holds (#149): current.json names them.
+          $current = (Get-Content build/payload/current.json -Raw | ConvertFrom-Json).current
+          $build = Get-Content "build/payload/$($current.app)/config/build.json" -Raw | ConvertFrom-Json
           $model, $tag = $build.chat_model.Split(":")
           # Lite's installed program leaves out Ollama; models.ini has its download size.
-          $ollamaMB = [math]::Round(((Get-ChildItem build/payload/ollama -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
+          $ollamaMB = [math]::Round(((Get-ChildItem "build/payload/$($current.runtime)/ollama" -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
           foreach ($variant in "online", "lite") {
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
@@ -206,6 +208,38 @@ jobs:
           path: build/installer/lite/*.exe
           retention-days: 14
           compression-level: 0
+
+      # What a laptop gets (#149), after the upload so a failure still leaves the installers to
+      # look at: a fake flat 1.0.0 first, then the online installer twice (install, upgrade), each
+      # followed by --check through the starter and through the stub old pins run. The dead proxy
+      # keeps Setup from registering the runner with the gateway.
+      - name: Install, upgrade and check the online installer
+        shell: pwsh
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
+          $data = "$env:LOCALAPPDATA\AITutor-Test"
+          foreach ($dir in "$app\launcher", "$app\web", "$app\python\Lib\site-packages\ai_tutor", "$data\data") {
+            New-Item -ItemType Directory -Force $dir | Out-Null }
+          "raise SystemExit('1.0.0')" | Set-Content "$app\launcher\aitutor_launcher.py"
+          "1.0.0" | Set-Content "$app\web\index.html"
+          "" | Set-Content "$app\python\Lib\site-packages\ai_tutor\__init__.py"
+          "kept" | Set-Content "$data\data\tutor.db"
+          $setup = (Get-ChildItem build/installer/online/*.exe)[0].FullName
+          foreach ($round in "install", "upgrade") {
+            $log = "$env:RUNNER_TEMP\setup-$round.log"
+            $done = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru
+            if ($done.ExitCode -ne 0) {
+              Get-Content $log -Tail 40; Get-Content "$data\logs\launcher.log" -Tail 40 -ErrorAction SilentlyContinue
+              throw "Setup ($round) exited with code $($done.ExitCode)" }
+            foreach ($entry in "start\aitutor_start.py", "launcher\aitutor_launcher.py") {
+              & "$app\python\python.exe" "$app\$entry" --check
+              if ($LASTEXITCODE -ne 0) { throw "$entry --check failed after the $round" } }
+          }
+          if ((Test-Path "$app\web") -or (Test-Path "$app\python\Lib\site-packages\ai_tutor")) { throw "1.0.0's flat layout is still there" }
+          if (-not (Select-String -Quiet "aitutor_start" "$app\launcher\aitutor_launcher.py")) { throw "launcher\aitutor_launcher.py is not the stub" }
+          if ((Get-Content "$data\data\tutor.db") -ne "kept") { throw "the data folder was not kept" }
 
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or

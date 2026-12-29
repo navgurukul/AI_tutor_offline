@@ -54,9 +54,9 @@ Then, on Windows, with [Inno Setup 6.6 or later](https://jrsoftware.org/isdl.php
 ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPayloadMB=600 packaging\installer\AITutor.iss
 ```
 
-`build/payload/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and `/DPayloadMB`. For the lite variant, add `/DLite` and reduce `/DPayloadMB` by the size of `ollama\`. Every download is checked against `packaging/pins/` and `backend/uv.lock`, and the build stops on any mismatch.
+`build/payload/app-<version>/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and `/DPayloadMB` (`build/payload/current.json` names the folder). For the lite variant, add `/DLite` and reduce `/DPayloadMB` by the size of `runtime-<id>\ollama\`. Every download is checked against `packaging/pins/` and `backend/uv.lock`, and the build stops on any mismatch.
 
-**What the laptop downloads** is `config/models.json`. The payload build writes it from the pins:
+**What the laptop downloads** is `app-<version>/config/models.json`. The payload build writes it from the pins:
 - each file's address, at the pinned revision or digest
 - its size and SHA-256
 
@@ -149,7 +149,7 @@ The launcher downloads and checks the models with no window when given `--downlo
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
-& "$app\python\python.exe" "$app\launcher\aitutor_launcher.py" --download-models
+& "$app\python\python.exe" "$app\start\aitutor_start.py" --download-models
 $LASTEXITCODE
 ```
 
@@ -163,7 +163,7 @@ $LASTEXITCODE
 | 14 | Another download into the same folder is running. | Wait for it. |
 | 130 | Stopped with Ctrl+C. | Run it again to carry on. |
 
-`aitutor_launcher.py --check --models` checks the installed program and the models without starting anything (exit code 0 or 1).
+`aitutor_start.py --check --models` checks the installed program and the models without starting anything (exit code 0 or 1).
 
 While a download runs, `%LOCALAPPDATA%\AITutor-Test\models\download-status.json` says how far it is, for a script that wants to watch it: `state`, `done_bytes`, `total_bytes`, `item`, `attempt`, `trouble`. `logs\models.log` has each file's start, resume point, retries and end.
 
@@ -208,7 +208,7 @@ The logs never contain students' questions in a packaged build.
 
 | Where | What |
 |---|---|
-| `%LOCALAPPDATA%\Programs\AITutor-Test\` | The program: `python\` (CPython 3.12, every wheel, and the Visual C++ runtime DLLs), `ollama\` (CPU only; not in lite), `web\`, `profiles\`, `launcher\`, `config\` |
+| `%LOCALAPPDATA%\Programs\AITutor-Test\` | The program: `python\` (CPython 3.12 and the Visual C++ runtime DLLs), `start\` (the starter the shortcuts run), `runtime-<id>\` (every wheel, and `ollama\`, CPU only, not in lite), `app-<version>\` (the backend, `web\`, `profiles\`, `launcher\` and its `config\`), `current.json` (the version the starter opens), and `config\` (what Setup writes) |
 | `%LOCALAPPDATA%\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles and chats, `tutor.db`), `logs\`, `cache\`, `models\` (what the first start downloads), and `Browser\` (the app window's own Chrome or Edge profile) |
 
 Everything is per Windows user. Nothing is written to Program Files, ProgramData or HKLM, and nothing is installed system-wide:
@@ -216,12 +216,14 @@ Everything is per Windows user. Nothing is written to Program Files, ProgramData
 - **Uninstall** is in Settings → Apps, and needs no administrator either.
 
 Setup writes `config\launcher.json`: the data folder, and which Ollama and model folder to use.
-- **Online:** its own `ollama\ollama.exe`, with the chat model downloaded into `models\ollama`.
+- **Online:** its own Ollama, which it does not name: the launcher uses the one in the runtime folder of the version it runs. The chat model is downloaded into `models\ollama`.
 - **Lite:** the ones on its first screen, by default the POC's `runtime\ollama\ollama.exe` and `runtime\models\ollama`, and `"chat_model": "external"`, so the chat model is never downloaded.
 
 Ollama always runs on the model folder it wrote itself: a newer Ollama would try to upgrade the folder, which is read-only in the POC's Program Files.
 
-The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`, so no console window appears. It does the following:
+The shortcuts run the starter, `start\aitutor_start.py`, on the bundled `pythonw.exe`, so no console window appears. Each version of MITRA has its own folder (#149): the starter reads `current.json`, which names a version folder and its runtime, and runs that version's launcher, `app-<version>\launcher\aitutor_launcher.py`, in the same process, with the version's packages and its runtime's on the module path. The runtime is the one the version's `config\app.json` names. The backend gets the same folders through `PYTHONPATH`. A broken `current.json`, or a folder it names that is missing, shows an error that says to install MITRA again.
+
+The launcher does the following:
 - downloads whatever the models folder lacks (`launcher\aitutor_models.py`):
   - Each file goes to `<file>.part` and is resumed with an HTTP range request.
   - Each is checked against the SHA-256 pinned at build time, and only then moved into place.
@@ -232,7 +234,7 @@ The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`,
 - opens Chrome, or Edge if Chrome is missing, in app mode
 - stops everything when that window closes: it asks tutor-api to stop through `POST /internal/shutdown`, with a token made for that start, so the backend closes its databases; after 10 seconds, or if the request fails, it stops it by force
 
-`aitutor_launcher.py --check` is the install check that Setup runs.
+`aitutor_start.py --check` is the install check that Setup runs. `aitutor_start.py -m <module>` runs one of the version's modules instead, as the Logs shortcut does with the log viewer.
 
 Uninstalling removes the program and asks whether to delete the students' books, profiles, history and logs, and the downloaded models, in `%LOCALAPPDATA%\AITutor-Test`. It keeps them by default, so a reinstall needs no download. It never touches the POC.
 

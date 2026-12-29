@@ -39,7 +39,8 @@ def test_the_installer_and_shortcuts_carry_the_new_name_and_icon() -> None:
     assert "SetupIconFile=aitutor.ico" in SCRIPT
     shortcuts = [line for line in SCRIPT.splitlines() if line.startswith('Name: "{auto')]
     assert shortcuts and all("{#ShortcutName}" in line for line in shortcuts)
-    assert all('IconFilename: "{app}\\launcher\\aitutor.ico"' in line for line in shortcuts)
+    # The starter's icon (#149): the one folder no update replaces or removes.
+    assert all('IconFilename: "{app}\\start\\aitutor.ico"' in line for line in shortcuts)
 
 
 def test_an_upgrade_removes_the_old_shortcuts_but_keeps_its_folders() -> None:

@@ -99,6 +99,8 @@ const LATEX_MARKER_RE =
 
 const SIMPLE_TOKEN_RE = /^(?:[A-Za-z]|\d+(?:\.\d+)?)$/;
 const DOLLAR_MATH_CMD_RE = /\\[A-Za-z]+|\\[%{}()[\]]/;
+const FRAC_LEFT_BOUNDARY_RE = /[\p{L}\d⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉)]$/u;
+const FRAC_RIGHT_BOUNDARY_RE = /^[\p{L}\d√]/u;
 const ESCAPED_OPEN_BRACE = '\uE000';
 const ESCAPED_CLOSE_BRACE = '\uE001';
 
@@ -179,6 +181,20 @@ function stripDollarMathDelimiters(text: string): string {
   return out;
 }
 
+function peekNextVisibleChar(input: string, index: number): string {
+  const ch = input[index];
+  if (!ch) return '';
+  if (ch === '\\') {
+    const unwrap = /^\\(?:text|mathrm|operatorname|vec|mathbf)(?![A-Za-z])/.exec(input.slice(index));
+    if (unwrap) {
+      const braceIdx = skipSpaces(input, index + unwrap[0].length);
+      if (input[braceIdx] === '{') return input[braceIdx + 1] ?? '';
+    }
+    if (/^\\sqrt(?![A-Za-z])/.test(input.slice(index))) return '√';
+  }
+  return ch;
+}
+
 function convertStructured(input: string): string {
   let out = '';
   let i = 0;
@@ -209,7 +225,9 @@ function convertStructured(input: string): string {
             const num = convertInner(numGroup.content).trim();
             const den = convertInner(denGroup.content).trim();
             const formatPart = (part: string) => (SIMPLE_TOKEN_RE.test(part) ? part : `(${part})`);
-            out += `${formatPart(num)}/${formatPart(den)}`;
+            const before = FRAC_LEFT_BOUNDARY_RE.test(out) ? ' ' : '';
+            const after = FRAC_RIGHT_BOUNDARY_RE.test(peekNextVisibleChar(input, denGroup.end)) ? ' ' : '';
+            out += `${before}${formatPart(num)}/${formatPart(den)}${after}`;
             i = denGroup.end;
             continue;
           }

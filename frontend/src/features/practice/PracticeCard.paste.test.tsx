@@ -161,4 +161,22 @@ describe('PracticeCard LaTeX paste and display', () => {
     expect(notCancelled).toBe(true);
     expect(textarea.value).toBe('');
   });
+
+  it('converts pasted mixed-number fraction with units to clean Unicode spacing', () => {
+    render(<PracticeCard {...makeProps()} />);
+    const textarea = screen.getByLabelText('Your answer') as HTMLTextAreaElement;
+    const raw = '1\\frac{1}{2}\\text{ hours}';
+
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: { getData: (type: string) => (type === 'text/plain' ? raw : '') },
+    });
+    let notCancelled = true;
+    act(() => {
+      notCancelled = textarea.dispatchEvent(pasteEvent);
+    });
+
+    expect(notCancelled).toBe(false);
+    expect(textarea.value).toBe('1 1/2 hours');
+  });
 });

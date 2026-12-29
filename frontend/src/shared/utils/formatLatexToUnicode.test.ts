@@ -104,6 +104,34 @@ describe('formatLatexToUnicode', () => {
     expect(formatLatexToUnicode('\\(\\tfrac{V}{IR}\\)')).toBe('V/(IR)');
   });
 
+  it('separates mixed numbers and adjacent tokens around fractions without unwanted spaces', () => {
+    expect(formatLatexToUnicode('1\\frac{1}{2}\\text{ hours}')).toBe('1 1/2 hours');
+    expect(formatLatexToUnicode('\\(1\\frac{1}{2}\\text{ hours}\\)')).toBe('1 1/2 hours');
+    expect(formatLatexToUnicode('(\\(1\\frac{1}{2}\\text{ hours}\\))')).toBe('(1 1/2 hours)');
+    expect(formatLatexToUnicode('1\\frac{1}{2}\\text{hours}')).toBe('1 1/2 hours');
+    expect(formatLatexToUnicode('2\\frac{1}{2}')).toBe('2 1/2');
+    expect(formatLatexToUnicode('10\\frac{3}{4}')).toBe('10 3/4');
+    expect(formatLatexToUnicode('-3\\frac{1}{2}')).toBe('-3 1/2');
+    expect(formatLatexToUnicode('1\\dfrac{1}{2}')).toBe('1 1/2');
+    expect(formatLatexToUnicode('2\\tfrac{1}{2}')).toBe('2 1/2');
+    expect(formatLatexToUnicode('1\\frac{1}{2x}')).toBe('1 1/(2x)');
+    expect(formatLatexToUnicode('1 \\frac{1}{2}')).toBe('1 1/2');
+    expect(formatLatexToUnicode('\\frac{11}{2}')).toBe('11/2');
+    expect(formatLatexToUnicode('(\\frac{1}{2})')).toBe('(1/2)');
+    expect(formatLatexToUnicode('+\\frac{1}{2}')).toBe('+1/2');
+    expect(formatLatexToUnicode('-\\frac{1}{2}')).toBe('-1/2');
+    expect(formatLatexToUnicode('=\\frac{1}{2}')).toBe('=1/2');
+    expect(formatLatexToUnicode('x^{\\frac{1}{2}}')).toBe('x^(1/2)');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\frac{3}{4}')).toBe('1/2 3/4');
+    expect(formatLatexToUnicode('\\frac{1\\frac{1}{2}}{3}')).toBe('(1 1/2)/3');
+    expect(formatLatexToUnicode('$1\\frac{1}{2}$')).toBe('1 1/2');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\pi')).toBe('1/2 π');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\sqrt{3}')).toBe('1/2 √3');
+    expect(formatLatexToUnicode('2\\sqrt{3}')).toBe('2√3');
+    expect(formatLatexToUnicode('2\\sin\\theta')).toBe('2 sin θ');
+    expect(formatLatexToUnicode('(\\cos\\theta)')).toBe('(cos θ)');
+  });
+
   it('converts functions, vectors, bold, left/right, missing Greek letters, and \\Rightarrow', () => {
     expect(formatLatexToUnicode('\\(\\Phi = \\vec{E} \\cdot \\vec{A} = EA\\cos\\theta\\)')).toBe(
       'Φ = E · A = EA cos θ',

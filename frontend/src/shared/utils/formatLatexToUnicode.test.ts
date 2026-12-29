@@ -28,6 +28,13 @@ describe('containsLatexMath', () => {
     expect(containsLatexMath('\\rho, \\eta, \\tau, \\nu, \\Gamma, \\Rightarrow')).toBe(true);
     expect(containsLatexMath('10\\%')).toBe(true);
     expect(containsLatexMath('\\{a, b\\}')).toBe(true);
+    expect(containsLatexMath('\\hat{i}')).toBe(true);
+    expect(containsLatexMath('\\Theta')).toBe(true);
+    expect(containsLatexMath('\\implies')).toBe(true);
+    expect(containsLatexMath('\\propto')).toBe(true);
+    expect(containsLatexMath('\\angle')).toBe(true);
+    expect(containsLatexMath('\\leftarrow')).toBe(true);
+    expect(containsLatexMath('\\Leftrightarrow')).toBe(true);
   });
 
   it('does not trigger on plain text, currency, parentheses, or file paths', () => {
@@ -42,7 +49,6 @@ describe('containsLatexMath', () => {
       'Minutes spent studying',
       'C:\\Users\\notes\\file.txt',
       '\\textbook notes',
-      '\\leftarrow',
       '\\leftrightarrow',
       '10%',
       '{a, b}',
@@ -122,7 +128,38 @@ describe('formatLatexToUnicode', () => {
     expect(formatLatexToUnicode('-\\frac{1}{2}')).toBe('-1/2');
     expect(formatLatexToUnicode('=\\frac{1}{2}')).toBe('=1/2');
     expect(formatLatexToUnicode('x^{\\frac{1}{2}}')).toBe('x^(1/2)');
-    expect(formatLatexToUnicode('\\frac{1}{2}\\frac{3}{4}')).toBe('1/2 3/4');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\frac{3}{4}')).toBe('(1/2)(3/4)');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\frac{1}{2}')).toBe('(1/2)(1/2)');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\frac{1}{3}\\frac{1}{4}')).toBe('(1/2)(1/3)(1/4)');
+    expect(formatLatexToUnicode('\\dfrac{1}{2}\\tfrac{3}{4}')).toBe('(1/2)(3/4)');
+    expect(formatLatexToUnicode('\\frac{1}{2}10')).toBe('(1/2)10');
+    expect(formatLatexToUnicode('\\frac{3}{4}8')).toBe('(3/4)8');
+    expect(formatLatexToUnicode('\\frac{1}{2}2.5')).toBe('(1/2)2.5');
+    expect(formatLatexToUnicode('\\frac{1}{2}0.5')).toBe('(1/2)0.5');
+    expect(formatLatexToUnicode('2\\frac{1}{2}\\frac{1}{3}')).toBe('2 (1/2)(1/3)');
+    expect(formatLatexToUnicode('\\frac{ab}{cd}\\frac{1}{2}')).toBe('((ab)/(cd))(1/2)');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\cdot\\frac{1}{2}')).toBe('1/2·1/2');
+    expect(formatLatexToUnicode('\\frac{1}{2} \\cdot \\frac{1}{2}')).toBe('1/2 · 1/2');
+    expect(formatLatexToUnicode('\\frac{1}{2}\\times 10')).toBe('1/2× 10');
+    expect(formatLatexToUnicode('It takes \\(1\\frac{1}{2}\\text{ hours}\\)')).toBe('It takes 1 1/2 hours');
+    expect(formatLatexToUnicode('\\frac{1}{2}mv^2')).toBe('1/2 mv²');
+    expect(formatLatexToUnicode('x\\frac{1}{2}')).toBe('x 1/2');
+    expect(formatLatexToUnicode('x^{2}\\frac{1}{2}')).toBe('x² 1/2');
+    expect(formatLatexToUnicode('x^2\\frac{1}{2}')).toBe('x² 1/2');
+    expect(formatLatexToUnicode('a_{1}\\frac{1}{2}')).toBe('a₁ 1/2');
+    expect(formatLatexToUnicode('10^{3}\\frac{1}{4}')).toBe('10³ 1/4');
+    expect(formatLatexToUnicode('\\vec{F}\\frac{1}{2}')).toBe('F 1/2');
+    expect(formatLatexToUnicode('\\mathbf{p}\\frac{1}{2}')).toBe('p 1/2');
+    expect(formatLatexToUnicode('\\text{m}\\frac{1}{2}')).toBe('m 1/2');
+    expect(formatLatexToUnicode('\\text{is }\\frac{1}{2}')).toBe('is 1/2');
+    expect(formatLatexToUnicode('\\left(x\\right)\\frac{1}{2}')).toBe('(x) 1/2');
+    expect(formatLatexToUnicode('\\frac{\\lambda}{2}')).toBe('λ/2');
+    expect(formatLatexToUnicode('\\frac{\\Theta}{2}')).toBe('Θ/2');
+    expect(formatLatexToUnicode('\\frac{1}{\\omega}')).toBe('1/ω');
+    expect(formatLatexToUnicode('\\frac{\\alpha}{\\beta}')).toBe('α/β');
+    expect(formatLatexToUnicode('\\frac{2\\lambda}{3}')).toBe('(2λ)/3');
+    expect(formatLatexToUnicode('\\frac{\\alpha\\beta}{2}')).toBe('(αβ)/2');
+    expect(formatLatexToUnicode('\\frac{2\\pi}{\\omega}')).toBe('(2π)/ω');
     expect(formatLatexToUnicode('\\frac{1\\frac{1}{2}}{3}')).toBe('(1 1/2)/3');
     expect(formatLatexToUnicode('$1\\frac{1}{2}$')).toBe('1 1/2');
     expect(formatLatexToUnicode('\\frac{1}{2}\\pi')).toBe('1/2 π');
@@ -141,11 +178,50 @@ describe('formatLatexToUnicode', () => {
     );
     expect(formatLatexToUnicode('\\(\\mathbf{F} = \\left(a + b\\right)\\)')).toBe('F = (a + b)');
     expect(formatLatexToUnicode('\\(\\leftarrow \\text{ and } \\leftrightarrow\\)')).toBe(
-      '\\leftarrow and \\leftrightarrow',
+      '← and \\leftrightarrow',
     );
     expect(formatLatexToUnicode('\\(\\rho, \\eta, \\tau, \\nu, \\Gamma, A \\Rightarrow B\\)')).toBe(
       'ρ, η, τ, ν, Γ, A ⇒ B',
     );
+    expect(formatLatexToUnicode('\\(F \\propto \\frac{1}{r^2}, \\angle ABC = 90^\\circ, x = 2 \\implies x^2 = 4, A \\Leftrightarrow B, \\left(A \\leftarrow B\\right)\\)')).toBe(
+      'F ∝ 1/(r²), ∠ ABC = 90°, x = 2 ⇒ x² = 4, A ⇔ B, (A ← B)',
+    );
+  });
+
+  it('converts unit vector \\hat{} using precomposed glyphs with combining fallback', () => {
+    expect(formatLatexToUnicode('\\hat{i} + \\hat{j}')).toBe('î + ĵ');
+    expect(formatLatexToUnicode('\\hat{k}')).toBe('k\u0302');
+    expect(formatLatexToUnicode('\\vec{r} = 3\\hat{i} + 4\\hat{j} - 2\\hat{k}')).toBe('r = 3î + 4ĵ - 2k\u0302');
+    expect(formatLatexToUnicode('\\hat{n}, \\hat{r}, \\hat{x}, \\hat{A}')).toBe('n\u0302, r\u0302, x\u0302, Â');
+    expect(formatLatexToUnicode('\\(\\hat{i} \\cdot \\hat{i} = 1\\)')).toBe('î · î = 1');
+    expect(formatLatexToUnicode('\\hat{AB}')).toBe('AB');
+  });
+
+  it('converts the complete Greek alphabet including variants and capitals', () => {
+    expect(
+      formatLatexToUnicode(
+        '\\alpha\\beta\\gamma\\delta\\epsilon\\varepsilon\\zeta\\eta\\theta\\vartheta\\iota\\kappa\\varkappa\\lambda\\mu\\nu\\xi\\omicron\\pi\\varpi\\rho\\varrho\\sigma\\varsigma\\tau\\upsilon\\phi\\varphi\\chi\\psi\\omega',
+      ),
+    ).toBe('αβγδεεζηθϑικϰλμνξοπϖρϱσςτυφφχψω');
+    expect(
+      formatLatexToUnicode(
+        '\\Alpha\\Beta\\Gamma\\Delta\\Epsilon\\Zeta\\Eta\\Theta\\Iota\\Kappa\\Lambda\\Mu\\Nu\\Xi\\Omicron\\Pi\\Rho\\Sigma\\Tau\\Upsilon\\Phi\\Chi\\Psi\\Omega',
+      ),
+    ).toBe('ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ');
+    expect(formatLatexToUnicode('\\(\\Theta, \\Lambda, \\Pi, \\psi, \\kappa, \\varphi, \\xi, \\zeta, \\chi\\)')).toBe(
+      'Θ, Λ, Π, ψ, κ, φ, ξ, ζ, χ',
+    );
+    expect(formatLatexToUnicode('\\(\\omega = 2\\pi f, \\rho = \\frac{m}{V}, \\Psi = \\varphi\\)')).toBe(
+      'ω = 2π f, ρ = m/V, Ψ = φ',
+    );
+  });
+
+  it('unescapes \\$ safely alongside other math in the same paste', () => {
+    expect(formatLatexToUnicode('Cost \\$5 and \\(x^2\\)')).toBe('Cost $5 and x²');
+    expect(formatLatexToUnicode('Cost \\$5 and \\$10 with \\(x^2\\)')).toBe('Cost $5 and $10 with x²');
+    expect(formatLatexToUnicode('Cost \\$5 and $F = 5 \\times 10$')).toBe('Cost $5 and F = 5 × 10');
+    expect(formatLatexToUnicode('Cost $5 and $10.')).toBe('Cost $5 and $10.');
+    expect(formatLatexToUnicode('Cost $5, and $F = 5 \\times 10$')).toBe('Cost $5, and F = 5 × 10');
   });
 
   it('strips inline $...$ delimiters only when they contain a LaTeX command', () => {

@@ -13,30 +13,97 @@ const LATEX_SYMBOLS: Record<string, string> = {
   degree: '°',
   infty: '∞',
   Rightarrow: '⇒',
+  implies: '⇒',
   rightarrow: '→',
+  leftarrow: '←',
+  Leftrightarrow: '⇔',
+  propto: '∝',
+  angle: '∠',
   to: '→',
-  mu: 'μ',
-  theta: 'θ',
-  pi: 'π',
-  Delta: 'Δ',
-  Omega: 'Ω',
-  lambda: 'λ',
-  Phi: 'Φ',
-  Sigma: 'Σ',
+  Alpha: 'Α',
+  Beta: 'Β',
   Gamma: 'Γ',
+  Delta: 'Δ',
+  Epsilon: 'Ε',
+  Zeta: 'Ζ',
+  Eta: 'Η',
+  Theta: 'Θ',
+  Iota: 'Ι',
+  Kappa: 'Κ',
+  Lambda: 'Λ',
+  Mu: 'Μ',
+  Nu: 'Ν',
+  Xi: 'Ξ',
+  Omicron: 'Ο',
+  Pi: 'Π',
+  Rho: 'Ρ',
+  Sigma: 'Σ',
+  Tau: 'Τ',
+  Upsilon: 'Υ',
+  Phi: 'Φ',
+  Chi: 'Χ',
+  Psi: 'Ψ',
+  Omega: 'Ω',
   alpha: 'α',
   beta: 'β',
   gamma: 'γ',
   delta: 'δ',
-  sigma: 'σ',
-  omega: 'ω',
-  phi: 'φ',
-  rho: 'ρ',
-  eta: 'η',
-  tau: 'τ',
-  nu: 'ν',
   epsilon: 'ε',
   varepsilon: 'ε',
+  zeta: 'ζ',
+  eta: 'η',
+  theta: 'θ',
+  vartheta: 'ϑ',
+  iota: 'ι',
+  kappa: 'κ',
+  varkappa: 'ϰ',
+  lambda: 'λ',
+  mu: 'μ',
+  nu: 'ν',
+  xi: 'ξ',
+  omicron: 'ο',
+  pi: 'π',
+  varpi: 'ϖ',
+  rho: 'ρ',
+  varrho: 'ϱ',
+  sigma: 'σ',
+  varsigma: 'ς',
+  tau: 'τ',
+  upsilon: 'υ',
+  phi: 'φ',
+  varphi: 'φ',
+  chi: 'χ',
+  psi: 'ψ',
+  omega: 'ω',
+};
+
+const HAT_MAP: Record<string, string> = {
+  a: 'â',
+  c: 'ĉ',
+  e: 'ê',
+  g: 'ĝ',
+  h: 'ĥ',
+  i: 'î',
+  j: 'ĵ',
+  o: 'ô',
+  s: 'ŝ',
+  u: 'û',
+  w: 'ŵ',
+  y: 'ŷ',
+  z: 'ẑ',
+  A: 'Â',
+  C: 'Ĉ',
+  E: 'Ê',
+  G: 'Ĝ',
+  H: 'Ĥ',
+  I: 'Î',
+  J: 'Ĵ',
+  O: 'Ô',
+  S: 'Ŝ',
+  U: 'Û',
+  W: 'Ŵ',
+  Y: 'Ŷ',
+  Z: 'Ẑ',
 };
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -94,15 +161,20 @@ const SUBSCRIPT_MAP: Record<string, string> = {
   x: 'ₓ',
 };
 
-const LATEX_MARKER_RE =
-  /\\\\?[()[\]]|\\%|\\\{|\\\}|\\(?:text|mathrm|operatorname|vec|mathbf|frac|dfrac|tfrac|sqrt)\s*\{|\^\s*(?:\{\\circ\}|\\circ)|\\(?:left|right|sin|cos|tan|log|ln|approx|times|cdot|div|pm|leq?|geq?|neq?|degree|infty|Rightarrow|rightarrow|to|mu|theta|pi|Delta|Omega|lambda|Phi|Sigma|Gamma|alpha|beta|gamma|delta|sigma|omega|phi|rho|eta|tau|nu|epsilon|varepsilon)(?![A-Za-z])/;
+const SYMBOL_NAMES_PATTERN = Object.keys(LATEX_SYMBOLS).join('|');
+const LATEX_MARKER_RE = new RegExp(
+  String.raw`\\\\?[()[\]]|\\%|\\\{|\\\}|\\\$|\\(?:text|mathrm|operatorname|vec|mathbf|hat|frac|dfrac|tfrac|sqrt)\s*\{|\^\s*(?:\{\\circ\}|\\circ)|\\(?:left|right|sin|cos|tan|log|ln|${SYMBOL_NAMES_PATTERN})(?![A-Za-z])`,
+);
 
-const SIMPLE_TOKEN_RE = /^(?:[A-Za-z]|\d+(?:\.\d+)?)$/;
+const SIMPLE_TOKEN_RE =
+  /^(?:[A-Za-z\u0391-\u03A1\u03A3-\u03A9\u03B1-\u03C9\u03D1\u03D5\u03D6\u03F0\u03F1\u03F5]|\d+(?:\.\d+)?)$/;
 const DOLLAR_MATH_CMD_RE = /\\[A-Za-z]+|\\[%{}()[\]]/;
-const FRAC_LEFT_BOUNDARY_RE = /[\p{L}\d⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉)]$/u;
+const FRAC_CMD_START_RE = /^\\(?:frac|dfrac|tfrac)(?![A-Za-z])/;
+const FRAC_LEFT_BOUNDARY_RE = /[\p{L}\d⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉)}]$/u;
 const FRAC_RIGHT_BOUNDARY_RE = /^[\p{L}\d√]/u;
 const ESCAPED_OPEN_BRACE = '\uE000';
 const ESCAPED_CLOSE_BRACE = '\uE001';
+const ESCAPED_DOLLAR = '\uE002';
 
 /**
  * Returns true only when obvious LaTeX math delimiters or commands are present.
@@ -185,7 +257,7 @@ function peekNextVisibleChar(input: string, index: number): string {
   const ch = input[index];
   if (!ch) return '';
   if (ch === '\\') {
-    const unwrap = /^\\(?:text|mathrm|operatorname|vec|mathbf)(?![A-Za-z])/.exec(input.slice(index));
+    const unwrap = /^\\(?:text|mathrm|operatorname|vec|mathbf|hat)(?![A-Za-z])/.exec(input.slice(index));
     if (unwrap) {
       const braceIdx = skipSpaces(input, index + unwrap[0].length);
       if (input[braceIdx] === '{') return input[braceIdx + 1] ?? '';
@@ -198,6 +270,7 @@ function peekNextVisibleChar(input: string, index: number): string {
 function convertStructured(input: string): string {
   let out = '';
   let i = 0;
+  let prevWasFraction = false;
 
   while (i < input.length) {
     if (input[i] === '\\') {
@@ -209,12 +282,28 @@ function convertStructured(input: string): string {
         if (group) {
           out += convertStructured(group.content);
           i = group.end;
+          prevWasFraction = false;
+          continue;
+        }
+      }
+
+      // Convert \hat{x} using precomposed circumflex glyphs when available (e.g. î, ĵ),
+      // falling back to combining circumflex for single characters (e.g. k̂).
+      const hatCmd = /^\\hat(?![A-Za-z])/.exec(input.slice(i));
+      if (hatCmd) {
+        const braceIdx = skipSpaces(input, i + hatCmd[0].length);
+        const group = readBracedGroup(input, braceIdx);
+        if (group) {
+          const inner = convertInner(group.content).trim();
+          out += inner.length === 1 ? (HAT_MAP[inner] ?? `${inner}\u0302`) : inner;
+          i = group.end;
+          prevWasFraction = false;
           continue;
         }
       }
 
       // Convert \frac{a}{b}, \dfrac{a}{b}, \tfrac{a}{b} -> bracket each side unless it is a single letter or plain number.
-      const fracCmd = /^\\(?:frac|dfrac|tfrac)(?![A-Za-z])/.exec(input.slice(i));
+      const fracCmd = FRAC_CMD_START_RE.exec(input.slice(i));
       if (fracCmd) {
         const numIdx = skipSpaces(input, i + fracCmd[0].length);
         const numGroup = readBracedGroup(input, numIdx);
@@ -225,10 +314,21 @@ function convertStructured(input: string): string {
             const num = convertInner(numGroup.content).trim();
             const den = convertInner(denGroup.content).trim();
             const formatPart = (part: string) => (SIMPLE_TOKEN_RE.test(part) ? part : `(${part})`);
-            const before = FRAC_LEFT_BOUNDARY_RE.test(out) ? ' ' : '';
-            const after = FRAC_RIGHT_BOUNDARY_RE.test(peekNextVisibleChar(input, denGroup.end)) ? ' ' : '';
-            out += `${before}${formatPart(num)}/${formatPart(den)}${after}`;
+            const nextIsFraction = FRAC_CMD_START_RE.test(input.slice(denGroup.end));
+            const nextVisible = peekNextVisibleChar(input, denGroup.end);
+            const nextIsDigit = /\d/.test(nextVisible);
+            const multiplyWrap = prevWasFraction || nextIsFraction || nextIsDigit;
+            const before = prevWasFraction ? '' : FRAC_LEFT_BOUNDARY_RE.test(out) ? ' ' : '';
+            const after =
+              nextIsFraction || nextIsDigit
+                ? ''
+                : FRAC_RIGHT_BOUNDARY_RE.test(nextVisible)
+                  ? ' '
+                  : '';
+            const formatted = `${formatPart(num)}/${formatPart(den)}`;
+            out += `${before}${multiplyWrap ? `(${formatted})` : formatted}${after}`;
             i = denGroup.end;
+            prevWasFraction = true;
             continue;
           }
         }
@@ -242,6 +342,7 @@ function convertStructured(input: string): string {
           const rad = convertInner(radGroup.content).trim();
           out += rad.length === 1 ? `√${rad}` : `√(${rad})`;
           i = radGroup.end;
+          prevWasFraction = false;
           continue;
         }
       }
@@ -249,6 +350,7 @@ function convertStructured(input: string): string {
 
     out += input[i];
     i += 1;
+    prevWasFraction = false;
   }
 
   return out;
@@ -335,9 +437,11 @@ function convertInner(input: string): string {
  */
 export function formatLatexToUnicode(text: string): string {
   if (!text || !containsLatexMath(text)) return text;
-  return convertInner(stripDollarMathDelimiters(text))
+  const protectedText = text.replace(/\\\$/g, ESCAPED_DOLLAR);
+  return convertInner(stripDollarMathDelimiters(protectedText))
     .replaceAll(ESCAPED_OPEN_BRACE, '{')
     .replaceAll(ESCAPED_CLOSE_BRACE, '}')
+    .replaceAll(ESCAPED_DOLLAR, '$')
     .split('\n')
     .map((line) => line.replace(/[ \t]{2,}/g, ' '))
     .join('\n');

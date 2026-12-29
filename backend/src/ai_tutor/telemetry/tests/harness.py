@@ -10,7 +10,7 @@ import json
 import sqlite3
 import sys
 import types
-from collections.abc import AsyncGenerator, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -275,8 +275,11 @@ def _install_provider() -> None:
 @contextmanager
 def harness(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, telemetry: Mapping[str, Any] | None = None,
-    logging: Mapping[str, Any] | None = None, memory: bool = False,
+    logging: Mapping[str, Any] | None = None, memory: bool = False, packaged: bool = False,
+    exact: Mapping[str, Any] | None = None, before: Callable[[Path, Path], None] | None = None,
 ) -> Iterator[Harness]:
+    """`packaged` runs it as an installed app; `exact` is the whole [telemetry] section, as
+    given (the default adds trace_capture "all"); `before(telemetry_dir, log_dir)` runs first."""
     _install_provider()
     directory = tmp_path / "telemetry"
     log_dir = tmp_path / "logs"
@@ -284,12 +287,23 @@ def harness(
     monkeypatch.setenv("AITUTOR_LOG_DIR", str(log_dir))
     monkeypatch.delenv("AITUTOR_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("PACKAGED", raising=False)
+    if packaged:
+        monkeypatch.setenv("PACKAGED", "1")
+    if before is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        before(directory, log_dir)
     SCRIPTS["online"] = Scripted("tel:online", usage=UsageReport(300, 30, None, None, None, cached_prompt_tokens=100))
     SCRIPTS["local"] = Scripted("tel:local", usage=UsageReport(200, 20, 120, 800, 5))
-    profile = make_profile(
-        {"trace_capture": "all", "janitor_interval_s": 3600, **(telemetry or {})} if telemetry is not None else None,
-        logging, memory=memory,
-    )
+    if exact is not None:
+        section: Mapping[str, Any] | None = exact
+    elif telemetry is not None:
+        section = {"enabled": True, "trace_capture": "all", "janitor_interval_s": 3600, "sync": False, **telemetry}
+    else:
+        section = None
+    profile = make_profile(None, logging, memory=memory)
+    if section is not None:
+        profile.sections["telemetry"] = dict(section)
     app = create_app(profile)
     with TestClient(app, raise_server_exceptions=False) as client:
         yield Harness(client, directory, SCRIPTS["online"], SCRIPTS["local"], log_dir)

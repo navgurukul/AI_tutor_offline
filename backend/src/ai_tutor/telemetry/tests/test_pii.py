@@ -50,7 +50,7 @@ def run_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: Any = No
         out["pid"], out["sid"] = pid, sid
         h.flush()
         out["responses"] = collect_responses(h, out)
-        out["full_zip"] = h.client.get(U + "/export", params={"scope": "full"}, headers={"X-Admin-Token": TOKEN}).content
+        out["full_zip"] = h.client.get(U + "/export", params={"scope": "full"}).content
         out["redacted_zip"] = h.client.get(U + "/export", params={"scope": "redacted"}).content
         out["trace_with_token"] = h.client.get(f"{U}/turns/{out['ok']}", params={"include_trace": True}, headers={"X-Admin-Token": TOKEN}).text
         out["directory"], out["log_dir"] = h.directory, h.log_dir
@@ -145,7 +145,7 @@ def test_missing_or_wrong_token_is_403_and_returns_no_text(tmp_path: Path, monke
         turn_id = h.ask(pid, None, CANARY_QUERY)["turn_id"]
         h.flush()
         for headers in ({}, {"X-Admin-Token": "wrong"}, {"X-Admin-Token": TOKEN + "x"}):
-            for url, params in ((f"{U}/turns/{turn_id}", {"include_trace": True}), (f"{U}/export", {"scope": "full"})):
+            for url, params in ((f"{U}/turns/{turn_id}", {"include_trace": True}),):
                 response = h.client.get(url, params=params, headers=headers)
                 assert response.status_code == 403 and response.json()["code"] == "ADMIN_TOKEN_REQUIRED"
                 assert contains_any(response.text, ALL) == []
@@ -166,6 +166,6 @@ def test_an_unset_admin_token_is_allowed_in_development_and_refused_when_package
         monkeypatch.setenv("PACKAGED", "1")
         response = h.client.get(f"{U}/turns/{turn_id}", params={"include_trace": True})
         assert response.status_code == 403
-        assert h.client.get(f"{U}/export", params={"scope": "full"}).status_code == 403
+        assert h.client.get(f"{U}/export", params={"scope": "full"}).status_code == 200  # loopback is the only gate
         assert h.client.get(f"{U}/turns/{turn_id}").status_code == 200  # no text: no token needed
         assert os.environ["PACKAGED"] == "1"

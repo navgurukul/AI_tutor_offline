@@ -17,6 +17,7 @@ import os
 from dataclasses import dataclass
 
 from ai_tutor.common import logs
+from ai_tutor.common.path_redaction import redact_value
 from ai_tutor.telemetry import runtime
 
 DEBUG, INFO, WARNING, ERROR = logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR
@@ -185,6 +186,7 @@ def policy(
         return (INFO if level is None else level), fields
     if unknown:
         fields = {key: value for key, value in fields.items() if key in allowed}
+    fields = redact_value(fields)  # no folder path or user name in a log line or in telemetry.db
     chosen = _decide(event, level, spec)
     if spec.persist and chosen >= INFO:
         runtime.emit_event(event, chosen, fields)

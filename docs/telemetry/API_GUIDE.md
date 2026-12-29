@@ -168,7 +168,7 @@ Errors are `application/problem+json` with a stable `code`, like the rest of the
 | Status | `code` | When |
 |---|---|---|
 | 403 | `LOOPBACK_ONLY` | The caller is not on this computer |
-| 403 | `ADMIN_TOKEN_REQUIRED` | `include_trace=true` or `scope=full` without a matching `X-Admin-Token` (or with none set on a packaged install) |
+| 403 | `ADMIN_TOKEN_REQUIRED` | `include_trace=true` without a matching `X-Admin-Token` (or with none set on a packaged install) |
 | 404 | `TURN_NOT_FOUND`, `SESSION_NOT_FOUND`, `PROFILE_NOT_FOUND`, `TELEMETRY_DISABLED` | Unknown id; telemetry off |
 | 422 | `VALIDATION_FAILED` | A bad value for an enum (`metric`, `bucket`, `group_by`, `fill`, `mode`, `status`, `answered_by`, `interaction`, `scope`): the message lists the valid values |
 | 422 | `INVALID_RANGE`, `RANGE_TOO_LARGE`, `INVALID_CURSOR` | `from` after `to`; more than 5000 buckets; a cursor this API did not return |
@@ -176,11 +176,17 @@ Errors are `application/problem+json` with a stable `code`, like the rest of the
 ## Privacy
 
 * `telemetry.db`, the logs and every response without a token hold **no student text**: only ids, counts, lengths, timings,
-  enums, model names, error codes and exception class names.
+  enums, model names, error codes and exception class names. They hold no folder path and no OS user name either: every
+  string goes through `ai_tutor/common/path_redaction.py`, which keeps the part below the app (`backend\data\user-library.db`)
+  or only the file name, and masks tokens.
 * Text (the question, answer, prompt, memory values, passage text) is only in `trace.db`, the token-gated
-  `include_trace=true` response and the `scope=full` export.
-* `AITUTOR_ADMIN_TOKEN` is the token. Unset: allowed in development, refused (403) in a packaged build. It is compared in
-  constant time and is never logged.
+  `include_trace=true` response and the `scope=full` export (through `tutor.db`'s chats, and `trace.db` in development).
+* `trace_capture` defaults to `off`. An installed app is always `off`, whatever the profile or the environment says, and
+  deletes text an earlier version kept (`trace.db` rows with text, `prompts.jsonl`, old exports). Development may opt in.
+* `scope=full` needs no admin token, only to be called from this computer (loopback): it is the file the sync uploads. It never
+  holds a token or key, and its logs are redacted.
+* `AITUTOR_ADMIN_TOKEN` guards `include_trace=true`. Unset: allowed in development, refused (403) in a packaged build. It is
+  compared in constant time and is never logged.
 * A strong-crisis message is never kept: the trace stores the same placeholder the chat history does.
 * `trace_capture` is `off | failures | all` (`[telemetry]`); a turn that was not captured says why in `skip_reason`
   (`mode_off`, `sampled_out`, `disk_low`, `not_run`). The packaged profile ships `off`.

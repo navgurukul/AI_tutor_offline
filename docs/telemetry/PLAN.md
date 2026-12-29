@@ -117,6 +117,7 @@ Listed (and kept current) in `REMOVAL.md`.
 
 ## 9. Deferred
 
+Since the sync update (REPORT §14) telemetry also uploads to Supabase, and an installed app never keeps `trace.db` text.
 At-rest encryption of `trace.db` and per-profile consent for trace capture are follow-ups. No new profile field or
 consent UI. The only existing privacy flag (`PrivacyAnswer.choice`) governs what is sent *online*, not local collection;
 the existing rule that a strong crisis message is not kept (D-15) **is** honoured: the trace stores the placeholder

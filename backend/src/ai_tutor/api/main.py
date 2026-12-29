@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from ai_tutor import sync  # telemetry-hook
 from ai_tutor.api import errors
 from ai_tutor.api.middleware.request_id import RequestId
 from ai_tutor.api.routes import health, internal, v1, v2
@@ -22,6 +23,7 @@ from ai_tutor.api.web import mount_ui
 from ai_tutor.common import machine
 from ai_tutor.common.errors import TutorError
 from ai_tutor.common.logs import log_event
+from ai_tutor.common.path_redaction import redact_path
 from ai_tutor.common.profile import Profile, load_profile
 from ai_tutor.common.providers import read_settings
 from ai_tutor.composition import Services, build
@@ -67,6 +69,7 @@ def create_app(
         turn_log = FileTurnLog(logging_settings, log_dir, run)
         if telemetry is not None:  # telemetry-hook
             turn_log = telemetry.wrap(turn_log)
+        sync_worker = sync.start(telemetry)  # telemetry-hook
         services: Services | None = None
         rag: RagComponents | None = None
         speech_service = None
@@ -132,6 +135,8 @@ def create_app(
                         if hasattr(app.state, state_name):
                             delattr(app.state, state_name)
                     turn_log.close()
+                    if sync_worker is not None:  # telemetry-hook
+                        sync_worker.stop()
                     if telemetry is not None:  # telemetry-hook
                         telemetry.stop()
                     logs.close()
@@ -151,7 +156,7 @@ def create_app(
     # Preserve dependency injection for clients that exercise routes without entering lifespan.
     app.state.tts_service = tts_service
     errors.install(app)
-    if TelemetrySettings.of(profile).enabled:  # telemetry-hook
+    if TelemetrySettings.of(profile, packaged).enabled:  # telemetry-hook
         app.include_router(telemetry_api.router)
     app.include_router(health.router)
     app.include_router(internal.router)
@@ -179,7 +184,7 @@ def _log_start(run: RunIdentity, log_dir: Path) -> None:
         logical_cpus=os.cpu_count(),
         ram_total_mb=machine.ram_total_mb(),
         ram_free_mb=machine.free_ram_mb(),
-        log_dir=str(log_dir),
+        log_dir=redact_path(log_dir),
     )
 
 
@@ -199,10 +204,10 @@ def _log_library(rag: RagComponents, db_path: Path) -> None:
     log_event(
         logger,
         "library.opened",
-        f"Library {db_path}: {len(books)} books, {chunks} passages"
-        if books else f"Library {db_path} has no books: answers will not use any textbook",
+        f"Library {redact_path(db_path)}: {len(books)} books, {chunks} passages"
+        if books else f"Library {redact_path(db_path)} has no books: answers will not use any textbook",
         level=logging.INFO if books else logging.WARNING,
-        db_path=str(db_path),
+        db_path=redact_path(db_path),
         books=len(books),
         chunks=chunks,
         chunks_by_grade_subject=by_grade_subject,

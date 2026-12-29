@@ -95,7 +95,9 @@ turn_csv        = true
 capture_prompts = false        # students' questions stay out of the logs (09 §4)
 debug_log       = false        # no DEBUG file on a student's laptop
 
-# Local logging, analytics and prompt traces (docs/telemetry/). Nothing leaves this computer.
+# Local logging and analytics (docs/telemetry/), synced to the project's Supabase (ai_tutor/sync).
+# An installed app ignores this section's `enabled`, `trace_capture` and `sync` settings and the
+# environment: telemetry and sync are always on, and a student's words are never kept.
 [telemetry]
 enabled       = true
 # Whether the exact question, prompt and answer of a turn are kept in trace.db (never in logs or telemetry.db).

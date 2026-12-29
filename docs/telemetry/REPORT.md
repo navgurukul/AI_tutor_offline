@@ -1,7 +1,8 @@
 # Telemetry report
 
-Local logging, analytics and an exact prompt trace for the AI Tutor. Branch `feat/telemetry`. No network calls, nothing
-under `supabase/` touched, no new dependency (stdlib `sqlite3`, `threading`, `zipfile`; PyYAML was used once, outside the
+Local logging, analytics and an exact prompt trace for the AI Tutor. Branch `feat/telemetry`. Since the sync update
+(section 14) it also uploads to the project's Supabase; the original build made no network calls, added no dependency
+(stdlib `sqlite3`, `threading`, `zipfile`; PyYAML was used once, outside the
 repo, to merge the API paths into `docs/architecture/openapi.yaml`).
 
 ## 1. What was found (the brief assumed less)
@@ -224,3 +225,40 @@ Encrypt `trace.db` at rest; a per-profile consent for trace capture and a retent
 online template's version to fill `template_version`; ship real prices once the gateway's are known; a small dashboard
 over `/timeseries`; speech WebSocket events (`speech.stt_finished` only covers the clip route today); lint and type-check
 the new package in CI.
+
+## 14. Sync, deletion and privacy fixes (branch `fix/telemetry-sync`)
+
+**Privacy.**
+
+* No path or user name: `common/path_redaction.py` is the one function. A path below the app keeps that part
+  (`backend\data\user-library.db`), any other keeps its file name; the OS user name and tokens are masked. It runs on log
+  records (`_Handoff.prepare`), registry fields (so `log_dir`, `db_path`, `dir`), event payloads before they are written,
+  and the log files inside an export. A forward-only migration (`store.scrub_paths`, schema 2) scrubs rows already in
+  `telemetry.db`, then vacuums (`VACUUM`, then a WAL checkpoint).
+* No student text in an installed app: `TelemetrySettings.of(profile, packaged)` forces `enabled`, `sync`, and
+  `trace_capture = "off"` when installed (profile and environment ignored); the code default is now `off`.
+  `privacy.cleanup_installed` deletes `trace.db` that holds text, `prompts.jsonl`, `*.zip` beside the databases and
+  `telemetry-export-*` temp folders. `prompts.jsonl` was already refused when installed. Development may opt in.
+* `scope=full` no longer needs the admin token (still loopback only); `include_trace=true` does. Snapshots use
+  `VACUUM INTO`, so rows deleted from `tutor.db` are not in the copy.
+
+**Deletion** (`telemetry/purge.py`, hook `profile_deleted`): a hash of the profile id and `purge_pending` go to
+`purge.json` first. The hub then refuses anything of that profile, including rows queued or from a running turn, and its
+writer deletes the profile from `turns`, `sessions`, `events` (also by turn/session/profile id inside a payload),
+`retrieval_hits`, `turn_memory_used` and `trace.db`, with `secure_delete`, vacuum and checkpoint, and rewrites the logs
+without its lines. Only hashes are kept, so an unfinished purge is found at the next start. The sync worker then deletes
+every cloud zip, uploads a clean database and Full zip, and only then clears `purge_pending`.
+
+**Sync** (`ai_tutor/sync/`, started and stopped by the lifespan; stdlib `urllib`, no new dependency): see the module
+docstring in `worker.py`. The endpoint is the online gateway's functions URL (`AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL`
+without `/tutor-llm`, or `config/online.json`), the token is the existing enrollment token. State is
+`sync_state.json` (sets of turn ids, atomic). `/health` shows `sync.state`.
+
+**Supabase**: the private `telemetry` bucket, `telemetry_sync_settings` (global N = 20, per-laptop override), and the
+`telemetry-sync` function. Enrollment is unchanged.
+
+**Not verified.** The Edge Function and Storage upload (raw `PUT` with `x-upsert`) against a real project; Deno type-check;
+the packaged installer and launcher. The tests use a fake server. An installed laptop can stay unenrolled: it has
+no gateway in its settings, was offline during Setup, was refused (`max_new_devices_per_hour`), or was turned off; its data
+waits and the worker reads `online.json` again each pass. One laptop shared by several Windows users has one `device_id`
+folder, so their `telemetry.db` files overwrite each other (each user has their own data folder and token).

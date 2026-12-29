@@ -9,10 +9,54 @@ shipped: add a new one.
 excluded or locked down on its own.
 """
 
+import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-TELEMETRY_MIGRATIONS: list[str] = [
+from ai_tutor.common.path_redaction import redact_text, redact_value
+
+Migration = str | Callable[[sqlite3.Connection], None]
+
+
+def scrub_paths(conn: sqlite3.Connection) -> None:
+    """Takes folder paths and OS user names out of the rows already stored, then vacuums so
+    the old text is not left in free pages. Safe to run again. It runs outside a transaction and
+    makes its own: the version is only raised after the vacuum."""
+    conn.execute("PRAGMA secure_delete = ON")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table, (key,) in _SCRUBBED.items():
+            texts = [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[2].upper() == "TEXT" and r[1] != key]
+            for column in texts:
+                for rowid, value in conn.execute(f'SELECT rowid, "{column}" FROM {table} WHERE "{column}" IS NOT NULL').fetchall():
+                    cleaned = _scrubbed(value, as_json=(table, column) == ("events", "payload"))
+                    if cleaned != value:
+                        conn.execute(f'UPDATE {table} SET "{column}" = ? WHERE rowid = ?', (cleaned, rowid))
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("VACUUM")  # in WAL mode it writes through the log: checkpoint after it
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+_SCRUBBED = {"turns": ("turn_id",), "sessions": ("session_id",), "events": ("event_id",)}
+
+
+def _scrubbed(value: Any, *, as_json: bool) -> Any:
+    if not isinstance(value, str):
+        return value
+    if as_json:
+        try:
+            return json.dumps(redact_value(json.loads(value)), default=str, ensure_ascii=False)
+        except ValueError:
+            pass
+    return redact_text(value)
+
+
+TELEMETRY_MIGRATIONS: list[Migration] = [
     """
     CREATE TABLE turns (
         turn_id TEXT PRIMARY KEY,
@@ -104,6 +148,7 @@ TELEMETRY_MIGRATIONS: list[str] = [
     CREATE INDEX events_turn ON events(turn_id);
     CREATE INDEX events_session ON events(session_id);
     """,
+    scrub_paths,  # privacy: no folder paths or OS user names in what was stored before
 ]
 
 TRACE_MIGRATIONS: list[str] = [
@@ -134,7 +179,7 @@ TRACE_MIGRATIONS: list[str] = [
 SCHEMA_VERSION = {"telemetry": len(TELEMETRY_MIGRATIONS), "trace": len(TRACE_MIGRATIONS)}
 
 
-def open_writer(path: Path, migrations: list[str]) -> sqlite3.Connection:
+def open_writer(path: Path, migrations: "list[Migration] | list[str]") -> sqlite3.Connection:
     """Creates or upgrades the database and returns a connection for the writer thread."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = not path.exists()
@@ -152,16 +197,21 @@ def open_writer(path: Path, migrations: list[str]) -> sqlite3.Connection:
     return conn
 
 
-def migrate(conn: sqlite3.Connection, migrations: list[str]) -> None:
+def migrate(conn: sqlite3.Connection, migrations: "list[Migration] | list[str]") -> None:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > len(migrations):
         raise sqlite3.DatabaseError(
             f"database schema {version} is newer than this app knows ({len(migrations)})"
         )
     for number in range(version, len(migrations)):
+        entry = migrations[number]
+        if callable(entry):
+            entry(conn)
+            conn.execute(f"PRAGMA user_version = {number + 1}")
+            continue
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in _statements(migrations[number]):
+            for statement in _statements(entry):
                 conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {number + 1}")
             conn.execute("COMMIT")

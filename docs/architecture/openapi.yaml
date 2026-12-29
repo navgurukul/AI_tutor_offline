@@ -1644,7 +1644,7 @@ paths:
       tags:
       - telemetry
       summary: Download everything as a zip
-      description: 'A zip streamed from a consistent snapshot (SQLite backup, then verified with integrity_check): every table of each database as CSV, the databases themselves, and `manifest.json` (device id, app version, schema versions, scope, per-table row counts and the SHA-256 of every file). `scope=redacted` holds telemetry.db only and no student text anywhere. `scope=full` adds trace.db, tutor.db and the log files, and needs the admin token. Secrets and tokens are never included. Loopback only.'
+      description: 'A zip streamed from a consistent snapshot (SQLite `VACUUM INTO`, then verified with integrity_check): every table of each database as CSV, the databases themselves, and `manifest.json` (device id, app version, schema versions, scope, per-table row counts and the SHA-256 of every file). `scope=redacted` holds telemetry.db only and no student text anywhere. `scope=full` adds trace.db, tutor.db and the log files (this is what is synced). No folder path, user name, token or key is ever included. Loopback only.'
       operationId: telemetryExport
       parameters:
       - name: scope
@@ -1652,19 +1652,9 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/Scope'
-          description: '`redacted` (default): telemetry.db only. `full`: also the text and the logs; needs the admin token.'
+          description: '`redacted` (default): telemetry.db only. `full`: also trace.db, tutor.db and the logs.'
           default: redacted
-        description: '`redacted` (default): telemetry.db only. `full`: also the text and the logs; needs the admin token.'
-      - name: X-Admin-Token
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
-          title: X-Admin-Token
-        description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
+        description: '`redacted` (default): telemetry.db only. `full`: also trace.db, tutor.db and the logs.'
       responses:
         '200':
           description: A zip file.

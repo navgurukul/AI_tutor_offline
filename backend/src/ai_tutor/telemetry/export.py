@@ -1,9 +1,11 @@
 """Reading the trace, reporting health, and the export zip.
 
-The export is built from consistent snapshots: each database is copied with SQLite's backup API
-(never by copying the file under a writer), the copy is checked with `PRAGMA integrity_check`, and
-every table found in the copy's `sqlite_master` is written as CSV. `redacted` holds telemetry.db
-only. `full` adds trace.db, tutor.db and the log files, and is reachable only with the admin token.
+The export is built from consistent snapshots: each database is copied with `VACUUM INTO` (never
+by copying the file under a writer, and without the free pages that may still hold deleted rows),
+the copy is checked with `PRAGMA integrity_check`, and every table found in the copy's
+`sqlite_master` is written as CSV. `redacted` holds telemetry.db only. `full` adds trace.db,
+tutor.db and the log files (without a deleted profile's lines, and with no folder path, user name
+or token). The sync worker uploads a `full` export. It is reachable on this computer only.
 Nothing from the environment, no token and no key ever goes in.
 """
 
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ai_tutor.common.errors import TutorError
+from ai_tutor.common.path_redaction import redact_text, redact_value
 from ai_tutor.telemetry import store
 from ai_tutor.telemetry.config import DB_FILE, TRACE_FILE
 
@@ -88,6 +91,7 @@ def health(telemetry: "Telemetry") -> dict[str, Any]:
                   "written": dict(hub.stats.written), "write_errors": hub.stats.write_errors},
         "retention": {"last_run": hub.janitor_last, "interval_s": settings.janitor_interval_s},
         "disk": {"free_mb": hub.free_disk_mb, "threshold_mb": settings.min_free_disk_mb, "trace_paused": hub.trace_paused},
+        "sync": telemetry.sync.status() if telemetry.sync is not None else None,
     }
 
 
@@ -95,18 +99,39 @@ def health(telemetry: "Telemetry") -> dict[str, Any]:
 
 
 def _snapshot(source: Path, target: Path) -> None:
+    """A compact copy: `VACUUM INTO` writes only live rows, so a deleted student's rows that are
+    still in free pages of the source are not in the copy (the backup API would copy them)."""
     src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=5)
     try:
-        dst = sqlite3.connect(target)
-        try:
-            src.backup(dst)
-            result = dst.execute("PRAGMA integrity_check").fetchone()[0]
-            if result != "ok":
-                raise TutorError("EXPORT_FAILED", f"The snapshot of {source.name} failed its integrity check.", status=500)
-        finally:
-            dst.close()
+        src.execute("VACUUM INTO ?", (str(target),))
     finally:
         src.close()
+    dst = sqlite3.connect(target)
+    try:
+        result = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise TutorError("EXPORT_FAILED", f"The snapshot of {source.name} failed its integrity check.", status=500)
+    finally:
+        dst.close()
+
+
+def snapshot(source: Path, target: Path) -> None:
+    """For the sync worker: the same compact, checked copy of one database."""
+    _snapshot(source, target)
+
+
+def _clean_log(source: Path, target: Path, purged: Any) -> None:
+    """The log without the deleted profiles' lines, and with no folder path, user name or token."""
+    with source.open(encoding="utf-8", errors="replace") as lines, target.open("w", encoding="utf-8") as out:
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                out.write(redact_text(line))
+                continue
+            if purged is not None and isinstance(entry, dict) and purged.blocks(entry.get("profile_id")):
+                continue
+            out.write(json.dumps(redact_value(entry), ensure_ascii=False, default=str) + "\n")
 
 
 def _sha256(path: Path) -> str:
@@ -126,9 +151,12 @@ def _cell(value: Any) -> Any:
     return value.hex() if isinstance(value, bytes) else value
 
 
-def build_zip(telemetry: "Telemetry", scope: str) -> Path:
-    """Writes the export to a temporary file and returns its path. Runs off the event loop."""
-    work = Path(tempfile.mkdtemp(prefix="telemetry-export-"))
+def build_zip(telemetry: "Telemetry", scope: str, parent: Path | None = None) -> Path:
+    """Writes the export to a temporary file and returns its path. Runs off the event loop.
+    `parent` is where the temporary folder is made (the sync worker's own folder)."""
+    if parent is not None:
+        parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="telemetry-export-", dir=parent))
     try:
         sources: list[tuple[str, Path]] = [("telemetry", telemetry.hub.telemetry_path)]
         if scope == "full":
@@ -168,9 +196,12 @@ def build_zip(telemetry: "Telemetry", scope: str) -> Path:
                     conn.close()
                 add(f"{label}/{label}.db", copy)
             if scope == "full" and telemetry.log_dir.exists():
+                purged = telemetry.hub.purge
                 for pattern in LOG_PATTERNS:
                     for log in sorted(telemetry.log_dir.glob(pattern)):
-                        add(f"logs/{log.name}", log)
+                        cleaned = work / f"log-{log.name}"
+                        _clean_log(log, cleaned, purged)
+                        add(f"logs/{log.name}", cleaned)
             archive.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         return zip_path
     except BaseException:

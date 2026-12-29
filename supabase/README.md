@@ -17,7 +17,8 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
+| `functions/telemetry-sync` | POST with the same token (revoked laptops get 403): returns the laptop's zip interval N, signed upload URLs for its own `telemetry.db` (overwritable) and `export-<timestamp>.zip` (not overwritable), and lists, prunes or deletes only its own files in the private `telemetry` bucket. See [Telemetry sync](#telemetry-sync) |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `telemetry_sync_settings`, the private `telemetry` bucket, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -42,7 +43,32 @@ supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
 supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
 supabase functions deploy tutor-llm
 supabase functions deploy tutor-prompt
+supabase functions deploy telemetry-sync
 ```
+
+## Telemetry sync
+
+Each laptop sends its telemetry database and a full export zip to the private `telemetry`
+bucket: `{device_id}/telemetry.db` (overwritten) and `{device_id}/export-{timestamp}.zip` (the
+latest two are kept). `device_id` is the laptop's `tutor_devices.device_id`, found from its
+enrollment token, so a laptop can only touch its own folder. The bucket has no storage policy,
+`telemetry_sync_settings` has row level security on and no policy, and the `service_role` key
+stays in the function: laptops never hold it.
+
+A laptop sends a zip every N new turns. The global N is the row of `telemetry_sync_settings`
+with no `device_id` (20 at first); a row with a `device_id` overrides it for that laptop:
+
+```sql
+update telemetry_sync_settings set zip_every_n_turns = 10 where device_id is null;          -- everyone
+insert into telemetry_sync_settings (device_id, zip_every_n_turns)
+  values ('<device_id>', 5) on conflict (device_id) where device_id is not null
+  do update set zip_every_n_turns = excluded.zip_every_n_turns;                            -- one laptop
+```
+
+Laptops read N again every half hour and after reconnecting. Nothing is registered by hand:
+a laptop is enrolled by the app as before. To stop one laptop,
+`update tutor_devices set enabled = false where ...` (it then gets 403 here too). A laptop that
+is not enrolled yet keeps its data and sends it once it is.
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.

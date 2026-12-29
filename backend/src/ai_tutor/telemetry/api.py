@@ -1,7 +1,8 @@
 """GET /api/v2/telemetry/*: read what the app recorded about itself. Local only.
 
-Every route is loopback-only. A route that can return a student's own words (`include_trace=true`,
-`/export?scope=full`) also needs the header `X-Admin-Token`; see docs/telemetry/API_GUIDE.md.
+Every route is loopback-only. A route that can return a student's own words from trace.db
+(`include_trace=true`) also needs the header `X-Admin-Token`; see docs/telemetry/API_GUIDE.md.
+`/export?scope=full` needs only the loopback check: it is the file the sync uploads.
 """
 
 import asyncio
@@ -342,22 +343,19 @@ async def get_health(request: Request) -> dict[str, Any]:
 @router.get(
     "/export", operation_id="telemetryExport",
     summary="Download everything as a zip",
-    description="A zip streamed from a consistent snapshot (SQLite backup, then verified with integrity_check): every table of each database as CSV, "
+    description="A zip streamed from a consistent snapshot (SQLite `VACUUM INTO`, then verified with integrity_check): every table of each database as CSV, "
     "the databases themselves, and `manifest.json` (device id, app version, schema versions, scope, per-table row counts and the SHA-256 of every file). "
-    "`scope=redacted` holds telemetry.db only and no student text anywhere. `scope=full` adds trace.db, tutor.db and the log files, and needs the "
-    "admin token. Secrets and tokens are never included." + ADMIN_NOTE,
+    "`scope=redacted` holds telemetry.db only and no student text anywhere. `scope=full` adds trace.db, tutor.db and the log files (this is what is synced). "
+    "No folder path, user name, token or key is ever included." + ADMIN_NOTE,
     response_class=StreamingResponse,
     responses={200: {"description": "A zip file.", "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}, "example": "(binary zip: manifest.json, telemetry/turns.csv, ...)"}}}},
 )
 async def get_export(
-    request: Request, scope: Annotated[Scope, Query(description="`redacted` (default): telemetry.db only. `full`: also the text and the logs; needs the admin token.")] = Scope("redacted"),
-    x_admin_token: AdminToken = None,
+    request: Request, scope: Annotated[Scope, Query(description="`redacted` (default): telemetry.db only. `full`: also trace.db, tutor.db and the logs.")] = Scope("redacted"),
 ) -> StreamingResponse:
     telemetry = getattr(request.app.state, "telemetry", None)
     if telemetry is None:
         raise TutorError("TELEMETRY_DISABLED", "Telemetry is switched off in this profile.", status=404, title="Telemetry is off")
-    if scope.value == "full":
-        require_admin(request, x_admin_token)
     path = await asyncio.to_thread(export.build_zip, telemetry, scope.value)
     return StreamingResponse(
         export.stream_and_delete(path), media_type="application/zip",

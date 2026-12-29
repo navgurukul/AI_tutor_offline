@@ -12,7 +12,7 @@ from typing import Any, ParamSpec
 
 from ai_tutor.common import logs
 from ai_tutor.common.logs import log_event
-from ai_tutor.telemetry import recorder, runtime
+from ai_tutor.telemetry import purge, recorder, runtime
 from ai_tutor.telemetry.constants import reason_for
 from ai_tutor.telemetry.hub import HIGH_PRIORITY, Item
 
@@ -52,7 +52,8 @@ def profile_updated(profile_id: str, changes: dict[str, Any]) -> None:
 
 @safe
 def profile_deleted(profile_id: str) -> None:
-    log_event(logger, "profile.deleted", profile_id=profile_id)
+    purge.on_profile_deleted(profile_id)
+    log_event(logger, "profile.deleted")  # without the id: nothing of the profile stays
 
 
 @safe

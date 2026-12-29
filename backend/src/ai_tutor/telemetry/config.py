@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ai_tutor.common.profile import Profile, ProfileError
@@ -22,8 +22,8 @@ class TelemetrySettings:
     # AITUTOR_TELEMETRY_DIR.
     dir: str = ""
     # off: no text is kept. failures: turns that did not complete, plus `sample_rate` of the
-    # others. all: every turn.
-    trace_capture: str = "all"
+    # others. all: every turn. An installed app is always off (see `effective`).
+    trace_capture: str = "off"
     sample_rate: float = 0.1
     queue_size: int = 2000
     events_days: int = 30  # events older than this are purged...
@@ -36,6 +36,12 @@ class TelemetrySettings:
     pricing_file: str = ""  # default: the pricing.toml shipped in this package
     shadow_model: str = "deepseek-flash"  # the online model a local turn is priced as
     slow_turn_ms: int = 20000
+    # Sync to the project's Supabase (ai_tutor/sync). Development and tests only: an installed
+    # app syncs whatever the profile or the environment says.
+    sync: bool = True
+    sync_url: str = ""  # the functions URL, when it should not come from the online model's gateway
+    sync_interval_s: float = 10.0  # how often new turns are looked for
+    sync_refresh_s: float = 1800.0  # how often the zip interval is read again
 
     def __post_init__(self) -> None:
         if self.trace_capture not in TRACE_MODES:
@@ -44,10 +50,21 @@ class TelemetrySettings:
             raise ProfileError("telemetry.sample_rate: expected a number from 0 to 1")
         if self.queue_size < 10:
             raise ProfileError("telemetry.queue_size: expected at least 10")
+        if self.sync_interval_s <= 0 or self.sync_refresh_s <= 0:
+            raise ProfileError("telemetry.sync_interval_s and sync_refresh_s: expected more than 0")
 
     @classmethod
-    def of(cls, profile: Profile) -> "TelemetrySettings":
-        return read_settings(cls, profile.section("telemetry", required=False), "telemetry")
+    def of(cls, profile: Profile, packaged: bool | None = None) -> "TelemetrySettings":
+        """The profile's settings, as they apply: in an installed app, the profile and the
+        environment cannot switch telemetry or sync off or let a student's words be kept."""
+        settings = read_settings(cls, profile.section("telemetry", required=False), "telemetry")
+        if packaged is None:
+            from ai_tutor.api.telemetry.run import is_packaged
+
+            packaged = is_packaged()
+        if not packaged:
+            return settings
+        return replace(settings, enabled=True, trace_capture="off", sample_rate=0.0, sync=True, sync_url="")
 
     def directory(self, tutor_db: Path, environ: Mapping[str, str] = os.environ) -> Path:
         named = environ.get("AITUTOR_TELEMETRY_DIR") or self.dir

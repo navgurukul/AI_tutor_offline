@@ -15,6 +15,7 @@ from test_rag_api import upload, wait_for_job
 from ai_tutor.api.main import create_app
 from ai_tutor.api.tests.test_turns import parse_events
 from ai_tutor.common.errors import EmbeddingModelUnavailable
+from ai_tutor.common.path_redaction import redact_path
 from ai_tutor.common.profile import Profile
 from ai_tutor.llm.providers.ollama import OllamaChatModel, OllamaSettings
 from ai_tutor.composition.rag import RagComponents
@@ -66,7 +67,7 @@ def test_start_logs_which_library_it_searches_and_what_is_in_it(
 
     assert line.levelno == logging.INFO
     assert line.fields == {
-        "db_path": str(db_path), "books": 1, "chunks": 1,
+        "db_path": redact_path(db_path), "books": 1, "chunks": 1,
         "chunks_by_grade_subject": {"9/science": 1},
     }
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ai_tutor.common.logs import log_event
+from ai_tutor.common.path_redaction import redact_value
 from ai_tutor.telemetry import store
 from ai_tutor.telemetry.config import DB_FILE, TRACE_FILE, TelemetrySettings
 
@@ -75,6 +76,11 @@ class Hub:
         self._degraded: dict[str, str | None] = {"telemetry": None, "trace": None}
         self._next_disk_check = 0.0
         self._next_janitor = 0.0
+        self.purge: Any = None  # telemetry.purge.PurgeState: the deleted profiles nothing may be written for
+        self._purges: list[str] = []  # profiles whose rows the writer still has to delete
+        self._purging = False
+        self._purge_retry_at = 0.0
+        self._purge_failed = False
 
     # --- the caller's side -------------------------------------------------------------------
 
@@ -115,6 +121,8 @@ class Hub:
     def submit(self, item: Item) -> bool:
         """Queues the item; False when it (or nothing) was dropped. Never blocks, never raises."""
         try:
+            if self.purge is not None and self.purge.blocks_item(item.kind, item.data):
+                return False
             with self._cond:
                 if self._stop:
                     return False
@@ -144,12 +152,22 @@ class Hub:
     def depth(self) -> int:
         return self._size
 
+    def request_purge(self, profile_id: str) -> None:
+        """Asks the writer to delete a profile's rows. Never dropped, whatever the queue holds."""
+        with self._cond:
+            self._purges.append(profile_id)
+            self._cond.notify()
+
+    def purges_done(self) -> bool:
+        with self._cond:
+            return not self._purges and not self._purging
+
     def flush(self, timeout: float = 10.0) -> bool:
         """Waits until everything queued so far is written (or dropped). For tests and shutdown."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._cond:
-                if self._size == 0 and not self._writing:
+                if self._size == 0 and not self._writing and not self._purges and not self._purging:
                     return True
             time.sleep(0.01)
         return False
@@ -182,36 +200,75 @@ class Hub:
     def _run(self) -> None:
         try:
             self._connect("telemetry")
+            self._reconcile()
             while True:
-                batch = self._take()
-                if batch is None:
+                taken = self._take()
+                if taken is None:
                     return
-                if batch:
-                    try:
+                batch, purges = taken
+                try:
+                    if batch:
                         self._write(batch)
-                    finally:
-                        self._writing = False
+                    for profile_id in purges:
+                        self._purge(profile_id)
+                finally:
+                    self._writing = False
+                    self._purging = False
                 self._housekeeping()
         except Exception:  # noqa: BLE001
             logger.debug("telemetry writer stopped", exc_info=True)
 
-    def _take(self) -> list[Item] | None:
+    def _take(self) -> tuple[list[Item], list[str]] | None:
         with self._cond:
-            if not self._size and not self._stop:
+            if not self._size and not self._purges and not self._stop:
                 self._cond.wait(0.5)
-            if not self._size:
-                return None if self._stop else []
+            if not self._size and not self._purges:
+                return None if self._stop else ([], [])
             batch: list[Item] = []
             for queue in reversed(self._queues):  # turn rows and warnings first
                 while queue and len(batch) < BATCH:
                     batch.append(queue.popleft())
                     self._size -= 1
+            purges, self._purges = self._purges, []
             self._writing = bool(batch)
-            return batch
+            self._purging = bool(purges)
+            return batch, purges
+
+    def _reconcile(self) -> None:
+        """A deletion that did not finish before the app stopped is found by its tombstone."""
+        state = self.purge
+        if state is None or not state.tombstones:
+            return
+        try:
+            from ai_tutor.telemetry import purge
+
+            telemetry = self._connect("telemetry")
+            trace = self._connect("trace") if self.trace_path.exists() else None
+            for profile_id in purge.unfinished(state, telemetry, trace):
+                self._purge(profile_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("telemetry purge check failed", exc_info=True)
+
+    def _purge(self, profile_id: str) -> None:
+        from ai_tutor.telemetry import purge
+
+        try:
+            telemetry = self._connect("telemetry")
+            trace = self._connect("trace") if self.trace_path.exists() else None
+            if telemetry is None:
+                raise sqlite3.OperationalError("telemetry.db is not open")
+            purge.purge_profile(self.purge, telemetry, trace, profile_id)
+        except Exception as error:  # noqa: BLE001
+            self._failed("telemetry", error)  # found again by its tombstone: at the next start, or in 30 s
+            self._purge_retry_at = self._clock() + RETRY_S
+            self._purge_failed = True
+            logger.warning("the telemetry of a deleted profile could not be removed yet: %s", type(error).__name__)
 
     def _write(self, batch: list[Item]) -> None:
         by_db: dict[str, list[Item]] = {"telemetry": [], "trace": []}
         for item in batch:
+            if self.purge is not None and self.purge.blocks_item(item.kind, item.data):
+                continue  # queued before its profile was deleted
             by_db["trace" if item.kind == "trace" else "telemetry"].append(item)
         for name, items in by_db.items():
             if not items:
@@ -272,6 +329,9 @@ class Hub:
 
     def _housekeeping(self) -> None:
         now = self._clock()
+        if self._purge_failed and now >= self._purge_retry_at:
+            self._purge_failed = False
+            self._reconcile()
         if now >= self._next_disk_check:
             self._next_disk_check = now + DISK_CHECK_S
             self.check_disk()
@@ -332,7 +392,7 @@ def _event(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     conn.execute(
         "INSERT INTO events (ts_ms, level, event, profile_id, session_id, turn_id, request_id, payload)"
         " VALUES (:ts_ms, :level, :event, :profile_id, :session_id, :turn_id, :request_id, :payload)",
-        {**data, "payload": json.dumps(data["payload"], default=str, ensure_ascii=False)},
+        {**data, "payload": json.dumps(redact_value(data["payload"]), default=str, ensure_ascii=False)},
     )
 
 

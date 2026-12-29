@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ai_tutor.common.logs import CONTEXT_IDS, turn_id
+from ai_tutor.common.path_redaction import redact_text, redact_value
 from ai_tutor.common.profile import ProfileError
 from ai_tutor.telemetry import runtime
 from ai_tutor.telemetry.redact import format_without_messages
@@ -251,13 +252,18 @@ class _Handoff(logging.handlers.QueueHandler):
 
     def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
         record = copy.copy(record)
-        record.msg, record.args = record.getMessage(), None
+        record.msg, record.args = redact_text(record.getMessage()), None
+        fields = getattr(record, "fields", None)
+        if isinstance(fields, dict):
+            record.fields = redact_value(fields)  # no folder path, user name or token in a log
         if record.exc_info:
             if runtime.state.enabled and turn_id.get():  # telemetry-hook
                 # On a turn the exception's message could hold the student's words: class names only.
                 record.exc_text = format_without_messages(record.exc_info)
             record.exc_text = record.exc_text or self._traceback.formatException(record.exc_info)
             record.exc_info = None
+        if record.exc_text:
+            record.exc_text = redact_text(record.exc_text)
         return record
 
 

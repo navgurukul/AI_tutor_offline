@@ -4,21 +4,29 @@ Telemetry is one package plus thin hooks. This page lists every hook and the exa
 The steps were followed on a scratch branch and the baseline test suites were run afterwards (see
 `REPORT.md`, "Removal check").
 
-**Switching it off needs no removal.** Set `[telemetry] enabled = false` (or delete the section) and nothing
-runs, no file is created and the telemetry routes do not exist. Remove the code only if you want it gone.
+**Switching it off needs no removal in development.** Set `[telemetry] enabled = false` (or delete the section) and
+nothing runs, no file is created and the telemetry routes do not exist; `sync = false` keeps telemetry but not the
+upload. An installed app ignores both (and the environment): telemetry and sync are always on there. Remove the code
+only if you want it gone.
 
 ## 1. Delete these
 
 | Path | What it is |
 |---|---|
 | `backend/src/ai_tutor/telemetry/` | The package, its `tests/` and `pricing.toml` |
+| `backend/src/ai_tutor/sync/` | The sync worker, its client, state and fake-server tests |
+| `supabase/functions/telemetry-sync/`, `supabase/migrations/20261229120000_telemetry_sync.sql`, the `[functions.telemetry-sync]` block of `supabase/config.toml`, and the "Telemetry sync" section and table rows of `supabase/README.md` | The cloud side. Deleting the migration file does not drop the bucket or the table from a project that already ran it: drop `telemetry_sync_settings` and empty and delete the `telemetry` bucket there |
 | `docs/telemetry/` | These docs |
 | `backend/conftest.py` | Only the block between `# Telemetry's event registry` and `registry.install()`, plus the `import os` it needed; keep the `_own_tutor_db` fixture |
 | `backend/profiles/dev.toml`, `backend/profiles/reference-8gb.toml` | The `[telemetry]` section; and in `[logging]` the keys `debug_log`, `slow_ms` and the `quiet_routes` comment |
 
-Runtime files that telemetry wrote can be deleted too: `telemetry.db*`, `trace.db*` and `device_id` beside
-`tutor.db`, and `debug.log*` in the log directory. (`docs/architecture/openapi.yaml` also has the
+Runtime files that telemetry wrote can be deleted too: `telemetry.db*`, `trace.db*`, `device_id`, `purge.json`,
+`sync_state.json` and `sync/` beside `tutor.db`, and `debug.log*` in the log directory. (`docs/architecture/openapi.yaml` also has the
 `/api/v2/telemetry/*` paths, tag `telemetry`, and the `Telemetry*` schemas: delete those.)
+
+**Keep `backend/src/ai_tutor/common/path_redaction.py`.** It is a privacy fix, not telemetry: `api/telemetry/logs.py`
+(`_Handoff.prepare`) and `api/main.py` (`redact_path` for `log_dir` and `db_path`) use it so no log line holds a folder path,
+user name or token. Removing telemetry does not change that.
 
 ## 2. Remove each hook
 
@@ -28,13 +36,13 @@ line, the table says what to restore.
 
 | File | Hook(s) | To remove |
 |---|---|---|
-| `api/main.py` | `lifecycle.start(...)`, `telemetry.wrap(...)`, `app.state.telemetry = ...`, `telemetry.stop()`, `"telemetry"` in the state names to delete, `include_router(telemetry_api.router)`, the `tutor_db_path` import | Delete those lines; `turn_log = FileTurnLog(...)` stays; the `from ai_tutor.composition.build import build_speech_service` import goes back without `tutor_db_path` |
+| `api/main.py` | `lifecycle.start(...)`, `telemetry.wrap(...)`, `sync_worker = sync.start(telemetry)`, `sync_worker.stop()`, the `from ai_tutor import sync` import, `app.state.telemetry = ...`, `telemetry.stop()`, `"telemetry"` in the state names to delete, `include_router(telemetry_api.router)`, the `tutor_db_path` import | Delete those lines; `turn_log = FileTurnLog(...)` stays; the `from ai_tutor.composition.build import build_speech_service` import goes back without `tutor_db_path`. Keep the `redact_path` calls |
 | `api/middleware/request_id.py` | in `_log`: the `matched = ...` line and the `if status == 404 ... else: level = http_policy.level_for(...)` block | Delete them; `_log` goes back to computing `route` and `duration_ms` and logging at the `level` it was given |
 | `api/telemetry/turns.py` | `record(self, turn, extra=None)` and the `if runtime.state.enabled:` block | Restore `def record(self, turn: TurnRecord) -> None:` and log `"turn.completed"` unconditionally |
-| `api/telemetry/logs.py` | the `LoggingSettings` fields added after `slow_total_ms` and their checks in `__post_init__`; `_Floor` and `_FloorFilter`; the debug-log handler block and `floor` in `configure_logging`; `settings.log_file` (use `LOG_FILE`); the `device_id` fallback in `_ContextIds`; the `exc_text` redaction in `_Handoff.prepare` | Delete each; the file returns to its `dev` version |
+| `api/telemetry/logs.py` | the `LoggingSettings` fields added after `slow_total_ms` and their checks in `__post_init__`; `_Floor` and `_FloorFilter`; the debug-log handler block and `floor` in `configure_logging`; `settings.log_file` (use `LOG_FILE`); the `device_id` fallback in `_ContextIds`; the `exc_text` redaction in `_Handoff.prepare` (keep the `redact_text`/`redact_value` calls there: they are the path and token redaction) | Delete each; the file returns to its `dev` version, plus the redaction |
 | `common/logs.py` | `device_id` (variable and entry in `CONTEXT_IDS`), `event_policy`, the `if event_policy ...` block, `level: int \| None = None` | Restore `level: int = logging.INFO` and drop the block |
 | `tutor/turns.py` | `hooks.turn_begin`, `hooks.turn_accepted`, `hooks.turn_retrieved`, `hooks.turn_finished`, `hooks.prompt_built`, `hooks.prompt_timing` | Delete the calls |
-| `tutor/profiles.py` | `hooks.profile_created`, `hooks.profile_updated`, `hooks.privacy_changed`, `hooks.profile_deleted` | Delete the calls; in `update` return the store call directly again (`updated = ...` / `return updated` becomes `return ...`); in `answer_privacy` likewise |
+| `tutor/profiles.py` | `hooks.profile_created`, `hooks.profile_updated`, `hooks.privacy_changed`, `hooks.profile_deleted` (which also deletes the profile's telemetry: `telemetry/purge.py`) | Delete the calls; in `update` return the store call directly again (`updated = ...` / `return updated` becomes `return ...`); in `answer_privacy` likewise |
 | `tutor/sessions.py` | `hooks.session_created`, `hooks.session_deleted` | Delete the calls |
 | `tutor/memory/service.py` | `profile_id=` / `turn_id=` arguments on `memory.job_finished` and `memory.job_failed` | Delete those arguments |
 | `storage/providers/sqlite/tutor.py` | `hooks.profile_memories(...)` | Delete the call |

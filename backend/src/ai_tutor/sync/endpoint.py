@@ -38,10 +38,23 @@ def _online_json(tutor_db: Path) -> Mapping[str, object]:
         return {}
 
 
+URL_VARIABLE = "AITUTOR_SYNC_URL"
+SYNC_TOKEN_VARIABLE = "AITUTOR_SYNC_TOKEN"
+PARTIAL = "set both AITUTOR_SYNC_URL and AITUTOR_SYNC_TOKEN, or neither"
+
+
 def resolve(
     sync_url: str, tutor_db: Path, *, packaged: bool, environ: Mapping[str, str] = os.environ,
 ) -> tuple[Endpoint | None, str]:
-    """(endpoint, reason it is missing). `sync_url` is honoured only outside an installed app."""
+    """(endpoint, reason it is missing). Outside an installed app, AITUTOR_SYNC_URL and
+    AITUTOR_SYNC_TOKEN (both, or neither) name a test project; they are ignored when installed.
+    With only one of them set there is no sync, and the chat token is never sent to that URL."""
+    if not packaged:
+        own_url, own_token = environ.get(URL_VARIABLE, "").strip(), environ.get(SYNC_TOKEN_VARIABLE, "").strip()
+        if own_url and own_token:
+            return Endpoint(f"{functions_url(own_url)}/{FUNCTION}", own_token), ""
+        if own_url or own_token:
+            return None, PARTIAL
     online = _online_json(tutor_db)
     gateway = (sync_url if not packaged and sync_url else "") or environ.get(GATEWAY_VARIABLE, "") or str(online.get("gateway") or "")
     token = environ.get(TOKEN_VARIABLE, "") or str(online.get("token") or "")

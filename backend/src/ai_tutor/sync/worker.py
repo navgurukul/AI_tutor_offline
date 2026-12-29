@@ -141,7 +141,7 @@ class SyncWorker:
         if found is None:
             self.state_name = "unconfigured"
             self._needs_full = True
-            self._warn_once("config:" + reason, "telemetry sync is not running: " + reason, loud=self._telemetry.packaged)
+            self._warn_once("config:" + reason, "telemetry sync is not running: " + reason, loud=self._telemetry.packaged or reason == endpoints.PARTIAL)
             return "unconfigured"
         self._warned = {w for w in self._warned if not w.startswith("config:")}
         client = self._client_factory(found.url, found.token)

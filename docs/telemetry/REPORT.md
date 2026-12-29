@@ -252,7 +252,8 @@ every cloud zip, uploads a clean database and Full zip, and only then clears `pu
 **Sync** (`ai_tutor/sync/`, started and stopped by the lifespan; stdlib `urllib`, no new dependency): see the module
 docstring in `worker.py`. The endpoint is the online gateway's functions URL (`AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL`
 without `/tutor-llm`, or `config/online.json`), the token is the existing enrollment token. State is
-`sync_state.json` (sets of turn ids, atomic). `/health` shows `sync.state`.
+`sync_state.json` (sets of turn ids, atomic). `/health` shows `sync.state`. In development, `AITUTOR_SYNC_URL` and
+`AITUTOR_SYNC_TOKEN` (both or neither) override the endpoint and token; an installed app ignores them.
 
 **Supabase**: the private `telemetry` bucket, `telemetry_sync_settings` (global N = 20, per-laptop override), and the
 `telemetry-sync` function. Enrollment is unchanged.

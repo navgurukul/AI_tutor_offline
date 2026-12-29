@@ -204,6 +204,28 @@ def test_an_unenrolled_laptop_keeps_its_data_and_a_refused_token_is_not_fatal(tm
         assert r.worker().sync_once() == "synced"
 
 
+def test_dev_sync_settings_are_used_ignored_when_installed_and_never_mix_with_the_chat_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    with rig(tmp_path, monkeypatch) as r:
+        pid = r.h.profile()
+        r.turns(pid, 1)
+        chat = {"AITUTOR_LLM_API_KEY": "tut_chatkey0000000000000000"}
+        # only one of the two: no sync, a warning, and the chat key is not sent anywhere
+        only_url = {**chat, "AITUTOR_SYNC_URL": r.fake.url}
+        with caplog.at_level("WARNING", logger="ai_tutor.sync"):
+            assert r.worker(only_url).sync_once() == "unconfigured"
+        assert "AITUTOR_SYNC_URL and AITUTOR_SYNC_TOKEN" in caplog.text
+        assert r.worker({**chat, "AITUTOR_SYNC_TOKEN": TOKEN}).sync_once() == "unconfigured"
+        assert r.fake.calls == []
+        # both: used, with their own token, whatever the chat settings say
+        both = {**chat, "AITUTOR_SYNC_URL": r.fake.url + "/", "AITUTOR_SYNC_TOKEN": TOKEN}
+        assert r.worker(both).sync_once() == "synced"
+        # installed: both are ignored (no gateway or chat token here, so nothing to send to)
+        calls = len(r.fake.calls)
+        r.h.app.state.telemetry.packaged = True
+        assert r.worker(both).sync_once() in ("unconfigured", "waiting")
+        assert len(r.fake.calls) == calls
+
+
 def test_nothing_is_uploaded_until_the_privacy_checks_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with rig(tmp_path, monkeypatch) as r:
         pid = r.h.profile()

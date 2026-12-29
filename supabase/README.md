@@ -70,6 +70,12 @@ a laptop is enrolled by the app as before. To stop one laptop,
 `update tutor_devices set enabled = false where ...` (it then gets 403 here too). A laptop that
 is not enrolled yet keeps its data and sends it once it is.
 
+For development and build testing, `AITUTOR_SYNC_URL` (the `…/functions/v1` URL) and
+`AITUTOR_SYNC_TOKEN` (a `tut_` token from `tutor-enroll`) point sync at a test project. Set both
+or neither: with only one, nothing syncs and a warning is logged, and `AITUTOR_LLM_API_KEY` is
+never sent to `AITUTOR_SYNC_URL`. With neither, sync uses the online gateway and its token as
+before. An installed app ignores both variables. Chat and enrollment do not read them.
+
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.
 

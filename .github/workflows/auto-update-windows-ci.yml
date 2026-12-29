@@ -61,7 +61,10 @@ jobs:
 
       - name: Prepare isolated test results
         shell: pwsh
-        run: New-Item -ItemType Directory -Force build\auto-update-test-results | Out-Null
+        run: |
+          New-Item -ItemType Directory -Force build\auto-update-test-results | Out-Null
+          Set-Content -LiteralPath build\auto-update-test-results\native-supervisor.log `
+            -Value "Diagnostic marker: native supervisor test executable has not been invoked." -Encoding utf8
 
       - name: Prepare native diagnostic runner
         shell: pwsh
@@ -88,8 +91,14 @@ jobs:
           Record "arguments=$($Arguments -join ' | ')"
           Record "working_directory=$cwd"
           Record "parent_pid=$parentPid"
+          $runtime = 'failed'
+          $exitCode = $null
+          $process = $null
           try {
-            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Executable not found: $exePath" }
+            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+              Record 'process_creation=not_attempted executable_missing=true'
+              throw "Executable not found: $exePath"
+            }
             $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
             Record "sha256=$hash"
             $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -104,21 +113,16 @@ jobs:
             $process.StartInfo = $start
             try { $started = $process.Start() }
             catch {
-              $nativeError = if ($_.Exception -is [System.ComponentModel.Win32Exception]) { $_.Exception.NativeErrorCode } else { $null }
-              Record "process_creation=failed win32_error=$nativeError hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
-              $blocked = $_.Exception.Message -like '*Application Control policy has blocked this file*'
-              $status = if ($blocked) { 'blocked' } else { 'failed' }
-              "runtime=$status" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              if ($blocked) {
-                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "$Label runtime: blocked by Windows Application Control (not executed). Executable: $exePath. Win32 error: $nativeError."
-                exit 0
-              }
-              exit 1
+              $cause = $_.Exception
+              while ($cause.InnerException) { $cause = $cause.InnerException }
+              $nativeError = if ($cause -is [System.ComponentModel.Win32Exception]) { $cause.NativeErrorCode } else { 'unavailable' }
+              Record "process_creation=failed win32_error=$nativeError hresult=$($cause.HResult) message=$($cause.Message)"
+              if ($cause.Message -like '*Application Control policy has blocked this file*') { $runtime = 'blocked' }
+              throw
             }
             if (-not $started) {
               Record 'process_creation=failed Start() returned false'
-              'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              exit 1
+              throw 'Process.Start() returned false.'
             }
             Record "process_creation=success child_pid=$($process.Id)"
             $stdoutTask = $process.StandardOutput.ReadToEndAsync()
@@ -126,26 +130,48 @@ jobs:
             $process.WaitForExit()
             $stdout = $stdoutTask.GetAwaiter().GetResult()
             $stderr = $stderrTask.GetAwaiter().GetResult()
-            Record "child_exit_code=$($process.ExitCode)"
+            $exitCode = $process.ExitCode
+            Record "child_exit_code=$exitCode"
             Record '----- stdout begin -----'
             if ($stdout.Length) { Record $stdout.TrimEnd() } else { Record '<empty>' }
             Record '----- stdout end -----'
             Record '----- stderr begin -----'
             if ($stderr.Length) { Record $stderr.TrimEnd() } else { Record '<empty>' }
             Record '----- stderr end -----'
-            if ($process.ExitCode -eq 0) {
-              'runtime=passed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              exit 0
-            }
-            'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            exit $process.ExitCode
+            if ($exitCode -eq 0) { $runtime = 'passed' }
+            else { throw "Child process exited with code $exitCode." }
           } catch {
             Record "runner_failure hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
-            'runtime=failed' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            exit 1
+            if ($runtime -ne 'blocked') { $runtime = 'failed' }
+          } finally {
+            if ($process) { $process.Dispose() }
           }
+          [pscustomobject]@{ Status = $runtime; ExitCode = $exitCode }
           '@
           Set-Content -LiteralPath build\auto-update-test-results\run-native-diagnostic.ps1 -Value $runner -Encoding utf8
+
+      - name: Test native diagnostic runner capture and launch failure
+        shell: pwsh
+        run: |
+          $runner = "build\auto-update-test-results\run-native-diagnostic.ps1"
+          $successLog = "build\auto-update-test-results\native-runner-probe-success.log"
+          $success = & $runner -Label "runner stdout/stderr probe" -Executable $env:ComSpec `
+            -Arguments @("/d", "/c", "echo MITRA_DIAG_STDOUT & echo MITRA_DIAG_STDERR 1>&2") -Log $successLog
+          if ($success.Status -ne "passed" -or $success.ExitCode -ne 0) { throw "Diagnostic runner success probe failed: $($success | Out-String)" }
+          $successText = Get-Content -LiteralPath $successLog -Raw
+          foreach ($needle in @("executable=", "sha256=", "arguments=", "working_directory=", "parent_pid=", "process_creation=success", "child_pid=", "child_exit_code=0", "MITRA_DIAG_STDOUT", "MITRA_DIAG_STDERR")) {
+            if (-not $successText.Contains($needle)) { throw "Diagnostic runner success log is missing '$needle'" }
+          }
+
+          $missingLog = "build\auto-update-test-results\native-runner-probe-missing.log"
+          $missingExe = Join-Path $env:RUNNER_TEMP "mitra-missing-supervisor-probe.exe"
+          if (Test-Path -LiteralPath $missingExe) { throw "Missing-executable probe path unexpectedly exists: $missingExe" }
+          $missing = & $runner -Label "runner missing executable probe" -Executable $missingExe -Log $missingLog
+          if ($missing.Status -ne "failed" -or $missing.ExitCode) { throw "Diagnostic runner missing-executable probe returned an unexpected status." }
+          $missingText = Get-Content -LiteralPath $missingLog -Raw
+          if (-not $missingText.Contains("process_creation=not_attempted executable_missing=true") -or -not $missingText.Contains("runner_failure")) {
+            throw "Diagnostic runner did not preserve the missing-executable failure details."
+          }
 
       - name: Build native supervisor and test targets
         id: native-build
@@ -181,13 +207,32 @@ jobs:
         id: native-supervisor
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $log = "build\auto-update-test-results\native-supervisor.log"
-          & pwsh -NoProfile -File build\auto-update-test-results\run-native-diagnostic.ps1 `
-            -Label "native supervisor regression and transaction tests" `
-            -Executable build\native-test\aitutor_supervisor_tests.exe `
-            -Arguments @("--run-native-tests", "packaging\installer\tests\fixtures") `
-            -Log $log
-          if ($LASTEXITCODE -ne 0) { throw "Native supervisor tests failed: $LASTEXITCODE" }
+          function Record-NativeWrapper([string]$Value) {
+            Add-Content -LiteralPath $log -Value $Value -Encoding utf8
+            Write-Host $Value
+          }
+          $result = $null
+          try {
+            $result = & build\auto-update-test-results\run-native-diagnostic.ps1 `
+              -Label "native supervisor test executable" `
+              -Executable build\native-test\aitutor_supervisor_tests.exe `
+              -Arguments @("--run-native-tests", "packaging\installer\tests\fixtures") `
+              -Log $log
+          } catch {
+            Record-NativeWrapper "runner_script_invocation=failed hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
+            $result = [pscustomobject]@{ Status = "failed"; ExitCode = $null }
+          }
+          $runtime = if ($result.Status) { $result.Status } else { "failed" }
+          "runtime=$runtime" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $summary = switch ($runtime) {
+            "passed" { "passed (test executable ran)"; break }
+            "blocked" { "blocked by Windows Application Control (test executable did not run)"; break }
+            default { "failed" }
+          }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Native supervisor test executable runtime: $summary. Production supervisor: compiled only; not runtime-tested. Diagnostic log: $log."
+          if ($runtime -eq "failed") { throw "Native supervisor test executable did not pass; see $log" }
 
       - name: Run native overlapped pipe tests
         id: native-pipes
@@ -195,11 +240,20 @@ jobs:
         shell: pwsh
         run: |
           $log = "build\auto-update-test-results\overlapped-pipe.log"
-          & pwsh -NoProfile -File build\auto-update-test-results\run-native-diagnostic.ps1 `
-            -Label "native overlapped pipe tests" `
-            -Executable build\native-test\aitutor_overlapped_pipe_tests.exe `
-            -Log $log
-          if ($LASTEXITCODE -ne 0) { throw "Overlapped pipe tests failed: $LASTEXITCODE" }
+          Set-Content -LiteralPath $log -Value "Diagnostic marker: native overlapped pipe test has not been invoked." -Encoding utf8
+          $result = $null
+          try {
+            $result = & build\auto-update-test-results\run-native-diagnostic.ps1 `
+              -Label "native overlapped pipe tests" `
+              -Executable build\native-test\aitutor_overlapped_pipe_tests.exe `
+              -Log $log
+          } catch {
+            Add-Content -LiteralPath $log -Value "runner_script_invocation=failed hresult=$($_.Exception.HResult) message=$($_.Exception.Message)" -Encoding utf8
+            $result = [pscustomobject]@{ Status = "failed"; ExitCode = $null }
+          }
+          $runtime = if ($result.Status) { $result.Status } else { "failed" }
+          "runtime=$runtime" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($runtime -ne "passed") { throw "Overlapped pipe tests did not pass (runtime=$runtime); see $log" }
 
       - name: Run local signed HTTPS update-feed integration tests
         if: always()

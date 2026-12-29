@@ -347,116 +347,88 @@ def _persist_active_attempt(identity: InstallationIdentity, attempt_id: str | No
     return updated
 
 
+def _current_token_sid(information_class: int) -> str:
+    if not WINDOWS:
+        raise OSError("Windows token information is unavailable on this platform")
+    from ctypes import wintypes
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi.OpenProcessToken.restype = wintypes.BOOL
+    advapi.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
+                                            wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    advapi.GetTokenInformation.restype = wintypes.BOOL
+    advapi.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel.LocalFree.restype = wintypes.HLOCAL
+    token = wintypes.HANDLE()
+    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise OSError(ctypes.get_last_error(), "OpenProcessToken failed")
+    try:
+        needed = wintypes.DWORD()
+        advapi.GetTokenInformation(token, information_class, None, 0, ctypes.byref(needed))
+        if not needed.value:
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation size query failed")
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not advapi.GetTokenInformation(token, information_class, buffer, needed, ctypes.byref(needed)):
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation failed")
+        sid = ctypes.cast(buffer, ctypes.POINTER(wintypes.LPVOID))[0]
+        sid_text = wintypes.LPWSTR()
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
+            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW failed")
+        try:
+            return sid_text.value
+        finally:
+            kernel.LocalFree(ctypes.cast(sid_text, wintypes.HLOCAL))
+    finally:
+        kernel.CloseHandle(token)
+
+
 def _current_owner_sid() -> str | None:
+    """Return TOKEN_USER SID, which identifies the current process account."""
     if not WINDOWS:
         return None
     try:
-        from ctypes import wintypes
-
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
-        advapi.OpenProcessToken.restype = wintypes.BOOL
-        advapi.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
-                                                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-        advapi.GetTokenInformation.restype = wintypes.BOOL
-        advapi.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
-        advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
-        kernel.GetCurrentProcess.argtypes = []
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel.CloseHandle.restype = wintypes.BOOL
-        kernel.LocalFree.argtypes = [wintypes.HLOCAL]
-        kernel.LocalFree.restype = wintypes.HLOCAL
-        token = wintypes.HANDLE()
-        if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
-            raise OSError(ctypes.get_last_error(), "OpenProcessToken failed")
-        try:
-            needed = wintypes.DWORD()
-            advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))
-            buffer = ctypes.create_string_buffer(needed.value)
-            if not advapi.GetTokenInformation(token, 1, buffer, needed, ctypes.byref(needed)):
-                raise OSError(ctypes.get_last_error(), "GetTokenInformation failed")
-            user_sid = ctypes.cast(buffer, ctypes.POINTER(wintypes.LPVOID))[0]
-            sid_text = wintypes.LPWSTR()
-            if not advapi.ConvertSidToStringSidW(user_sid, ctypes.byref(sid_text)):
-                raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW failed")
-            try:
-                return sid_text.value
-            finally:
-                kernel.LocalFree(ctypes.cast(sid_text, wintypes.HLOCAL))
-        finally:
-            kernel.CloseHandle(token)
+        return _current_token_sid(1)  # TokenUser
     except (OSError, AttributeError):
-        raise InstallLockError("could not establish current Windows owner SID")
+        raise InstallLockError("could not establish current Windows user SID")
 
 
-def _windows_account_for_sid(sid_text: str) -> str:
-    from ctypes import wintypes
-
-    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    advapi.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.LPVOID)]
-    advapi.ConvertStringSidToSidW.restype = wintypes.BOOL
-    advapi.LookupAccountSidW.argtypes = [wintypes.LPCWSTR, wintypes.LPVOID, wintypes.LPWSTR,
-                                         ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
-                                         ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(ctypes.c_int)]
-    advapi.LookupAccountSidW.restype = wintypes.BOOL
-    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
-    kernel.LocalFree.restype = wintypes.HLOCAL
-    sid = wintypes.LPVOID()
-    if not advapi.ConvertStringSidToSidW(sid_text, ctypes.byref(sid)):
-        raise OSError(ctypes.get_last_error(), "ConvertStringSidToSidW failed")
+def _current_token_default_owner_sid() -> str:
+    """Return TOKEN_OWNER SID, the default owner for newly created objects."""
     try:
-        name_size = wintypes.DWORD()
-        domain_size = wintypes.DWORD()
-        use = ctypes.c_int()
-        advapi.LookupAccountSidW(None, sid, None, ctypes.byref(name_size), None,
-                                 ctypes.byref(domain_size), ctypes.byref(use))
-        name = ctypes.create_unicode_buffer(name_size.value)
-        domain = ctypes.create_unicode_buffer(max(1, domain_size.value))
-        if not advapi.LookupAccountSidW(None, sid, name, ctypes.byref(name_size), domain,
-                                        ctypes.byref(domain_size), ctypes.byref(use)):
-            raise OSError(ctypes.get_last_error(), "LookupAccountSidW failed")
-        return f"{domain.value}\\{name.value}" if domain.value else name.value
-    finally:
-        kernel.LocalFree(ctypes.cast(sid, wintypes.HLOCAL))
+        return _current_token_sid(4)  # TokenOwner
+    except (OSError, AttributeError) as error:
+        raise InstallLockError("could not establish current Windows token default owner SID") from error
 
 
-def _windows_recovery_acl_snapshot(path: Path, sid: str, account: str) -> dict[str, object]:
+def _windows_recovery_acl_snapshot(path: Path, sid: str, account: str | None = None) -> dict[str, object]:
+    """Read the owner and every DACL ACE through Windows security APIs."""
     from ctypes import wintypes
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-    kernel.GetSystemDirectoryW.restype = wintypes.UINT
-    buffer = ctypes.create_unicode_buffer(32768)
-    length = kernel.GetSystemDirectoryW(buffer, len(buffer))
-    if length == 0 or length >= len(buffer):
-        raise OSError(ctypes.get_last_error(), "GetSystemDirectoryW failed")
-    command = [str(Path(buffer.value) / "icacls.exe"), str(path)]
     snapshot: dict[str, object] = {
         "file_path": str(path),
         "parent_directory": str(path.parent),
-        "process_user_sid": sid,
-        "resolved_account": account,
-        "icacls_command": command,
+        "token_user_sid": sid,
+        "token_owner_sid": _current_token_default_owner_sid(),
     }
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
-        snapshot.update({
-            "icacls_exit_code": result.returncode,
-            "icacls_stdout": result.stdout,
-            "icacls_stderr": result.stderr,
-        })
-    except (OSError, subprocess.SubprocessError) as error:
-        snapshot["icacls_error"] = str(error)
-
     owner = ctypes.c_void_p()
     dacl = ctypes.c_void_p()
     descriptor = ctypes.c_void_p()
     sid_text = wintypes.LPWSTR()
     sddl_text = wintypes.LPWSTR()
+    control = wintypes.WORD()
+    revision = wintypes.DWORD()
+    dacl_present = wintypes.BOOL()
+    dacl_defaulted = wintypes.BOOL()
     advapi.GetNamedSecurityInfoW.argtypes = [
         wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD,
         ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
@@ -471,6 +443,20 @@ def _windows_recovery_acl_snapshot(path: Path, sid: str, account: str) -> dict[s
         ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.DWORD),
     ]
     advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
+    advapi.GetSecurityDescriptorControl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.WORD),
+                                                     ctypes.POINTER(wintypes.DWORD)]
+    advapi.GetSecurityDescriptorControl.restype = wintypes.BOOL
+    advapi.GetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+                                                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    advapi.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    advapi.GetAclInformation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int]
+    advapi.GetAclInformation.restype = wintypes.BOOL
+    advapi.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+    advapi.GetAce.restype = wintypes.BOOL
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
     kernel.LocalFree.argtypes = [wintypes.HLOCAL]
     kernel.LocalFree.restype = wintypes.HLOCAL
     try:
@@ -483,6 +469,81 @@ def _windows_recovery_acl_snapshot(path: Path, sid: str, account: str) -> dict[s
         else:
             if owner.value and advapi.ConvertSidToStringSidW(owner, ctypes.byref(sid_text)):
                 snapshot["actual_owner_sid"] = sid_text.value
+            if not advapi.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+                raise OSError(ctypes.get_last_error(), "GetSecurityDescriptorControl failed")
+            snapshot["dacl_protected"] = bool(control.value & 0x1000)  # SE_DACL_PROTECTED
+            if not advapi.GetSecurityDescriptorDacl(descriptor, ctypes.byref(dacl_present),
+                                                     ctypes.byref(dacl), ctypes.byref(dacl_defaulted)):
+                raise OSError(ctypes.get_last_error(), "GetSecurityDescriptorDacl failed")
+            snapshot["dacl_present"] = bool(dacl_present.value)
+            snapshot["dacl_is_null"] = bool(dacl_present.value and not dacl.value)
+            snapshot["dacl_defaulted"] = bool(dacl_defaulted.value)
+            aces: list[dict[str, object]] = []
+            if dacl_present.value and dacl.value:
+                class AclSizeInformation(ctypes.Structure):
+                    _fields_ = [("AceCount", wintypes.DWORD), ("AclBytesInUse", wintypes.DWORD),
+                                ("AclBytesFree", wintypes.DWORD)]
+
+                size_info = AclSizeInformation()
+                if not advapi.GetAclInformation(dacl, ctypes.byref(size_info), ctypes.sizeof(size_info), 2):
+                    raise OSError(ctypes.get_last_error(), "GetAclInformation failed")
+                for index in range(size_info.AceCount):
+                    ace_ptr = ctypes.c_void_p()
+                    if not advapi.GetAce(dacl, index, ctypes.byref(ace_ptr)):
+                        raise OSError(ctypes.get_last_error(), f"GetAce({index}) failed")
+                    raw = ctypes.cast(ace_ptr, ctypes.POINTER(ctypes.c_ubyte))
+                    ace_type, ace_flags = raw[0], raw[1]
+                    ace_size = int.from_bytes(bytes(raw[2:4]), "little")
+                    record: dict[str, object] = {
+                        "index": index, "type": ace_type, "flags": ace_flags,
+                        "inherited": bool(ace_flags & 0x10), "size": ace_size,
+                    }
+                    # ACCESS_ALLOWED_ACE and ACCESS_DENIED_ACE have a mask followed by a SID.
+                    # Object ACEs add an object-flags word and optional GUIDs before the SID.
+                    if ace_type in (0, 1, 2, 9, 10):
+                        mask_offset, sid_offset = 4, 8
+                    elif ace_type in (5, 6, 7, 11, 12):
+                        mask_offset = 4
+                        object_flags = int.from_bytes(bytes(raw[8:12]), "little")
+                        sid_offset = 12 + (16 if object_flags & 1 else 0) + (16 if object_flags & 2 else 0)
+                    else:
+                        mask_offset, sid_offset = None, None
+                    if mask_offset is not None and sid_offset is not None and ace_size >= sid_offset + 8:
+                        record["access_mask"] = int.from_bytes(bytes(raw[mask_offset:mask_offset + 4]), "little")
+                        ace_sid = ctypes.cast(ctypes.byref(raw.contents, sid_offset), ctypes.c_void_p)
+                        ace_sid_text = wintypes.LPWSTR()
+                        if not advapi.ConvertSidToStringSidW(ace_sid, ctypes.byref(ace_sid_text)):
+                            raise OSError(ctypes.get_last_error(), f"ConvertSidToStringSidW for ACE {index} failed")
+                        try:
+                            record["trustee_sid"] = ace_sid_text.value
+                        finally:
+                            kernel.LocalFree(ctypes.cast(ace_sid_text, wintypes.HLOCAL))
+                    aces.append(record)
+            snapshot["aces"] = aces
+            class Trustee(ctypes.Structure):
+                _fields_ = [("pMultipleTrustee", ctypes.c_void_p), ("MultipleTrusteeOperation", ctypes.c_int),
+                            ("TrusteeForm", ctypes.c_int), ("TrusteeType", ctypes.c_int),
+                            ("ptstrName", ctypes.c_void_p)]
+
+            trustee_sid = ctypes.c_void_p()
+            advapi.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+            advapi.ConvertStringSidToSidW.restype = wintypes.BOOL
+            advapi.GetEffectiveRightsFromAclW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Trustee),
+                                                          ctypes.POINTER(wintypes.DWORD)]
+            advapi.GetEffectiveRightsFromAclW.restype = wintypes.DWORD
+            try:
+                if not advapi.ConvertStringSidToSidW(sid, ctypes.byref(trustee_sid)):
+                    raise OSError(ctypes.get_last_error(), "ConvertStringSidToSidW for effective ACL check failed")
+                trustee = Trustee(None, 0, 0, 1, trustee_sid)  # TRUSTEE_IS_SID, TRUSTEE_IS_USER
+                effective_rights = wintypes.DWORD()
+                status = advapi.GetEffectiveRightsFromAclW(dacl, ctypes.byref(trustee),
+                                                           ctypes.byref(effective_rights))
+                if status:
+                    raise OSError(status, "GetEffectiveRightsFromAclW failed")
+                snapshot["effective_acl_rights"] = effective_rights.value
+            finally:
+                if trustee_sid:
+                    kernel.LocalFree(ctypes.cast(trustee_sid, wintypes.HLOCAL))
             sddl_length = wintypes.DWORD()
             if descriptor.value and advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 descriptor, 1, 0x1 | 0x4, ctypes.byref(sddl_text), ctypes.byref(sddl_length),
@@ -506,35 +567,11 @@ def _verify_windows_recovery_acl(path: Path, *, before: dict[str, object] | None
     sid = _current_owner_sid()
     if not sid:
         raise OSError("current process user SID is unavailable for recovery-state ACL validation")
-    account = _windows_account_for_sid(sid)
-    snapshot = _windows_recovery_acl_snapshot(path, sid, account)
-    rejection_conditions: list[str] = []
-    if "icacls_exit_code" not in snapshot:
-        rejection_conditions.append("icacls_command_failed")
-    elif snapshot["icacls_exit_code"] != 0:
-        rejection_conditions.append("icacls_returned_nonzero")
-    output = snapshot.get("icacls_stdout", "")
-    ace_lines = []
-    for output_line in str(output).splitlines():
-        line = output_line.strip()
-        if line.casefold().startswith(str(path).casefold()):
-            line = line[len(str(path)):].strip()
-        if ":(" in line:
-            ace_lines.append(line)
-    if not ace_lines:
-        rejection_conditions.append("no_acl_entries_parsed")
-    principals = [line.split(":(", 1)[0].strip().casefold() for line in ace_lines]
-    unexpected_principals = [principal for principal in principals if principal != account.casefold()]
-    if unexpected_principals:
-        rejection_conditions.append("acl_principal_does_not_match_resolved_current_user_account")
-    non_full_control = [line for line in ace_lines if "(F)" not in line.upper()]
-    if non_full_control:
-        rejection_conditions.append("acl_entry_does_not_grant_full_control")
+    snapshot = _windows_recovery_acl_snapshot(path, sid)
+    rejection_conditions = _windows_recovery_acl_rejections(snapshot, sid)
     if rejection_conditions:
         diagnostic = {
             "rejection_conditions": rejection_conditions,
-            "unexpected_principals": unexpected_principals,
-            "non_full_control_entries": non_full_control,
             "before_acl_change": before,
             "after_acl_change": snapshot,
         }
@@ -544,6 +581,105 @@ def _verify_windows_recovery_acl(path: Path, *, before: dict[str, object] | None
         )
 
 
+def _windows_recovery_acl_rejections(snapshot: dict[str, object], sid: str) -> list[str]:
+    """Enforce owner=TOKEN_USER and one protected, exact full-control ACE."""
+    rejection: list[str] = []
+    if snapshot.get("actual_owner_sid") != sid:
+        rejection.append("owner_sid_does_not_match_token_user")
+    if not snapshot.get("dacl_present") or snapshot.get("dacl_is_null"):
+        rejection.append("dacl_missing_or_unrestricted")
+    if not snapshot.get("dacl_protected"):
+        rejection.append("dacl_is_not_protected")
+    if snapshot.get("effective_acl_rights") != 0x001F01FF:
+        rejection.append("token_user_effective_acl_rights_are_not_exact_file_full_control")
+    aces = snapshot.get("aces")
+    if not isinstance(aces, list) or len(aces) != 1:
+        rejection.append("dacl_does_not_contain_exactly_one_ace")
+        return rejection
+    ace = aces[0]
+    if not isinstance(ace, dict):
+        rejection.append("dacl_ace_is_unparseable")
+        return rejection
+    if ace.get("type") != 0:
+        rejection.append("dacl_ace_is_not_access_allowed")
+    if ace.get("trustee_sid") != sid:
+        rejection.append("dacl_ace_sid_does_not_match_token_user")
+    if ace.get("access_mask") != 0x001F01FF:
+        rejection.append("dacl_ace_does_not_grant_exact_file_full_control")
+    if ace.get("flags") != 0 or ace.get("inherited"):
+        rejection.append("dacl_ace_has_inheritance_or_special_flags")
+    return rejection
+
+
+def _create_windows_recovery_temp(path: Path) -> int:
+    """Create a new recovery file with its owner and protected DACL at creation."""
+    from ctypes import wintypes
+    import msvcrt
+
+    sid = _current_owner_sid()
+    if not sid:
+        raise InstallLockError("current process user SID is unavailable for recovery-state ACL setup")
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel.LocalFree.restype = wintypes.HLOCAL
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", wintypes.BOOL)]
+
+    descriptor = ctypes.c_void_p()
+    sddl = f"O:{sid}D:P(A;;FA;;;{sid})"
+    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl, 1, ctypes.byref(descriptor), None,
+    ):
+        raise OSError(ctypes.get_last_error(), "could not construct protected recovery-state security descriptor")
+    invalid_handle = wintypes.HANDLE(-1).value
+    handle: object = invalid_handle
+    file_created = False
+    try:
+        attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        handle = kernel.CreateFileW(
+            str(path), 0x40000000, 0x7, ctypes.byref(attributes), 1, 0x80 | 0x00200000, None,
+        )
+        handle_value = handle if isinstance(handle, int) else handle.value
+        if handle_value is None or handle_value == invalid_handle:
+            raise OSError(ctypes.get_last_error(), "CreateFileW with protected recovery-state DACL failed")
+        file_created = True
+        fd = msvcrt.open_osfhandle(handle_value, os.O_WRONLY | os.O_BINARY)
+        handle = invalid_handle
+        return fd
+    except BaseException as error:
+        handle_value = handle if isinstance(handle, int) else getattr(handle, "value", None)
+        close_error: OSError | None = None
+        if handle_value is not None and handle_value != invalid_handle:
+            if not kernel.CloseHandle(handle_value):
+                close_error = OSError(ctypes.get_last_error(), "CloseHandle failed after recovery file creation error")
+            handle = invalid_handle
+        cleanup_error: OSError | None = None
+        if file_created:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as unlink_error:
+                cleanup_error = unlink_error
+        if close_error or cleanup_error:
+            details = "; ".join(str(item) for item in (close_error, cleanup_error) if item)
+            raise OSError(f"recovery temporary-file creation failed and cleanup was incomplete: {details}") from error
+        raise
+    finally:
+        handle_value = handle if isinstance(handle, int) else getattr(handle, "value", None)
+        if handle_value is not None and handle_value != invalid_handle:
+            kernel.CloseHandle(handle_value)
+        kernel.LocalFree(ctypes.cast(descriptor, wintypes.HLOCAL))
+
+
 def _atomic_json(target: Path, data: dict[str, object]) -> None:
     _reject_reparse_components(target.parent)
     if target.is_symlink():
@@ -551,75 +687,30 @@ def _atomic_json(target: Path, data: dict[str, object]) -> None:
     if target.exists() and not target.is_file():
         raise InstallLockError(f"state path is not a regular file: {target}")
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(temporary, flags, 0o600)
+    if WINDOWS:
+        try:
+            fd = _create_windows_recovery_temp(temporary)
+        except (OSError, AttributeError) as error:
+            raise InstallLockError(f"could not secure recovery state ACL at creation: {error}") from error
+    else:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(temporary, flags, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, sort_keys=True)
             handle.flush()
             os.fsync(handle.fileno())
         if WINDOWS:
-            # Apply a current-user-only DACL before the temporary file is published.
             try:
-                sid = _current_owner_sid()
-                if not sid:
-                    raise OSError("current process user SID is unavailable for recovery-state ACL setup")
-                account = _windows_account_for_sid(sid)
-                before = _windows_recovery_acl_snapshot(temporary, sid, account)
-                from ctypes import wintypes
-                kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-                kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-                kernel.GetSystemDirectoryW.restype = wintypes.UINT
-                buffer = ctypes.create_unicode_buffer(32768)
-                length = kernel.GetSystemDirectoryW(buffer, len(buffer))
-                if length == 0 or length >= len(buffer):
-                    raise OSError(ctypes.get_last_error(), "GetSystemDirectoryW failed")
-                icacls = Path(buffer.value) / "icacls.exe"
-                change_command = [str(icacls), str(temporary), "/inheritance:r", "/grant:r", f"*{sid}:(F)"]
-                try:
-                    result = subprocess.run(
-                        change_command, capture_output=True, text=True, check=False, timeout=10,
-                    )
-                except (OSError, subprocess.SubprocessError) as error:
-                    after = _windows_recovery_acl_snapshot(temporary, sid, account)
-                    diagnostic = {
-                        "rejection_conditions": ["icacls_acl_modification_did_not_complete"],
-                        "change_command": change_command,
-                        "change_exit_code": getattr(error, "returncode", None),
-                        "change_stdout": getattr(error, "stdout", None) or getattr(error, "output", None),
-                        "change_stderr": getattr(error, "stderr", None),
-                        "change_error": str(error),
-                        "before_acl_change": before,
-                        "after_acl_change": after,
-                    }
-                    raise OSError("icacls ACL modification did not complete; diagnostics=" +
-                                  json.dumps(diagnostic, sort_keys=True, default=str)) from error
-                change_diagnostic = {
-                    "change_command": change_command,
-                    "change_exit_code": result.returncode,
-                    "change_stdout": result.stdout,
-                    "change_stderr": result.stderr,
-                }
-                before["acl_change"] = change_diagnostic
-                if result.returncode != 0:
-                    after = _windows_recovery_acl_snapshot(temporary, sid, account)
-                    diagnostic = {
-                        "rejection_conditions": ["icacls_acl_modification_returned_nonzero"],
-                        **change_diagnostic,
-                        "before_acl_change": before,
-                        "after_acl_change": after,
-                    }
-                    raise OSError("icacls ACL modification failed; diagnostics=" +
-                                  json.dumps(diagnostic, sort_keys=True, default=str))
-                _verify_windows_recovery_acl(temporary, before=before)
+                _verify_windows_recovery_acl(temporary)
                 secured_fd = os.open(temporary, os.O_RDWR)
                 try:
                     os.fsync(secured_fd)
                 finally:
                     os.close(secured_fd)
-            except (OSError, AttributeError, subprocess.SubprocessError) as error:
+            except (OSError, AttributeError) as error:
                 raise InstallLockError(f"could not secure recovery state ACL: {error}") from error
         if WINDOWS:
             from ctypes import wintypes

@@ -44,6 +44,105 @@ def test_windows_sid_conversion_and_recovery_acl_are_effective(tmp_path: Path) -
     target = tmp_path / "acl-state.json"
     installer._atomic_json(target, {"schema": 1})
     installer._verify_windows_recovery_acl(target)
+    snapshot = installer._windows_recovery_acl_snapshot(target, sid)
+    assert snapshot["actual_owner_sid"] == sid
+    assert snapshot["dacl_protected"] is True
+    assert snapshot["dacl_present"] is True
+    assert snapshot["dacl_is_null"] is False
+    assert snapshot["effective_acl_rights"] == 0x001F01FF
+    assert len(snapshot["aces"]) == 1
+    ace = snapshot["aces"][0]
+    assert ace["type"] == 0
+    assert ace["flags"] == 0 and ace["inherited"] is False
+    assert ace["access_mask"] == 0x001F01FF and ace["trustee_sid"] == sid
+
+
+def test_windows_recovery_acl_policy_rejects_owner_mismatch_and_extra_aces() -> None:
+    sid = "S-1-5-21-100-200-300-1001"
+    canonical = {
+        "actual_owner_sid": sid, "dacl_present": True, "dacl_is_null": False,
+        "dacl_protected": True, "effective_acl_rights": 0x001F01FF,
+        "aces": [{"type": 0, "flags": 0, "inherited": False,
+                  "access_mask": 0x001F01FF, "trustee_sid": sid}],
+    }
+    assert installer._windows_recovery_acl_rejections(canonical, sid) == []
+
+    owner_mismatch = {**canonical, "actual_owner_sid": "S-1-5-18"}
+    assert "owner_sid_does_not_match_token_user" in installer._windows_recovery_acl_rejections(
+        owner_mismatch, sid,
+    )
+
+    system_ace = {"type": 0, "flags": 0, "inherited": False,
+                  "access_mask": 0x001F01FF, "trustee_sid": "S-1-5-18"}
+    explicit_extra = {**canonical, "aces": [canonical["aces"][0], system_ace]}
+    assert "dacl_does_not_contain_exactly_one_ace" in installer._windows_recovery_acl_rejections(
+        explicit_extra, sid,
+    )
+
+    inherited_user_ace = {**canonical["aces"][0], "flags": 0x10, "inherited": True}
+    inherited = {**canonical, "dacl_protected": False, "aces": [inherited_user_ace]}
+    reasons = installer._windows_recovery_acl_rejections(inherited, sid)
+    assert "dacl_is_not_protected" in reasons
+    assert "dacl_ace_has_inheritance_or_special_flags" in reasons
+
+    owner_rights_ace = {**canonical["aces"][0], "trustee_sid": "S-1-3-4"}
+    owner_rights = {**canonical, "aces": [owner_rights_ace]}
+    assert "dacl_ace_sid_does_not_match_token_user" in installer._windows_recovery_acl_rejections(
+        owner_rights, sid,
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows handle APIs")
+def test_windows_recovery_temp_removes_file_and_closes_handle_when_fd_wrap_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    import msvcrt
+
+    sid = "S-1-5-21-100-200-300-1001"
+    native_handle = 0x1234
+    closed_handles: list[int] = []
+
+    class ApiCall:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    descriptor_out = ApiCall(
+        lambda _sddl, _revision, descriptor_ptr, _size: (
+            setattr(ctypes.cast(descriptor_ptr, ctypes.POINTER(ctypes.c_void_p)).contents,
+                    "value", native_handle) or 1
+        )
+    )
+
+    def create_file(path, *_args):
+        Path(path).touch(exist_ok=False)
+        return native_handle
+
+    advapi = types.SimpleNamespace(
+        ConvertStringSecurityDescriptorToSecurityDescriptorW=descriptor_out,
+    )
+    kernel = types.SimpleNamespace(
+        CreateFileW=ApiCall(create_file),
+        CloseHandle=ApiCall(lambda handle: closed_handles.append(handle) or 1),
+        LocalFree=ApiCall(lambda _pointer: None),
+    )
+    monkeypatch.setattr(installer, "_current_owner_sid", lambda: sid)
+    monkeypatch.setattr(installer.ctypes, "WinDLL", lambda name, **_kwargs: {
+        "advapi32": advapi, "kernel32": kernel,
+    }[name])
+
+    def fail_open_osfhandle(_handle, _flags):
+        raise OSError("simulated open_osfhandle failure")
+
+    monkeypatch.setattr(msvcrt, "open_osfhandle", fail_open_osfhandle)
+    temporary = tmp_path / "recovery-temp.json"
+    with pytest.raises(OSError, match="simulated open_osfhandle failure"):
+        installer._create_windows_recovery_temp(temporary)
+
+    assert not temporary.exists()
+    assert closed_handles == [native_handle]
 
 
 @pytest.mark.skipif(sys.platform != "win32" or ctypes.sizeof(ctypes.c_void_p) != 8,

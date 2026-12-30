@@ -57,7 +57,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -1139,6 +1139,11 @@ def get_models(ui: Quiet) -> None:
     the first start, later only a file a newer build pins differently. A download Setup started
     in the background is followed, not repeated."""
     groups = model_groups()
+    with busy():
+        get_models_now(ui, groups)
+
+
+def get_models_now(ui: Quiet, groups: list[models.Group]) -> None:
     while True:
         try:
             models.ensure(MODELS, groups, progress=ui.progress, cancel=ui.cancelled)
@@ -1245,6 +1250,7 @@ def run(no_browser: bool) -> int:
         if no_browser:
             get_ready(stack, Quiet())
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
+            report_healthy()
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
         state = setup.SetupState()
@@ -1254,6 +1260,7 @@ def run(no_browser: bool) -> int:
         else:
             with_splash(lambda ui: get_ready(stack, ui), downloading)
             window = open_window(browser)
+        report_healthy()
         wait_for_window_to_close(window)
         log.info("window closed")
         return 0
@@ -1269,6 +1276,39 @@ def run(no_browser: bool) -> int:
         return 1
     finally:
         stack.stop()
+
+
+@contextlib.contextmanager
+def busy() -> Iterator[None]:
+    """While the models download, or a failed download waits for Try again: a starter trying
+    this version (#149) does not count the time against its wait for the version's health."""
+    marker = os.environ.get("AITUTOR_HEALTH_FILE")
+    done = threading.Event()
+
+    def beat() -> None:
+        while True:
+            with contextlib.suppress(OSError):
+                Path(f"{marker}.busy").touch()
+            if done.wait(10):  # the starter counts a beat as fresh for 30 s
+                return
+
+    if marker:
+        threading.Thread(target=beat, name="busy", daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
+def report_healthy() -> None:
+    """Tells the starter this version works, once its backend answers and the window is open:
+    a version it is trying (#149) then becomes the one it opens."""
+    marker = os.environ.get("AITUTOR_HEALTH_FILE")
+    if marker:
+        try:
+            Path(marker).write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"), encoding="utf-8")
+        except OSError as error:
+            log.warning("could not tell the starter this version is healthy: %s", error)
 
 
 def download_models() -> int:

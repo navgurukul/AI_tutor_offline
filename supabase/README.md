@@ -371,24 +371,28 @@ select version from supabase_migrations.schema_migrations where version = '20261
 If that returns a row, run `supabase migration repair --status reverted 20261222120000`, then
 `supabase db push`.
 
-### Channels: dev and prod
+### Tracks: dev and prod
 
-Like the prompt's (`migrations/20261231120000_tutor_updates_channels.sql`), every release row is on
-a channel, and a laptop is offered only its own channel's rows. The Installers workflow picks the
-channel from where the tag's commit is, and writes it both into the installer
-(`update_channel` in `config\launcher.json`, which updates never replace) and into the rows:
+Like the prompt's channels (`migrations/20261231120000_tutor_updates_tracks.sql`), every release
+row is on a **track**, and a laptop is offered only its own track's rows. The Installers workflow
+picks the track from where the tag's commit is, and writes it both into the installer
+(`update_track` in `config\launcher.json`, which updates never replace) and into the rows:
 
-| Tag | Commit in | Channel | Rows | Rollout |
+| Tag | Commit in | Track | Rows | Rollout |
 |---|---|---|---|---|
 | `installer-1.2.0` | `main` | prod | added | `AITUTOR_RELEASE_ROLLOUT_PERCENT`, default 0 |
 | `installer-1.2.0-dev1` | `dev` | dev | added | `AITUTOR_DEV_ROLLOUT_PERCENT`, default 100 |
 | anything else | | dev installers | none | |
 
 So a student's laptop, installed from a release, only ever gets main's releases, and a team
-laptop installed from any other build gets every dev build. A laptop installed before channels
-sends none and is on prod. The tag's version must be `backend/pyproject.toml`'s, and each dev
-build needs a new version: `tutor-release-publish` refuses another package under a version the
-channel already has, since laptops on it would never take it.
+laptop installed from any other build gets every dev build. A laptop installed before tracks
+sends none and is on prod, as is every row added before them. The tag's version must be
+`backend/pyproject.toml`'s, and each dev build needs a new version: `tutor-release-publish`
+refuses another package under a version the track already has, since laptops on it would never
+take it.
+
+`channel` (`pilot` | `all`) is separate: within a track, who gets a release first. Only `all` is
+served until phase 2 brings a list of pilot laptops.
 
 The rows are added by the workflow's `publish-supabase` job through `functions/tutor-release-publish`,
 with the repository secret `PROMPT_PUBLISH_SECRET` (`RELEASE_PUBLISH_SECRET` on the function

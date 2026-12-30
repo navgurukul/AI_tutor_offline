@@ -1,18 +1,18 @@
 // Adds a release's rows to tutor_app_releases, for GitHub Actions on an installer tag (#149,
-// supabase/README.md "Channels: dev and prod"), so a tag push alone reaches the laptops.
+// supabase/README.md "Tracks: dev and prod"), so a tag push alone reaches the laptops.
 //
 //   POST /tutor-release-publish
 //   Authorization: Bearer <PROMPT_PUBLISH_SECRET>
 //   {"releases": [{"release_json": "<exact text CI signed>", "signature": "<base64>"}, ...],
 //    "url": "https://github.com/navgurukul/AI_tutor_offline/releases/download/<tag>/<zip>",
-//    "channel": "prod", "rollout_percent": 0, "notes": "installer-1.1.0"}
+//    "track": "prod", "rollout_percent": 0, "notes": "installer-1.1.0"}
 //
 //   200 {"saved": [{"version": "1.1.0", "platform": "windows", "variant": "online",
-//                   "channel": "prod", "rollout_percent": 0}, ...]}
-//   409 that version is already on the channel with another package: bump the version
+//                   "track": "prod", "rollout_percent": 0}, ...]}
+//   409 that version is already on the track with another package: bump the version
 //
-// channel is dev or prod, as CI decided from the tag's commit (main: prod; dev: dev). Laptops
-// get only their own channel's rows (tutor-release).
+// track is dev or prod, as CI decided from the tag's commit (main: prod; dev: dev). Laptops
+// get only their own track's rows (tutor-release).
 //
 // The same secret as tutor-prompt-publish, held only by GitHub Actions; set
 // RELEASE_PUBLISH_SECRET to give releases their own. With it a caller can only add rows for a
@@ -22,7 +22,7 @@
 // not match is refused. Laptops check the signature themselves too, with the key in their app.
 //
 // The same package again (a re-run job) updates its rows (url, signature, rollout, notes); a row
-// someone paused stays paused. Another package under a version the channel already has is
+// someone paused stays paused. Another package under a version the track already has is
 // refused: laptops on that version would never take it, so the version must go up.
 //
 // One file with no imports, so it can also be pasted into the dashboard's editor.
@@ -38,7 +38,7 @@ export interface Row {
   variant: string;
   runtime_id: string;
   min_supported_version: string | null;
-  channel: string;
+  track: string;
   rollout_percent: number;
   notes: string;
 }
@@ -48,7 +48,7 @@ export interface Stored {
   version: string;
   platform: string;
   variant: string;
-  channel: string;
+  track: string;
   release_json: string;
 }
 
@@ -115,7 +115,7 @@ const SIGNATURE = /^[A-Za-z0-9+/]{86}==$/;
 function rowFor(
   item: unknown,
   url: string,
-  channel: string,
+  track: string,
   rollout: number,
   notes: string,
 ): Row | string {
@@ -153,7 +153,7 @@ function rowFor(
     variant,
     runtime_id,
     min_supported_version: minimum,
-    channel,
+    track,
     rollout_percent: rollout,
     notes,
   };
@@ -176,7 +176,7 @@ export async function handle(req: Request, settings: Settings): Promise<Response
   }
   if (typeof body !== "object" || body === null) return errorReply(400, "expected a JSON object");
 
-  const { releases, url, channel, rollout_percent, notes } = body;
+  const { releases, url, track, rollout_percent, notes } = body;
   if (!Array.isArray(releases) || releases.length < 1 || releases.length > 4) {
     return errorReply(400, "releases: expected 1 to 4 signed release texts");
   }
@@ -186,7 +186,7 @@ export async function handle(req: Request, settings: Settings): Promise<Response
   ) {
     return errorReply(400, `url: expected a zip under ${settings.urlPrefix}`);
   }
-  if (channel !== "dev" && channel !== "prod") return errorReply(400, "channel: expected dev or prod");
+  if (track !== "dev" && track !== "prod") return errorReply(400, "track: expected dev or prod");
   const rollout = rollout_percent ?? 0;
   if (typeof rollout !== "number" || !Number.isInteger(rollout) || rollout < 0 || rollout > 100) {
     return errorReply(400, "rollout_percent: expected 0 to 100");
@@ -197,7 +197,7 @@ export async function handle(req: Request, settings: Settings): Promise<Response
 
   const rows: Row[] = [];
   for (const item of releases) {
-    const row = rowFor(item, url, channel, rollout, (notes as string | undefined) ?? "");
+    const row = rowFor(item, url, track, rollout, (notes as string | undefined) ?? "");
     if (typeof row === "string") return errorReply(400, row);
     if (
       settings.publicKey &&
@@ -222,12 +222,12 @@ export async function handle(req: Request, settings: Settings): Promise<Response
     for (const old of await settings.stored(rows)) {
       const row = rows.find((r) =>
         r.version === old.version && r.platform === old.platform && r.variant === old.variant &&
-        r.channel === old.channel
+        r.track === old.track
       );
       if (row && packageOf(old.release_json) !== packageOf(row.release_json)) {
         return errorReply(
           409,
-          `${row.version} is already on ${row.channel} (${row.variant}) with another package: ` +
+          `${row.version} is already on ${row.track} (${row.variant}) with another package: ` +
             "laptops on it would never take this one. Bump the version in backend/pyproject.toml " +
             "and tag again.",
         );
@@ -238,13 +238,13 @@ export async function handle(req: Request, settings: Settings): Promise<Response
     console.error("tutor-release-publish: saving failed", String(error));
     return errorReply(503, `could not save the rows: ${String(error).slice(0, 300)}`);
   }
-  console.log(`tutor-release-publish: saved ${rows.map((r) => `${r.version}/${r.variant}/${r.channel}`)}`);
+  console.log(`tutor-release-publish: saved ${rows.map((r) => `${r.version}/${r.variant}/${r.track}`)}`);
   return Response.json({
-    saved: rows.map(({ version, platform, variant, channel, rollout_percent }) => ({
+    saved: rows.map(({ version, platform, variant, track, rollout_percent }) => ({
       version,
       platform,
       variant,
-      channel,
+      track,
       rollout_percent,
     })),
   });
@@ -264,15 +264,15 @@ export function restStore(
       if (rows.length === 0) return [];
       const one = (field: keyof Row) => encodeURIComponent([...new Set(rows.map((r) => r[field]))].join(","));
       const reply = await fetcher(
-        `${table}?select=version,platform,variant,channel,release_json` +
-          `&version=in.(${one("version")})&channel=in.(${one("channel")})`,
+        `${table}?select=version,platform,variant,track,release_json` +
+          `&version=in.(${one("version")})&track=in.(${one("track")})`,
         { headers },
       );
       if (!reply.ok) throw new Error(`${reply.status} ${await reply.text()}`);
       return await reply.json();
     },
     async save(rows) {
-      const reply = await fetcher(`${table}?on_conflict=version,platform,variant,channel`, {
+      const reply = await fetcher(`${table}?on_conflict=version,platform,variant,track`, {
         method: "POST",
         headers: { ...headers, Prefer: "resolution=merge-duplicates,return=minimal" },
         body: JSON.stringify(rows),

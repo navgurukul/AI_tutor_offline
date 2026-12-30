@@ -282,10 +282,10 @@ A laptop installs only a package whose `release.json` is signed with the team's 
    |---|---|---|
    | Secret | `AITUTOR_RELEASE_SIGNING_KEY` | The private half |
    | Variable | `AITUTOR_RELEASE_PUBLIC_KEY` | The public half |
-   | Variable | `AITUTOR_UPDATE_ENDPOINT` | `https://<project-ref>.supabase.co/functions/v1/tutor-release`. Setup writes it into `config\launcher.json` as `update_endpoint`, beside `update_channel`: `prod` for a release tag on main, `dev` for every other build (`supabase/README.md`, "Channels: dev and prod"). Without it, the installed laptops never ask for updates |
+   | Variable | `AITUTOR_UPDATE_ENDPOINT` | `https://<project-ref>.supabase.co/functions/v1/tutor-release`. Setup writes it into `config\launcher.json` as `update_endpoint`, beside `update_track`: `prod` for a release tag on main, `dev` for every other build (`supabase/README.md`, "Tracks: dev and prod"). Without it, the installed laptops never ask for updates |
    | Variable (optional) | `AITUTOR_RELEASE_ROLLOUT_PERCENT` | The rollout a release tag's prod rows start at. Default `0` (a person raises it); `100` sends it to every student laptop with no manual step |
    | Variable (optional) | `AITUTOR_DEV_ROLLOUT_PERCENT` | The rollout of a dev tag's rows (`installer-X.Y.Z-devN` on dev). Default `100` |
-   | Variable (optional) | `AITUTOR_DEV_BRANCH` | The branch whose tags make dev rows. Default `dev`; another branch only to try the dev channel |
+   | Variable (optional) | `AITUTOR_DEV_BRANCH` | The branch whose tags make dev rows. Default `dev`; another branch only to try the dev track |
    | Variable (optional) | `AITUTOR_MIN_SUPPORTED_VERSION` | The oldest installed version an update may replace, such as `1.1.0`. Default `1.0.0`, which allows every version |
 
 3. Set up `tutor-release` and its table once, as `supabase/README.md` ("App updates") describes.
@@ -304,7 +304,7 @@ The first build with all three is the one RMS pushes to every laptop. Later buil
 
    No `.sig` files means the secret was not set: the run shows a warning, makes no release, and no laptop would install that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
 4. **Copy the zip's address.** The run's summary prints it: `https://github.com/navgurukul/AI_tutor_offline/releases/download/<tag>/AITutor-app-<version>-<commit>-windows.zip`. Check that it downloads from a browser that is not signed in to GitHub.
-5. **Add the release in Supabase.** The tag build does it: its `publish-supabase` job adds one row per variant on the tag's channel (`supabase/README.md`, "Channels: dev and prod"). By hand, add them at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release by hand") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
+5. **Add the release in Supabase.** The tag build does it: its `publish-supabase` job adds one row per variant on the tag's track (`supabase/README.md`, "Tracks: dev and prod"). By hand, add them at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release by hand") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
 6. **Roll it out.** Raise `rollout_percent` step by step (pilot, then 10, 50 and 100), and watch `launcher.log` on the pilot laptops (`update.staged`, `update.apply_requested`). To stop, pause the release or turn updates off in Supabase.
 
 A test tag (`installer-1.1.0-test1`) makes the same files, signed too when the secret is set, as a pre-release. It reaches no laptop until someone adds its row in Supabase. Running the workflow from the Actions tab, without a tag, makes no release.

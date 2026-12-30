@@ -35,17 +35,17 @@ permissions:
 
 jobs:
   # A release, or a test build? Uses no secret, so it decides before any secret is handed out.
-  # It also picks the update channel (#149), by where the tag's commit is, as for the prompt:
+  # It also picks the update track (#149), by where the tag's commit is, as for the prompt:
   #   installer-X.Y.Z      on a main commit   prod: a release; prod rows; installers ask for prod
   #   installer-X.Y.Z-devN on a dev commit    dev: dev rows; installers ask for dev
   #   anything else                           none: no rows; installers ask for dev
-  # vars.AITUTOR_DEV_BRANCH names another branch as dev, to try the dev channel; unset, dev.
+  # vars.AITUTOR_DEV_BRANCH names another branch as dev, to try the dev track; unset, dev.
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       is_release: ${{ steps.decide.outputs.is_release }}
-      channel: ${{ steps.decide.outputs.channel }}
+      track: ${{ steps.decide.outputs.track }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,15 +62,15 @@ jobs:
                           && git merge-base --is-ancestor "$GITHUB_SHA" "origin/$1"; }
           if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ ]] && in_branch main; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
-            echo "channel=prod" >> "$GITHUB_OUTPUT"
+            echo "track=prod" >> "$GITHUB_OUTPUT"
             echo "Release $TAG: its online prompt is stored as prod; its update goes to prod."
           elif [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]*$ ]] && in_branch "$DEV_BRANCH"; then
             echo "is_release=false" >> "$GITHUB_OUTPUT"
-            echo "channel=dev" >> "$GITHUB_OUTPUT"
+            echo "track=dev" >> "$GITHUB_OUTPUT"
             echo "Dev build $TAG (on $DEV_BRANCH): its update goes to dev laptops."
           else
             echo "is_release=false" >> "$GITHUB_OUTPUT"
-            echo "channel=none" >> "$GITHUB_OUTPUT"
+            echo "track=none" >> "$GITHUB_OUTPUT"
             echo "Test build ($REF_TYPE $TAG): the online prompt is not touched; no update rows."
           fi
 
@@ -208,7 +208,7 @@ jobs:
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
           AITUTOR_UPDATE_ENDPOINT: ${{ vars.AITUTOR_UPDATE_ENDPOINT }}  # tutor-release; unset, no updates
-          UPDATE_CHANNEL: ${{ needs.release.outputs.channel == 'prod' && 'prod' || 'dev' }}
+          UPDATE_TRACK: ${{ needs.release.outputs.track == 'prod' && 'prod' || 'dev' }}
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
           # The version and runtime folders the payload holds (#149): current.json names them.
@@ -222,7 +222,7 @@ jobs:
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant",
               "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY", "/DUpdateEndpoint=$env:AITUTOR_UPDATE_ENDPOINT",
-              "/DUpdateChannel=$env:UPDATE_CHANNEL")
+              "/DUpdateTrack=$env:UPDATE_TRACK")
             if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
@@ -293,7 +293,7 @@ jobs:
           # What the updater reads (#149): the endpoint in launcher.json, the key in the version's config.
           $settings = Get-Content "$app\config\launcher.json" -Raw | ConvertFrom-Json
           if (-not ($settings.PSObject.Properties.Name -contains "update_endpoint")) { throw "launcher.json has no update_endpoint" }
-          if ($settings.update_channel -ne $env:UPDATE_CHANNEL) { throw "launcher.json's update_channel is '$($settings.update_channel)', not $env:UPDATE_CHANNEL" }
+          if ($settings.update_track -ne $env:UPDATE_TRACK) { throw "launcher.json's update_track is '$($settings.update_track)', not $env:UPDATE_TRACK" }
           $current = (Get-Content "$app\current.json" -Raw | ConvertFrom-Json).current
           $key = "$app\$($current.app)\config\release_key.json"
           if ([bool]$env:AITUTOR_RELEASE_PUBLIC_KEY -ne (Test-Path $key)) { throw "release_key.json does not match AITUTOR_RELEASE_PUBLIC_KEY" }
@@ -302,7 +302,7 @@ jobs:
   # tag, which needs no login once the repository is public. Its own job, so only this step holds
   # a token that can write, no code from the repository runs with it, and it runs only after the
   # Windows job's install check passed. A test tag makes a pre-release. Laptops still get nothing
-  # until publish-supabase adds the release's rows (supabase/README.md, "Channels: dev and prod").
+  # until publish-supabase adds the release's rows (supabase/README.md, "Tracks: dev and prod").
   publish-update:
     needs: [release, windows]
     # always(): a test tag skips prompt-prod, and GitHub otherwise skips every job after a skipped one.
@@ -359,7 +359,7 @@ jobs:
   # release"), so a tag push alone reaches the laptops. Same files and address as publish-update.
   # Like prompt-prod it sends secrets.PROMPT_PUBLISH_SECRET to an edge function,
   # tutor-release-publish, which checks the signatures and writes the rows: GitHub holds no
-  # Supabase key. The rows are on the channel the release job picked: prod at
+  # Supabase key. The rows are on the track the release job picked: prod at
   # vars.AITUTOR_RELEASE_ROLLOUT_PERCENT (default 0: a person raises it; 100: every laptop gets
   # it with no manual step), dev at vars.AITUTOR_DEV_ROLLOUT_PERCENT (default 100). Any other tag
   # adds none. Rows are noted with the tag:
@@ -368,7 +368,7 @@ jobs:
     needs: [release, publish-update]
     if: >-
       always() && needs.publish-update.result == 'success'
-      && startsWith(github.ref, 'refs/tags/installer-') && needs.release.outputs.channel != 'none'
+      && startsWith(github.ref, 'refs/tags/installer-') && needs.release.outputs.track != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -384,7 +384,7 @@ jobs:
           PROMPT_PUBLISH_SECRET: ${{ secrets.PROMPT_PUBLISH_SECRET }}
           TAG: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}
-          CHANNEL: ${{ needs.release.outputs.channel }}
+          TRACK: ${{ needs.release.outputs.track }}
           RELEASE_ROLLOUT: ${{ vars.AITUTOR_RELEASE_ROLLOUT_PERCENT }}
           DEV_ROLLOUT: ${{ vars.AITUTOR_DEV_ROLLOUT_PERCENT }}
         run: |
@@ -400,18 +400,18 @@ jobs:
           fi
           zips=(AITutor-app-*-windows.zip)
           url="https://github.com/$GH_REPO/releases/download/$TAG/${zips[0]}"
-          case "$CHANNEL" in
+          case "$TRACK" in
             prod) rollout="${RELEASE_ROLLOUT:-0}";;
             dev) rollout="${DEV_ROLLOUT:-100}";;
-            *) echo "::error::No update channel ('$CHANNEL')"; exit 1;;
+            *) echo "::error::No update track ('$TRACK')"; exit 1;;
           esac
           case "$rollout" in [0-9]|[1-9][0-9]|100) ;; *) echo "::error::Rollout must be 0 to 100, not '$rollout'"; exit 1;; esac
           # release_json is the exact signed text: read as it is, never re-serialised.
           # The tag names the version it ships (installer-1.2.0, installer-1.2.0-dev1): a tag
           # that says another version than backend/pyproject.toml is a mistake, caught here.
-          python3 - "$url" "$CHANNEL" "$rollout" "$TAG" > body.json <<'PY'
+          python3 - "$url" "$TRACK" "$rollout" "$TAG" > body.json <<'PY'
           import json, re, sys
-          url, channel, rollout, tag = sys.argv[1:]
+          url, track, rollout, tag = sys.argv[1:]
           def signed(variant):
               return {"release_json": open(f"release-{variant}.json", encoding="utf-8", newline="").read(),
                       "signature": open(f"release-{variant}.json.sig", encoding="ascii").read().strip()}
@@ -421,14 +421,14 @@ jobs:
           if version != tagged:
               sys.exit(f"::error::The tag says {tagged} but the build is {version}: set "
                        f"backend/pyproject.toml to {tagged}, or tag installer-{version}.")
-          print(json.dumps({"releases": releases, "url": url, "channel": channel,
+          print(json.dumps({"releases": releases, "url": url, "track": track,
                             "rollout_percent": int(rollout), "notes": tag}))
           PY
           curl --fail-with-body -sS -X POST "${AITUTOR_LLM_GATEWAY%/}/tutor-release-publish" \
             -H "Authorization: Bearer $PROMPT_PUBLISH_SECRET" -H "Content-Type: application/json" \
             --data @body.json
           echo
-          { echo "### Supabase"; echo; echo "Rows for $TAG (online, lite) on $CHANNEL at rollout $rollout%: $url"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Supabase"; echo; echo "Rows for $TAG (online, lite) on $TRACK at rollout $rollout%: $url"; } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or

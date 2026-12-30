@@ -26,7 +26,7 @@ param(
   # The release feed the installed app asks: the local feed by default, or Supabase's
   # https://<ref>.supabase.co/functions/v1/tutor-release
   [string]$Endpoint,
-  [ValidateSet("dev", "prod")][string]$Channel = "dev",  # update_channel: which rows it follows
+  [ValidateSet("dev", "prod")][string]$Track = "dev",  # update_track: which rows it follows
   [switch]$Quick,        # reuse build\payload's Python, VC runtime, Ollama and library
   [switch]$NoInstaller   # only the update package (what an update downloads)
 )
@@ -116,7 +116,7 @@ if (-not $NoInstaller) {
               "/DPayloadMB=$($build.payload_mb)", "/DOutputDir=$dest\installer",
               "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY",
               "/DUpdateEndpoint=$(if ($Endpoint) { $Endpoint } else { "http://127.0.0.1:$Port/tutor-release" })",
-              "/DUpdateChannel=$Channel",
+              "/DUpdateTrack=$Track",
               "$repo\packaging\installer\AITutor.iss")
   Get-ChildItem "$dest\installer\*.exe" | ForEach-Object { Write-Host "Installer: $($_.FullName)" -ForegroundColor Green }
 }

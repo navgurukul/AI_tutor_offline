@@ -21,7 +21,8 @@ function release(version: string, extra: Partial<Release> = {}): Release {
   return {
     version,
     runtime_id: "rt-a",
-    channel: "prod",
+    track: "prod",
+    channel: "all",
     release_json: `{"version":"${version}","platform":"windows","variant":"online"}`,
     signature: "c2ln",
     url: `https://downloads.example.org/AITutor-app-${version}.zip`,
@@ -123,18 +124,29 @@ test("versions the laptop rolled back (skip) are left out", async () => {
   assert.equal((await handle(ask({ skip: "1.1.0,1.2.0" }), fake)).status, 204);
 });
 
-test("a laptop gets only its own channel; no channel is prod, as every older install", async () => {
-  const fake = store({ releases: [release("1.1.0"), release("1.2.0", { channel: "dev" })] });
+test("only channel 'all' is served: a pilot row reaches nobody yet", async () => {
+  const pilot = store({ releases: [release("1.2.0", { channel: "pilot" })] });
+  assert.equal((await handle(ask(), pilot)).status, 204);
+  const both = store({ releases: [release("1.1.0"), release("1.2.0", { channel: "pilot" })] });
+  assert.equal((await (await handle(ask(), both)).json()).url,
+    "https://downloads.example.org/AITutor-app-1.1.0.zip");
+});
+
+test("a laptop gets only its own track; no track is prod, as every older install", async () => {
+  const fake = store({ releases: [release("1.1.0"), release("1.2.0", { track: "dev" })] });
   const url = async (query: Record<string, string>) =>
     (await (await handle(ask(query), fake)).json()).url;
   assert.equal(await url({}), "https://downloads.example.org/AITutor-app-1.1.0.zip");
-  assert.equal(await url({ channel: "prod" }), "https://downloads.example.org/AITutor-app-1.1.0.zip");
-  assert.equal(await url({ channel: "dev" }), "https://downloads.example.org/AITutor-app-1.2.0.zip");
-  const devOnly = store({ releases: [release("1.2.0", { channel: "dev" })] });
+  assert.equal(await url({ track: "prod" }), "https://downloads.example.org/AITutor-app-1.1.0.zip");
+  assert.equal(await url({ track: "dev" }), "https://downloads.example.org/AITutor-app-1.2.0.zip");
+  const devOnly = store({ releases: [release("1.2.0", { track: "dev" })] });
   assert.equal((await handle(ask(), devOnly)).status, 204); // a dev build never reaches prod
-  const prodOnly = store({ releases: [release("1.2.0")] });
-  assert.equal((await handle(ask({ channel: "dev" }), prodOnly)).status, 204);
-  assert.equal((await handle(ask({ channel: "all" }), fake)).status, 400);
+  assert.equal((await handle(ask({ track: "dev" }), store({ releases: [release("1.2.0")] }))).status,
+    204);
+  // A pilot row stays unserved on either track.
+  const pilot = store({ releases: [release("1.2.0", { track: "dev", channel: "pilot" })] });
+  assert.equal((await handle(ask({ track: "dev" }), pilot)).status, 204);
+  assert.equal((await handle(ask({ track: "beta" }), fake)).status, 400);
 });
 
 test("the bucket is the contract's formula, as Python computes it", async () => {
@@ -195,7 +207,7 @@ test("restStore reads the switches and releases through PostgREST", async () => 
   assert.ok(asked.some((url) => url.includes(`install_id=eq.${INSTALL}`)));
   assert.ok(asked.some((url) => url.includes("token_hash=eq.abc")));
   assert.ok(asked.some((url) => url.includes("platform=eq.windows&variant=eq.lite")));
-  assert.ok(asked.some((url) => url.includes("select=version,runtime_id,channel,")));
+  assert.ok(asked.some((url) => url.includes("select=version,runtime_id,track,channel,")));
 
   answers.tutor_settings = [];
   assert.equal(await rest.updatesEnabled(), false); // no settings row: off

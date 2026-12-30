@@ -100,6 +100,40 @@ paths:
         readiness.changed: { $ref: '#/components/schemas/Readiness' }
         shutdown.pending: { $ref: '#/components/schemas/ShutdownPendingEvent' }
 
+  /api/v2/updates:
+    get:
+      tags: [system]
+      operationId: getUpdateStatus
+      summary: Whether a new version of MITRA is downloaded and ready to install
+      description: |
+        Mirrors `<data>/updates/status.json`, which the launcher's updater writes (#149). `idle` when the
+        file is missing or cannot be read, or when its `version` is not newer than the running app's.
+        The profile picker offers Update now when `state` is `ready`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+
+  /api/v2/updates/apply:
+    post:
+      tags: [system]
+      operationId: applyUpdate
+      summary: Restart MITRA on the version that is ready
+      description: |
+        Writes `<data>/updates/apply.json`; the updater then closes MITRA and starts it on the new version.
+        Only from the app's own origin on a loopback host (403 CROSS_SITE_REJECTED otherwise), and only when `state` is
+        `ready` (409 UPDATE_NOT_READY otherwise).
+      responses:
+        '202':
+          description: The restart was asked for. The body is the status it was asked in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/v2/profiles:
     get:
       tags: [profiles]
@@ -1779,7 +1813,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
-      description: TURN_IN_PROGRESS, BOOK_DUPLICATE or JOB_NOT_CANCELLABLE.
+      description: TURN_IN_PROGRESS, BOOK_DUPLICATE, JOB_NOT_CANCELLABLE or UPDATE_NOT_READY.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -2395,6 +2429,18 @@ components:
             embedder: { type: string }
             stt: { type: [string, 'null'] }
             tts_voice: { type: [string, 'null'] }
+
+    UpdateStatus:
+      type: object
+      required: [state, version]
+      properties:
+        state:
+          type: string
+          enum: [idle, checking, downloading, ready, failed]
+        version:
+          type: [string, 'null']
+          description: The version being downloaded, or ready.
+          examples: ['1.1.0']
 
     PreferencesStatus:
       type: object

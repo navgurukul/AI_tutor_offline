@@ -34,7 +34,7 @@ The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac 
 2. Builds the payload once on a Windows runner.
 3. Compiles both variants from it with Inno Setup.
 4. Uploads each as its own artifact: `AITutor-Setup-<tag>-online` and `AITutor-Setup-<tag>-lite`, each holding one `.exe`.
-5. Uploads the app package an update downloads, signed when the secret is set, as `AITutor-app-<tag>-windows` (see "Publishing an update").
+5. Uploads the app package an update downloads, signed when the secret is set, as `AITutor-app-<tag>-windows`, and attaches a signed one to the tag's GitHub release, where laptops download it (see "Publishing an update").
 
 A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
 
@@ -286,6 +286,7 @@ A laptop installs only a package whose `release.json` is signed with the team's 
    | Variable (optional) | `AITUTOR_MIN_SUPPORTED_VERSION` | The oldest installed version an update may replace, such as `1.1.0`. Default `1.0.0`, which allows every version |
 
 3. Set up `tutor-release` and its table once, as `supabase/README.md` ("App updates") describes.
+4. Keep the repository **public**. Laptops download the zip from a GitHub release of this repository, which needs no login only on a public repository.
 
 The first build with all three is the one RMS pushes to every laptop. Later builds then reach laptops by themselves.
 
@@ -293,14 +294,14 @@ The first build with all three is the one RMS pushes to every laptop. Later buil
 
 1. **Raise the version** in `backend/pyproject.toml`. A laptop takes only a newer version (1.0.10 is newer than 1.0.9).
 2. **Tag it**, as in "Build it": `installer-1.1.0` on `main` for a release.
-3. **Download the artifact.** Besides the installers, the run has `AITutor-app-<tag>-windows`, holding:
+3. **Find the release.** When the run passes, its **publish-update** job attaches the update's files to the GitHub release named after the tag (Releases, on the repository's page). They are also in the run's `AITutor-app-<tag>-windows` artifact:
    - `AITutor-app-<version>-<commit>-windows.zip`: the `app-<version>` folder exactly as installed, with `manifest.json` at its root
    - `release-online.json` and `release-lite.json`, the same zip described for each variant
    - `release-online.json.sig` and `release-lite.json.sig`, the signatures
 
-   No `.sig` files means the secret was not set; the run shows a warning, and no laptop installs that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
-4. **Upload the zip** by hand to the organisation's AWS download service, where laptops can reach it over HTTPS without a login. Keep the file name. Check that the link downloads the file from a browser that is not signed in.
+   No `.sig` files means the secret was not set: the run shows a warning, makes no release, and no laptop would install that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
+4. **Copy the zip's address.** The run's summary prints it: `https://github.com/navgurukul/AI_tutor_offline/releases/download/<tag>/AITutor-app-<version>-<commit>-windows.zip`. Check that it downloads from a browser that is not signed in to GitHub.
 5. **Add the release in Supabase, not live.** Add one row per variant at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
 6. **Roll it out.** Raise `rollout_percent` step by step (pilot, then 10, 50 and 100), and watch `launcher.log` on the pilot laptops (`update.staged`, `update.apply_requested`). To stop, pause the release or turn updates off in Supabase.
 
-A test tag (`installer-1.1.0-test1`) makes the same files, signed too when the secret is set. It reaches no laptop until someone adds its row in Supabase.
+A test tag (`installer-1.1.0-test1`) makes the same files, signed too when the secret is set, as a pre-release. It reaches no laptop until someone adds its row in Supabase. Running the workflow from the Actions tab, without a tag, makes no release.

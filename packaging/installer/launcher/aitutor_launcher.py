@@ -18,12 +18,17 @@ without Chrome or Edge. An interrupted download carries on where it stopped at t
 background. `--check` proves an installed copy works without starting it; the installer runs it.
 
 Paths come from where this file is installed (<app>\\launcher\\), and from
-<app>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
+<install>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
 Ollama and model folder to use. The data folder, %LOCALAPPDATA%\\<name> by default, holds the
 students' data, the logs and the downloaded models. A lite install points Ollama at the one an
 earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
 outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
+
+A Windows install keeps each version in its own folder (#149): this file runs from
+<install>\\app-<version>\\launcher\\, started by <install>\\start\\aitutor_start.py, on
+<install>\\python\\, with the packages and Ollama of the runtime-<id>\\ folder its
+config\\app.json names. Without app.json the install is flat, and <app> is <install>.
 
 The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
 python/bin/python3, installed for one user in ~/Applications. Its launcher.json, written by the
@@ -64,11 +69,24 @@ MACOS = sys.platform == "darwin"
 APP = Path(__file__).resolve().parents[1]
 
 
-def read_config(name: str) -> dict[str, str]:
+def read_json(path: Path) -> dict:
     try:
-        return json.loads((APP / "config" / name).read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may add a BOM
     except (OSError, ValueError):
         return {}
+    return value if isinstance(value, dict) else {}
+
+
+def layout(app: Path) -> tuple[Path, Path]:
+    """The install folder and the runtime folder (packages, Ollama) of the version in `app`:
+    both are `app` itself for a flat install."""
+    runtime_id = read_json(app / "config" / "app.json").get("runtime_id")
+    if not isinstance(runtime_id, str) or not runtime_id:
+        return app, app
+    return app.parent, app.parent / f"runtime-{runtime_id}"
+
+
+INSTALL, RUNTIME = layout(APP)
 
 
 def local_app_data() -> Path:
@@ -87,10 +105,10 @@ def prompt_min_version(settings: dict) -> int | None:
     return None
 
 
-SETTINGS = read_config("launcher.json")
+SETTINGS = read_json(INSTALL / "config" / "launcher.json")
 # The commit the payload was built from, such as e612ab0. tutor-api adds it to the version the
 # UI shows, so a tester can say which build they used.
-BUILD_ID = str(read_config("build.json").get("commit", ""))
+BUILD_ID = str(read_json(APP / "config" / "build.json").get("commit", ""))
 # The backend asks the gateway for at least this prod prompt, so a release's prompt reaches the
 # laptops it is installed on, and only those.
 PROMPT_MIN_VERSION = prompt_min_version(SETTINGS)
@@ -142,14 +160,24 @@ def python_exe() -> Path:
     if override:
         return Path(override)
     # python.exe, not pythonw.exe: its output is captured into backend.stdio.log.
-    return APP / "python" / ("python.exe" if WINDOWS else "bin/python3")
+    return INSTALL / "python" / ("python.exe" if WINDOWS else "bin/python3")
 
 
 def ollama_exe() -> Path:
+    """The runtime's own, unless a lite install's launcher.json names an earlier AI Tutor's."""
     override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA") or SETTINGS.get("ollama_exe")
     if override:
         return Path(override)
-    return APP / "ollama" / ("ollama.exe" if WINDOWS else "ollama")
+    return RUNTIME / "ollama" / ("ollama.exe" if WINDOWS else "ollama")
+
+
+def python_path() -> dict[str, str]:
+    """The version's packages, then its runtime's, for the Python processes it starts: what the
+    starter put on this process's path. Nothing for a flat install, whose are in python\\."""
+    if RUNTIME == APP:
+        return {}
+    folders = (APP / "site-packages", RUNTIME / "site-packages")
+    return {"PYTHONPATH": os.pathsep.join(map(str, folders))}
 
 
 def ollama_models() -> Path:
@@ -207,6 +235,7 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",  # .pyc files ship prebuilt, matching the manifest
         "PYTHONNOUSERSITE": "1",
+        **python_path(),
     }
 
 
@@ -1285,8 +1314,8 @@ def check(with_models: bool) -> int:
     setup_logging()
     problems: list[str] = []
     expected = json.loads((APP / "config" / "expected-files.json").read_text(encoding="utf-8"))
-    for relative in expected:
-        if not (APP / relative).is_file():
+    for relative in expected:  # relative to the install
+        if not (INSTALL / relative).is_file():
             problems.append(f"missing {relative}")
     done = subprocess.run(
         [str(python_exe()), "-c", CHECK_IMPORTS], env=backend_env(), capture_output=True,

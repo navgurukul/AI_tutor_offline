@@ -15,22 +15,34 @@ The payload holds program files only. The installer copies it, unchanged, to
 %LOCALAPPDATA%\\Programs\\AITutor-Test\\, and the models download on the laptop the first time
 the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writes:
 
-    python\\          CPython 3.12 for Windows, with every locked wheel in Lib\\site-packages, and
-                     the Visual C++ runtime DLLs beside python.exe (no admin rights to install it)
-    ollama\\          ollama.exe and its CPU runners
-    web\\             the built UI, served by tutor-api (on the first start, by the launcher)
-    profiles\\        reference-8gb.toml
-    launcher\\        aitutor_launcher.py, aitutor_models.py, aitutor_setup.py and the icon
-    config\\          build.json (what went in), expected-files.json (for --check), models.json
-                     (what the laptop downloads) and models.ini (its sizes, for Setup)
+    python\\          CPython 3.12 for Windows, and the Visual C++ runtime DLLs beside python.exe
+                     (no admin rights to install it)
+    start\\           aitutor_start.py, which the shortcuts run, and the icon
+    launcher\\        aitutor_launcher.py, which only hands over to the starter: what pins made
+                     before #149 run
+    current.json     which version folder the starter opens, with its runtime (#149)
+    runtime-<id>\\    site-packages\\ (every locked wheel) and ollama\\ (ollama.exe and its CPU
+                     runners). The id is a hash of both, so versions that need the same share one
+    app-<version>\\   one version of MITRA, which an update replaces whole:
+      site-packages\\ the backend itself (ai_tutor)
+      web\\           the built UI, served by tutor-api (on the first start, by the launcher)
+      profiles\\      reference-8gb.toml
+      launcher\\      aitutor_launcher.py, aitutor_models.py, aitutor_setup.py and the icon
+      config\\        app.json (its version and runtime id), build.json (what went in),
+                     expected-files.json (for --check), models.json (what the laptop downloads)
+                     and manifest.json (every file's SHA-256)
+    config\\          models.ini (the download's sizes, for Setup), layout.ini (the two folder
+                     names, for Setup) and vc-crt.json
     library\\         user-library.db, the textbook library the installer puts in the data
                      folder rather than the app folder, and library.ini, which names it for Setup
 
-A Mac payload has the same folders, with python/bin/python3 and python/lib/python3.12, the macOS
-Ollama, no Visual C++ runtime (the crt step does nothing), and a config/launcher.json, which on
-Windows Setup writes: the install's name, which names the data folder (~/Library/Application
-Support/AITutor-Test, per user, as %LOCALAPPDATA% is on Windows), and the online model's gateway
-(AITUTOR_LLM_GATEWAY, when set). Its models download on the first start too.
+A Mac payload is flat, as Windows' was before #149: python/ (python/bin/python3, with the wheels
+in python/lib/python3.12/site-packages), ollama/, and the app folder's web/, profiles/, launcher/
+and config/ beside them. It has the macOS Ollama, no Visual C++ runtime (the crt step does
+nothing), and a config/launcher.json, which on Windows Setup writes: the install's name, which
+names the data folder (~/Library/Application Support/AITutor-Test, per user, as %LOCALAPPDATA% is
+on Windows), and the online model's gateway (AITUTOR_LLM_GATEWAY, when set). Its models
+download on the first start too.
 
 Steps, in order (--only and --skip take these names):
     python crt ollama packages web models library app manifest
@@ -40,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -74,6 +87,7 @@ MACOS_PRUNE_DIRS = ("python/include", "python/share", "python/lib/python3.12/idl
 # Files the installed app's --check looks for: one per thing that must be there. On Windows,
 # Ollama is checked where launcher.json points, since a lite install uses the POC's copy. The
 # models are not here: they download on the first start, and `--check --models` checks them.
+# Relative to the install; on Windows the app files are in app-<version>/ (Target.expected_files).
 COMMON_EXPECTED_FILES = (
     "profiles/reference-8gb.toml",
     "web/index.html",
@@ -87,8 +101,12 @@ EXPECTED_FILES = (
     "python/python.exe",
     "python/pythonw.exe",
     "python/msvcp140.dll",
-    "python/Lib/site-packages/sqlite_vec/vec0.dll",
-    *COMMON_EXPECTED_FILES,
+    "start/aitutor_start.py",
+    "start/aitutor.ico",
+    "launcher/aitutor_launcher.py",  # for pins made before #149
+    "current.json",
+    "{runtime}/site-packages/sqlite_vec/vec0.dll",
+    *("{app}/" + relative for relative in COMMON_EXPECTED_FILES),
 )
 MACOS_EXPECTED_FILES = (
     "python/bin/python3",
@@ -125,14 +143,33 @@ class Target:
         return payload / "python" / ("bin/python3" if cls.macos() else "python.exe")
 
     @classmethod
+    def app_dir(cls, payload: Path) -> Path:
+        """The version's folder: web, launcher, profiles, config, and the backend's package."""
+        return payload if cls.macos() else payload / f"app-{app_version()}"
+
+    @classmethod
+    def runtime_dir(cls, payload: Path) -> Path:
+        """Where the locked wheels and Ollama go."""
+        return payload if cls.macos() else payload / f"runtime-{runtime_id()}"
+
+    @classmethod
     def site_packages(cls, payload: Path) -> Path:
+        """The locked wheels."""
         if cls.macos():
             return payload / "python" / "lib" / "python3.12" / "site-packages"
-        return payload / "python" / "Lib" / "site-packages"
+        return cls.runtime_dir(payload) / "site-packages"
+
+    @classmethod
+    def app_site_packages(cls, payload: Path) -> Path:
+        """The backend itself: in the version's folder, so an update brings its own."""
+        return cls.site_packages(payload) if cls.macos() else cls.app_dir(payload) / "site-packages"
 
     @classmethod
     def expected_files(cls) -> tuple[str, ...]:
-        return MACOS_EXPECTED_FILES if cls.macos() else EXPECTED_FILES
+        if cls.macos():
+            return MACOS_EXPECTED_FILES
+        names = {"app": cls.app_dir(Path()).name, "runtime": cls.runtime_dir(Path()).name}
+        return tuple(relative.format(**names) for relative in EXPECTED_FILES)
 
 
 def log(message: str) -> None:
@@ -183,6 +220,26 @@ def pins() -> dict:
 
 def content_pins() -> dict:
     return json.loads((PINS / "content.json").read_text(encoding="utf-8"))
+
+
+@functools.cache
+def requirements() -> str:
+    """Every locked wheel the laptop needs, for `uv pip install`, without the backend itself."""
+    return run(["uv", "export", "--project", BACKEND, "--frozen", "--no-dev", "--no-emit-project",
+                "--extra", "ollama", "--extra", "speech-piper", "--format", "requirements-txt",
+                "--no-header"], capture_output=True).stdout
+
+
+@functools.cache
+def runtime_id() -> str:
+    """Names the runtime folder after what is in it: the wheels (with their hashes), the Python
+    they are built for, Ollama and the target. A version that changes neither names the runtime laptops already have."""
+    wheels = [line.strip() for line in requirements().splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+    python = ".".join(Target.runtime("python")["version"].split(".")[:2])  # the wheels' ABI
+    what = {"target": Target.name, "python": python, "wheels": wheels,
+            "ollama": Target.runtime("ollama")}
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:12]
 
 
 def fresh(path: Path) -> Path:
@@ -298,7 +355,7 @@ def step_ollama(payload: Path, cache: Path) -> None:
     pin = pins()["ollama"]
     archive = fetch(pin["url"], cache / "downloads" / f"ollama-windows-amd64-v{pin['version']}.zip",
                     pin["size"], pin["sha256"])
-    target = fresh(payload / "ollama")
+    target = fresh(Target.runtime_dir(payload) / "ollama")
     kept = 0
     with zipfile.ZipFile(archive) as bundle:
         for member in bundle.infolist():
@@ -319,7 +376,7 @@ def step_ollama_macos(payload: Path, cache: Path) -> None:
     pin = Target.runtime("ollama")
     archive = fetch(pin["url"], cache / "downloads" / f"ollama-darwin-v{pin['version']}.tgz",
                     pin["size"], pin["sha256"])
-    target = fresh(payload / "ollama")
+    target = fresh(Target.runtime_dir(payload) / "ollama")
     with tarfile.open(archive) as tar:
         members = [member for member in tar.getmembers()
                    if not any(fnmatch.fnmatch(member.name.removeprefix("./"), pattern)
@@ -338,19 +395,20 @@ def step_packages(payload: Path, cache: Path) -> None:
     site = Target.site_packages(payload)
     if not Target.python(payload).is_file():
         raise SystemExit("Run the python step first.")
+    if not Target.macos():  # outside python\, so the python step does not empty them
+        fresh(site)
+        fresh(Target.app_site_packages(payload))
     work = Path(tempfile.mkdtemp(prefix="payload-packages-"))
     try:
-        requirements = work / "requirements.txt"
-        run(["uv", "export", "--project", BACKEND, "--frozen", "--no-dev", "--no-emit-project",
-             "--extra", "ollama", "--extra", "speech-piper", "--format", "requirements-txt",
-             "--output-file", requirements], capture_output=True)
+        listed = work / "requirements.txt"
+        listed.write_text(requirements(), encoding="utf-8")
         wheel = build_backend_wheel(work)
-        common = ["uv", "pip", "install", "--target", site, *Target.uv_platform(), "--no-deps",
-                  "--no-build", "--link-mode", "copy"]
+        common = [*Target.uv_platform(), "--no-deps", "--no-build", "--link-mode", "copy"]
         # uv picks the Mac wheels built for this macOS or older.
         env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": MACOS_MIN} if Target.macos() else None
-        run([*common, "-r", requirements], cwd=BACKEND, env=env)
-        run([*common, wheel], env=env)
+        run(["uv", "pip", "install", "--target", site, *common, "-r", listed], cwd=BACKEND, env=env)
+        run(["uv", "pip", "install", "--target", Target.app_site_packages(payload), *common, wheel],
+            env=env)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -435,7 +493,7 @@ def step_web(payload: Path, cache: Path) -> None:
     run([pnpm, "build"], cwd=frontend)
     if not (frontend / "dist" / "index.html").is_file():
         raise SystemExit("pnpm build produced no dist/index.html.")
-    copy_tree(frontend / "dist", payload / "web")
+    copy_tree(frontend / "dist", Target.app_dir(payload) / "web")
 
 
 def step_models(payload: Path, cache: Path) -> None:
@@ -455,8 +513,9 @@ def step_models(payload: Path, cache: Path) -> None:
 
     config = payload / "config"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "models.json").write_text(json.dumps({"groups": groups}, indent=1) + "\n",
-                                        encoding="utf-8")
+    (Target.app_dir(payload) / "config").mkdir(parents=True, exist_ok=True)
+    (Target.app_dir(payload) / "config" / "models.json").write_text(
+        json.dumps({"groups": groups}, indent=1) + "\n", encoding="utf-8")
     sizes = {group["id"]: sum(file["size"] for file in group["files"]) for group in groups}
     e5_size = pins()["embedding_model"]["files"]["model.onnx"]["size"]
     (config / "models.ini").write_text(
@@ -606,12 +665,13 @@ def step_library(payload: Path, cache: Path) -> None:
 
 
 def step_app(payload: Path, cache: Path) -> None:
-    """The profile, the launcher and what the build put in."""
-    (payload / "profiles").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(BACKEND / "profiles" / "reference-8gb.toml", payload / "profiles")
+    """The profile, the launcher and what the build put in; on Windows, the starter too."""
+    app = Target.app_dir(payload)
+    (app / "profiles").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(BACKEND / "profiles" / "reference-8gb.toml", app / "profiles")
     installer = REPO / "packaging" / "installer"
-    copy_tree(installer / "launcher", payload / "launcher")
-    shutil.copy2(installer / "aitutor.ico", payload / "launcher" / "aitutor.ico")
+    copy_tree(installer / "launcher", app / "launcher")
+    shutil.copy2(installer / "aitutor.ico", app / "launcher" / "aitutor.ico")
 
     library = content_pins()["textbook_library"]
 
@@ -619,8 +679,8 @@ def step_app(payload: Path, cache: Path) -> None:
     if f'"{pins()["chat_model"]["tag"]}"' not in profile:
         raise SystemExit("reference-8gb.toml and pins/runtime.json name different chat models.")
 
-    config = payload / "config"
-    config.mkdir(exist_ok=True)
+    config = app / "config"
+    config.mkdir(parents=True, exist_ok=True)
     if Target.macos():
         # Windows Setup writes this at install time; a Mac's .pkg has no such step. The name
         # gives the data folder, ~/Library/Application Support/AITutor-Test, for whoever
@@ -646,7 +706,7 @@ def step_app(payload: Path, cache: Path) -> None:
                                    for name in pins()["embedding_model"]["files"]))
         if f'#define E5Files "{e5_files}"' not in script:
             raise SystemExit("AITutor.iss and pins/runtime.json list different E5 files.")
-    crt = config / "vc-crt.json"
+    crt = payload / "config" / "vc-crt.json"
     (config / "expected-files.json").write_text(
         json.dumps(Target.expected_files(), indent=2) + "\n", encoding="utf-8")
     commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True).stdout
@@ -665,6 +725,28 @@ def step_app(payload: Path, cache: Path) -> None:
         "textbook_library": (f"{library['release']}: {library['books']} books"
                              if (payload / "library" / "user-library.db").is_file() else None),
     }, indent=2) + "\n", encoding="utf-8")
+    if not Target.macos():
+        write_layout(payload)
+
+
+def write_layout(payload: Path) -> None:
+    """The starter, the folder names it and Setup need, and the version's runtime (#149)."""
+    app, runtime = Target.app_dir(payload).name, Target.runtime_dir(payload).name
+    start = payload / "start"
+    start.mkdir(exist_ok=True)
+    shutil.copy2(REPO / "packaging" / "installer" / "start" / "aitutor_start.py", start)
+    shutil.copy2(REPO / "packaging" / "installer" / "aitutor.ico", start)
+    shutil.copy2(REPO / "packaging" / "installer" / "start" / "pinned_launcher.py",
+                 fresh(payload / "launcher") / "aitutor_launcher.py")
+    (payload / "current.json").write_text(
+        json.dumps({"current": {"app": app, "runtime": runtime}}, indent=2) + "\n",
+        encoding="utf-8")
+    (payload / app / "config" / "app.json").write_text(
+        json.dumps({"version": app_version(), "runtime_id": runtime_id()}, indent=2) + "\n",
+        encoding="utf-8")
+    (payload / "config").mkdir(exist_ok=True)
+    (payload / "config" / "layout.ini").write_text(
+        f"[layout]\napp={app}\nruntime={runtime}\n", encoding="utf-8")
 
 
 def app_version() -> str:
@@ -680,6 +762,15 @@ def step_manifest(payload: Path, cache: Path) -> None:
     # models\ and redist\ are what builds before first-start downloads left in a reused --out.
     for relative in (*(MACOS_PRUNE_DIRS if Target.macos() else PRUNE_DIRS), "models", "redist"):
         shutil.rmtree(payload / relative, ignore_errors=True)
+    if not Target.macos():  # what a reused --out keeps from an older version or layout
+        app, runtime = Target.app_dir(payload), Target.runtime_dir(payload)
+        for old in payload.iterdir():
+            if old.is_dir() and old not in (app, runtime) and (
+                    old.name.startswith(("app-", "runtime-"))
+                    or old.name in ("web", "profiles", "ollama")):
+                shutil.rmtree(old)
+        for name in ("build.json", "models.json", "expected-files.json", "manifest.json"):
+            (payload / "config" / name).unlink(missing_ok=True)
     site = Target.site_packages(payload)
     for library in site.rglob("*.a" if Target.macos() else "*.lib"):  # link-time libraries
         library.unlink()
@@ -688,9 +779,12 @@ def step_manifest(payload: Path, cache: Path) -> None:
 
     # The launcher tells Python never to write .pyc files in the app folder, so they ship
     # compiled; hash-based .pyc files stay valid however the installer sets file times.
+    # The standard library, the wheels and the backend, which a Mac keeps in one folder.
+    folders = [site.parent] if Target.macos() else [
+        payload / "python" / "Lib", site, Target.app_site_packages(payload)]
     compiled = subprocess.run(
         [str(build_python()), "-m", "compileall", "-q", "-j", "0",
-         "--invalidation-mode", "unchecked-hash", str(site.parent)],
+         "--invalidation-mode", "unchecked-hash", *map(str, folders)],
         text=True, capture_output=True, check=False)  # a few unparsable files are expected
     failures = [line for line in compiled.stdout.splitlines() if "Error" in line]
     log(f"compiled .pyc files ({len(failures)} source files could not be compiled, left as .py)")
@@ -701,12 +795,13 @@ def step_manifest(payload: Path, cache: Path) -> None:
 
     # The installer's free-space check needs the installed size, and what the first start adds.
     # A Mac's Python has symlinks (bin/python3 to python3.12), which take no room.
-    build_json = payload / "config" / "build.json"
+    config = Target.app_dir(payload) / "config"
+    build_json = config / "build.json"
     build = json.loads(build_json.read_text(encoding="utf-8"))
     installed = sum(p.stat().st_size for p in payload.rglob("*")
                     if p.is_file() and not p.is_symlink())
     build["payload_mb"] = round(installed / 1048576)
-    listed = json.loads((payload / "config" / "models.json").read_text(encoding="utf-8"))
+    listed = json.loads((config / "models.json").read_text(encoding="utf-8"))
     build["models_mb"] = round(sum(file["size"] for group in listed["groups"]
                                    for file in group["files"]) / 1048576)
     build_json.write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
@@ -718,7 +813,7 @@ def step_manifest(payload: Path, cache: Path) -> None:
             relative = path.relative_to(payload).as_posix()
             entries[relative] = {"size": path.stat().st_size, "sha256": sha256(path)}
             total += path.stat().st_size
-    (payload / "config" / "manifest.json").write_text(
+    (config / "manifest.json").write_text(
         json.dumps({"files": len(entries), "bytes": total, "sha256": entries}, indent=1) + "\n",
         encoding="utf-8")
     log(f"payload: {len(entries)} files, {total / 1e9:.2f} GB")

@@ -682,3 +682,107 @@ def test_no_ending_restores_over_a_version_that_was_healthy(root: Path, monkeypa
     assert chats(root) == []  # as the healthy version left it
     assert backup.with_name("tutor-before-app-1.1.0-kept.db").exists()
     assert state(root) == {"current": OLD}
+
+
+# A launcher that takes the MITRA lock as the real one does: a second one only opens a window.
+TAKES_THE_LOCK = """
+import os, sqlite3, sys, time
+from pathlib import Path
+app = Path(__file__).resolve().parents[1]
+data = Path(os.environ["AITUTOR_DATA_DIR"])
+
+def first_instance():
+    global held
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        held = kernel32.CreateMutexW(None, False, "Global\\\\AITutor.Launcher")
+        return ctypes.get_last_error() != 183
+    import fcntl
+    held = (data / "launcher.lock").open("a")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+def record():
+    with open(os.environ["RUNS"], "a") as runs:
+        runs.write(f"{app.name} {os.getpid()}\\n")
+"""
+# The working version: a second to import, then a lesson, and the window stays open a while.
+LESSON = TAKES_THE_LOCK + """
+time.sleep(1)
+if first_instance():
+    with sqlite3.connect(data / "data" / "tutor.db") as db:
+        db.execute("insert into chats values ('lesson')")
+    record()
+    time.sleep(8)
+else:
+    record()
+"""
+
+
+def patch_starter(root: Path, old: str, new: str) -> None:
+    """Changes this install's copy of the starter, to force an order of events."""
+    path = root / "start" / "aitutor_start.py"
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def idle(data: Path) -> bool:
+    return not starter.running(data) and not starter.trying(data)
+
+
+@pytest.mark.parametrize("takes_the_lock", [False, True])
+def test_a_double_click_on_a_crashing_version_never_loses_the_lesson(
+        root: Path, takes_the_lock: bool) -> None:
+    version(root, "app-1.1.0", "plain")
+    crash = "first_instance()\n" if takes_the_lock else ""
+    (root / "app-1.1.0" / "launcher" / "aitutor_launcher.py").write_text(
+        TAKES_THE_LOCK + crash + "record()\ntime.sleep(0.8)\nsys.exit(3)\n")
+    (root / "app-1.0.0" / "launcher" / "aitutor_launcher.py").write_text(LESSON)
+    # The fresh starter after the failed try is slow, so the second click is there first, and it
+    # gives up waiting for an open MITRA before the lesson ends (3 s here, 60 s for real).
+    patch_starter(root, "seconds: float = 60", "seconds: float = 3")
+    patch_starter(root, "            wait_while(lambda: running(data_dir())",
+                  "            time.sleep(2)\n            wait_while(lambda: running(data_dir())")
+    write_state(root, {"current": OLD, "next": NEW})
+    data = root.parent / "data"
+    command = [sys.executable, str(root / "start" / "aitutor_start.py")]
+
+    first = subprocess.Popen(command, env=start_env(root, "10"))
+    try:
+        wait_for(lambda: runs(root) == ["app-1.1.0"])
+        subprocess.run(command, env=start_env(root, "10"), timeout=60, check=False)
+    finally:
+        first.wait(timeout=60)
+    wait_for(lambda: len(runs(root)) == 3 and idle(data))
+
+    start(root)  # the second try fails too
+    wait_for(lambda: len(runs(root)) == 5 and idle(data))
+
+    assert chats(root) == ["before", "lesson", "lesson"]
+    assert state(root) == {"current": OLD}
+    assert not backups(root)
+
+
+def test_a_second_click_opens_nothing_while_the_new_version_is_still_starting(root: Path) -> None:
+    """Opening `current` then would take the MITRA lock from the trial, and put a lesson on top
+    of the backup."""
+    version(root, "app-1.1.0", "slow, then healthy")
+    patch_starter(root, "seconds: float = 60", "seconds: float = 0.3")
+    write_state(root, {"current": OLD, "next": NEW})
+    command = [sys.executable, str(root / "start" / "aitutor_start.py")]
+
+    first = subprocess.Popen(command, env=start_env(root, "10"))
+    try:
+        wait_for(lambda: runs(root) == ["app-1.1.0"])
+        second = subprocess.run(command, env=start_env(root, "10"), timeout=60, check=False)
+    finally:
+        assert first.wait(timeout=60) == 0
+
+    assert second.returncode == 0
+    assert runs(root) == ["app-1.1.0"]
+    assert state(root) == {"current": NEW, "previous": OLD}

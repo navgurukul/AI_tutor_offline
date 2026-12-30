@@ -14,7 +14,7 @@ name = "ai-tutor-backend"
 version = "1.0.0"
 source = { editable = "." }
 dependencies = [
-    { name = "cryptography" },
+    { name = "cryptography", marker = "sys_platform == 'win32'" },
     { name = "emoji" },
     { name = "fastapi" },
     { name = "numpy" },
@@ -40,6 +40,7 @@ speech-piper = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "httpx" },
     { name = "httpx2" },
     { name = "pytest" },
@@ -48,7 +49,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cryptography", specifier = ">=46" },
+    { name = "cryptography", marker = "sys_platform == 'win32'", specifier = ">=46" },
     { name = "emoji", specifier = "==2.16.0" },
     { name = "fastapi", specifier = ">=0.142.2" },
     { name = "httpx", marker = "extra == 'ollama'", specifier = ">=0.28.1" },
@@ -69,6 +70,7 @@ provides-extras = ["ollama", "speech-piper"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cryptography", specifier = ">=46" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "httpx2", specifier = ">=2.13.1" },
     { name = "pytest", specifier = ">=9.1.1" },

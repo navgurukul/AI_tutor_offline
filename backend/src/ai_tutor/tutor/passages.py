@@ -32,6 +32,12 @@ _STOPWORDS = frozenset(
 _MIN_PARTIAL_CHARS = 120
 # Only sentences this long count as repeats. Short ones ("For example,") recur everywhere.
 _DEDUPE_MIN_CHARS = 40
+# An answer sharing fewer of its words than this with the pages it was sent was not written from
+# them. Measured 30 Dec 2026: DeepSeek's answers from the right pages shared 0.32 to 0.66 (18
+# saved eval answers); "What do you mean by inertia?" in Class 10, sent an English page on idioms
+# and two tables on light, shared 0.05.
+_MIN_SHARED_WORDS = 0.2
+_MIN_ANSWER_WORDS = 8  # fewer different words than this are too few to tell
 _MIN_SHORTEN_LIMIT = 7  # minimum limit that still leaves room for split pieces to shrink safely
 
 
@@ -161,6 +167,16 @@ def format_excerpts(passages: Sequence[Passage]) -> str:
         label = " - ".join(filter(None, [passage.title, passage.heading, pages]))
         blocks.append(f"[{number}] {label}\n{passage.text}")
     return "\n\n".join(blocks)
+
+
+def written_from_elsewhere(answer: str, passages: Sequence[Passage]) -> bool:
+    """The answer, in English, shares so few words with the pages sent that it cannot have been
+    written from them. For an online answer that did not say which pages it used (#139)."""
+    words = _stems(answer)
+    if not passages or len(words) < _MIN_ANSWER_WORDS:
+        return False
+    read = _stems(" ".join(f"{passage.heading or ''} {passage.text}" for passage in passages))
+    return len(words & read) / len(words) < _MIN_SHARED_WORDS
 
 
 def _stems(text: str) -> set[str]:

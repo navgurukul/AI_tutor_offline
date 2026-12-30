@@ -36,7 +36,7 @@ from ai_tutor.tutor import (
     TurnService,
     TurnStarted,
 )
-from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, now
+from ai_tutor.tutor.records import PrivacyAnswer, PrivacyChoice, not_from_books, now, pages_unnamed
 from ai_tutor.tutor.turns import QUIZ_OFFLINE, AcceptedTurn, PromptSettings
 
 REPLY = "Inertia is the tendency of an object to keep doing what it is already doing."
@@ -1659,6 +1659,7 @@ async def test_online_the_student_sees_only_the_pages_the_answer_says_it_used() 
     finished = events[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.cited == (SECOND_LAW,)
+    assert not finished.not_from_books
     assert "<<<APP" not in finished.answer
     stored = tutor.sessions.turn(
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
@@ -1677,6 +1678,7 @@ async def test_an_answer_that_used_no_excerpt_cites_none_yet_a_follow_up_keeps_i
     finished = (await tutor.ask("What is inertia?"))[-1]
     assert isinstance(finished, AnswerFinished)
     assert finished.cited == ()
+    assert finished.not_from_books  # the app says the answer is not from the textbook
     simpler = await tutor.service.start(
         tutor.profile.profile_id, tutor.session.session_id, "Explain it more simply",
         keep_pages=True,
@@ -1685,25 +1687,239 @@ async def test_an_answer_that_used_no_excerpt_cites_none_yet_a_follow_up_keeps_i
 
     assert isinstance(again, AnswerFinished)
     assert not again.answer.startswith("I couldn’t find this")
+    assert again.not_from_books  # a rewording of an answer not from the textbook isn't either
     stored = tutor.sessions.turn(
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
     )
     assert (stored.cited_sources(), stored.sources) == ((), (INERTIA, SECOND_LAW))
+    assert stored.not_from_books()  # so a reload says it too
+
+
+PRACTICE_REPLY = (
+    "Inertia resists change.\n\nPractice question: What happens to an object at rest?"
+    '\n<<<APP\n{{"practice_question": "What happens to an object at rest?", '
+    '"excerpts_used": {used}}}'
+)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "cited"),
+    [("[1]", (INERTIA.chunk_id,))],  # it named the page it used: that page again
+)
+@pytest.mark.parametrize("button", ["simpler", "practice"])
+@pytest.mark.parametrize("later", ["[]", ""])  # names no page, or leaves the block out
+async def test_rewording_a_textbook_answer_keeps_its_pages_when_deepseek_names_none(
+    earlier: str, cited: tuple[str, ...] | None, button: str, later: str
+) -> None:
+    """#139: Make It Simpler, an example or a practice answer rewords an answer written from
+    the textbook. DeepSeek then often says it used no excerpt ([]), yet the pages are the
+    same: the student sees the earlier answer's book line, not "Not from your textbook"."""
+    reply = PRACTICE_REPLY.format(used=earlier)
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    first = (await tutor.ask("What is inertia?"))[-1]
+    assert isinstance(first, AnswerFinished) and not first.not_from_books
+
+    tutor.chat.reply = cites(later).reply
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id,
+        *(
+            ("Can you explain this simpler?",) if button == "simpler"
+            else ("My answer: it stays at rest",)
+        ),
+        keep_pages=True,
+        **(
+            {"simplify_turn_id": first.turn_id} if button == "simpler"
+            else {"practice_answer": True, "practice_turn_id": first.turn_id}
+        ),
+    )
+    again = [event async for event in tutor.service.run(turn)][-1]
+
+    assert isinstance(again, AnswerFinished)
+    assert not again.not_from_books
+    assert again.cited == (INERTIA,)
+    stored = tutor.sessions.turn(tutor.profile.profile_id, tutor.session.session_id, again.turn_id)
+    assert stored.cited == cited and not stored.not_from_books()  # a reload says the same
+
+
+@pytest.mark.parametrize("later", ["[]", ""])
+async def test_a_simpler_version_of_an_answer_not_from_the_textbook_says_so_too(
+    later: str,
+) -> None:
+    """Seen 30 Dec: "What do you mean by inertia?" (Class 10) was not from the textbook, and its
+    Make It Simpler, whose reply had no block, cited an English page it was sent."""
+    tutor = Tutor(chat=cites("[]"), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    first = (await tutor.ask("What do you mean by inertia?"))[-1]
+    assert isinstance(first, AnswerFinished) and first.not_from_books
+
+    tutor.chat.reply = cites(later).reply
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Can you explain this simpler?",
+        keep_pages=True, simplify_turn_id=first.turn_id,
+    )
+    again = [event async for event in tutor.service.run(turn)][-1]
+
+    assert isinstance(again, AnswerFinished)
+    assert again.cited == () and again.not_from_books
+    stored = tutor.sessions.turn(tutor.profile.profile_id, tutor.session.session_id, again.turn_id)
+    assert stored.cited_sources() == () and stored.not_from_books()
+
+
+async def test_a_new_question_after_a_textbook_answer_still_says_when_it_used_no_page() -> None:
+    """Only a turn that reuses the earlier pages follows the earlier answer: a question of its
+    own is searched, and DeepSeek's [] there means it answered from its own knowledge."""
+    tutor = Tutor(chat=cites("[1]"), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    await tutor.ask("What is inertia?")
+
+    tutor.chat.reply = cites("[]").reply
+    finished = (await tutor.ask("Why does a wire heat up when current flows?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited == () and finished.not_from_books
 
 
 @pytest.mark.parametrize("used", ["", "[7]"])
-async def test_an_answer_that_names_no_page_it_was_sent_cites_all_it_read(used: str) -> None:
-    """No block (DeepSeek leaves it out now and then), or only numbers it was never sent."""
+async def test_an_answer_that_does_not_say_which_pages_it_used_claims_nothing(used: str) -> None:
+    """No block (DeepSeek leaves it out about half the time), or only numbers it was never sent.
+    Citing every page it read put "Class 10 English p. 9" under "What do you mean by inertia?",
+    and "Not from your textbook" would be a guess too (#139): the app shows neither, and keeps
+    the pages for examples and questions to ask next."""
     tutor = Tutor(chat=cites(used), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
 
     finished = (await tutor.ask("What is inertia?"))[-1]
 
     assert isinstance(finished, AnswerFinished)
     assert finished.cited is None
+    assert finished.pages_unnamed and not finished.not_from_books
     stored = tutor.sessions.turn(
         tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
     )
     assert stored.cited is None and stored.cited_sources() == (INERTIA, SECOND_LAW)
+    assert stored.pages_unnamed() and not stored.not_from_books()  # a reload says the same
+
+
+IDIOMS = replace(
+    INERTIA, chunk_id="idioms", subject="english", heading="III. Idioms",
+    text="what each means? (You might want to consult a dictionary first.) (i) Our entire class "
+    "is quaking in its boots. (ii) Until then, we keep telling each other not to lose heart.",
+)
+INERTIA_ANSWER = (
+    "Inertia is the tendency of an object to resist any change in its state of motion. A body at "
+    "rest stays at rest, and a body in motion keeps moving in a straight line at the same speed, "
+    "unless an outside force acts on it."
+)
+
+
+@pytest.mark.parametrize("cut_off", [False, True])
+async def test_an_answer_unlike_the_pages_it_was_sent_is_not_from_the_textbook(
+    cut_off: bool,
+) -> None:
+    """Seen 30 Dec: Class 10 has no page on inertia, the search found an English one, and
+    DeepSeek left its block out. The words show the answer is not from that page (#139)."""
+    chat = CutOffOnline if cut_off else AnsweredOnline
+    tutor = Tutor(chat=chat(INERTIA_ANSWER), passages=(IDIOMS,), policy=ONLINE_POLICY)
+
+    finished = (await tutor.ask("What do you mean by inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.not_from_books and not finished.pages_unnamed
+    stored = tutor.sessions.turn(
+        tutor.profile.profile_id, tutor.session.session_id, finished.turn_id
+    )
+    assert stored.cited == () and stored.not_from_books()  # a reload says it too
+
+    simpler = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Can you explain this simpler?",
+        keep_pages=True, simplify_turn_id=finished.turn_id,
+    )
+    again = [event async for event in tutor.service.run(simpler)][-1]
+    assert isinstance(again, AnswerFinished) and again.not_from_books
+
+
+async def test_a_page_the_model_names_is_kept_however_few_words_they_share() -> None:
+    reply = INERTIA_ANSWER + '\n<<<APP\n{"practice_question": null, "excerpts_used": [1]}'
+    tutor = Tutor(chat=AnsweredOnline(reply), passages=(IDIOMS,), policy=ONLINE_POLICY)
+
+    finished = (await tutor.ask("What do you mean by inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished)
+    assert finished.cited == (IDIOMS,) and not finished.not_from_books
+
+
+class CutOffOnline(AnsweredOnline):
+    """The online answer hit its length limit."""
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatEvent, None]:
+        async for event in super().stream(request):
+            yield replace(event, finish_reason="length") if isinstance(event, Completed) else event
+
+
+@pytest.mark.parametrize("tail", ["", '\n<<<APP\n{"practice_question": null, "excer'])
+async def test_an_answer_cut_off_before_its_block_is_never_called_not_from_the_textbook(
+    tail: str,
+) -> None:
+    """The block comes last, so the length limit takes it: the answer may well be the book's."""
+    tutor = Tutor(
+        chat=CutOffOnline("Inertia is the tendency of an object to stay at rest." + tail),
+        passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY,
+    )
+
+    finished = (await tutor.ask("What is inertia?"))[-1]
+
+    assert isinstance(finished, AnswerFinished) and finished.finish_reason == "length"
+    assert finished.pages_unnamed and not finished.not_from_books
+
+
+@pytest.mark.parametrize("later", ["[]", ""])
+async def test_rewording_an_answer_that_did_not_say_its_pages_claims_nothing_either(
+    later: str,
+) -> None:
+    tutor = Tutor(chat=cites(""), passages=(INERTIA, SECOND_LAW), policy=ONLINE_POLICY)
+    first = (await tutor.ask("What is inertia?"))[-1]
+    assert isinstance(first, AnswerFinished)
+
+    tutor.chat.reply = cites(later).reply
+    turn = await tutor.service.start(
+        tutor.profile.profile_id, tutor.session.session_id, "Can you explain this simpler?",
+        keep_pages=True, simplify_turn_id=first.turn_id,
+    )
+    again = [event async for event in tutor.service.run(turn)][-1]
+
+    assert isinstance(again, AnswerFinished)
+    assert again.cited is None and again.pages_unnamed and not again.not_from_books
+
+
+@pytest.mark.parametrize(
+    ("cited", "sent", "guardrail", "model", "unnamed"),
+    [
+        (None, (INERTIA,), None, "openai_compat:deepseek-flash", True),
+        (None, (INERTIA,), None, "ollama:qwen3.5:2b-q4_K_M", False),  # offline keeps its line
+        ((), (INERTIA,), None, "openai_compat:deepseek-flash", False),  # said it used none
+        (("c1",), (INERTIA,), None, "openai_compat:deepseek-flash", False),
+        (None, (), None, "openai_compat:deepseek-flash", False),
+        (None, (INERTIA,), "withdrawn", "openai_compat:deepseek-flash", False),
+    ],
+)
+def test_pages_unnamed_only_when_the_online_model_did_not_say(
+    cited: tuple[str, ...] | None, sent: tuple[Passage, ...], guardrail: str | None, model: str,
+    unnamed: bool,
+) -> None:
+    assert pages_unnamed(cited, sent, guardrail, model) is unnamed
+
+
+@pytest.mark.parametrize(
+    ("cited", "sent", "guardrail", "said"),
+    [
+        ((), (INERTIA,), None, True),  # sent a page, used none
+        (("c1",), (INERTIA,), None, False),  # used a page
+        (None, (INERTIA,), None, False),  # offline: the model does not say
+        ((), (), None, False),  # no page sent: a greeting
+        ((), (INERTIA,), "distress_card:en", False),  # a guardrail wrote the reply
+    ],
+)
+def test_not_from_books_only_when_sent_pages_went_unused(
+    cited: tuple[str, ...] | None, sent: tuple[Passage, ...], guardrail: str | None, said: bool
+) -> None:
+    assert not_from_books(cited, sent, guardrail) is said
 
 
 async def test_the_laptops_answer_cites_every_page_it_read() -> None:
@@ -1714,6 +1930,8 @@ async def test_the_laptops_answer_cites_every_page_it_read() -> None:
 
     assert isinstance(finished, AnswerFinished)
     assert finished.cited is None
+    # The laptop's model does not say what it used, and its book line stays.
+    assert not finished.not_from_books and not finished.pages_unnamed
 
 
 async def test_a_follow_ups_app_block_is_stripped_and_its_question_never_shown() -> None:

@@ -17,6 +17,9 @@ export interface ChatMessage {
   previewMode?: boolean;
   source?: ChatSource;
   rawSources?: Source[];
+  // Textbook pages were sent, and the online model said it used none: shown under the answer
+  // in place of the book line (#139).
+  notFromBooks?: boolean;
   // The backend's id for the turn a tutor answer belongs to: what Your turn answers.
   turnId?: string;
   // Set on student/tutor messages created when answering a PracticeCard inline.

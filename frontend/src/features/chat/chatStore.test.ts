@@ -69,6 +69,29 @@ describe('turnMessages', () => {
     expect(answer.rawSources).toEqual([SOURCE]);
   });
 
+  it('says an answer that used none of the pages it was sent is not from the textbook', () => {
+    // "What is inertia?" found only English and Social Science pages, and DeepSeek used none (#139).
+    const answer = answerOf({ ...turn(null), sources: [], not_from_books: true });
+
+    expect(answer.notFromBooks).toBe(true);
+    expect(answer.source).toBeUndefined();
+    expect(answerOf(turn(null)).notFromBooks).toBeUndefined();
+  });
+
+  it('shows no book line, but keeps the pages, when the model did not say which it used', () => {
+    const answer = answerOf({ ...turn(null), pages_unnamed: true });
+
+    expect(answer.source).toBeUndefined();
+    expect(answer.notFromBooks).toBeUndefined();
+    expect(answer.rawSources).toEqual([SOURCE]); // the example buttons and next questions stay
+  });
+
+  it('never says it under a reply with the support card', () => {
+    const answer = answerOf({ ...turn('distress_card'), sources: [], not_from_books: true });
+
+    expect(answer.notFromBooks).toBeUndefined();
+  });
+
   it('preserves practiceTurnId on both question and answer messages when set on a Turn', () => {
     const msgs = turnMessages({
       ...turn(null), turn_id: 't2', question: 'My answer: inertia', answer: 'Inertia.', practice_turn_id: 't1',

@@ -87,7 +87,12 @@ from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
-from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
+from ai_tutor.tutor.passages import (
+    _stems,
+    format_excerpts,
+    prompt_passages,
+    written_from_elsewhere,
+)
 from ai_tutor.tutor.practice import (
     AppBlock,
     PracticeFilter,
@@ -103,7 +108,7 @@ from ai_tutor.tutor.prompts import (
     student_context,
     system_prefix,
 )
-from ai_tutor.tutor.records import InputMode, PastTurn, Session, now
+from ai_tutor.tutor.records import InputMode, PastTurn, Session, not_from_books, now, pages_unnamed
 from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
 from ai_tutor.telemetry import hooks
@@ -498,6 +503,12 @@ class AnswerFinished:
     # The pages the answer cites, when they are fewer than SourcesFound's: the online model named
     # the excerpts it used (PastTurn.cited). None: as SourcesFound.
     cited: tuple[Passage, ...] | None = None
+    # Sent textbook pages, the online model said it used none: answered from general knowledge
+    # (records.not_from_books). The app says so under the answer.
+    not_from_books: bool = False
+    # Sent textbook pages, the online model did not say which it used (records.pages_unnamed):
+    # the app shows no book line, and does not say the answer is not from the textbook either.
+    pages_unnamed: bool = False
 
 
 TurnEvent = (
@@ -859,15 +870,20 @@ class TurnService:
                     if practice_target is not None
                     else f"{topic.question} {turn.question}" if topic else turn.question
                 )
-                kept = (
-                    self._kept_pages(turn, topic, practice_target, simplify_target)
+                # The turn whose pages this one reuses, unsearched: what it cites follows that
+                # turn's (_keeps_citation).
+                kept_from = (
+                    self._kept_from(turn, topic, practice_target, simplify_target)
                     if (
                         turn.keep_pages
                         or turn.practice_turn_id is not None
                         or turn.simplify_turn_id is not None
                     )
-                    else ()
+                    else None
                 )
+                kept = kept_from.sources if kept_from is not None else ()
+                if not kept:
+                    kept_from = None  # searched after all: its pages are its own
                 if kept:
                     # The app's buttons ("an example from kabaddi") and practice answers are
                     # about the answer before: searched, a hobby's word pulls in another chapter.
@@ -890,6 +906,7 @@ class TurnService:
                     # words can pull the search off the pages, but it is about the answer before,
                     # so it keeps to the pages that answer was written from.
                     found = RetrievalResult(topic.sources, found.retrieval_ms)
+                    kept_from = topic
                     log_event(logger, "turn.follow_up_kept_pages", passages=len(topic.sources))
                 answered = time.perf_counter()
                 sent = self._passages(
@@ -1392,7 +1409,20 @@ class TurnService:
                     # student sees only the pages it says it used.
                     used, sent = online, list(online.passages)
                     meter.answered_with(online)
-                    cited = None if marker.found else _cited(practice.block, sent)
+                    # None when it did not say (no block, as DeepSeek often leaves it out, or an
+                    # answer cut off before it): pages_unnamed, unless code can see that a new
+                    # question's answer has next to nothing in common with those pages. A
+                    # rewording ("an example from cricket") follows the answer before instead.
+                    cited = (
+                        None if marker.found
+                        else _keeps_citation(_cited(practice.block, sent), kept_from, sent)
+                    )
+                    if (
+                        cited is None and kept_from is None and not marker.found
+                        and turn.student.language == "English"
+                        and written_from_elsewhere("".join(parts), sent)
+                    ):
+                        cited = ()
                 meter.finished(completed)
                 timings = meter.timings()
                 answer = "".join(parts)
@@ -1408,6 +1438,10 @@ class TurnService:
                     cited=(
                         None if cited is None
                         else tuple(page for page in sent if page.chunk_id in cited)
+                    ),
+                    not_from_books=not_from_books(cited, sent, guardrail),
+                    pages_unnamed=pages_unnamed(
+                        cited, sent, guardrail, completed.model or self._chat.id
                     ),
                 )
             except TutorError as error:
@@ -1650,25 +1684,25 @@ class TurnService:
             return None
         return target if target.seq < turn.seq else None
 
-    def _kept_pages(
+    def _kept_from(
         self,
         turn: AcceptedTurn,
         topic: PastTurn | None,
         practice_target: PastTurn | None = None,
         simplify_target: PastTurn | None = None,
-    ) -> tuple[Passage, ...]:
-        """The pages of the question this turn follows: the answer Make It Simpler was tapped
-        on, the answered practice turn's, its topic's, or else the last answer shown."""
+    ) -> PastTurn | None:
+        """The turn whose pages this one keeps: the answer Make It Simpler was tapped on, the
+        answered practice turn, its topic, or else the last answer shown."""
         if simplify_target is not None:
-            return simplify_target.sources
+            return simplify_target
         if turn.practice_answer and turn.practice_turn_id:
-            return practice_target.sources if practice_target is not None else ()
+            return practice_target
         if practice_target is not None and practice_target.sources:
-            return practice_target.sources
+            return practice_target
         if topic is not None and topic.sources:
-            return topic.sources
+            return topic
         shown = self._shown_before(turn)
-        return shown[-1].sources if shown else ()
+        return shown[-1] if shown else None
 
     def _shown_before(self, turn: AcceptedTurn) -> list[PastTurn]:
         """The turns before this one that the chat shows, oldest first, from the last
@@ -2188,7 +2222,7 @@ def _chat_subject(earlier: Sequence[PastTurn]) -> str | None:
 def _cited(block: AppBlock | None, pages: Sequence[Passage]) -> tuple[str, ...] | None:
     """The chunk ids of the pages an online answer says it used ("excerpts_used": [1, 3]); ()
     when it says it used none. None when it did not say (no block, no list, or only numbers it
-    was never sent): every page it read is then shown, as before 1 Dec 2026. "I am nervous about
+    was never sent): the app then shows no book line (records.pages_unnamed). "I am nervous about
     my test" found an English chapter, which the answer never used but the app cited."""
     if block is None or not block.excerpts_listed:
         return None
@@ -2196,6 +2230,25 @@ def _cited(block: AppBlock | None, pages: Sequence[Passage]) -> tuple[str, ...] 
     if block.excerpts_used and not named:
         return None
     return tuple(pages[n - 1].chunk_id for n in named)
+
+
+def _keeps_citation(
+    cited: tuple[str, ...] | None, kept_from: PastTurn | None, sent: Sequence[Passage]
+) -> tuple[str, ...] | None:
+    """What a turn that reused an earlier turn's pages cites (Make It Simpler, an example, a
+    practice answer). Rewording an answer, DeepSeek often names no page ([]) or leaves its block
+    out (None, as on most follow-ups), yet the reply comes from the same pages as the answer it
+    rewords: it cites what that answer cited (#139). So a simpler version of a textbook answer
+    keeps its book line, and one of an answer not from the textbook says so too, instead of
+    citing every page it was sent ("What do you mean by inertia?", then Make It Simpler, cited
+    an English page). Pages DeepSeek names itself are kept."""
+    if cited or kept_from is None:
+        return cited
+    if kept_from.cited is None or kept_from.cited == ():
+        return kept_from.cited  # it did not say either, or it used none
+    sent_ids = {page.chunk_id for page in sent}
+    inherited = tuple(chunk for chunk in kept_from.cited if chunk in sent_ids)
+    return inherited or None
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

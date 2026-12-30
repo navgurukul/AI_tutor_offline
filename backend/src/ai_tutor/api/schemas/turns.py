@@ -145,6 +145,22 @@ class Turn(BaseModel):
         default=None,
         description="Turn id of the answered practice card when this turn explains a practice answer.",
     )
+    not_from_books: bool = Field(
+        default=False,
+        description="true: textbook pages were sent, and the online model used none of them "
+        "(it said so, or it did not say and its answer shares almost no words with them), so the "
+        "answer is from its general knowledge: the app says so under it. A reply to Make It "
+        "Simpler, an example or a practice answer follows the answer it rewords. false when that "
+        "is not known (pages_unnamed), and offline.",
+    )
+    pages_unnamed: bool = Field(
+        default=False,
+        description="true: textbook pages were sent, and the online model did not say which it "
+        "used (it left that out, or the answer was cut off), though its answer may be from them. "
+        "`sources` is then every page it was "
+        "sent: the app shows no book line, but still offers examples and questions to ask next. "
+        "false offline.",
+    )
 
 
 class TurnList(BaseModel):
@@ -199,6 +215,8 @@ class AnswerCompletedEvent(BaseModel):  # answer.completed
         description="The pages the answer cites, when the online model named the ones it used: "
         "they replace retrieval.completed's under the answer, and may be none. null: keep those.",
     )
+    not_from_books: bool = Field(default=False, description="As Turn.not_from_books.")
+    pages_unnamed: bool = Field(default=False, description="As Turn.pages_unnamed.")
 
 
 class SupportCardEvent(BaseModel):  # support.card

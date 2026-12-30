@@ -165,6 +165,34 @@ describe('MessageList support card', () => {
     expect(html.indexOf('SourceLine')).toBeGreaterThan(metaStart);
     expect(html.indexOf('AnsweredBy')).toBeGreaterThan(html.indexOf('SourceLine'));
   });
+  it('says an answer is not from the textbook, in place of the book line', () => {
+    const html = render({
+      id: 'a',
+      role: 'tutor',
+      text: 'Inertia resists change.',
+      notFromBooks: true,
+      model: 'openai_compat:deepseek-flash',
+      at: 1,
+    });
+
+    expect(html).toContain('Not from your textbook. Check it with your book or teacher.');
+    expect(html.indexOf('AnsweredBy')).toBeGreaterThan(html.indexOf('NotFromBooks'));
+    expect(html).not.toContain('SourceLine');
+  });
+
+  it('never says it beside a book line', () => {
+    const html = render({
+      id: 'a',
+      role: 'tutor',
+      text: 'Inertia resists change.',
+      source: { label: 'NCERT · Class 9 Science · Ch 9 · p. 116', detail: 'Science, Chapter 9 · p. 116' },
+      notFromBooks: true,
+      at: 1,
+    });
+
+    expect(html).toContain('SourceLine');
+    expect(html).not.toContain('Not from your textbook');
+  });
 });
 
 describe('MessageList status notices', () => {
@@ -207,6 +235,33 @@ describe('MessageList status notices', () => {
     expect(html).not.toContain('My answer: yes');
     expect(captured).toMatchObject({ q: 'Needs oxygen?', isActive: false, exp: { reply: 'yes', text: 'Yes, oxygen supports combustion.', streaming: false, attemptId: 'att-1', selfCheck: null } });
     expect(html.indexOf('Yes, oxygen supports combustion.')).toBeLessThan(html.indexOf('Fast reaction?'));
+  });
+
+  it('says in the Your turn card that its explanation is not from the textbook', () => {
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { id: 'q1', role: 'student', text: 'What is inertia?', at: 1 },
+          { id: 'a1', turnId: 't1', role: 'tutor', text: 'It resists.\n\nPractice question: At rest?', at: 2 },
+          { id: 'q2', role: 'student', text: 'My answer: yes', practiceTurnId: 't1', at: 3 },
+          { id: 'a2', turnId: 't2', role: 'tutor', text: 'It stays at rest.', practiceTurnId: 't1', notFromBooks: true, at: 4 },
+        ]}
+        thinking={null} error={null} speakingId={null} spokenWord={-1}
+        renderPractice={(_m, question, isActiveTurn, explanation) => (
+          <PracticeCard
+            question={question}
+            explanation={explanation}
+            isActiveTurn={isActiveTurn}
+            onAnswer={async () => ({ right: false, answer: null, attempt_id: null })}
+            onExplain={() => undefined}
+            onSelfCheck={() => undefined}
+            onHint={async () => ({ hint: null, source: null })}
+          />
+        )}
+      />,
+    );
+
+    expect(html).toContain('Not from your textbook. Check it with your book or teacher.');
   });
 
   it('renders saved self-check result without Writing status when reloaded with no linked explanation (#95)', () => {

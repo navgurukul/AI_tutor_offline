@@ -63,6 +63,7 @@ from typing import BinaryIO
 
 import aitutor_models as models
 import aitutor_setup as setup
+import aitutor_update as update
 
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
@@ -724,13 +725,69 @@ def wait_for_window_to_close(window: subprocess.Popen[bytes] | None) -> None:
     if window is None:
         if MACOS and control_window():
             return
-        # The default browser cannot be watched; stay up until signed out or killed.
-        threading.Event().wait()
+        # The default browser cannot be watched; stay up until signed out, killed or updated.
+        UPDATING.wait()
+        return
     if MACOS and watch_window_on_macos(window):
         return
-    window.wait()
-    while browser_still_open(browser_profile()):
-        time.sleep(2)
+    while window.poll() is None and not UPDATING.wait(1):  # Update now wakes it up
+        pass
+    while browser_still_open(browser_profile()) and not UPDATING.wait(2):
+        pass
+
+
+# ---------------------------------------------------------------- updates (#149)
+
+UPDATING = threading.Event()  # Update now: run() closes the window and returns update.RESTART
+
+
+def updater() -> update.Updater | None:
+    """On a Windows install with version folders and a release feed; None anywhere else, so a
+    Mac, a flat install and a development run do nothing new."""
+    endpoint = str(SETTINGS.get("update_endpoint") or "").strip()
+    if not WINDOWS or RUNTIME == APP or not endpoint:
+        return None
+    return update.Updater(
+        install=INSTALL, app=APP, runtime=RUNTIME, data=DATA, endpoint=endpoint,
+        variant="lite" if EXTERNAL_CHAT_MODEL else "online",
+        install_id=laptop_id() or update.stable_id(DATA / "updates"),
+        token=lambda: read_online().get("token"), models_dir=MODELS,
+        skip_groups=frozenset({"chat_model"} if EXTERNAL_CHAT_MODEL else ()))
+
+
+def start_updates(window: subprocess.Popen[bytes] | None) -> update.UpdateWorker | None:
+    """Started once the window is open, so the models are in place: the first check is now.
+    Whatever goes wrong here leaves updates off for this run, and MITRA running."""
+    try:
+        found = updater()
+        if found is None:
+            return None
+        worker = update.UpdateWorker(found, ready=lambda: True,
+                                     downloading=lambda: models.download_running(MODELS),
+                                     on_apply=UPDATING.set)
+        worker.start()
+        return worker
+    except Exception:
+        log.exception("update.failed: updates are off for this run")
+        return None
+
+
+def close_for_update(window: subprocess.Popen[bytes] | None) -> None:
+    """Closes the app window, which may live in a browser process that had our profile open
+    already, so every process started with our profile is stopped (but not this PowerShell,
+    whose own command line names the profile too). Run, and finished, before run() returns."""
+    if window is not None and window.poll() is None:
+        window.terminate()
+    if not WINDOWS:
+        close_window(browser_profile())
+        return
+    profile = str(browser_profile()).replace("'", "''")
+    script = ("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and "
+              f"$_.CommandLine -and $_.CommandLine.Contains('--user-data-dir={profile}') }} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                       capture_output=True, timeout=30, check=False, creationflags=CREATE_NO_WINDOW)
 
 
 # ---------------------------------------------------------------- the stack
@@ -1240,7 +1297,7 @@ def run(no_browser: bool) -> int:
         if not no_browser:
             open_window(browser)
         return 0
-    stack = Stack()
+    stack, worker = Stack(), None
     # Registers the laptop if it is not yet, and checks its token once a day, while the splash
     # shows: a network with no internet must not hold up the start.
     stack.online_setup = set_up_online_in_background()
@@ -1261,7 +1318,12 @@ def run(no_browser: bool) -> int:
             with_splash(lambda ui: get_ready(stack, ui), downloading)
             window = open_window(browser)
         report_healthy()
+        worker = start_updates(window)
         wait_for_window_to_close(window)
+        if UPDATING.is_set():
+            close_for_update(window)
+            log.info("window closed for the new version; the starter opens it")
+            return update.RESTART
         log.info("window closed")
         return 0
     except models.Cancelled:
@@ -1275,6 +1337,8 @@ def run(no_browser: bool) -> int:
         show_error(f"{APP_NAME} could not start ({type(error).__name__}).")
         return 1
     finally:
+        if worker is not None:
+            worker.stop()
         stack.stop()
 
 

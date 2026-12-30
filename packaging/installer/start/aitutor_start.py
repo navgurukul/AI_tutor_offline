@@ -28,8 +28,9 @@ goes wrong with `next`, `current` opens. However a trial ends short of `current`
 back from the copy, which is deleted only once the restored file passes SQLite's check; a copy
 that cannot be put back within RESTORE_S is kept as tutor-before-<app>-kept.db, never restored or
 deleted here, and the version is given up. A version that was healthy is never restored over:
-if current.json cannot record it, the next start does. The launcher's exit code RESTART (Update
-now) also starts a fresh starter.
+if current.json cannot record it, the next start does. A second click during a try waits for it:
+`current` never opens for use while the copy from a try is still to be put back. The launcher's
+exit code RESTART (Update now) also starts a fresh starter.
 
     pythonw.exe aitutor_start.py [launcher options]   that version's launcher (--check, ...)
     python.exe aitutor_start.py -m <module> [args]     one of its modules, such as the log viewer
@@ -66,6 +67,10 @@ held: list = []  # the trial's lock, held until this process ends
 
 class BrokenInstall(Exception):
     """current.json, or a folder it names, cannot be used."""
+
+
+class Busy(Exception):
+    """Another starter is still trying `next`: nothing may be opened over it yet."""
 
 
 def read_json(path: Path) -> dict:
@@ -333,6 +338,36 @@ def keep(backup: Path) -> Path:
     return kept
 
 
+def unended(pair: object) -> bool:
+    """`next` has a copy of tutor.db: a try is on, or one ended without putting it back."""
+    return valid(pair) and bool(pair.get("backup"))
+
+
+def wait_for_other(data: Path):  # noqa: ANN201 - the trial's lock, or None
+    """A double click: waits for the other starter's try. The lock once that starter is gone;
+    None when MITRA is open with the try over, so `current` only opens another window.
+    Raises Busy otherwise: a try not yet healthy may die while `current` is still loading."""
+
+    def busy() -> bool:
+        if not trying(data):
+            return False
+        if not running(data):
+            return True
+        try:  # open, but a try not yet healthy may still crash, and be put back
+            return unended(read_json(state_path()).get("next"))
+        except BrokenInstall:
+            return True
+
+    wait_while(busy)
+    if handle := lock(data / "updates" / "trial.lock"):
+        return handle
+    if running(data):
+        with contextlib.suppress(BrokenInstall):
+            if not unended(read_json(state_path()).get("next")):
+                return None
+    raise Busy
+
+
 def end_trial(data: Path, pair: dict, then: str) -> None:
     """Every way a trial ends short of `current`. After a counted try, tutor.db goes back to the
     copy from before the first one, and the copy is deleted: no copy outlives a try into a run of
@@ -398,14 +433,19 @@ def promote(data: Path, pair: dict, marker: Path) -> bool:
 
 def prepare(data: Path, failed: str | None) -> tuple[dict, tuple[Path, Path]] | None:
     """Counts a try of `next`, after backing up tutor.db for its first one; None when `current`
-    opens instead: just after a failed try, after the last one, or when `next` is unusable."""
+    opens instead: just after a failed try, after the last one, or when `next` is unusable.
+    A second click never tries: it ends the other start's try, if that one did not."""
     updates = data / "updates"
     updates.mkdir(parents=True, exist_ok=True)
-    if not (handle := lock(updates / "trial.lock")):  # a double click: the other start tries it
-        wait_while(lambda: not running(data) and trying(data))
+    first = lock(updates / "trial.lock")
+    if not (handle := first or wait_for_other(data)):
         return None
     held.append(handle)
+    if running(data):
+        return None
     pair = read_json(state_path()).get("next")
+    if not first and not unended(pair):  # the other start promoted it, or put tutor.db back
+        return None
     if not valid(pair):
         raise BrokenInstall(f"current.json's next is not a version: {pair!r}")
     if marker_of(data, pair["app"]).exists():  # healthy, but current.json could not say so
@@ -413,7 +453,7 @@ def prepare(data: Path, failed: str | None) -> tuple[dict, tuple[Path, Path]] | 
             return None
         return pair, version_folders(pair)  # it runs again as it is, never restored over
     give_up = pair["app"] in bad_apps(data) or pair.get("tries", 0) >= TRIES
-    if give_up or failed == pair["app"]:
+    if give_up or not first or failed == pair["app"]:
         go_back(data, pair, give_up)
         return None
     version = version_folders(pair)
@@ -437,6 +477,9 @@ def try_next(data: Path, failed: str | None) -> int | None:
     """Tries `next` and returns its exit code; None when `current` should open instead."""
     try:
         prepared = prepare(data, failed)
+    except Busy:
+        log("update.waiting: another start is still trying the new version")
+        return 0
     except Exception as error:  # noqa: BLE001 - a bad `next` never keeps `current` closed
         drop_next(data, error)
         return None
@@ -524,7 +567,8 @@ def main(argv: list[str] | None = None) -> int:
         code = None
         if state and "next" in state and not argv:  # the shortcut, not Setup or support
             data = data_dir()
-            if data and not running(data):  # a click while MITRA runs is not a try
+            # A click while MITRA runs is not a try, but one during a try waits for its end.
+            if data and (not running(data) or unended(state["next"]) and trying(data)):
                 code = try_next(data, failed)
                 state = read_state()
         if code is None:

@@ -27,10 +27,12 @@ the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writ
       site-packages\\ the backend itself (ai_tutor)
       web\\           the built UI, served by tutor-api (on the first start, by the launcher)
       profiles\\      reference-8gb.toml
-      launcher\\      aitutor_launcher.py, aitutor_models.py, aitutor_setup.py and the icon
+      launcher\\      aitutor_launcher.py, aitutor_models.py, aitutor_setup.py, aitutor_update.py
+                     (the updater) and the icon
       config\\        app.json (its version and runtime id), build.json (what went in),
-                     expected-files.json (for --check), models.json (what the laptop downloads)
-                     and manifest.json (every file's SHA-256)
+                     expected-files.json (for --check), models.json (what the laptop downloads),
+                     manifest.json (every file's SHA-256) and release_key.json (the public key
+                     updates are checked with, from AITUTOR_RELEASE_PUBLIC_KEY; none without it)
     config\\          models.ini (the download's sizes, for Setup), layout.ini (the two folder
                      names, for Setup) and vc-crt.json
     library\\         user-library.db, the textbook library the installer puts in the data
@@ -45,17 +47,29 @@ on Windows), and the online model's gateway (AITUTOR_LLM_GATEWAY, when set). Its
 download on the first start too.
 
 Steps, in order (--only and --skip take these names):
-    python crt ollama packages web models library app manifest
+    python crt ollama packages web models library app manifest release
+
+The release step (Windows only) writes what an update needs into --release-dir (build/release),
+outside the payload, so no installer carries it (#149, packaging/installer/README.md):
+    AITutor-app-<version>-<commit>-windows.zip   the app-<version> folder exactly as installed,
+                     with manifest.json at its root: {"files": {path: sha256}} for every other file
+    release-online.json, release-lite.json        what CI signs (release_key.py sign) and the
+                     Supabase row carries: version, platform, variant, runtime_id, the zip's
+                     sha256 and size_bytes, and min_supported_version (AITUTOR_MIN_SUPPORTED_VERSION,
+                     else 1.0.0). One line, no newline at the end: the signature covers these bytes
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import fnmatch
 import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -71,7 +85,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 BACKEND = REPO / "backend"
 PINS = REPO / "packaging" / "pins"
-STEPS = ("python", "crt", "ollama", "packages", "web", "models", "library", "app", "manifest")
+STEPS = ("python", "crt", "ollama", "packages", "web", "models", "library", "app", "manifest",
+         "release")
+VARIANTS = ("online", "lite")
+# What the release step writes, and so all a --release-dir may hold when it is emptied.
+RELEASE_FILES = re.compile(r"AITutor-app-.+\.zip|release-(online|lite)\.json(\.sig)?")
 TARGETS = ("windows", "macos", "macos-intel")
 WINDOWS_TARGET = ["--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.12"]
 # uv's names for each Mac's CPU; Ollama needs macOS 14.
@@ -106,6 +124,7 @@ EXPECTED_FILES = (
     "launcher/aitutor_launcher.py",  # for pins made before #149
     "current.json",
     "{runtime}/site-packages/sqlite_vec/vec0.dll",
+    "{app}/launcher/aitutor_update.py",
     *("{app}/" + relative for relative in COMMON_EXPECTED_FILES),
 )
 MACOS_EXPECTED_FILES = (
@@ -706,6 +725,7 @@ def step_app(payload: Path, cache: Path) -> None:
                                    for name in pins()["embedding_model"]["files"]))
         if f'#define E5Files "{e5_files}"' not in script:
             raise SystemExit("AITutor.iss and pins/runtime.json list different E5 files.")
+        write_release_key(config, os.environ.get("AITUTOR_RELEASE_PUBLIC_KEY", ""))
     crt = payload / "config" / "vc-crt.json"
     (config / "expected-files.json").write_text(
         json.dumps(Target.expected_files(), indent=2) + "\n", encoding="utf-8")
@@ -727,6 +747,26 @@ def step_app(payload: Path, cache: Path) -> None:
     }, indent=2) + "\n", encoding="utf-8")
     if not Target.macos():
         write_layout(payload)
+
+
+def write_release_key(config: Path, public_key: str) -> None:
+    """config/release_key.json, the Ed25519 public key the updater checks every release with
+    (#149). Without one the updater refuses every release, and says so in launcher.log."""
+    path = config / "release_key.json"
+    path.unlink(missing_ok=True)
+    public_key = public_key.strip()
+    if not public_key:
+        log("warning: AITUTOR_RELEASE_PUBLIC_KEY is not set; this build will refuse every update")
+        return
+    try:
+        raw = base64.b64decode(public_key, validate=True)
+    except (binascii.Error, ValueError):
+        raw = b""
+    if len(raw) != 32:
+        raise SystemExit("AITUTOR_RELEASE_PUBLIC_KEY: expected the base64 of a 32-byte Ed25519 "
+                         "public key (release_key.py new makes one).")
+    path.write_text(json.dumps({"ed25519_public_key": public_key}, indent=2) + "\n",
+                    encoding="utf-8")
 
 
 def write_layout(payload: Path) -> None:
@@ -822,6 +862,50 @@ def step_manifest(payload: Path, cache: Path) -> None:
         log(f"  {top.name + '/':<12} {size / 1e6:9.0f} MB")
 
 
+def step_release(payload: Path, cache: Path, out: Path) -> None:
+    """The app package an update downloads, and its release.json per variant (#149)."""
+    if Target.macos():
+        log("Mac payloads have no version folders yet: no app package")
+        return
+    if out.is_relative_to(payload):
+        raise SystemExit(f"--release-dir {out} is inside the payload; the installers would carry it.")
+    if payload.is_relative_to(out):
+        raise SystemExit(f"--release-dir {out} holds the payload, which emptying it would delete.")
+    # Emptied before each build: only ever a folder of earlier app packages.
+    others = [p.name for p in out.iterdir() if not RELEASE_FILES.fullmatch(p.name)] \
+        if out.is_dir() else []
+    if others:
+        raise SystemExit(f"--release-dir {out} holds other files ({', '.join(sorted(others)[:3])}); "
+                         "name an empty folder or build/release.")
+    app = Target.app_dir(payload)
+    commit = json.loads((app / "config" / "build.json").read_text(encoding="utf-8"))["commit"]
+    files = {path.relative_to(app).as_posix(): path for path in sorted(app.rglob("*"))
+             if path.is_file()}
+    if "manifest.json" in files:
+        raise SystemExit(f"{app.name} has its own manifest.json, where the package's goes.")
+    if any(path.is_symlink() for path in files.values()):
+        raise SystemExit(f"{app.name} has a symbolic link; the updater refuses packages with one.")
+    out = fresh(out)
+    package = out / f"AITutor-app-{app_version()}-{commit}-windows.zip"
+    manifest = {"files": {relative: sha256(path) for relative, path in files.items()}}
+    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=1) + "\n")
+        for relative, path in files.items():
+            archive.write(path, relative)
+    minimum = os.environ.get("AITUTOR_MIN_SUPPORTED_VERSION", "").strip() or "1.0.0"
+    if not all(part.isdigit() for part in minimum.split(".")) or minimum.count(".") != 2:
+        raise SystemExit(f"AITUTOR_MIN_SUPPORTED_VERSION: expected 1.2.3, not {minimum!r}")
+    digest, size = sha256(package), package.stat().st_size
+    for variant in VARIANTS:
+        release = {"version": app_version(), "platform": "windows", "variant": variant,
+                   "runtime_id": runtime_id(), "sha256": digest, "size_bytes": size,
+                   "min_supported_version": minimum}
+        # No newline at the end: a person pastes this exact text into Supabase.
+        (out / f"release-{variant}.json").write_text(
+            json.dumps(release, separators=(",", ":")), encoding="utf-8")
+    log(f"app package: {package.name}, {len(files)} files, {size / 1e6:.0f} MB, in {out}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--target", choices=TARGETS, default="windows",
@@ -834,6 +918,8 @@ def main() -> int:
                              "vswhere on Windows, needed elsewhere")
     parser.add_argument("--only", nargs="+", choices=STEPS, help="run just these steps")
     parser.add_argument("--skip", nargs="+", choices=STEPS, default=[], help="skip these steps")
+    parser.add_argument("--release-dir", type=Path, default=REPO / "build" / "release",
+                        help="where the release step writes the app package (outside --out)")
     args = parser.parse_args()
 
     need("uv")
@@ -847,6 +933,8 @@ def main() -> int:
         log(f"--- {step}")
         if step == "crt":
             step_crt(payload, cache, args.crt_dir.expanduser().resolve() if args.crt_dir else None)
+        elif step == "release":
+            step_release(payload, cache, args.release_dir.resolve())
         else:
             globals()[f"step_{step}"](payload, cache)
     log(f"done in {(time.monotonic() - started) / 60:.1f} min: {payload}")

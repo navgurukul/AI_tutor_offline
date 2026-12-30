@@ -34,6 +34,7 @@ The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac 
 2. Builds the payload once on a Windows runner.
 3. Compiles both variants from it with Inno Setup.
 4. Uploads each as its own artifact: `AITutor-Setup-<tag>-online` and `AITutor-Setup-<tag>-lite`, each holding one `.exe`.
+5. Uploads the app package an update downloads, signed when the secret is set, as `AITutor-app-<tag>-windows` (see "Publishing an update").
 
 A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
 
@@ -250,8 +251,8 @@ Uninstalling removes the program and asks whether to delete the students' books,
 - **Per Windows user.** Each Windows account that uses MITRA installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
 - **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and MITRA checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns. Code signing is decision D-8.
-- **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
-- **No app or content updates.** A new build is installed over the old one, which keeps the students' data and the models. A model the new build pins differently downloads on its first start.
+- **Interim launcher.** There is no tray icon or idle shutdown. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
+- **App updates only.** A new version reaches laptops by itself ("Publishing an update"), or is installed over the old one, which keeps the students' data and the models. A model the new version pins differently downloads before it is offered. A version that needs a new runtime (other packages or Ollama) is not offered yet; it needs a new installer.
 - **Memory.** On a Mac the full stack used about 3.7 GB after a few questions:
   - the chat model's runner, about 2.3 GB, including the 671 MB vision projector the chat does not need
   - the backend, about 1.35 GB (E5 and the speech models)
@@ -259,3 +260,47 @@ Uninstalling removes the program and asks whether to delete the students' books,
   On an 8 GB laptop this is the number to watch (risk R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of this backend used 0.40.0. If it misbehaves, the online variant is the comparison. Uninstalling that Ollama, or moving its model folder, breaks a lite install: install lite again and browse to the new place.
 - **Licences are not cleared (D-3).** The Piper voice and espeak-ng (GPL-3.0) ship inside the build or are downloaded by it. This is for internal testing only, not for distribution to schools.
+
+## Publishing an update
+
+MITRA updates itself to new builds (#149). The laptop asks Supabase's `tutor-release` every 3 hours, downloads the app package it is offered, checks it, and installs it in a folder of its own beside the running version, `app-<version>\`. The profile picker then offers **Update now**; without a click, the new version opens at the next start. A version that fails to start is rolled back.
+
+A laptop installs only a package whose `release.json` is signed with the team's Ed25519 key. It checks the signature with the public key in its own `app-<version>\config\release_key.json`, then the zip's SHA-256 and every file in it. A build made without the public key refuses every update and says why in `launcher.log`.
+
+### Once: the key pair, the secret and the variables
+
+1. Make the key pair, on any computer with the repository:
+
+   ```bash
+   uv run --project backend --with cryptography python backend/tools/payload/release_key.py new
+   ```
+
+   It prints both halves and saves nothing. Keep the private half only in GitHub. Every installed laptop trusts this key, and only an update can change it.
+2. In the repository's **Settings → Secrets and variables → Actions**:
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | Secret | `AITUTOR_RELEASE_SIGNING_KEY` | The private half |
+   | Variable | `AITUTOR_RELEASE_PUBLIC_KEY` | The public half |
+   | Variable | `AITUTOR_UPDATE_ENDPOINT` | `https://<project-ref>.supabase.co/functions/v1/tutor-release`. Setup writes it into `config\launcher.json` as `update_endpoint`. Without it, the installed laptops never ask for updates |
+   | Variable (optional) | `AITUTOR_MIN_SUPPORTED_VERSION` | The oldest installed version an update may replace, such as `1.1.0`. Default `1.0.0`, which allows every version |
+
+3. Set up `tutor-release` and its table once, as `supabase/README.md` ("App updates") describes.
+
+The first build with all three is the one RMS pushes to every laptop. Later builds then reach laptops by themselves.
+
+### Each release
+
+1. **Raise the version** in `backend/pyproject.toml`. A laptop takes only a newer version (1.0.10 is newer than 1.0.9).
+2. **Tag it**, as in "Build it": `installer-1.1.0` on `main` for a release.
+3. **Download the artifact.** Besides the installers, the run has `AITutor-app-<tag>-windows`, holding:
+   - `AITutor-app-<version>-<commit>-windows.zip`: the `app-<version>` folder exactly as installed, with `manifest.json` at its root
+   - `release-online.json` and `release-lite.json`, the same zip described for each variant
+   - `release-online.json.sig` and `release-lite.json.sig`, the signatures
+
+   No `.sig` files means the secret was not set; the run shows a warning, and no laptop installs that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
+4. **Upload the zip** by hand to the organisation's AWS download service, where laptops can reach it over HTTPS without a login. Keep the file name. Check that the link downloads the file from a browser that is not signed in.
+5. **Add the release in Supabase, not live.** Add one row per variant at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
+6. **Roll it out.** Raise `rollout_percent` step by step (pilot, then 10, 50 and 100), and watch `launcher.log` on the pilot laptops (`update.staged`, `update.apply_requested`). To stop, pause the release or turn updates off in Supabase.
+
+A test tag (`installer-1.1.0-test1`) makes the same files, signed too when the secret is set. It reaches no laptop until someone adds its row in Supabase.

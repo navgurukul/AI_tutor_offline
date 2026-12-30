@@ -40,7 +40,7 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: 
     provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 11025, sample_rate=22050))
     client = TestClient(create_app(tts_service=TtsService(provider)))
 
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+    with caplog.at_level(logging.DEBUG, logger="uvicorn.error"):
         response = client.post(
             "/api/v1/speech/tts",
             json={"text": "Hello there.", "voice_id": "en-IN-test", "speed": 1.25},
@@ -78,7 +78,12 @@ def test_tts_api_returns_wav_headers_and_private_structured_success_log(caplog: 
     }
     assert payload["synthesis_ms"] >= 0
     assert "Hello there." not in record.getMessage()
+    assert record.levelno == logging.DEBUG  # a success is not a line in the normal log
 
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        assert client.post("/api/v1/speech/tts", json={"text": "Hello there."}).status_code == 200
+    assert not [r for r in caplog.records if '"event":"tts_synthesis"' in r.getMessage()]
 
 def test_tts_api_synthesizes_audio_after_unsupported_command_and_bare_latex_command() -> None:
     provider = FakeTextToSpeech(audio=AudioClip(data=b"\x00\x00" * 20, sample_rate=22050))

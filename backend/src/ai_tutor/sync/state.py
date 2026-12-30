@@ -28,6 +28,7 @@ class SyncState:
     batch_counter: int = 0
     confirmed: set[str] = field(default_factory=set)
     last_source: str = ""
+    tainted: set[str] = field(default_factory=set)  # zips uploaded while a profile was being deleted: to be removed
 
     @classmethod
     def load(cls, directory: Path) -> "SyncState":
@@ -44,6 +45,7 @@ class SyncState:
             state.batch_counter = counter if isinstance(counter, int) and not isinstance(counter, bool) and counter >= 0 else 0
             state.confirmed = {str(i) for i in data.get("confirmed", [])}
             state.last_source = str(data.get("last_source", ""))
+            state.tainted = {str(i) for i in data.get("tainted", [])}
         except (OSError, ValueError, TypeError, AttributeError):
             pass  # no state, or a damaged one: the server's reply to the first batch corrects the counter
         return state
@@ -55,7 +57,7 @@ class SyncState:
             "zip_ids": sorted(self.zip_ids),
             "zip_every_n": self.zip_every_n, "zip_every_n_at": self.zip_every_n_at,
             "last_success": self.last_success, "batch_counter": self.batch_counter,
-            "confirmed": sorted(self.confirmed), "last_source": self.last_source,
+            "confirmed": sorted(self.confirmed), "last_source": self.last_source, "tainted": sorted(self.tainted),
         })
         with temporary.open("w", encoding="utf-8") as file:
             file.write(payload)

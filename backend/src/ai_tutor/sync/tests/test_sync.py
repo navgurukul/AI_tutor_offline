@@ -38,10 +38,12 @@ class Rig:
         self.h.flush()
         return ids
 
-    def cloud_blobs(self) -> bytes:
-        """Everything in the fake cloud: its rows, and the bucket with zips opened."""
+    def cloud_blobs(self, skip: set[str] | frozenset[str] = frozenset()) -> bytes:
+        """Everything in the fake cloud: its rows, and the bucket with zips opened (except `skip`)."""
         parts = [self.fake.rows_blob()]
         for name, data in self.fake.files.items():
+            if name in skip:
+                continue
             parts.append(data)
             if name.endswith(".zip"):
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -569,14 +571,18 @@ def test_deleting_a_profile_removes_it_locally_and_in_the_cloud(tmp_path: Path, 
         with pytest.raises(SyncError):
             worker.sync_once()
         assert r.h.app.state.telemetry.hub.purge.snapshot()[0] is True  # still pending
+        assert old_zips <= set(r.fake.zips)  # offline: no cloud zip was deleted
         r.fake.online = True
         sent = len(r.fake.batches)
         assert worker.sync_once() == "synced"
         assert r.h.app.state.telemetry.hub.purge.snapshot()[0] is False
-        assert not (old_zips & set(r.fake.zips)) and r.fake.zips
+        new_zips = set(r.fake.zips) - old_zips
+        assert len(new_zips) == 1 and old_zips <= set(r.fake.zips)  # a new zip; the previous one stays until it is pruned
+        assert a.encode() not in r.cloud_blobs(skip=old_zips)  # the new zip has not got the profile
+        assert a.encode() in r.cloud_blobs()  # the previous zip still does: documented
         assert "telemetry.db" not in r.fake.files  # the legacy copy, which could hold the profile
         settle(worker)
-        assert a.encode() not in r.cloud_blobs() and b.encode() in r.cloud_blobs()
+        assert a.encode() not in r.cloud_blobs(skip=old_zips) and b.encode() in r.cloud_blobs()
         resent = [
             op for batch in r.fake.batches[sent:] for op in batch["ops"]
             if op["op"] == "upsert" and (op["key"][0] in a_turns or a.encode() in json.dumps(op["row"]).encode())
@@ -587,6 +593,80 @@ def test_deleting_a_profile_removes_it_locally_and_in_the_cloud(tmp_path: Path, 
         assert _local_clean(r, a)
         r.assert_mirrored()
         assert worker.sync_once() == "idle"
+
+
+def test_a_failed_zip_upload_after_a_deletion_deletes_no_cloud_zip_and_is_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with rig(tmp_path, monkeypatch) as r:
+        a = r.h.profile()
+        r.turns(a, 2)
+        worker = r.worker()
+        settle(worker)
+        old_zips = set(r.fake.zips)
+        assert old_zips
+        r.h.client.delete(f"/api/v2/profiles/{a}")
+        assert r.h.app.state.telemetry.hub.flush()
+        r.fake.fail_puts = 1
+        with pytest.raises(SyncError):
+            worker.sync_once()
+        assert set(r.fake.zips) == old_zips  # nothing was deleted, nothing new is up
+        assert r.h.app.state.telemetry.hub.purge.snapshot()[0] is True  # still pending
+        assert worker.sync_once() == "synced"  # retried
+        assert r.h.app.state.telemetry.hub.purge.snapshot()[0] is False
+        assert old_zips < set(r.fake.zips)
+        assert a.encode() not in r.cloud_blobs(skip=old_zips)
+
+
+def test_a_zip_that_goes_up_during_a_deletion_is_removed_and_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with rig(tmp_path, monkeypatch) as r:
+        a, b = r.h.profile(), r.h.profile()
+        r.turns(a, 2)
+        r.turns(b, 1)
+        deleted: list[int] = []
+
+        def during(name: str) -> None:
+            if name.startswith("export-") and not deleted:
+                deleted.append(r.h.client.delete(f"/api/v2/profiles/{a}").status_code)
+                r.h.app.state.telemetry.hub.flush()
+
+        r.fake.on_put = during
+        worker = r.worker()
+        assert worker.sync_once() == "stale"  # the zip that was on its way held the profile: it was taken down
+        assert deleted == [204] and r.fake.zips == []
+        r.fake.on_put = None
+        assert worker.sync_once() == "synced"
+        assert len(r.fake.zips) == 1 and a.encode() not in r.cloud_blobs()
+        assert worker._state.tainted == set()
+
+
+def test_a_zip_that_could_not_be_taken_down_is_removed_at_the_next_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with rig(tmp_path, monkeypatch) as r:
+        a = r.h.profile()
+        r.turns(a, 2)
+
+        def during(name: str) -> None:
+            if name.startswith("export-") and not r.fake.calls_blocked:
+                r.h.client.delete(f"/api/v2/profiles/{a}")
+                r.h.app.state.telemetry.hub.flush()
+                r.fake.calls_blocked = True
+
+        r.fake.calls_blocked = False  # type: ignore[attr-defined]
+        r.fake.on_put = during
+        worker = r.worker()
+        real = Client.delete_files
+
+        def fails_once(self: Client, names: list[str]) -> None:
+            if getattr(fails_once, "armed", True):
+                fails_once.armed = False  # type: ignore[attr-defined]
+                raise SyncError("offline")
+            real(self, names)
+
+        monkeypatch.setattr(Client, "delete_files", fails_once)
+        with pytest.raises(SyncError):
+            worker.sync_once()
+        assert worker._state.tainted and r.fake.zips  # remembered: it is still up
+        r.fake.on_put = None
+        assert worker.sync_once() == "synced"
+        assert a.encode() not in r.cloud_blobs() and worker._state.tainted == set()
 
 
 def test_a_deletion_during_a_batch_never_leaves_old_data_in_the_cloud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

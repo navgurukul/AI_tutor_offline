@@ -125,7 +125,7 @@ async def synthesize(body: TtsRequest, request: Request) -> Response:
     hooks.tts_finished(  # telemetry-hook
         len(body.text), round(result.duration_ms), round(duration_ms), None
     )
-    _logger.info(
+    _logger.debug(
         "%s",
         json.dumps(
             {

@@ -126,14 +126,20 @@ async function authenticate(req: Request, db: SupabaseClient): Promise<string | 
   return data.device_id;
 }
 
+// The N for a laptop: its own row of telemetry_sync_settings, then telemetry_sync_defaults (a laptop
+// without a row, such as one whose row could not be made), then 20.
 async function zipEveryN(db: SupabaseClient, deviceId: string): Promise<number> {
-  const { data } = await db
+  const own = await db
     .from("telemetry_sync_settings")
-    .select("device_id, zip_every_n_turns")
-    .or(`device_id.eq.${deviceId},device_id.is.null`);
-  const own = data?.find((row) => row.device_id === deviceId);
-  const global = data?.find((row) => row.device_id === null);
-  return own?.zip_every_n_turns ?? global?.zip_every_n_turns ?? DEFAULT_ZIP_EVERY_N;
+    .select("zip_every_n_turns")
+    .eq("device_id", deviceId)
+    .maybeSingle<{ zip_every_n_turns: number }>();
+  if (own.data?.zip_every_n_turns) return own.data.zip_every_n_turns;
+  const fallback = await db
+    .from("telemetry_sync_defaults")
+    .select("zip_every_n_turns")
+    .maybeSingle<{ zip_every_n_turns: number }>();
+  return fallback.data?.zip_every_n_turns ?? DEFAULT_ZIP_EVERY_N;
 }
 
 async function listFiles(db: SupabaseClient, deviceId: string) {

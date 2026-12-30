@@ -18,7 +18,7 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
 | `functions/telemetry-sync` | POST with the same token (revoked laptops get 403): returns the laptop's zip interval N, applies the laptop's queued row changes (`sync_batch`) and profile deletions (`sync_purge`) to Postgres, hands out signed upload URLs for its `export-<timestamp>.zip` (not overwritable), and lists, prunes or deletes only its own files in the private `telemetry` bucket. It still answers the old `telemetry.db` upload for apps not yet updated. See [Telemetry sync](#telemetry-sync) |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `telemetry_sync_settings`, the private `telemetry` bucket, the `telemetry_*` row tables (`telemetry_turns`, `telemetry_sessions`, `telemetry_events`, `telemetry_retrieval_hits`, `telemetry_turn_memory_used`, `telemetry_sync_sources`) with their functions, and the `tutor_usage_last_30_days` and `telemetry_turns_by_laptop` views |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `telemetry_sync_settings`, `telemetry_sync_defaults`, the private `telemetry` bucket, the `telemetry_*` row tables (`telemetry_turns`, `telemetry_sessions`, `telemetry_events`, `telemetry_retrieval_hits`, `telemetry_turn_memory_used`, `telemetry_sync_sources`) with their functions, and the `tutor_usage_last_30_days` and `telemetry_turns_by_laptop` views |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -76,21 +76,31 @@ is not (repeated, or delayed on the network) is ignored. A laptop that is turned
 
 **Deleting a profile.** The laptop sends the hash of the profile's id; `telemetry_purge_profiles` deletes, in all
 of that laptop's databases, the rows with that profile and those of its turns and sessions, and every event
-whose payload (valid JSON or not) names the profile, a turn or a session of it. It then removes the laptop's
-zips and any old `telemetry.db` copy there. Rows of other laptops are never touched.
+whose payload (valid JSON or not) names the profile, a turn or a session of it. It also removes any old
+`telemetry.db` copy there. Rows of other laptops are never touched. Then the laptop builds and uploads a zip
+without the profile and the cloud keeps the latest two zips, as after N turns, and its N-turn count starts again.
+No zip is deleted before the new one is up, so a laptop that is offline, or whose upload fails, only keeps the
+deletion pending and tries again. **The zip that was latest before the deletion still holds the deleted
+profile's data until it is pruned**, that is until the next zip after the new one (N more turns), unless you
+remove it yourself from the `telemetry` bucket. A zip that went up while the profile was being deleted is
+removed again at once.
 
 **Zips.** `{device_id}/export-{timestamp}.zip`, the latest two kept. The bucket has no storage policy,
-`telemetry_sync_settings` has row level security on and no policy, and the `service_role` key stays in the
-function: laptops never hold it.
+`telemetry_sync_settings` and `telemetry_sync_defaults` have row level security on and no policy, and the
+`service_role` key stays in the function: laptops never hold it.
 
-A laptop sends a zip every N new turns. The global N is the row of `telemetry_sync_settings`
-with no `device_id` (20 at first); a row with a `device_id` overrides it for that laptop:
+A laptop sends a zip every N new turns. N is the laptop's own row of `telemetry_sync_settings` (`device_id`
+is its primary key). Every laptop has one: existing laptops got theirs when the migration ran, and a new
+laptop gets one, copied from `telemetry_sync_defaults` (the single row that holds the default, 20 at first),
+the moment `tutor-enroll` registers it. A failure making the row never blocks enrollment (a warning is
+logged, and the function then uses the default). The function reads the laptop's row, then the default,
+then 20. Changing a laptop's N changes that laptop only; changing the default changes only laptops enrolled
+after it:
 
 ```sql
-update telemetry_sync_settings set zip_every_n_turns = 10 where device_id is null;          -- everyone
-insert into telemetry_sync_settings (device_id, zip_every_n_turns)
-  values ('<device_id>', 5) on conflict (device_id) where device_id is not null
-  do update set zip_every_n_turns = excluded.zip_every_n_turns;                            -- one laptop
+update telemetry_sync_settings set zip_every_n_turns = 5 where device_id = '<device_id>';   -- one laptop
+update telemetry_sync_defaults set zip_every_n_turns = 10;                                  -- laptops enrolled from now on
+update telemetry_sync_settings set zip_every_n_turns = 10;                                  -- every laptop that exists, if you want that too
 ```
 
 Laptops read N again every half hour and after reconnecting. Nothing is registered by hand:
@@ -100,14 +110,17 @@ is not enrolled yet keeps its data and sends it once it is.
 
 ### Deploying the row sync
 
-In this order (the migration and the function are compatible with older apps; the app needs both):
+In this order (the migrations and the function are compatible with older apps; the app needs them all):
 
-1. `supabase db push` (adds `20261230120000_telemetry_rows.sql`; nothing is dropped or deleted).
+1. `supabase db push` (adds `20261230120000_telemetry_rows.sql` and `20261231120000_telemetry_sync_settings_per_device.sql`;
+   nothing is dropped or deleted except the old global row of `telemetry_sync_settings`, whose value moves to
+   `telemetry_sync_defaults`, and an `id` column if that table has one).
 2. `supabase functions deploy telemetry-sync` (the old `telemetry.db` upload still works for laptops that are not updated).
+   Deploy it after the migrations: it reads `telemetry_sync_defaults`.
 3. Release the app. On its first start a laptop queues the rows it already has (once, the backfill) and sends
    them; `telemetry_sync_sources.backfilled_at` is set when all of a database's rows are here.
 
-Dashboard instead of the CLI: run `migrations/20261230120000_telemetry_rows.sql` in the SQL editor, then paste
+Dashboard instead of the CLI: run the two migrations in the SQL editor, oldest first, then paste
 `functions/telemetry-sync/index.ts` into the function (JWT verification stays off).
 
 Check it with `select laptop_name, count(*) from telemetry_turns_by_laptop group by 1;` and
@@ -158,7 +171,7 @@ The same, without the CLI:
    `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`, then
    `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`, then
    `20261214120000_tutor_prompt_channels.sql`, `20261229120000_telemetry_sync.sql` and
-   `20261230120000_telemetry_rows.sql`).
+   `20261230120000_telemetry_rows.sql` and `20261231120000_telemetry_sync_settings_per_device.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same

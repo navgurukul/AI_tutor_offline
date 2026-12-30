@@ -83,7 +83,7 @@ their call sites); WARNING and above are never lowered. "Kept" = copied to `tele
 | `guardrail.distress_flagged`, `guardrail.withdrawn` | INFO | yes | labels only |
 | `ingestion.job_finished` | INFO / WARNING (failed) | yes | job_id, status, chunks, duration_ms, error_code (no title) |
 | `speech.stt_finished` | INFO | no | audio_ms, decode ms |
-| `speech.tts_finished` | DEBUG (WARNING on error) | no | chars, synthesis ms (the TTS route already logs one INFO line per chunk) |
+| `speech.tts_finished` | DEBUG (WARNING on error) | no | chars, synthesis ms (the TTS route's own `tts_synthesis` line is DEBUG on success and ERROR on failure) |
 | `http.request` | INFO only for status ≥ 400, ≥ `slow_ms`, or a write to profiles/sessions/turns; else DEBUG; quiet routes always DEBUG | no | method, route template, status, duration_ms |
 | `http.unmatched_route` | WARNING, once per (method, path) per 10 min | no | path, suppressed count |
 | `telemetry.started`, `.degraded`, `.disk_low`, `.disk_ok`, `.janitor` | INFO / WARNING | no | the numbers |
@@ -258,7 +258,8 @@ without `/tutor-llm`, or `config/online.json`), the token is the existing enroll
 `AITUTOR_SYNC_TOKEN` (both or neither) override the endpoint and token; an installed app ignores them.
 (Section 14 describes the first version, which uploaded `telemetry.db`; section 15 replaces that upload.)
 
-**Supabase**: the private `telemetry` bucket, `telemetry_sync_settings` (global N = 20, per-laptop override), and the
+**Supabase**: the private `telemetry` bucket, `telemetry_sync_settings` (one row per laptop, `device_id` its primary key,
+copied from the one-row `telemetry_sync_defaults` when the laptop enrolls; migration `20261231120000`), and the
 `telemetry-sync` function. Enrollment is unchanged.
 
 ## 15. Rows in Postgres, per laptop (replaces the `telemetry.db` upload)
@@ -290,9 +291,13 @@ hooks changed.
 * Profile deletion: the purge deletes the local rows (the triggers turn their queued writes into deletes, so nothing of the
   profile is left queued to be sent, and the hub's tombstone still refuses new rows). The worker then calls `sync_purge` with the
   tombstone hashes, which deletes the profile's rows in every database of the laptop and every event whose payload (valid JSON
-  or not) names the profile, a turn or a session of it, then removes the cloud zips and any legacy `telemetry.db`, uploads a
-  clean zip and clears `purge_pending`. A sync running during the deletion stops before its next request (the epoch
-  check), and a batch already on its way is deleted again by the purge, which runs after it.
+  or not) names the profile, a turn or a session of it, then removes any legacy `telemetry.db`, builds and uploads a
+  zip without the profile, prunes to the latest two as after N turns (which resets the N-turn count), and clears
+  `purge_pending`. No cloud zip is deleted before the new one is up (offline, or a failed upload: it stays pending and is
+  retried), so **the previous zip still holds the deleted profile until it is pruned**. A zip that goes up while a profile is
+  being deleted is deleted again (remembered in `sync_state.json` if that fails) and the zip after the deletion replaces it.
+  A sync running during the deletion stops before its next request (the epoch check), and a batch already on its way is
+  deleted again by the purge, which runs after it.
 
 **Cloud.** Typed tables with `device_id` (references `tutor_devices`) and `source_id` in every primary key, `extra jsonb`,
 indexes on `(device_id, timestamp)`, `(device_id, turn_id)` and so on, RLS on with no policy, nothing granted to `anon` or

@@ -16,8 +16,12 @@ is does it touch the network:
 Nothing is sent until the privacy migration and cleanup have succeeded, and never for a profile that
 was deleted: a deletion bumps a counter that a sync already running checks before each request. A
 pending deletion first deletes that profile's rows in the cloud (by the hash of its id, also the
-rows whose events name one of its ids), then every cloud zip and a legacy `telemetry.db` that an
-older app may have uploaded, then uploads a clean zip, and only then clears `purge_pending`.
+rows whose events name one of its ids) and a legacy `telemetry.db` that an older app may have uploaded,
+then builds and uploads a zip without the profile, keeps the latest two zips as after N turns, resets
+the N-turn count, and only then clears `purge_pending`. No cloud zip is deleted before the new one is
+up: offline, or after a failed upload, the deletion just stays pending and is retried. The previous
+zip holds the deleted profile until that pruning. A zip that went up while a profile was being deleted
+is removed again.
 
 A database that is recreated gets a new source id and so new cloud rows; nothing is ever deleted
 in the cloud only because rows are missing here.
@@ -244,13 +248,16 @@ class SyncWorker:
         if not self._telemetry.hub.purges_done():
             return "waiting"  # the local rows are still being deleted
         self._guard(epoch)
+        self._remove_tainted(client)
         tombstones = self._telemetry.hub.purge
         digests = sorted(tombstones.tombstones) if tombstones is not None else []
         source = self._source_id()
         if digests and source:
             self._post(epoch, lambda batch_id: client.sync_purge(source, batch_id, digests))
-        client.prune_zips(0)  # every zip of this laptop, old data and all
         client.delete_files([LEGACY_DATABASE])  # a database file an older app uploaded may hold the profile
+        # A zip without the profile goes up now and the cloud keeps the latest two, as after N turns. The
+        # previous zip still holds the profile until a later zip prunes it; nothing is deleted before the
+        # new one is up, so an offline laptop or a failed upload only waits.
         self._upload_zip(client, epoch, self._turn_ids())
         if tombstones is None or tombstones.clear_pending(epoch):
             self._needs_full = False
@@ -321,6 +328,13 @@ class SyncWorker:
 
     # --- uploads -----------------------------------------------------------------------------
 
+    def _remove_tainted(self, client: Client) -> None:
+        """Zips that went up while a profile was being deleted may hold it: they are removed first."""
+        if self._state.tainted:
+            client.delete_files(sorted(self._state.tainted))
+            self._state.tainted.clear()
+            self._state.save()
+
     def _upload_zip(self, client: Client, epoch: int, ids: set[str]) -> None:
         built = export.build_zip(self._telemetry, "full", parent=self._work_dir())
         try:
@@ -328,6 +342,16 @@ class SyncWorker:
             now = datetime.now(UTC)
             stamp = now.strftime("%Y%m%dT%H%M%S") + f"{now.microsecond // 1000:03d}Z"
             client.upload("export", built, timestamp=stamp)
+            if self._purge_state()[1] != epoch:
+                # A profile was deleted while the zip was on its way: it may hold the profile, so it goes again
+                # (and is remembered, if that fails) and the zip that follows the deletion replaces it.
+                name = f"export-{stamp}.zip"
+                self._state.tainted.add(name)
+                self._state.save()
+                client.delete_files([name])
+                self._state.tainted.discard(name)
+                self._state.save()
+                raise Stale("a profile was deleted while a zip was uploaded")
             self._state.zip_ids = set(ids)
             self._state.save()
             client.prune_zips(KEEP_ZIPS)

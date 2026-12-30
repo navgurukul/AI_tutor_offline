@@ -298,6 +298,11 @@ jobs:
         with:
           name: AITutor-app-${{ github.ref_name }}-windows
           path: update
+      # test-dev: the online installer goes on the release too, for a fresh laptop to download.
+      - uses: actions/download-artifact@v4
+        with:
+          name: AITutor-Setup-${{ github.ref_name }}-online
+          path: update/installer
 
       - name: Attach the app package to the tag's release
         env:
@@ -322,6 +327,7 @@ jobs:
           url="https://github.com/$GH_REPO/releases/download/$TAG/$zip"
           notes="MITRA $version for Windows: the app package an installed MITRA updates itself with (#149). Laptops get it only once its rows are in Supabase (supabase/README.md, \"Adding a release\"), with this address: $url"
           files=("$zip" release-online.json release-lite.json release-online.json.sig release-lite.json.sig)
+          files+=(installer/*.exe)  # test-dev: the online installer, for a fresh laptop
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber  # a re-run of the same tag
           else

@@ -59,6 +59,12 @@
 #ifndef PromptMinVersion
   #define PromptMinVersion ""
 #endif
+; Where the updater asks for new versions (#149): supabase/functions/tutor-release, such as
+; https://<project-ref>.supabase.co/functions/v1/tutor-release, from the repository variable
+; AITUTOR_UPDATE_ENDPOINT. Left empty, this install never updates itself.
+#ifndef UpdateEndpoint
+  #define UpdateEndpoint ""
+#endif
 ; Each version of MITRA has its own folder, app-<version>, beside the runtime-<id> folder (packages
 ; and Ollama) it needs (#149). The shortcuts run start\aitutor_start.py, which opens the version
 ; current.json names. config\layout.ini, which the payload build writes, names the runtime.
@@ -734,9 +740,9 @@ end;
 
 { config\launcher.json tells the launcher this install's name, data folder, which Ollama and
   model folder to use (its own, where the first start downloads the chat model, or, for a lite
-  install, the ones on the first page, whose chat model is never downloaded), and the online
-  model's gateway. Its own Ollama is never named: the launcher finds it in the runtime folder of
-  the version it runs, which an update may change. }
+  install, the ones on the first page, whose chat model is never downloaded), the online
+  model's gateway, and where the updater asks for new versions. Its own Ollama is never named:
+  the launcher finds it in the runtime folder of the version it runs, which an update may change. }
 procedure WriteLauncherConfig(App: String);
 var
   OllamaExeLine, OllamaModels, ChatModel: String;
@@ -759,7 +765,8 @@ begin
 #if PromptMinVersion != ""
     '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
 #endif
-    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
+    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + ',' + #13#10 +
+    '  "update_endpoint": ' + JsonString('{#UpdateEndpoint}') + #13#10 + '}' + #13#10, False);
 end;
 
 { What the shortcuts run: the starter, which opens the version current.json names. }

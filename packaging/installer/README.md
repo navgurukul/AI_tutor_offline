@@ -28,7 +28,7 @@ git tag installer-0.2.0-test1
 git push origin installer-0.2.0-test1
 ```
 
-The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac installers too (see `packaging/macos/README.md`). For Windows it does the following:
+The **Installers** workflow (`.github/workflows/installers.yml`) builds one platform per tag. A tag without `Mac` builds the Windows installers. A tag with `Mac` or `Mac_Intel` builds a Mac installer instead (see `packaging/macos/README.md`). For Windows it does the following:
 
 1. Tests the model downloader on Windows.
 2. Builds the payload once on a Windows runner.
@@ -36,7 +36,7 @@ The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac 
 4. Uploads each as its own artifact: `AITutor-Setup-<tag>-online` and `AITutor-Setup-<tag>-lite`, each holding one `.exe`.
 5. Uploads the app package an update downloads, signed when the secret is set, as `AITutor-app-<tag>-windows`, and attaches a signed one to the tag's GitHub release, where laptops download it (see "Publishing an update").
 
-A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
+A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab and choose the platform there.
 
 To download an installer, open the run's page, choose **Summary** in the left sidebar, and click the variant you need under **Artifacts**.
 

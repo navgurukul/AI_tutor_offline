@@ -1,4 +1,4 @@
-# Builds the test installers for every platform, from one tag, as one run's artifacts:
+# Builds the installers of one platform per tag, as the run's artifacts:
 #   windows      AITutor-Setup-<version>-<commit>.exe (online) and -lite.exe, from one payload.
 #                Each installs without admin rights. Only the Inno Setup compile needs Windows.
 #                Also the app package an update downloads (#149): AITutor-app-<version>-<commit>-
@@ -9,13 +9,16 @@
 #   macos        AITutor-Setup-<version>-<commit>-macos.pkg, Apple silicon, on an Apple-silicon runner
 #   macos-intel  AITutor-Setup-<version>-<commit>-macos-intel.pkg, on an Intel runner
 # None carries models: the AI Tutor downloads them the first time it starts. Each installer is
-# its own artifact, so a tester downloads only the one they need, and one platform's build
-# failing still leaves the others'.
+# its own artifact, so a tester downloads only the one they need.
 #
-# Start it by pushing a tag such as installer-0.1.0-test1, which works from any branch, or from
-# the Actions tab once this file is on the default branch.
+# Start it by pushing a tag, from any branch. The tag says which platform:
+#   installer-0.1.0-test1            windows (any installer- tag without "Mac")
+#   installer-0.1.0-test1-Mac        macos (a tag with "Mac")
+#   installer-0.1.0-test1-Mac_Intel  macos-intel (a tag with "Mac_Intel")
+# Or start it from the Actions tab, once this file is on the default branch, and pick the platform.
 #
-# A release tag (installer-<major>.<minor>.<patch>, nothing after it, on a commit on main) also
+# A release tag (installer-<major>.<minor>.<patch>, with nothing after it or only -Mac or
+# -Mac_Intel, on a commit on main) also
 # stores the commit's online prompt as a prod version, not live (#79, supabase/README.md "Online
 # prompt"): the gateway copies the dev version with the same text, and refuses a text nobody
 # published to dev. Test tags and other branches skip it. PROMPT_PUBLISH_SECRET is a repository
@@ -27,6 +30,12 @@ name: Installers
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Which installers to build"
+        type: choice
+        options: [windows, macos, macos-intel]
+        default: windows
   push:
     tags: ["installer-*"]
 
@@ -34,12 +43,15 @@ permissions:
   contents: read
 
 jobs:
-  # A release, or a test build? Uses no secret, so it decides before any secret is handed out.
+  # A release, or a test build? And which platform? Uses no secret, so it decides before any
+  # secret is handed out.
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       is_release: ${{ steps.decide.outputs.is_release }}
+      platform: ${{ steps.decide.outputs.platform }}
+      mac_matrix: ${{ steps.decide.outputs.mac_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,9 +60,32 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
+          CHOSEN: ${{ inputs.platform }}
         run: |
+          # A tag with Mac_Intel builds the Intel Mac installer, one with Mac the Apple-silicon
+          # one, any other the Windows installers and the app package. "Mac" is case-sensitive.
+          if [[ "$REF_TYPE" == tag ]]; then
+            case "$TAG" in
+              *Mac_Intel*) platform=macos-intel ;;
+              *Mac*) platform=macos ;;
+              *) platform=windows ;;
+            esac
+          else
+            platform=${CHOSEN:-windows}
+          fi
+          case "$platform" in
+            # x86_64, so --check runs the Intel payload as a tester's Mac will
+            macos-intel) mac='{"target":"macos-intel","runner":"macos-15-intel"}' ;;
+            # Apple silicon (macos-14 is no longer offered); the payload still targets macOS 14.
+            # Also what a Windows build names: its Mac job is skipped.
+            *) mac='{"target":"macos","runner":"macos-15"}' ;;
+          esac
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "mac_matrix=[$mac]" >> "$GITHUB_OUTPUT"
+          echo "Builds the $platform installers."
+
           git fetch --quiet origin main
-          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+(-Mac|-Mac_Intel)?$ ]] \
               && git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "Release $TAG: its online prompt is stored as prod."
@@ -103,6 +138,7 @@ jobs:
     needs: [release, prompt-prod]
     if: >-
       always() && needs.release.result == 'success'
+      && needs.release.outputs.platform == 'windows'
       && (needs.prompt-prod.result == 'success'
           || (needs.prompt-prod.result == 'skipped' && needs.release.outputs.is_release != 'true'))
     runs-on: windows-latest
@@ -337,16 +373,12 @@ jobs:
     needs: [release, prompt-prod]
     if: >-
       always() && needs.release.result == 'success'
+      && needs.release.outputs.platform != 'windows'
       && (needs.prompt-prod.result == 'success'
           || (needs.prompt-prod.result == 'skipped' && needs.release.outputs.is_release != 'true'))
     strategy:
-      fail-fast: false  # one Mac's build failing still leaves the other's installer
       matrix:
-        include:
-          - target: macos
-            runner: macos-15  # Apple silicon (macos-14 is no longer offered); the payload still targets macOS 14
-          - target: macos-intel
-            runner: macos-15-intel  # x86_64, so --check runs the Intel payload as a tester's Mac will
+        include: ${{ fromJSON(needs.release.outputs.mac_matrix) }}  # the one Mac the tag names
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:

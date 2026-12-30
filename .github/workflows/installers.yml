@@ -40,6 +40,8 @@ jobs:
   #   installer-X.Y.Z-devN on a dev commit    dev: dev rows; installers ask for dev
   #   anything else                           none: no rows; installers ask for dev
   # vars.AITUTOR_DEV_BRANCH names another branch as dev, to try the dev track; unset, dev.
+  # vars.AITUTOR_PROD_BRANCH names a branch whose installer-X.Y.Z tags try the prod track: prod
+  # rows and prod installers, but not a release (no prod prompt, a pre-release). Unset, none.
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -55,15 +57,24 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
           DEV_BRANCH: ${{ vars.AITUTOR_DEV_BRANCH || 'dev' }}
+          PROD_BRANCH: ${{ vars.AITUTOR_PROD_BRANCH }}
         run: |
           git fetch --quiet origin main
           git fetch --quiet origin "refs/heads/$DEV_BRANCH:refs/remotes/origin/$DEV_BRANCH" || true
+          if [[ -n "$PROD_BRANCH" ]]; then
+            git fetch --quiet origin "refs/heads/$PROD_BRANCH:refs/remotes/origin/$PROD_BRANCH" || true
+          fi
           in_branch() { git rev-parse --verify --quiet "origin/$1" > /dev/null \
                           && git merge-base --is-ancestor "$GITHUB_SHA" "origin/$1"; }
           if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ ]] && in_branch main; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "track=prod" >> "$GITHUB_OUTPUT"
             echo "Release $TAG: its online prompt is stored as prod; its update goes to prod."
+          elif [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+$ && -n "$PROD_BRANCH" \
+                  && "$PROD_BRANCH" != main ]] && in_branch "$PROD_BRANCH"; then
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "track=prod" >> "$GITHUB_OUTPUT"
+            echo "Prod track test $TAG (on $PROD_BRANCH): prod rows and installers, no prod prompt."
           elif [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]*$ ]] && in_branch "$DEV_BRANCH"; then
             echo "is_release=false" >> "$GITHUB_OUTPUT"
             echo "track=dev" >> "$GITHUB_OUTPUT"

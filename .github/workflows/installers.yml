@@ -1,6 +1,10 @@
 # Builds the test installers for every platform, from one tag, as one run's artifacts:
 #   windows      AITutor-Setup-<version>-<commit>.exe (online) and -lite.exe, from one payload.
 #                Each installs without admin rights. Only the Inno Setup compile needs Windows.
+#                Also the app package an update downloads (#149): AITutor-app-<version>-<commit>-
+#                windows.zip, release-online.json and release-lite.json, and their .sig files when
+#                the AITUTOR_RELEASE_SIGNING_KEY secret is set (packaging/installer/README.md,
+#                "Publishing an update"). Nothing is published: a person uploads the zip.
 #   macos        AITutor-Setup-<version>-<commit>-macos.pkg, Apple silicon, on an Apple-silicon runner
 #   macos-intel  AITutor-Setup-<version>-<commit>-macos-intel.pkg, on an Intel runner
 # None carries models: the AI Tutor downloads them the first time it starts. Each installer is
@@ -136,9 +140,13 @@ jobs:
           path: build/cache/downloads
           key: payload-downloads-${{ hashFiles('packaging/pins/*.json') }}
 
+      # The public key goes into app-<version>\config\release_key.json; without it the build
+      # refuses every update. The app package goes to build/release, outside the payload.
       - name: Build the payload
         env:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
+          AITUTOR_MIN_SUPPORTED_VERSION: ${{ vars.AITUTOR_MIN_SUPPORTED_VERSION }}
         run: python backend/tools/payload/build_payload.py --out build/payload
 
       # Saved before the compile, so a failing compile keeps the 1.5 GB of downloads.
@@ -147,6 +155,18 @@ jobs:
         with:
           path: build/cache/downloads
           key: ${{ steps.payload-cache.outputs.cache-primary-key }}
+
+      # Signs each release.json with the private key; without the secret it warns and signs
+      # nothing, and no laptop will install that package. Fails when the secret is not the
+      # public key's pair. After the cache save, so a failed signature keeps the downloads.
+      - name: Sign the app package
+        env:
+          AITUTOR_RELEASE_SIGNING_KEY: ${{ secrets.AITUTOR_RELEASE_SIGNING_KEY }}
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
+        run: >-
+          uv run --project backend --frozen --with cryptography python
+          backend/tools/payload/release_key.py sign
+          build/release/release-online.json build/release/release-lite.json
 
       - name: Install Inno Setup (pinned)
         shell: pwsh
@@ -171,6 +191,7 @@ jobs:
         # Ollama only.
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          AITUTOR_UPDATE_ENDPOINT: ${{ vars.AITUTOR_UPDATE_ENDPOINT }}  # tutor-release; unset, no updates
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
           # The version and runtime folders the payload holds (#149): current.json names them.
@@ -183,7 +204,7 @@ jobs:
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant",
-              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
+              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY", "/DUpdateEndpoint=$env:AITUTOR_UPDATE_ENDPOINT")
             if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
@@ -209,6 +230,15 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      # The update's files, for a person to upload (the zip) and paste into Supabase (the rest).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-app-${{ github.ref_name }}-windows
+          path: build/release/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0  # the zip is already compressed
+
       # What a laptop gets (#149), after the upload so a failure still leaves the installers to
       # look at: a fake flat 1.0.0 first, then the online installer twice (install, upgrade), each
       # followed by --check through the starter and through the stub old pins run. The dead proxy
@@ -217,6 +247,7 @@ jobs:
         shell: pwsh
         env:
           HTTPS_PROXY: http://127.0.0.1:9
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
         run: |
           $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
           $data = "$env:LOCALAPPDATA\AITutor-Test"
@@ -240,6 +271,12 @@ jobs:
           if ((Test-Path "$app\web") -or (Test-Path "$app\python\Lib\site-packages\ai_tutor")) { throw "1.0.0's flat layout is still there" }
           if (-not (Select-String -Quiet "aitutor_start" "$app\launcher\aitutor_launcher.py")) { throw "launcher\aitutor_launcher.py is not the stub" }
           if ((Get-Content "$data\data\tutor.db") -ne "kept") { throw "the data folder was not kept" }
+          # What the updater reads (#149): the endpoint in launcher.json, the key in the version's config.
+          $settings = Get-Content "$app\config\launcher.json" -Raw | ConvertFrom-Json
+          if (-not ($settings.PSObject.Properties.Name -contains "update_endpoint")) { throw "launcher.json has no update_endpoint" }
+          $current = (Get-Content "$app\current.json" -Raw | ConvertFrom-Json).current
+          $key = "$app\$($current.app)\config\release_key.json"
+          if ([bool]$env:AITUTOR_RELEASE_PUBLIC_KEY -ne (Test-Path $key)) { throw "release_key.json does not match AITUTOR_RELEASE_PUBLIC_KEY" }
 
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or

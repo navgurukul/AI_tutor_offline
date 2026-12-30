@@ -18,6 +18,7 @@ from dataclasses import replace
 from threading import Lock
 
 from ai_tutor.common.ids import new_id
+from ai_tutor.telemetry import hooks
 from ai_tutor.tutor.records import (
     DEFAULT_LANGUAGE,
     TITLE_MAX_CHARS,
@@ -64,6 +65,9 @@ class SessionService:
             updated_at=created,
         )
         self._store.add_session(session)
+        hooks.session_created(  # telemetry-hook
+            session.session_id, profile_id, session.class_level, subject, language
+        )
         return session
 
     def get(self, profile_id: str, session_id: str) -> Session:
@@ -112,6 +116,7 @@ class SessionService:
     def delete(self, profile_id: str, session_id: str) -> None:
         self._store.delete_session(profile_id, session_id)
         self._forget(session_id)
+        hooks.session_deleted(session_id, profile_id)  # telemetry-hook
 
     def clear(self, profile_id: str) -> int:
         """Deletes all the profile's sessions. Returns how many there were.

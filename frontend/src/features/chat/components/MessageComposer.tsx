@@ -54,7 +54,11 @@ export function MessageComposer({
   const [isLeavingTyping, setIsLeavingTyping] = useState(false);
   const [isDockEntering, setIsDockEntering] = useState(false);
   const backTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  useEffect(() => () => backTimers.current.forEach(clearTimeout), []);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => {
+    backTimers.current.forEach(clearTimeout);
+    clearTimeout(leaveTimer.current);
+  }, []);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -87,6 +91,12 @@ export function MessageComposer({
   useEffect(() => {
     if (!stepBack) setRaised(hovering.current);
   }, [stepBack]);
+  useEffect(() => {
+    if (!isEmpty && !isTypingMode && !isExitingDock) return;
+    hovering.current = false;
+    clearTimeout(raiseTimer.current);
+    setRaised(false);
+  }, [isEmpty, isTypingMode, isExitingDock]);
   useEffect(() => () => clearTimeout(raiseTimer.current), []);
   // The now reading bubble sits in the dock but doesn't raise it: raising slides the bubble up by
   // the sink, out from under a pointer that is reaching for its stop button (#132).
@@ -171,28 +181,46 @@ export function MessageComposer({
     wasListening.current = listening;
   }, [listening, isEmpty]);
 
+  const cancelBackToDock = () => {
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = undefined;
+    setIsLeavingTyping(false);
+  };
+
   const editDraft = (val: string) => {
     setDraft(val);
     draftRef.current = val;
     draftBeforeMic.current = val.trim();
-    // A spoken question cleared to nothing: back to the mascot and its mic, as before speaking.
-    if (!val.trim() && isVoiceTranscript.current && !listening) backToDock();
+    if (val.trim()) {
+      cancelBackToDock();
+      return;
+    }
+    // A spoken question cleared to nothing: back to the mascot and its mic unless the box still
+    // has focus so the student can type a new question right away.
+    if (isVoiceTranscript.current && !listening && document.activeElement !== fieldRef.current) {
+      backToDock();
+    }
+  };
+
+  const handleComposerBlur = (e: React.FocusEvent<HTMLElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    if (!draftRef.current.trim() && isVoiceTranscript.current && !listening) backToDock();
   };
 
   const backToDock = () => {
+    cancelBackToDock();
     setIsLeavingTyping(true);
-    backTimers.current.push(
-      setTimeout(() => {
-        setIsLeavingTyping(false);
-        // The student started typing again while the box faded: it stays.
-        if (draftRef.current.trim()) return;
-        isVoiceTranscript.current = false;
-        setIsTypingMode(false);
-        setTyping(false);
-        setIsDockEntering(true);
-        backTimers.current.push(setTimeout(() => setIsDockEntering(false), DOCK_RISE_MS));
-      }, LEAVE_TYPING_MS),
-    );
+    leaveTimer.current = setTimeout(() => {
+      leaveTimer.current = undefined;
+      setIsLeavingTyping(false);
+      // The student started typing again while the box faded: it stays.
+      if (draftRef.current.trim()) return;
+      isVoiceTranscript.current = false;
+      setIsTypingMode(false);
+      setTyping(false);
+      setIsDockEntering(true);
+      backTimers.current.push(setTimeout(() => setIsDockEntering(false), DOCK_RISE_MS));
+    }, LEAVE_TYPING_MS);
   };
 
   const canSend = !busy && !listening && draft.trim() !== '';
@@ -227,6 +255,7 @@ export function MessageComposer({
     e?.stopPropagation();
     e?.preventDefault();
     if (micBusy || transcriber.status !== 'idle') return;
+    cancelBackToDock();
     onMicStart?.();
 
     // Immediately stop/cancel any active or pending TTS speech so mic doesn't pick up speaker output
@@ -375,6 +404,8 @@ export function MessageComposer({
           {typing && (
             <form
               className={[styles.review, isLeavingTyping && styles.typingLeaving].filter(Boolean).join(' ')}
+              onFocus={cancelBackToDock}
+              onBlur={handleComposerBlur}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (canSend) handleSend();
@@ -467,7 +498,7 @@ export function MessageComposer({
           ]
             .filter(Boolean)
             .join(' ')}
-          {...(stepBack ? raiseHandlers : {})}
+          {...raiseHandlers}
         >
           <div
             ref={mascotRef}
@@ -558,7 +589,7 @@ export function MessageComposer({
         .join(' ')}
     >
       <div className={styles.voice}>
-        <div className={styles.typeBox}>
+        <div className={styles.typeBox} onFocus={cancelBackToDock} onBlur={handleComposerBlur}>
           <div className={styles.perchMascot}>
             <Mascot
               tone="purple"

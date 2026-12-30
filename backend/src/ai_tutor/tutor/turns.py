@@ -106,6 +106,7 @@ from ai_tutor.tutor.prompts import (
 from ai_tutor.tutor.records import InputMode, PastTurn, Session, not_from_books, now
 from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
+from ai_tutor.telemetry import hooks
 
 logger = logging.getLogger(__name__)
 
@@ -584,6 +585,7 @@ class TurnService:
         before anything has streamed.
         """
         received = time.perf_counter()
+        hooks.turn_begin(profile_id)  # telemetry-hook
         logs.profile_id.set(profile_id)
         logs.session_id.set(session_id)
         try:
@@ -650,6 +652,7 @@ class TurnService:
                     self._sessions.delete(profile_id, session.session_id)
             raise
         accept_ms = _ms_since(received, time.perf_counter())
+        hooks.turn_accepted(turn_id, session, seq)  # telemetry-hook
         log_event(
             logger,
             "turn.stage",
@@ -859,15 +862,20 @@ class TurnService:
                     if practice_target is not None
                     else f"{topic.question} {turn.question}" if topic else turn.question
                 )
-                kept = (
-                    self._kept_pages(turn, topic, practice_target, simplify_target)
+                # The turn whose pages this one reuses, unsearched: what it cites follows that
+                # turn's (_keeps_citation).
+                kept_from = (
+                    self._kept_from(turn, topic, practice_target, simplify_target)
                     if (
                         turn.keep_pages
                         or turn.practice_turn_id is not None
                         or turn.simplify_turn_id is not None
                     )
-                    else ()
+                    else None
                 )
+                kept = kept_from.sources if kept_from is not None else ()
+                if not kept:
+                    kept_from = None  # searched after all: its pages are its own
                 if kept:
                     # The app's buttons ("an example from kabaddi") and practice answers are
                     # about the answer before: searched, a hobby's word pulls in another chapter.
@@ -890,6 +898,7 @@ class TurnService:
                     # words can pull the search off the pages, but it is about the answer before,
                     # so it keeps to the pages that answer was written from.
                     found = RetrievalResult(topic.sources, found.retrieval_ms)
+                    kept_from = topic
                     log_event(logger, "turn.follow_up_kept_pages", passages=len(topic.sources))
                 answered = time.perf_counter()
                 sent = self._passages(
@@ -912,6 +921,7 @@ class TurnService:
                 )
                 past.concept_id = concept.concept_id if concept else None
                 meter.retrieved(found, len(sent), len(excerpts), asked=asked, answered=answered)
+                hooks.turn_retrieved(turn.turn_id, found.passages)  # telemetry-hook
                 yield SourcesFound(
                     tuple(sent), len(excerpts), found.retrieval_ms, follow_up=topic is not None
                 )
@@ -1391,7 +1401,14 @@ class TurnService:
                     # student sees only the pages it says it used.
                     used, sent = online, list(online.passages)
                     meter.answered_with(online)
-                    cited = None if marker.found else _cited(practice.block, sent)
+                    # It names no page it was sent (no block, as DeepSeek often leaves it out):
+                    # it used none. Citing every page it read put "Class 10 English p. 9" under
+                    # "What do you mean by inertia?" (#139).
+                    named = _cited(practice.block, sent)
+                    cited = (
+                        None if marker.found
+                        else _keeps_citation(() if named is None else named, kept_from, sent)
+                    )
                 meter.finished(completed)
                 timings = meter.timings()
                 answer = "".join(parts)
@@ -1419,6 +1436,9 @@ class TurnService:
             finally:
                 # No await in here: it also runs when the student stops the answer.
                 self._last_ended = time.perf_counter()
+                hooks.turn_finished(  # telemetry-hook
+                    turn.turn_id, past.question, "".join(parts), request
+                )
                 for name, elapsed in filter_time.copy().items():
                     first = filter_first_output.get(name)
                     log_event(
@@ -1616,6 +1636,11 @@ class TurnService:
             temperature=policy.generation.temperature,
             max_tokens=policy.generation.max_tokens,
         )
+        hooks.prompt_built(  # telemetry-hook
+            past.turn_id, policy is self._policy.online, [p.chunk_id for p in passages],
+            [t.turn_id for t in exchanges], len(history),
+            bool(limit) and any(len(t.answer or "") > limit for t in exchanges[:-1]),
+        )
         return _Prompt(request, templates.name, tuple(passages), len(excerpts), len(exchanges))
 
     def _practice_target(self, turn: AcceptedTurn) -> PastTurn | None:
@@ -1642,25 +1667,25 @@ class TurnService:
             return None
         return target if target.seq < turn.seq else None
 
-    def _kept_pages(
+    def _kept_from(
         self,
         turn: AcceptedTurn,
         topic: PastTurn | None,
         practice_target: PastTurn | None = None,
         simplify_target: PastTurn | None = None,
-    ) -> tuple[Passage, ...]:
-        """The pages of the question this turn follows: the answer Make It Simpler was tapped
-        on, the answered practice turn's, its topic's, or else the last answer shown."""
+    ) -> PastTurn | None:
+        """The turn whose pages this one keeps: the answer Make It Simpler was tapped on, the
+        answered practice turn, its topic, or else the last answer shown."""
         if simplify_target is not None:
-            return simplify_target.sources
+            return simplify_target
         if turn.practice_answer and turn.practice_turn_id:
-            return practice_target.sources if practice_target is not None else ()
+            return practice_target
         if practice_target is not None and practice_target.sources:
-            return practice_target.sources
+            return practice_target
         if topic is not None and topic.sources:
-            return topic.sources
+            return topic
         shown = self._shown_before(turn)
-        return shown[-1].sources if shown else ()
+        return shown[-1] if shown else None
 
     def _shown_before(self, turn: AcceptedTurn) -> list[PastTurn]:
         """The turns before this one that the chat shows, oldest first, from the last
@@ -1887,6 +1912,9 @@ class _TurnMeter:
     ) -> None:
         self._prompt_chars = _chars(messages)
         self._prompt_sent = time.perf_counter()
+        hooks.prompt_timing(  # telemetry-hook
+            self._turn.turn_id, _ms_since(building, self._prompt_sent)
+        )
         log_event(
             logger,
             "turn.prompt",
@@ -2185,6 +2213,25 @@ def _cited(block: AppBlock | None, pages: Sequence[Passage]) -> tuple[str, ...] 
     if block.excerpts_used and not named:
         return None
     return tuple(pages[n - 1].chunk_id for n in named)
+
+
+def _keeps_citation(
+    cited: tuple[str, ...] | None, kept_from: PastTurn | None, sent: Sequence[Passage]
+) -> tuple[str, ...] | None:
+    """What a turn that reused an earlier turn's pages cites (Make It Simpler, an example, a
+    practice answer). Rewording an answer, DeepSeek often names no page ([]) or leaves its block
+    out (None, as on most follow-ups), yet the reply comes from the same pages as the answer it
+    rewords: it cites what that answer cited (#139). So a simpler version of a textbook answer
+    keeps its book line, and one of an answer not from the textbook says so too, instead of
+    citing every page it was sent ("What do you mean by inertia?", then Make It Simpler, cited
+    an English page). Pages DeepSeek names itself are kept."""
+    if cited or kept_from is None:
+        return cited
+    if kept_from.cited is None or kept_from.cited == ():
+        return kept_from.cited  # every page it read, or none
+    sent_ids = {page.chunk_id for page in sent}
+    inherited = tuple(chunk for chunk in kept_from.cited if chunk in sent_ids)
+    return inherited or None
 
 
 def _nothing_to_follow(question: str, topic: PastTurn | None) -> bool:

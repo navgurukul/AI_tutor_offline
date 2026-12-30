@@ -46,6 +46,8 @@ from ai_tutor.common.providers import ProviderContext, read_settings
 from ai_tutor.common.registry import load_factory
 from ai_tutor.common.types import ComponentHealth
 from ai_tutor.llm.ports import ChatEvent, ChatModel, ChatRequest, Completed
+from ai_tutor.telemetry import hooks
+from ai_tutor.telemetry.constants import NOT_SET_UP_HINT
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,7 @@ class HybridChatModel:
         # The app's Online/Offline switch: off, the local model answers every question and the
         # online one is never asked.
         self._online_enabled = True
+        hooks.hybrid_owns_failures(primary)  # telemetry-hook
 
     @property
     def online_enabled(self) -> bool:
@@ -160,7 +163,10 @@ class HybridChatModel:
         """The online model reads `request.online` when there is one, the local model always
         `request` itself, so neither waits for the other's prompt to be built."""
         local_request = replace(request, online=None)
-        if self._primary_due() and (await self._primary.health()).status != "unavailable":
+        due = self._primary_due()
+        primary_health = await self._primary.health() if due else None
+        if due and primary_health is not None and primary_health.status != "unavailable":
+            hooks.llm_attempt(self._primary.id)  # telemetry-hook
             online = request.online is not None
             primary = self._primary.stream(request.online or local_request)
             first: ChatEvent | None = None
@@ -174,6 +180,7 @@ class HybridChatModel:
                 raise
             except (TutorError, TimeoutError, StopAsyncIteration) as error:
                 await primary.aclose()
+                hooks.llm_online_failed(error)  # telemetry-hook
                 self._primary_failed(_reason(error), self._pause(error), before_first_word=True)
             except BaseException:
                 await primary.aclose()
@@ -184,11 +191,13 @@ class HybridChatModel:
                     # student to read, so the local model answers
                     # rather than a blank answer being shown.
                     await primary.aclose()
+                    hooks.llm_online_failed(StopAsyncIteration())  # telemetry-hook
                     self._primary_failed(
                         "EMPTY_ANSWER", self._settings.cooldown_s, before_first_word=True
                     )
                     first = None
             if first is not None:
+                hooks.llm_first_word(online=True)  # telemetry-hook
                 self._primary_answered()
                 async with aclosing(primary):
                     try:
@@ -205,11 +214,17 @@ class HybridChatModel:
                     except ContentRefused:
                         raise
                     except TutorError as error:
+                        hooks.llm_online_failed(error)  # telemetry-hook
                         self._primary_failed(
                             _reason(error), self._pause(error), before_first_word=False
                         )
                         raise
                 return
+        if not due:  # telemetry-hook
+            hooks.llm_skipped("switch_off" if not self._online_enabled else "paused")
+        elif primary_health is not None and primary_health.status == "unavailable":
+            hooks.llm_skipped("not_configured" if primary_health.hint == NOT_SET_UP_HINT else "not_ready")
+        hooks.llm_local_attempt(self._fallback.id)  # telemetry-hook
         async with aclosing(self._fallback.stream(local_request)) as fallback:
             async for event in fallback:
                 yield _answered_by(event, self._fallback.id)

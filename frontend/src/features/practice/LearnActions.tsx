@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Chip } from '../../shared/components/Chip';
+import { formatLatexToUnicode } from '../../shared/utils/formatLatexToUnicode';
 import {
   ANOTHER_WAY_QUESTION,
   MORE_QUESTION,
@@ -53,7 +54,7 @@ export default function LearnActions({
         <div className={styles.compare} role="group" aria-label="Did you have it?">
           {reply && (
             <p className={`text-sm ${styles.yours}`}>
-              <span className={styles.yoursLabel}>Your answer was:</span> {reply}
+              <span className={styles.yoursLabel}>Your answer was:</span> {formatLatexToUnicode(reply)}
             </p>
           )}
           <span className="text-sm weight-bold">

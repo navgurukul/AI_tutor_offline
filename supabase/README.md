@@ -373,8 +373,10 @@ If that returns a row, run `supabase migration repair --status reverted 20261222
 
 ### Adding a release (not live)
 
-After the tag build, and after the zip is uploaded (`packaging/installer/README.md`), add one row
-per variant from that build's `release-online.json`, `release-online.json.sig` and the zip's URL.
+After the tag build has attached the update to the tag's GitHub release
+(`packaging/installer/README.md`, "Each release"), add one row per variant from that release's
+`release-online.json`, `release-online.json.sig` and the zip's address, which the run's summary
+prints.
 Paste each file's whole text between the `$json$` and `$sig$` markers. The table refuses a row
 whose columns differ from what `release_json` says.
 
@@ -382,7 +384,7 @@ whose columns differ from what `release_json` says.
 with r(j, sig, url) as (values (
   $json$<the text of release-online.json>$json$,
   $sig$<the text of release-online.json.sig>$sig$,
-  'https://<download host>/AITutor-app-1.1.0-<commit>-windows.zip'))
+  'https://github.com/navgurukul/AI_tutor_offline/releases/download/installer-1.1.0/AITutor-app-1.1.0-<commit>-windows.zip'))
 insert into tutor_app_releases (release_json, signature, url, version, platform, variant,
                                 runtime_id, min_supported_version, rollout_percent, notes)
 select j, trim(sig), url, j::jsonb ->> 'version', j::jsonb ->> 'platform', j::jsonb ->> 'variant',

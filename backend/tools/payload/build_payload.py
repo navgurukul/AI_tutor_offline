@@ -27,7 +27,8 @@ the AI Tutor starts (launcher\\aitutor_models.py), from the list this build writ
       site-packages\\ the backend itself (ai_tutor)
       web\\           the built UI, served by tutor-api (on the first start, by the launcher)
       profiles\\      reference-8gb.toml
-      launcher\\      aitutor_launcher.py, aitutor_models.py, aitutor_setup.py and the icon
+      launcher\\      aitutor_launcher.py, aitutor_models.py, aitutor_setup.py, aitutor_update.py
+                     (the updater) and the icon
       config\\        app.json (its version and runtime id), build.json (what went in),
                      expected-files.json (for --check), models.json (what the laptop downloads),
                      manifest.json (every file's SHA-256) and release_key.json (the public key
@@ -123,6 +124,7 @@ EXPECTED_FILES = (
     "launcher/aitutor_launcher.py",  # for pins made before #149
     "current.json",
     "{runtime}/site-packages/sqlite_vec/vec0.dll",
+    "{app}/launcher/aitutor_update.py",
     *("{app}/" + relative for relative in COMMON_EXPECTED_FILES),
 )
 MACOS_EXPECTED_FILES = (

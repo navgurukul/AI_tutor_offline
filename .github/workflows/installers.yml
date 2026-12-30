@@ -1,6 +1,11 @@
 # Builds the test installers for every platform, from one tag, as one run's artifacts:
 #   windows      AITutor-Setup-<version>-<commit>.exe (online) and -lite.exe, from one payload.
 #                Each installs without admin rights. Only the Inno Setup compile needs Windows.
+#                Also the app package an update downloads (#149): AITutor-app-<version>-<commit>-
+#                windows.zip, release-online.json and release-lite.json, and their .sig files when
+#                the AITUTOR_RELEASE_SIGNING_KEY secret is set (packaging/installer/README.md,
+#                "Publishing an update"). A signed package from a tag is also attached to the
+#                tag's GitHub release (publish-update), where laptops download the zip.
 #   macos        AITutor-Setup-<version>-<commit>-macos.pkg, Apple silicon, on an Apple-silicon runner
 #   macos-intel  AITutor-Setup-<version>-<commit>-macos-intel.pkg, on an Intel runner
 # None carries models: the AI Tutor downloads them the first time it starts. Each installer is
@@ -136,9 +141,13 @@ jobs:
           path: build/cache/downloads
           key: payload-downloads-${{ hashFiles('packaging/pins/*.json') }}
 
+      # The public key goes into app-<version>\config\release_key.json; without it the build
+      # refuses every update. The app package goes to build/release, outside the payload.
       - name: Build the payload
         env:
           GH_TOKEN: ${{ github.token }}  # gh downloads the textbook library, a release file
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
+          AITUTOR_MIN_SUPPORTED_VERSION: ${{ vars.AITUTOR_MIN_SUPPORTED_VERSION }}
         run: python backend/tools/payload/build_payload.py --out build/payload
 
       # Saved before the compile, so a failing compile keeps the 1.5 GB of downloads.
@@ -147,6 +156,18 @@ jobs:
         with:
           path: build/cache/downloads
           key: ${{ steps.payload-cache.outputs.cache-primary-key }}
+
+      # Signs each release.json with the private key; without the secret it warns and signs
+      # nothing, and no laptop will install that package. Fails when the secret is not the
+      # public key's pair. After the cache save, so a failed signature keeps the downloads.
+      - name: Sign the app package
+        env:
+          AITUTOR_RELEASE_SIGNING_KEY: ${{ secrets.AITUTOR_RELEASE_SIGNING_KEY }}
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
+        run: >-
+          uv run --project backend --frozen --with cryptography python
+          backend/tools/payload/release_key.py sign
+          build/release/release-online.json build/release/release-lite.json
 
       - name: Install Inno Setup (pinned)
         shell: pwsh
@@ -171,6 +192,7 @@ jobs:
         # Ollama only.
         env:
           AITUTOR_LLM_GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          AITUTOR_UPDATE_ENDPOINT: ${{ vars.AITUTOR_UPDATE_ENDPOINT }}  # tutor-release; unset, no updates
           PROMPT_MIN_VERSION: ${{ needs.prompt-prod.outputs.version }}
         run: |
           # The version and runtime folders the payload holds (#149): current.json names them.
@@ -183,7 +205,7 @@ jobs:
             $defines = @("/DPayload=$PWD\build\payload", "/DAppVersion=$($build.app_version)",
               "/DBuildId=$($build.commit)", "/DChatModelName=$model", "/DChatModelTag=$tag",
               "/DOutputDir=$PWD\build\installer\$variant",
-              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY")
+              "/DLlmGateway=$env:AITUTOR_LLM_GATEWAY", "/DUpdateEndpoint=$env:AITUTOR_UPDATE_ENDPOINT")
             if ($env:PROMPT_MIN_VERSION) { $defines += "/DPromptMinVersion=$env:PROMPT_MIN_VERSION" }
             if ($variant -eq "lite") {
               $defines += "/DPayloadMB=$($build.payload_mb - $ollamaMB)", "/DLite"
@@ -209,6 +231,16 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      # The update's files: publish-update attaches them to the tag's release, and a person pastes
+      # the .json and .sig files into Supabase.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITutor-app-${{ github.ref_name }}-windows
+          path: build/release/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0  # the zip is already compressed
+
       # What a laptop gets (#149), after the upload so a failure still leaves the installers to
       # look at: a fake flat 1.0.0 first, then the online installer twice (install, upgrade), each
       # followed by --check through the starter and through the stub old pins run. The dead proxy
@@ -217,6 +249,7 @@ jobs:
         shell: pwsh
         env:
           HTTPS_PROXY: http://127.0.0.1:9
+          AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
         run: |
           $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
           $data = "$env:LOCALAPPDATA\AITutor-Test"
@@ -240,6 +273,63 @@ jobs:
           if ((Test-Path "$app\web") -or (Test-Path "$app\python\Lib\site-packages\ai_tutor")) { throw "1.0.0's flat layout is still there" }
           if (-not (Select-String -Quiet "aitutor_start" "$app\launcher\aitutor_launcher.py")) { throw "launcher\aitutor_launcher.py is not the stub" }
           if ((Get-Content "$data\data\tutor.db") -ne "kept") { throw "the data folder was not kept" }
+          # What the updater reads (#149): the endpoint in launcher.json, the key in the version's config.
+          $settings = Get-Content "$app\config\launcher.json" -Raw | ConvertFrom-Json
+          if (-not ($settings.PSObject.Properties.Name -contains "update_endpoint")) { throw "launcher.json has no update_endpoint" }
+          $current = (Get-Content "$app\current.json" -Raw | ConvertFrom-Json).current
+          $key = "$app\$($current.app)\config\release_key.json"
+          if ([bool]$env:AITUTOR_RELEASE_PUBLIC_KEY -ne (Test-Path $key)) { throw "release_key.json does not match AITUTOR_RELEASE_PUBLIC_KEY" }
+
+  # Puts a signed app package where laptops download it (#149): the GitHub release named after the
+  # tag, which needs no login once the repository is public. Its own job, so only this step holds
+  # a token that can write, no code from the repository runs with it, and it runs only after the
+  # Windows job's install check passed. A test tag makes a pre-release. Laptops still get nothing
+  # until someone adds the release's rows in Supabase (supabase/README.md, "Adding a release").
+  publish-update:
+    needs: [release, windows]
+    # always(): a test tag skips prompt-prod, and GitHub otherwise skips every job after a skipped one.
+    if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/installer-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AITutor-app-${{ github.ref_name }}-windows
+          path: update
+
+      - name: Attach the app package to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          IS_RELEASE: ${{ needs.release.outputs.is_release }}
+        run: |
+          set -euo pipefail
+          cd update
+          zips=(AITutor-app-*-windows.zip)
+          if [ "${#zips[@]}" -ne 1 ] || [ ! -f "${zips[0]}" ]; then
+            echo "::error::Expected one AITutor-app-*-windows.zip, found: $(ls | tr '\n' ' ')"; exit 1
+          fi
+          zip=${zips[0]}
+          # Laptops refuse an unsigned package, so it gets no release.
+          if [ ! -f release-online.json.sig ] || [ ! -f release-lite.json.sig ]; then
+            echo "::warning::The app package is not signed (AITUTOR_RELEASE_SIGNING_KEY is not set), so no release was made."
+            exit 0
+          fi
+          version=$(python3 -c "import json; print(json.load(open('release-online.json'))['version'])")
+          url="https://github.com/$GH_REPO/releases/download/$TAG/$zip"
+          notes="MITRA $version for Windows: the app package an installed MITRA updates itself with (#149). Laptops get it only once its rows are in Supabase (supabase/README.md, \"Adding a release\"), with this address: $url"
+          files=("$zip" release-online.json release-lite.json release-online.json.sig release-lite.json.sig)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber  # a re-run of the same tag
+          else
+            kind=--prerelease
+            if [ "$IS_RELEASE" = "true" ]; then kind=--latest; fi
+            gh release create "$TAG" "${files[@]}" --verify-tag "$kind" --title "MITRA $version ($TAG)" --notes "$notes"
+          fi
+          { echo "### Update package"; echo; echo "The zip's address, for the Supabase rows: $url"; } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or

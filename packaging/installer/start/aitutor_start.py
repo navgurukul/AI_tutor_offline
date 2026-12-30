@@ -70,7 +70,7 @@ class BrokenInstall(Exception):
 
 
 class Busy(Exception):
-    """Another starter is still trying `next`, and MITRA is not open: nothing may open yet."""
+    """Another starter is still trying `next`: nothing may be opened over it yet."""
 
 
 def read_json(path: Path) -> dict:
@@ -345,7 +345,8 @@ def unended(pair: object) -> bool:
 
 def wait_for_other(data: Path):  # noqa: ANN201 - the trial's lock, or None
     """A double click: waits for the other starter's try. The lock once that starter is gone;
-    None when MITRA is open and `current` would only open another window. Raises Busy."""
+    None when MITRA is open with the try over, so `current` only opens another window.
+    Raises Busy otherwise: a try not yet healthy may die while `current` is still loading."""
 
     def busy() -> bool:
         if not trying(data):
@@ -361,7 +362,9 @@ def wait_for_other(data: Path):  # noqa: ANN201 - the trial's lock, or None
     if handle := lock(data / "updates" / "trial.lock"):
         return handle
     if running(data):
-        return None
+        with contextlib.suppress(BrokenInstall):
+            if not unended(read_json(state_path()).get("next")):
+                return None
     raise Busy
 
 

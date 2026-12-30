@@ -786,3 +786,39 @@ def test_a_second_click_opens_nothing_while_the_new_version_is_still_starting(ro
     assert second.returncode == 0
     assert runs(root) == ["app-1.1.0"]
     assert state(root) == {"current": NEW, "previous": OLD}
+
+
+def test_a_second_click_that_gives_up_waiting_never_opens_current_over_the_backup(
+        root: Path) -> None:
+    """The new version is open but not healthy for longer than the second click waits, then dies
+    while a `current` opened by that click would still be importing."""
+    version(root, "app-1.1.0", "plain")
+    (root / "app-1.1.0" / "launcher" / "aitutor_launcher.py").write_text(
+        TAKES_THE_LOCK + "first_instance()\nrecord()\ntime.sleep(4)\nsys.exit(3)\n")
+    (root / "app-1.0.0" / "launcher" / "aitutor_launcher.py").write_text(
+        LESSON.replace("time.sleep(1)", "time.sleep(2)"))
+    patch_starter(root, "seconds: float = 60", "seconds: float = 3")
+    patch_starter(root, "            wait_while(lambda: running(data_dir())",
+                  "            time.sleep(2.5)\n            wait_while(lambda: running(data_dir())")
+    write_state(root, {"current": OLD, "next": NEW})
+    data = root.parent / "data"
+    command = [sys.executable, str(root / "start" / "aitutor_start.py")]
+
+    first = subprocess.Popen(command, env=start_env(root, "10"))
+    try:
+        wait_for(lambda: runs(root) == ["app-1.1.0"])
+        second = subprocess.run(command, env=start_env(root, "10"), timeout=60, check=False)
+        opened_by_then = runs(root)
+    finally:
+        first.wait(timeout=60)
+    wait_for(lambda: len(runs(root)) >= 2 and idle(data))
+    so_far = len(runs(root))
+
+    start(root)  # the second try fails too
+    wait_for(lambda: len(runs(root)) >= so_far + 2 and idle(data))
+
+    assert chats(root) == ["before", "lesson", "lesson"]
+    assert state(root) == {"current": OLD}
+    assert not backups(root)
+    assert second.returncode == 0
+    assert opened_by_then == ["app-1.1.0"]

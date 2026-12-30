@@ -85,7 +85,8 @@ export function turnMessages(turn: Turn): ChatMessage[] {
       withdrawn: turn.guardrail === 'withdrawn' || turn.guardrail === 'refused' || undefined,
       // With a support card, no pages: what the search found is not what the reply is about,
       // and without pages no questions to ask next are fetched.
-      source: card || cardAfter ? undefined : first ? formatSource(first) : undefined,
+      // Nor a book line when the online model did not say which pages it used (#139).
+      source: card || cardAfter || turn.pages_unnamed || !first ? undefined : formatSource(first),
       rawSources: card || cardAfter ? undefined : turn.sources,
       notFromBooks: (!card && !cardAfter && turn.not_from_books) || undefined,
       model: card ? undefined : turn.model,
@@ -887,6 +888,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             rawSources = cited.length ? cited : undefined;
             retrievedSource = cited[0] ? formatSource(cited[0]) : undefined;
           }
+          // It did not say which it used: no book line, but the pages stay for the buttons.
+          if (event.data.pages_unnamed) retrievedSource = undefined;
           // It was sent pages and used none: said under the answer, in place of the book line.
           notFromBooks = event.data.not_from_books === true;
           showAnswer();

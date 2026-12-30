@@ -417,6 +417,7 @@ export function MessageList({
                   reply: linked.student?.text.replace(/^My answer:\s*/i, '') ?? attempt?.reply,
                   text: linked.tutor?.text ?? '',
                   source: linked.tutor?.source,
+                  notFromBooks: linked.tutor?.notFromBooks,
                   streaming: Boolean(busy && (!linked.tutor || linked.tutor.id === lastRawMessage?.id)),
                   speaking: linked.tutor?.id === speakingId,
                   spokenWord: linked.tutor?.id === speakingId ? spokenWord : undefined,

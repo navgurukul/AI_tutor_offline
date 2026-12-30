@@ -14,6 +14,7 @@ from ai_tutor.tutor.passages import (
     prompt_passages,
     shorten_passage,
     within_budget,
+    written_from_elsewhere,
 )
 
 FILLER = "The early pages describe several unrelated activities with paper, string and a torch. "
@@ -137,3 +138,19 @@ def test_excerpts_are_labelled_with_the_book_heading_and_pages() -> None:
         "[1] Science, Class 9 - Shadows - p. 7\nLight travels in straight lines.\n\n"
         "[2] Science, Class 9 - Shadows - pp. 9-10\nShadows form behind opaque objects."
     )
+
+
+def test_an_answer_is_from_elsewhere_only_when_it_shares_almost_no_words_with_its_pages() -> None:
+    answer = (
+        "Inertia is the tendency of an object to resist any change in its state of motion, so a "
+        "body at rest stays at rest unless an outside force acts on it."
+    )
+    taught = passage("Objects resist a change in their state of rest or motion unless a force acts.")
+    idioms = passage("Our entire class is quaking in its boots. We tell each other not to lose heart.")
+
+    assert not written_from_elsewhere(answer, [taught])
+    assert written_from_elsewhere(answer, [idioms])
+    assert not written_from_elsewhere(answer, [idioms, taught])  # one page is enough
+    assert not written_from_elsewhere("It is 42 newtons.", [idioms])  # too short to tell
+    assert not written_from_elsewhere("जड़त्व वस्तु का वह गुण है जो उसकी अवस्था बनाए रखता है।", [idioms])
+    assert not written_from_elsewhere(answer, [])

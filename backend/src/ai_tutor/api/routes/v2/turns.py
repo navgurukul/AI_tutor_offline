@@ -464,6 +464,7 @@ def _on_the_wire(event: tutor.TurnEvent, turn: tutor.AcceptedTurn) -> tuple[str,
                     None if event.cited is None else [_source(page) for page in event.cited]
                 ),
                 not_from_books=event.not_from_books,
+                pages_unnamed=event.pages_unnamed,
             )
         case _:
             assert_never(event)
@@ -508,6 +509,7 @@ def _turn(past: tutor.PastTurn) -> Turn:
         support_card=_stored_card(past.guardrail),
         practice_turn_id=past.practice_turn_id,
         not_from_books=past.not_from_books(),
+        pages_unnamed=past.pages_unnamed(),
     )
 
 

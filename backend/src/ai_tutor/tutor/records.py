@@ -173,8 +173,9 @@ class PastTurn:
     # Turn id of the answered practice card when this turn explains a practice answer.
     practice_turn_id: str | None = None
     # The chunk ids of the pages the answer cites, which are what the student sees: the excerpts
-    # DeepSeek named in its app block (excerpts_used), () when it used none. None: all of
-    # `sources` (offline, no block, or a turn from before 1 Dec 2026). `sources` stays every page
+    # DeepSeek named in its app block (excerpts_used), () when it used none (it said so, or
+    # passages.written_from_elsewhere found so). None: it did not say, so all of `sources` (offline, no block, or a turn from before 1 Dec 2026; online,
+    # pages_unnamed then hides the book line). `sources` stays every page
     # the model read, which a follow-up ("make it simpler") and a practice answer key go back to.
     cited: tuple[str, ...] | None = None
 
@@ -188,15 +189,34 @@ class PastTurn:
         """As the module's not_from_books, for this turn."""
         return not_from_books(self.cited, self.sources, self.guardrail)
 
+    def pages_unnamed(self) -> bool:
+        """As the module's pages_unnamed, for this turn."""
+        return self.status == "completed" and pages_unnamed(
+            self.cited, self.sources, self.guardrail, self.model
+        )
+
 
 def not_from_books(
     cited: Sequence[str] | None, sent: Sequence[Passage], guardrail: str | None
 ) -> bool:
-    """The model was sent textbook pages and said it used none of them (`cited` is ()): the
+    """The model was sent textbook pages and used none of them (`cited` is (): it said so, or it
+    did not say and its answer has next to nothing in common with them). The
     answer is from its general knowledge, and the app says so under it (#139: "What is inertia?"
     found only English and Social Science pages). False offline, where the model names no pages
     (`cited` is None), with no pages sent (a greeting), and where a guardrail wrote the reply."""
     return cited is not None and not cited and bool(sent) and guardrail is None
+
+
+def pages_unnamed(
+    cited: Sequence[str] | None, sent: Sequence[Passage], guardrail: str | None, model: str
+) -> bool:
+    """The online model was sent textbook pages and did not say which it used (`cited` is None:
+    it left its block out, or the answer was cut off before it). Nobody knows whether the answer
+    is from the textbook, so the app shows neither a book line nor "Not from your textbook"
+    (#139). The pages still count as the answer's for examples and questions to ask next."""
+    return (
+        cited is None and bool(sent) and guardrail is None and model.startswith("openai_compat:")
+    )
 
 
 PracticeOutcome = Literal["right", "shown"]  # right: proved by code; shown: the answer was shown

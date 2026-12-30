@@ -87,7 +87,12 @@ from ai_tutor.tutor.closings import ClosingFilter
 from ai_tutor.tutor.labels import LabelFilter
 from ai_tutor.tutor.openers import OpenerFilter
 from ai_tutor.tutor.memory.service import MemoryService
-from ai_tutor.tutor.passages import _stems, format_excerpts, prompt_passages
+from ai_tutor.tutor.passages import (
+    _stems,
+    format_excerpts,
+    prompt_passages,
+    written_from_elsewhere,
+)
 from ai_tutor.tutor.practice import (
     AppBlock,
     PracticeFilter,
@@ -103,7 +108,7 @@ from ai_tutor.tutor.prompts import (
     student_context,
     system_prefix,
 )
-from ai_tutor.tutor.records import InputMode, PastTurn, Session, not_from_books, now
+from ai_tutor.tutor.records import InputMode, PastTurn, Session, not_from_books, now, pages_unnamed
 from ai_tutor.tutor.remote_prompts import OnlinePrompts
 from ai_tutor.tutor.sessions import SessionService
 from ai_tutor.telemetry import hooks
@@ -501,6 +506,9 @@ class AnswerFinished:
     # Sent textbook pages, the online model said it used none: answered from general knowledge
     # (records.not_from_books). The app says so under the answer.
     not_from_books: bool = False
+    # Sent textbook pages, the online model did not say which it used (records.pages_unnamed):
+    # the app shows no book line, and does not say the answer is not from the textbook either.
+    pages_unnamed: bool = False
 
 
 TurnEvent = (
@@ -1401,14 +1409,20 @@ class TurnService:
                     # student sees only the pages it says it used.
                     used, sent = online, list(online.passages)
                     meter.answered_with(online)
-                    # It names no page it was sent (no block, as DeepSeek often leaves it out):
-                    # it used none. Citing every page it read put "Class 10 English p. 9" under
-                    # "What do you mean by inertia?" (#139).
-                    named = _cited(practice.block, sent)
+                    # None when it did not say (no block, as DeepSeek often leaves it out, or an
+                    # answer cut off before it): pages_unnamed, unless code can see that a new
+                    # question's answer has next to nothing in common with those pages. A
+                    # rewording ("an example from cricket") follows the answer before instead.
                     cited = (
                         None if marker.found
-                        else _keeps_citation(() if named is None else named, kept_from, sent)
+                        else _keeps_citation(_cited(practice.block, sent), kept_from, sent)
                     )
+                    if (
+                        cited is None and kept_from is None and not marker.found
+                        and turn.student.language == "English"
+                        and written_from_elsewhere("".join(parts), sent)
+                    ):
+                        cited = ()
                 meter.finished(completed)
                 timings = meter.timings()
                 answer = "".join(parts)
@@ -1426,6 +1440,9 @@ class TurnService:
                         else tuple(page for page in sent if page.chunk_id in cited)
                     ),
                     not_from_books=not_from_books(cited, sent, guardrail),
+                    pages_unnamed=pages_unnamed(
+                        cited, sent, guardrail, completed.model or self._chat.id
+                    ),
                 )
             except TutorError as error:
                 meter.failed(error.code)
@@ -2205,7 +2222,7 @@ def _chat_subject(earlier: Sequence[PastTurn]) -> str | None:
 def _cited(block: AppBlock | None, pages: Sequence[Passage]) -> tuple[str, ...] | None:
     """The chunk ids of the pages an online answer says it used ("excerpts_used": [1, 3]); ()
     when it says it used none. None when it did not say (no block, no list, or only numbers it
-    was never sent): every page it read is then shown, as before 1 Dec 2026. "I am nervous about
+    was never sent): the app then shows no book line (records.pages_unnamed). "I am nervous about
     my test" found an English chapter, which the answer never used but the app cited."""
     if block is None or not block.excerpts_listed:
         return None
@@ -2228,7 +2245,7 @@ def _keeps_citation(
     if cited or kept_from is None:
         return cited
     if kept_from.cited is None or kept_from.cited == ():
-        return kept_from.cited  # every page it read, or none
+        return kept_from.cited  # it did not say either, or it used none
     sent_ids = {page.chunk_id for page in sent}
     inherited = tuple(chunk for chunk in kept_from.cited if chunk in sent_ids)
     return inherited or None

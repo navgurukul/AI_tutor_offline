@@ -1,0 +1,14 @@
+/* In place of the book line: the answer is not from the textbook. Grey, like the book line:
+   it informs, it does not warn. */
+.notFromBooks {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--gray-700);
+}
+
+.notFromBooks svg {
+  flex: none;
+  width: var(--icon-16);
+  height: var(--icon-16);
+}

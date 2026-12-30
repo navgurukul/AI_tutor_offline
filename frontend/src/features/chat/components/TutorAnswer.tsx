@@ -1,8 +1,9 @@
-import { BookX, Cpu, ShieldCheck } from 'lucide-react';
+import { Cpu, ShieldCheck } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import Button from '../../../shared/components/Button';
 import MarkdownRenderer from '../../../shared/components/MarkdownRenderer';
 import { answeredBy } from '../answeredBy';
+import NotFromBooksLine from './NotFromBooksLine';
 import SourceLine from './SourceLine';
 import styles from './TutorAnswer.module.css';
 
@@ -109,12 +110,7 @@ export default function TutorAnswer({
       {(source || unsourced || writer) && (
         <div className={styles.metaRow}>
           {source && <SourceLine label={source.label} detail={source.detail} />}
-          {unsourced && (
-            <p className={`text-sm ${styles.notFromBooks}`} data-inspect="NotFromBooks">
-              <BookX aria-hidden="true" />
-              Not from your textbook. Check it with your book or teacher.
-            </p>
-          )}
+          {unsourced && <NotFromBooksLine />}
           {(source || unsourced) && writer && (
             <span className={styles.metaDivider} aria-hidden="true">
               ·

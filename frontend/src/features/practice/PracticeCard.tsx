@@ -7,6 +7,7 @@ import MarkdownRenderer from '../../shared/components/MarkdownRenderer';
 import { containsLatexMath, formatLatexToUnicode } from '../../shared/utils/formatLatexToUnicode';
 import type { ChatSource } from '../chat/chatTypes';
 import MicButton from '../chat/components/MicButton';
+import NotFromBooksLine from '../chat/components/NotFromBooksLine';
 import SourceLine from '../chat/components/SourceLine';
 import { useTranscriber } from '../voice/useTranscriber';
 import { placeIn } from './learnText';
@@ -16,6 +17,8 @@ export interface PracticeExplanation {
   reply?: string;
   text: string;
   source?: ChatSource;
+  // As ChatMessage.notFromBooks: said in place of the book line.
+  notFromBooks?: boolean;
   streaming: boolean;
   speaking?: boolean;
   spokenWord?: number;
@@ -521,6 +524,7 @@ export default function PracticeCard({
                 <MarkdownRenderer content={explanation.text} activeWordIndex={explanation.speaking ? explanation.spokenWord : undefined} spokenWord={explanation.speaking ? explanation.spokenWord : undefined} />
               </div>
               {!explanation.streaming && explanation.source && <SourceLine label={explanation.source.label} detail={explanation.source.detail} />}
+              {!explanation.streaming && explanation.notFromBooks && !explanation.source && <NotFromBooksLine />}
             </>
           )}
           {!isWriting && (Boolean(explanation?.text) || resolvedSelfCheck !== null || resolvedAttemptId !== null) && (

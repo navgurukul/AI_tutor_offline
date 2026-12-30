@@ -339,7 +339,8 @@ jobs:
 
   # Adds the release's rows to Supabase's tutor_app_releases (#149; supabase/README.md, "Adding a
   # release"), so a tag push alone reaches the laptops. Same files and address as publish-update.
-  # A release tag's rows start at rollout 0 (a person raises it); a test tag's at
+  # A release tag's rows go in at vars.AITUTOR_RELEASE_ROLLOUT_PERCENT (default 0: a person raises
+  # it; 100: every laptop gets it with no manual step), a test tag's at
   # vars.AITUTOR_TEST_ROLLOUT_PERCENT (default 0). Without vars.SUPABASE_URL and
   # secrets.SUPABASE_SERVICE_ROLE_KEY it adds nothing and says so. Rows are noted with the tag:
   #   delete from tutor_app_releases where notes = '<tag>';
@@ -363,6 +364,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           IS_RELEASE: ${{ needs.release.outputs.is_release }}
           TEST_ROLLOUT: ${{ vars.AITUTOR_TEST_ROLLOUT_PERCENT }}
+          RELEASE_ROLLOUT: ${{ vars.AITUTOR_RELEASE_ROLLOUT_PERCENT }}
         run: |
           set -euo pipefail
           cd update
@@ -376,8 +378,8 @@ jobs:
           fi
           zips=(AITutor-app-*-windows.zip)
           url="https://github.com/$GH_REPO/releases/download/$TAG/${zips[0]}"
-          rollout=0
-          if [ "$IS_RELEASE" != "true" ]; then rollout="${TEST_ROLLOUT:-0}"; fi
+          if [ "$IS_RELEASE" = "true" ]; then rollout="${RELEASE_ROLLOUT:-0}"; else rollout="${TEST_ROLLOUT:-0}"; fi
+          case "$rollout" in [0-9]|[1-9][0-9]|100) ;; *) echo "::error::Rollout must be 0 to 100, not '$rollout'"; exit 1;; esac
           auth=()  # a legacy service_role JWT also goes as Bearer; a new sb_secret_ key only as apikey
           case "$SUPABASE_SERVICE_ROLE_KEY" in ey*) auth=(-H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY");; esac
           for variant in online lite; do

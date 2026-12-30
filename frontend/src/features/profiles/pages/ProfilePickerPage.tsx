@@ -290,7 +290,7 @@ export default function ProfilePickerPage() {
       style={{ '--slot': `${gap}px`, '--stage-fit': fit } as CSSProperties}
       data-inspect="ProfilePicker"
     >
-      <h1 className={`display-l ${styles.title}`}>Who&rsquo;s Learning Today? (updated to 1.1.1)</h1>
+      <h1 className={`display-l ${styles.title}`}>Who&rsquo;s Learning Today? (dev 1.1.2)</h1>
 
       {/* Which release this is, in the top right corner, so a tester can name it. */}
       <AppVersion className={styles.version} />

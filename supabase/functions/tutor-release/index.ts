@@ -2,14 +2,17 @@
 // The laptop's updater asks every 3 hours, with its gateway token when it has one:
 //
 //   GET /tutor-release?install_id=<id>&version=1.0.0&platform=windows&variant=online
-//                      &runtimes=<id>,<id>&skip=<version>,<version>
+//                      &track=prod&runtimes=<id>,<id>&skip=<version>,<version>
 //
+//   track     dev or prod, which the installer wrote (update_track in launcher.json): only that
+//             track's releases are served. Missing: prod, as every laptop installed before
+//             tracks is
 //   runtimes  the runtime ids installed on the laptop: a release that needs another is left out
 //             (phase 1 updates the app only). Missing or empty: no release is left out for this
 //   skip      the versions the laptop rolled back (its bad.json): left out
 //
 //   204  no update for this laptop: updates are off for every laptop (tutor_settings) or for this
-//        one (tutor_devices), or no release is newer, on channel 'all', not left out above, not
+//        one (tutor_devices), or no release is newer, on the laptop's track and channel 'all', not left out above, not
 //        paused, for this laptop's version (min_supported_version) and has it in its rollout
 //   200  {"manifest_contract": 1, "release_json": "...", "signature": "...", "url": "https://..."}
 //        the newest such release: release_json is the exact text CI signed, and the laptop checks
@@ -27,6 +30,7 @@ export const MANIFEST_CONTRACT = 1;
 export interface Release {
   version: string;
   runtime_id: string;
+  track: string; // dev or prod
   channel: string;
   release_json: string;
   signature: string;
@@ -79,16 +83,18 @@ export interface Refusals {
 
 /** The newest release this laptop may install, or null. A release it would refuse (another
  *  runtime, a version it rolled back) is left out, and a paused or not-yet-rolled-out one leaves
- *  an older one that is newer than the laptop's still on offer. Only channel 'all' is served
- *  until phase 2 brings a list of pilot laptops. */
+ *  an older one that is newer than the laptop's still on offer. Only the laptop's own track (dev
+ *  or prod) is served, and in it only channel 'all' until phase 2 brings a list of pilot
+ *  laptops. */
 export async function pickRelease(
   releases: Release[],
   installId: string,
   installed: number[],
   refusals: Refusals = { runtimes: null, skip: new Set() },
+  track = "prod",
 ): Promise<Release | null> {
   const newer = releases
-    .filter((release) => release.channel === "all" && !refusals.skip.has(release.version) &&
+    .filter((release) => release.track === track && release.channel === "all" && !refusals.skip.has(release.version) &&
       (refusals.runtimes === null || refusals.runtimes.has(release.runtime_id)))
     .map((release) => ({ release, version: parseVersion(release.version) }))
     .filter((r): r is { release: Release; version: number[] } =>
@@ -146,6 +152,8 @@ export async function handle(req: Request, store: Store): Promise<Response> {
   if (runtimes === "bad") return errorReply(400, "runtimes: expected runtime ids, comma separated");
   const skip = list(query.get("skip"), VERSION);
   if (skip === "bad") return errorReply(400, "skip: expected versions, comma separated");
+  const track = query.get("track") || "prod";
+  if (track !== "dev" && track !== "prod") return errorReply(400, "track: expected dev or prod");
 
   const token = bearerToken(req);
   try {
@@ -153,9 +161,9 @@ export async function handle(req: Request, store: Store): Promise<Response> {
     const switches = await store.deviceSwitches(installId, token ? await sha256Hex(token) : null);
     if (switches.includes(false)) return noUpdate();
     const release = await pickRelease(await store.releases(platform, variant), installId, installed,
-      { runtimes, skip: skip ?? new Set() });
+      { runtimes, skip: skip ?? new Set() }, track);
     if (!release) return noUpdate();
-    console.log(`tutor-release: ${release.version} for ${installId} on ${query.get("version")}`);
+    console.log(`tutor-release: ${release.version} (${track}) for ${installId} on ${query.get("version")}`);
     return Response.json({
       manifest_contract: MANIFEST_CONTRACT,
       release_json: release.release_json,
@@ -169,7 +177,7 @@ export async function handle(req: Request, store: Store): Promise<Response> {
   }
 }
 
-const RELEASE_COLUMNS = "version,runtime_id,channel,release_json,signature,url," +
+const RELEASE_COLUMNS = "version,runtime_id,track,channel,release_json,signature,url," +
   "rollout_percent,paused,min_supported_version";
 
 /** The tables through PostgREST, with the service role key, as supabase-js would read them. */

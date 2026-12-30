@@ -2,7 +2,8 @@
 signed, downloads and unpacks it beside the running one, and sets it as `next` in current.json.
 The starter (start\\aitutor_start.py) tries it at the next start and goes back if it fails.
 
-    feed     GET <update_endpoint>?install_id=&version=&platform=windows&variant=&runtimes=&skip=
+    feed     GET <update_endpoint>?install_id=&version=&platform=windows&variant=&track=
+             &runtimes=&skip=   (track: dev or prod, launcher.json's update_track)
              204: nothing for this laptop; 200: {"manifest_contract": 1, "release_json": "...",
              "signature": "<base64 Ed25519 over release_json's UTF-8 bytes>", "url": "https://..."}
     key      <app>\\config\\release_key.json, {"ed25519_public_key": "<base64, 32 bytes>"}
@@ -354,6 +355,7 @@ class Updater:
     endpoint: str
     variant: str  # online or lite
     install_id: str
+    track: str = "prod"  # dev or prod: which releases the feed offers (update_track)
     token: Callable[[], str | None] = lambda: None
     skip_groups: frozenset[str] = frozenset()  # lite leaves out the chat model
     models_dir: Path | None = None
@@ -438,7 +440,8 @@ class Updater:
             raise Refused(f"updates are refused: {key} is missing")
         query = urllib.parse.urlencode({
             "install_id": self.install_id, "version": self.version, "platform": "windows",
-            "variant": self.variant, "runtimes": ",".join(self.runtimes()),
+            "variant": self.variant, "track": self.track,
+            "runtimes": ",".join(self.runtimes()),
             "skip": ",".join([*(app.removeprefix("app-") for app in self.bad()),
                               *self.skipped()])})
         request = urllib.request.Request(

@@ -59,6 +59,108 @@ if(WIN32)
   set(_aitutor_sodium_library "${_aitutor_sodium_output}/libsodium.lib")
   file(MAKE_DIRECTORY "${_aitutor_sodium_output}" "${_aitutor_sodium_include}")
 
+  # ReleaseLIB is a static archive, but upstream currently selects /MT for it.
+  # The supervisor targets use CMake's /MD default. Add an x64-only override to
+  # the pinned project after its property sheets; do not change the shared
+  # ReleaseLIB.props used by other architectures. The generated script checks
+  # the upstream structure and is idempotent across CMake reconfigure.
+  set(_aitutor_sodium_crt_override_script
+    "${CMAKE_CURRENT_BINARY_DIR}/aitutor_set_libsodium_dynamic_crt.cmake")
+  file(WRITE "${_aitutor_sodium_crt_override_script}" [=[
+if(NOT DEFINED AITUTOR_SODIUM_SOURCE OR NOT IS_DIRECTORY "${AITUTOR_SODIUM_SOURCE}")
+  message(FATAL_ERROR "Pinned libsodium source directory is unavailable for CRT validation")
+endif()
+string(LENGTH "${AITUTOR_SODIUM_CRT_OVERRIDE_SCRIPT_SHA256}" _script_hash_length)
+if(NOT DEFINED AITUTOR_SODIUM_CRT_OVERRIDE_SCRIPT_SHA256 OR NOT _script_hash_length EQUAL 64 OR
+   NOT AITUTOR_SODIUM_CRT_OVERRIDE_SCRIPT_SHA256 MATCHES "^[0-9a-f]+$")
+  message(FATAL_ERROR "Pinned libsodium CRT override script identity is missing or malformed")
+endif()
+
+set(_project "${AITUTOR_SODIUM_SOURCE}/builds/msvc/vs2022/libsodium/libsodium.vcxproj")
+set(_release_props "${AITUTOR_SODIUM_SOURCE}/builds/msvc/properties/ReleaseLIB.props")
+set(_output_props "${AITUTOR_SODIUM_SOURCE}/builds/msvc/properties/Output.props")
+set(_library_props "${AITUTOR_SODIUM_SOURCE}/builds/msvc/properties/LIB.props")
+set(_project_props "${AITUTOR_SODIUM_SOURCE}/builds/msvc/vs2022/libsodium/libsodium.props")
+foreach(_file IN ITEMS "${_project}" "${_release_props}" "${_output_props}" "${_library_props}" "${_project_props}")
+  if(NOT EXISTS "${_file}")
+    message(FATAL_ERROR "Pinned libsodium MSBuild structure changed; missing ${_file}")
+  endif()
+endforeach()
+
+file(READ "${_project}" _project_text)
+foreach(_expected IN ITEMS
+    "ProjectConfiguration Include=\"ReleaseLIB|x64\""
+    "$(Configuration).props"
+    "ConfigurationType Condition=\"$(Configuration.IndexOf('DLL')) == -1\">StaticLibrary</ConfigurationType>")
+  string(FIND "${_project_text}" "${_expected}" _found)
+  if(_found EQUAL -1)
+    message(FATAL_ERROR "Pinned libsodium project no longer matches the expected static ReleaseLIB|x64 layout")
+  endif()
+endforeach()
+
+# These sheets are imported after ReleaseLIB.props. Fail if an upstream change
+# adds another CRT override after the x64-only group inserted below.
+foreach(_later_props IN ITEMS "${_output_props}" "${_project_props}")
+  file(READ "${_later_props}" _later_props_text)
+  string(FIND "${_later_props_text}" "<RuntimeLibrary>" _runtime_override)
+  if(NOT _runtime_override EQUAL -1)
+    message(FATAL_ERROR "Pinned libsodium has a later RuntimeLibrary override in ${_later_props}")
+  endif()
+endforeach()
+
+file(READ "${_library_props}" _library_props_text)
+string(FIND "${_library_props_text}" "<TargetExt>.lib</TargetExt>" _static_archive_marker)
+if(_static_archive_marker EQUAL -1)
+  message(FATAL_ERROR "Pinned libsodium ReleaseLIB no longer produces a static .lib archive")
+endif()
+
+file(READ "${_release_props}" _release_props_text)
+set(_upstream_static_crt "<RuntimeLibrary>MultiThreaded</RuntimeLibrary>")
+string(REGEX MATCHALL "${_upstream_static_crt}" _upstream_static_matches "${_release_props_text}")
+string(REGEX MATCHALL "<RuntimeLibrary>[^<]+</RuntimeLibrary>" _release_runtime_entries "${_release_props_text}")
+list(LENGTH _upstream_static_matches _upstream_static_count)
+list(LENGTH _release_runtime_entries _release_runtime_count)
+if(NOT (_upstream_static_count EQUAL 1 AND _release_runtime_count EQUAL 1))
+  message(FATAL_ERROR "Pinned libsodium ReleaseLIB.props no longer has its expected /MT default")
+endif()
+
+set(_runtime_entries "<RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>")
+set(_x64_condition "Condition=\"'$(Configuration)|$(Platform)' == 'ReleaseLIB|x64'\"")
+set(_x64_override "  <ItemDefinitionGroup ${_x64_condition}>\n    <ClCompile>\n      ${_runtime_entries}\n    </ClCompile>\n  </ItemDefinitionGroup>")
+string(REGEX MATCHALL "<RuntimeLibrary>[^<]+</RuntimeLibrary>" _project_runtime_entries "${_project_text}")
+list(LENGTH _project_runtime_entries _project_runtime_count)
+string(FIND "${_project_text}" "${_x64_condition}" _condition_position)
+string(FIND "${_project_text}" "${_runtime_entries}" _runtime_position)
+if(_project_runtime_count EQUAL 0)
+  string(REGEX MATCHALL "</ImportGroup>[ \t\r\n]*<ItemGroup>" _insertion_anchors "${_project_text}")
+  list(LENGTH _insertion_anchors _anchor_count)
+  if(NOT _anchor_count EQUAL 1)
+    message(FATAL_ERROR "Pinned libsodium project no longer has one property-sheet insertion point")
+  endif()
+  string(REGEX REPLACE "</ImportGroup>([ \t\r\n]*)<ItemGroup>"
+    "</ImportGroup>\n${_x64_override}\n  <ItemGroup>" _project_text "${_project_text}")
+  file(WRITE "${_project}" "${_project_text}")
+elseif(NOT (_project_runtime_count EQUAL 1 AND NOT _condition_position EQUAL -1 AND
+            NOT _runtime_position EQUAL -1))
+  message(FATAL_ERROR "Pinned libsodium project has an unexpected RuntimeLibrary override")
+endif()
+
+file(READ "${_project}" _verified_project_text)
+string(REGEX MATCHALL "<RuntimeLibrary>[^<]+</RuntimeLibrary>" _verified_runtime_entries "${_verified_project_text}")
+list(LENGTH _verified_runtime_entries _verified_runtime_count)
+string(FIND "${_verified_project_text}" "${_x64_condition}" _verified_condition_position)
+string(FIND "${_verified_project_text}" "${_runtime_entries}" _verified_runtime_position)
+string(FIND "${_verified_project_text}" "</ImportGroup>" _property_sheets_end)
+string(FIND "${_verified_project_text}" "<ItemGroup>" _first_item_group)
+if(NOT (_verified_runtime_count EQUAL 1 AND NOT _verified_condition_position EQUAL -1 AND
+        NOT _verified_runtime_position EQUAL -1 AND _property_sheets_end LESS _verified_condition_position AND
+        _verified_condition_position LESS _first_item_group))
+  message(FATAL_ERROR "Could not establish the x64-only MultiThreadedDLL (/MD) override")
+endif()
+message(STATUS "Pinned libsodium ReleaseLIB|x64 uses MultiThreadedDLL (/MD); other architectures and static output are unchanged")
+]=])
+file(SHA256 "${_aitutor_sodium_crt_override_script}" _aitutor_sodium_crt_override_script_sha256)
+
   # libsodium has no upstream CMake build. Use its pinned MSVC project while
   # CMake manages acquisition and build ordering. CMake extracts the pinned
   # .tar.gz; no 7-Zip tool is involved.
@@ -67,6 +169,11 @@ if(WIN32)
     URL https://github.com/jedisct1/libsodium/archive/refs/tags/1.0.23-RELEASE.tar.gz
     URL_HASH SHA512=9e4c3eba7145118aebcc776a3c6ed6292b8fb65d0ac5f3bd07d15886d3f817af5b35ba57e54b75bc1231a509a41fa5042ca78ae417ce850d1bb118b6a9fe68b6
     SOURCE_DIR "${_aitutor_sodium_source}"
+    PATCH_COMMAND
+      "${CMAKE_COMMAND}"
+      "-DAITUTOR_SODIUM_SOURCE=${_aitutor_sodium_source}"
+      "-DAITUTOR_SODIUM_CRT_OVERRIDE_SCRIPT_SHA256=${_aitutor_sodium_crt_override_script_sha256}"
+      -P "${_aitutor_sodium_crt_override_script}"
     CONFIGURE_COMMAND ""
     BUILD_COMMAND
       "${AITUTOR_MSBUILD}"
@@ -134,6 +241,10 @@ if(WIN32)
   add_executable(aitutor_supervisor_tests ../windows/aitutor_supervisor.cpp)
   target_compile_definitions(aitutor_supervisor_tests PRIVATE NOMINMAX)
   target_compile_definitions(aitutor_supervisor_tests PRIVATE AITUTOR_SUPERVISOR_TEST_BUILD=1)
+  if(MSVC)
+    target_compile_options(aitutor_supervisor_tests PRIVATE /Zi)
+    target_link_options(aitutor_supervisor_tests PRIVATE /DEBUG)
+  endif()
   target_link_libraries(aitutor_supervisor_tests PRIVATE aitutor_release_auth_test shell32 winhttp)
   add_executable(aitutor_overlapped_pipe_tests ../windows/overlapped_pipe_tests.cpp)
   add_dependencies(aitutor_supervisor_tests aitutor_overlapped_pipe_tests)

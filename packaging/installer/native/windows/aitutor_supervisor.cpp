@@ -458,7 +458,16 @@ bool read_regular_file(const std::filesystem::path& path, std::size_t maximum,
     return read_exact(file.get(), bytes->data(), info.nFileSizeLow);
 }
 
+void lifecycle_milestone(const wchar_t* name) {
+#if defined(AITUTOR_SUPERVISOR_TEST_BUILD)
+    std::wcerr << L"NATIVE_DIAGNOSTIC lifecycle=" << name << L"\n";
+#else
+    (void)name;
+#endif
+}
+
 bool sha256_regular_file(const std::filesystem::path& path, std::string* output) {
+    lifecycle_milestone(L"sha256_regular_file_start");
     if (!output || path_has_reparse_component(path)) return false;
     UniqueHandle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
@@ -469,7 +478,7 @@ bool sha256_regular_file(const std::filesystem::path& path, std::string* output)
         info.nNumberOfLinks != 1) return false;
     crypto_hash_sha256_state state{};
     if (crypto_hash_sha256_init(&state) != 0) return false;
-    std::array<unsigned char, 1024 * 1024> buffer{};
+    std::array<unsigned char, 64 * 1024> buffer{};
     for (;;) {
         DWORD count = 0;
         if (!ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) return false;
@@ -482,6 +491,7 @@ bool sha256_regular_file(const std::filesystem::path& path, std::string* output)
     output->clear();
     output->reserve(digest.size() * 2);
     for (const auto byte : digest) { output->push_back(hex[byte >> 4]); output->push_back(hex[byte & 15]); }
+    lifecycle_milestone(L"sha256_regular_file_complete");
     return true;
 }
 
@@ -722,6 +732,7 @@ bool write_transaction_record(const std::filesystem::path& journal, const Json& 
 }
 
 bool tree_digest(const std::filesystem::path& root, std::string* digest_out) {
+    lifecycle_milestone(L"tree_digest_start");
     if (!digest_out || path_has_reparse_component(root)) return false;
     std::vector<std::filesystem::path> entries;
     std::error_code error;
@@ -731,6 +742,7 @@ bool tree_digest(const std::filesystem::path& root, std::string* digest_out) {
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
         if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
             std::string ignored;
+            lifecycle_milestone(L"tree_digest_file_safety_hash_start");
             if (!sha256_regular_file(path, &ignored)) return false;
         }
         entries.push_back(path);
@@ -747,16 +759,19 @@ bool tree_digest(const std::filesystem::path& root, std::string* digest_out) {
         if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) material += "D\n";
         else {
             std::string digest;
+            lifecycle_milestone(L"tree_digest_file_content_hash_start");
             if (!sha256_regular_file(path, &digest)) return false;
             material += "F:" + digest + "\n";
         }
     }
     *digest_out = sha256_text(material);
+    lifecycle_milestone(L"tree_digest_complete");
     return true;
 }
 
 bool copy_application_tree(const std::filesystem::path& source, const std::filesystem::path& destination,
                            std::string* digest_out) {
+    lifecycle_milestone(L"copy_application_tree_start");
     if (!digest_out || !tree_digest(source, digest_out) || path_has_reparse_component(destination.parent_path()) ||
         std::filesystem::exists(destination)) return false;
     std::error_code error;
@@ -774,8 +789,10 @@ bool copy_application_tree(const std::filesystem::path& source, const std::files
     std::string copied;
     if (error || !tree_digest(destination, &copied) || copied != *digest_out) {
         std::filesystem::remove_all(destination, error);
+        lifecycle_milestone(L"copy_application_tree_failed");
         return false;
     }
+    lifecycle_milestone(L"copy_application_tree_complete");
     return true;
 }
 
@@ -2022,10 +2039,11 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
     const std::string new_version = "1.2.4";
     auto version_at = std::search(modified.begin(), modified.end(), old_version.begin(), old_version.end());
     if (version_at != modified.end()) std::copy(new_version.begin(), new_version.end(), version_at);
-    ok &= expect(aitutor_authorize_release_v2(modified.data(), modified.size(), package_path.string().c_str(),
-                 "windows", "x86_64", "online", "all", release_id, sizeof(release_id), reason, sizeof(reason))
-                 == AITUTOR_INVALID_DOCUMENT || std::string(reason) == "signature_invalid",
-                 L"modified signed envelope is refused");
+    const int modified_envelope_status = aitutor_authorize_release_v2(
+        modified.data(), modified.size(), package_path.string().c_str(), "windows", "x86_64", "online", "all",
+        release_id, sizeof(release_id), reason, sizeof(reason));
+    ok &= expect(modified_envelope_status == AITUTOR_INVALID_SIGNATURE &&
+                 std::string(reason) == "invalid_signature", L"modified signed envelope is refused");
 
     ok &= expect(aitutor_authorize_release_v2(document.data(), document.size(), package_path.string().c_str(),
                  "windows", "arm64", "online", "all", release_id, sizeof(release_id), reason, sizeof(reason))
@@ -2339,7 +2357,9 @@ int run_native_tests(const std::filesystem::path& fixture_dir) {
             << R"({"app_version":"1.0.0"})";
         std::ofstream(lifecycle_data / L"student-profile.json", std::ios::binary) << "keep-student-data";
         std::string original_digest;
+        lifecycle_milestone(L"test_first_backup_copy_start");
         lifecycle_backup_ok = copy_application_tree(lifecycle_test_root, lifecycle_backup, &original_digest);
+        lifecycle_milestone(L"test_first_backup_copy_returned");
         if (lifecycle_backup_ok) {
             std::ofstream(lifecycle_test_root / L"launcher" / L"aitutor_launcher.py", std::ios::binary | std::ios::trunc)
                 << "partially-installed-launcher";

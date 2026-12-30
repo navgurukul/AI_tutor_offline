@@ -6750,8 +6750,8 @@ it does not execute Inno Setup.
 | `packaging/installer/native/windows/aitutor_supervisor.cpp` | Lock ownership, process checks, authorization and broker exchange | common native auth, Win32, libsodium | Windows | PARTIALLY IMPLEMENTED; install DISABLED |
 | `packaging/installer/native/common/CMakeLists.txt` | Native production/test build targets | CMake, vcpkg dependencies | Windows | IMPLEMENTED |
 | `packaging/installer/native/windows/build.ps1` | MSVC build wrapper | CMake, MSVC, vcpkg | Windows | IMPLEMENTED; CI execution required |
-| `packaging/installer/tools/publish_signed_releases.py` | Sign package copies and write local envelope/signature files | release manifest/signing inputs, `cryptography` | Release tooling | PARTIALLY IMPLEMENTED; Supabase/GitHub publishing INCOMPLETE |
-| `supabase/functions/tutor-release/index.ts` | Release discovery endpoint | Supabase runtime and update tables | Supabase | PARTIALLY IMPLEMENTED |
+| `packaging/installer/tools/publish_signed_releases.py` | Prepare and verify signed release assets; activate verified release rows as the final step | release manifest/signing inputs, `cryptography`, configured Supabase project host | Release tooling | IMPLEMENTED IN SOURCE; protected environment setup and live Supabase validation pending; Windows/macOS installation lifecycle remains disabled |
+| `supabase/functions/tutor-release/index.ts` | Read-only release discovery endpoint | Supabase runtime and update tables | Supabase | IMPLEMENTED IN SOURCE; deployment and project policy validation pending |
 | `supabase/migrations/20261222120000_tutor_updates.sql` | Release metadata schema | Supabase database | Supabase | IMPLEMENTED as migration source |
 | `packaging/macos/native/aitutor_macos_supervisor.swift` | macOS lock/supervisor counterpart | Swift and macOS APIs | macOS | DEFERRED; not current target |
 

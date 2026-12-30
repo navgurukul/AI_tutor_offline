@@ -17,7 +17,8 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
+| `functions/tutor-release` | GET with the install identity and target: applies global/device update policy and returns the matching signed release envelope, or 204 when updates are disabled or no release matches |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `tutor_app_releases`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -42,6 +43,7 @@ supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
 supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
 supabase functions deploy tutor-llm
 supabase functions deploy tutor-prompt
+  supabase functions deploy tutor-release
 ```
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
@@ -61,17 +63,146 @@ The same, without the CLI:
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
    `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
    `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`, then
-   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`).
+   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`, then
+   `20261214120000_tutor_prompt_channels.sql`, then `20261222120000_tutor_updates.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same
-   for `tutor-llm` with `functions/tutor-llm/index.ts`, and for `tutor-prompt` with
-   `functions/tutor-prompt/index.ts`. The names must be exactly these: they are the laptops' URLs.
-4. **JWT verification off, for all three functions.** Open each function → Details → turn off
+   for `tutor-llm` with `functions/tutor-llm/index.ts`, `tutor-prompt` with
+   `functions/tutor-prompt/index.ts`, and `tutor-release` with `functions/tutor-release/index.ts`.
+   The names must be exactly these: they are the laptops' URLs.
+4. **JWT verification off, for all four functions.** Open each function → Details → turn off
    "Enforce JWT verification" (or "Verify JWT") → save. Laptops send their own token, not a
    Supabase JWT, so with it on every request is refused with 401.
 
 To update a function later, open it → Code → paste the new file → deploy.
+
+## Auto-update schema and release endpoint
+
+The auto-update migration is `migrations/20261222120000_tutor_updates.sql`. Apply it after the
+earlier gateway and prompt migrations. It adds `updates_enabled` to `tutor_settings` (default
+`false`, a global kill switch) and `tutor_devices` (default `true`, per-device policy), creates
+`tutor_app_releases`, its lookup index, and its RLS/client-role restrictions. Existing rows receive
+the column defaults. The global default keeps release responses disabled until an operator enables
+updates after trust and runtime approval.
+
+Deploy the read-only `tutor-release` function after the migration:
+
+```bash
+supabase db push
+supabase functions deploy tutor-release --project-ref <project-ref>
+```
+
+`supabase/config.toml` sets `verify_jwt = false` for this function because the installed client
+does not send a Supabase JWT. The function validates request target/identity and reads settings and
+release rows using the Supabase-provided `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` runtime
+environment. Do not copy the service-role key into Git, an installer, or a client configuration.
+
+The protected GitHub release workflow needs administrator-configured values for the same project:
+
+- `AITUTOR_UPDATE_SUPABASE_URL`: exact HTTPS project root, `https://<project-ref>.supabase.co`.
+- `AITUTOR_UPDATE_SUPABASE_HOST`: the matching exact lowercase hostname, `<project-ref>.supabase.co`.
+- `AITUTOR_UPDATE_SUPABASE_SERVICE_ROLE_KEY`: service-role secret in the protected
+  `production-release` GitHub Actions environment.
+- `AITUTOR_UPDATE_URL`: client endpoint `https://<project-ref>.supabase.co/functions/v1/tutor-release`.
+
+The project ref is not derived from this repository's local `project_id`; obtain it from the
+administrator for the intended Supabase project. The publisher fails closed unless the host and URL
+match exactly. It rejects URL credentials, ports, non-root paths, queries, fragments, and redirects.
+The publisher uses PostgREST upsert on `(version, platform, architecture, variant, channel)`.
+
+### Permissions review
+
+The earlier migrations create RLS-protected tables and use the Supabase service role from Edge
+Functions; they do not establish an explicit `GRANT` convention for `service_role`. The auto-update
+migration therefore does not add a project-specific grant. Before release publication, an
+administrator must verify the effective privileges in the target project. This read-only check
+should return `true` for every required privilege:
+
+```sql
+select
+  has_table_privilege('service_role', 'public.tutor_app_releases', 'SELECT') as release_select,
+  has_table_privilege('service_role', 'public.tutor_app_releases', 'INSERT') as release_insert,
+  has_table_privilege('service_role', 'public.tutor_app_releases', 'UPDATE') as release_update,
+  has_table_privilege('service_role', 'public.tutor_settings', 'SELECT') as settings_select,
+  has_table_privilege('service_role', 'public.tutor_devices', 'SELECT') as devices_select;
+```
+
+Do not add broad grants merely to make this check pass. If a privilege is missing, review the
+project's default ACLs and least-privilege policy before changing grants. RLS is enabled on
+`tutor_app_releases`; no `anon` or `authenticated` policy is created, and the migration revokes
+those roles' direct privileges.
+
+### Verification after deployment
+
+Use the target project's SQL editor for read-only checks:
+
+```sql
+select column_name, column_default, is_nullable
+from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'tutor_settings' and column_name = 'updates_enabled')
+    or (table_name = 'tutor_devices' and column_name = 'updates_enabled'));
+
+select relrowsecurity
+from pg_class
+where oid = 'public.tutor_app_releases'::regclass;
+
+select indexname, indexdef
+from pg_indexes
+where schemaname = 'public' and tablename = 'tutor_app_releases';
+```
+
+Confirm the existing `tutor_settings` row has `updates_enabled = false`, the new-device default is
+true, RLS is enabled, the lookup index exists, and the service-role privilege check above matches
+the publisher and Edge Function operations. With global updates disabled, a valid request to the
+function should return HTTP 204. Do not enable the global flag until the approved client trust key,
+production release protections, and platform update lifecycle are ready.
+
+### Validate forward and reverse migrations in a disposable database
+
+Do this only with the local Supabase stack or another disposable database, never a production or
+student-data project. The rollback file is deliberately outside `migrations/`, so `supabase db push`
+will not run it:
+
+1. Start a disposable local stack and run `supabase db reset` to apply the forward migration chain.
+2. Verify the new columns/defaults, `tutor_app_releases`, its RLS setting, index, and expected
+   service-role privileges using the read-only checks above.
+3. Apply the down migration with:
+
+   ```bash
+   psql "$LOCAL_DISPOSABLE_DATABASE_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/rollback/20261222120000_tutor_updates.down.sql
+   ```
+4. Verify `tutor_app_releases` and both `updates_enabled` columns are absent, and confirm the down
+   migration exits successfully as one transaction.
+5. Run `supabase db reset` again and repeat the forward checks to prove a clean forward re-apply.
+
+Use a disposable database URL provided by the local test setup. Do not print or commit it. This
+procedure has not been run against a real project.
+
+### Operational rollback and destructive schema rollback
+
+**Operational rollback (preserves schema and release records):** stop/disable release publication,
+then set the singleton global setting to false in the approved project:
+
+```sql
+update public.tutor_settings set updates_enabled = false;
+```
+
+Verify the `tutor-release` endpoint returns HTTP 204. Leave the migration, table, index, and
+published rows in place. This is the preferred rollback while investigating a release. Restore
+service only after release owners approve it. If rolling back the function code, deploy the reviewed
+fail-closed version or disable/remove the function through the project's approved process; this new
+function has no older repository version to restore.
+
+**Destructive schema rollback:** first disable global updates and stop the publisher. Disable or
+remove `tutor-release` before dropping the columns/table, because the Edge Function is not a
+PostgreSQL dependency and its code would otherwise query missing objects. Export the release rows
+first if they must be retained elsewhere. Then, in a maintenance window, review and execute
+`rollback/20261222120000_tutor_updates.down.sql`. Dropping `tutor_app_releases` permanently deletes
+all published release metadata in that database; the down migration does not preserve it. Do not run
+the down migration for an operational pause.
 
 Optional secrets, with their defaults:
 

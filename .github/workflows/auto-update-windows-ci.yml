@@ -191,6 +191,12 @@ jobs:
             )) {
               if (-not (Test-Path $path -PathType Leaf)) { throw "Expected native target missing: $path" }
             }
+            $testPdb = Join-Path $env:RUNNER_TEMP "aitutor-native-test\aitutor_supervisor_tests.pdb"
+            if (Test-Path -LiteralPath $testPdb -PathType Leaf) {
+              Copy-Item -LiteralPath $testPdb -Destination build\auto-update-test-results\aitutor_supervisor_tests.pdb -Force
+            } else {
+              Add-Content -LiteralPath $log -Value "test_symbols_pdb=not_found (native dump collection remains optional)"
+            }
           } finally { Stop-Transcript }
 
       - name: Validate test-only signed release fixtures
@@ -213,6 +219,28 @@ jobs:
             Add-Content -LiteralPath $log -Value $Value -Encoding utf8
             Write-Host $Value
           }
+          $dumpFolder = Join-Path (Resolve-Path build\auto-update-test-results).Path "native-crash-dumps"
+          $dumpKey = "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\aitutor_supervisor_tests.exe"
+          $dumpKeyCreated = $false
+          try {
+            New-Item -ItemType Directory -Force -Path $dumpFolder | Out-Null
+            if (Test-Path -LiteralPath $dumpKey) {
+              Record-NativeWrapper "crash_dump_capture=not_configured existing_WER_key_preserved=true"
+            } else {
+              New-Item -Path $dumpKey -Force | Out-Null
+              $dumpKeyCreated = $true
+              New-ItemProperty -LiteralPath $dumpKey -Name DumpFolder -PropertyType ExpandString -Value $dumpFolder -Force | Out-Null
+              New-ItemProperty -LiteralPath $dumpKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
+              New-ItemProperty -LiteralPath $dumpKey -Name DumpCount -PropertyType DWord -Value 2 -Force | Out-Null
+              Record-NativeWrapper "crash_dump_capture=Windows Error Reporting full dumps configured"
+            }
+          } catch {
+            Record-NativeWrapper "crash_dump_capture=unavailable hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
+            if ($dumpKeyCreated) {
+              try { Remove-Item -LiteralPath $dumpKey -Recurse -Force -ErrorAction Stop; $dumpKeyCreated = $false }
+              catch { Record-NativeWrapper "crash_dump_capture_cleanup=failed message=$($_.Exception.Message)" }
+            }
+          }
           $result = $null
           try {
             $result = & build\auto-update-test-results\run-native-diagnostic.ps1 `
@@ -223,6 +251,13 @@ jobs:
           } catch {
             Record-NativeWrapper "runner_script_invocation=failed hresult=$($_.Exception.HResult) message=$($_.Exception.Message)"
             $result = [pscustomobject]@{ Status = "failed"; ExitCode = $null }
+          } finally {
+            if ($dumpKeyCreated) {
+              try { Remove-Item -LiteralPath $dumpKey -Recurse -Force -ErrorAction Stop }
+              catch { Record-NativeWrapper "crash_dump_capture_cleanup=failed message=$($_.Exception.Message)" }
+            }
+            $dumps = Get-ChildItem -LiteralPath $dumpFolder -Filter "*.dmp" -File -ErrorAction SilentlyContinue
+            if ($dumps) { Record-NativeWrapper "crash_dump_files=$($dumps.Count)" }
           }
           $runtime = if ($result.Status) { $result.Status } else { "failed" }
           "runtime=$runtime" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

@@ -12,6 +12,11 @@ verify_jwt = false
 [functions.tutor-prompt]
 verify_jwt = false
 
+# Release checks use installation identity and are authorized by the response's pinned Ed25519
+# envelope. The function performs its own policy checks and uses the service role only server-side.
+[functions.tutor-release]
+verify_jwt = false
+
 # GitHub Actions sends PROMPT_PUBLISH_SECRET, not a Supabase JWT: the function checks it.
 [functions.tutor-prompt-publish]
 verify_jwt = false

@@ -251,47 +251,59 @@ installation.
 stored envelope/signature. Release writes are service-role-only under RLS. It returns no update
 when global/device updates are disabled or no release matches.
 
-### Release publishing status — INCOMPLETE
+### Release publishing status
 
-`packaging/installer/tools/publish_signed_releases.py` can validate an Ed25519 signing seed and key
-ID from `AITUTOR_UPDATE_SIGNING_PRIVATE_KEY_B64` and `AITUTOR_UPDATE_SIGNING_KEY_ID`, calculate
-package sizes and SHA-256 digests, sign release envelopes, and write package copies plus detached
-signature and release-document files to a local output directory. It does not upload packages or
-documents, publish a GitHub Release, or write rows to Supabase. The current
-`.github/workflows/installers.yml` does not invoke this publisher or configure those signing inputs.
+The source now separates release preparation from release activation. The `prepare` command in
+`packaging/installer/tools/publish_signed_releases.py` checks the Ed25519 private seed against the
+approved public-key pin, copies the built packages, calculates their sizes and SHA-256 digests, and
+writes signed envelope documents and detached signatures. It performs no network request. The
+workflow uploads package assets, prepares and uploads signed metadata, downloads the published
+assets again, and verifies the remote metadata and package bytes before the `activate` command
+upserts rows into `tutor_app_releases`. Supabase activation is the last release step.
 
-The `tutor-release` Edge Function only handles GET requests: it reads update policy and the latest
-matching row from `tutor_app_releases`, then returns that row's envelope and signature. The
-`20261222120000_tutor_updates.sql` migration creates the table and restricts client-role access; it
-does not provide a release-write function. No existing code connects the local publisher output to
-GitHub artifact/release upload or to Supabase metadata insertion. Still missing are the authenticated
-service-role publisher step, immutable artifact upload, release-row insert/upsert and validation,
-atomic publication/rollback behavior, deployment/configuration of the write path, and operational
-approval/monitoring for publication. Do not treat release publishing as implemented or configure
-production signing until that integration and the production trust approval are complete.
+Asset names are treated as immutable on retry: an existing asset is downloaded and compared with
+the local bytes; a mismatch fails instead of replacing it. Use a new release tag when bytes for an
+existing asset name differ. The Supabase upsert uses the migration's
+`(version, platform, architecture, variant, channel)` unique key and PostgREST merge-duplicates
+behavior. A failed upsert leaves uploaded assets without newly activated rows. A successful upsert
+means all package and signed metadata assets were already uploaded and verified.
 
-Supabase deployment still requires the normal platform-provided service-role secret; it must never
-be put in the repository or client payload.
+The publisher requires the administrator-configured `AITUTOR_UPDATE_SUPABASE_HOST` value to be the
+exact approved lowercase Supabase project hostname. The deployed project ref is not inferred from
+`supabase/config.toml` or guessed. `SUPABASE_URL` must be the matching HTTPS root URL with no
+credentials, port, path, query, or fragment. The service-role POST rejects redirects. The actual
+project hostname must be supplied and verified by the Supabase administrator before activation can
+run.
 
-Production release authorization remains disabled because no reviewed production release key is
-pinned in the shipped application, and the offline root key for trust-store rotation is not
-configured. The existing workflow's signing keys are credentials in the protected GitHub Actions
-environment, not runtime trust roots. Test-only key injection remains available to automated tests.
+The migration and `tutor-release` GET Edge Function are present in source, but their deployment and
+the PostgREST service-role upsert have not been verified against the production project. The
+service-role key remains a protected GitHub Actions environment secret; it must never be committed
+or embedded in a client payload.
+
+The workflow uses `production-release` for release jobs. GitHub environment reviewers and
+deployment-ref restrictions are external settings and have not been established by this repository
+file. Administrators must verify those protections, the release tag policy, the Supabase project
+hostname, the public-key approval, and the configured signing/service-role credentials.
+
+Release-envelope verification is implemented in Python and in the native Windows release-auth
+library. Production payload builds can pin the approved public key at build time, and the native
+build can compile the same key. Whether an approved production key is configured in GitHub is an
+external state and is not established here. The offline root key for trust-store rotation remains
+unconfigured.
 
 ## Lifecycle status and platform limits
 
-The launcher currently does not perform six-hour scheduling, download updates at startup, show a
-profile-picker banner, coordinate lesson/model-download state, or invoke installation. Those
-integrations require the actual supervisor and UI bridge. The C++ Windows helper currently fails
-closed when trust is not configured; its existing Job Object harness is not production authorization.
-No macOS native update supervisor exists. macOS process groups cannot establish ownership of
-detached descendants. The current PKG is an initial per-user installer, not an updater lifecycle.
-Neither x86_64 nor arm64 macOS automatic installation is enabled.
+Manual update check and download controls are wired through the local backend API and launcher
+commands. Automatic startup scheduling, six-hour checks, a profile-picker banner, coordination with
+lesson/model downloads, and installation are not enabled. The Windows native library implements
+Ed25519 envelope and package verification, but the production `--supervise-install` command still
+returns `recovery_unavailable`; the durable recovery and install transaction lifecycle is absent.
+The Job Object test harness does not by itself authorize production installation.
 
-These Python functions are verification primitives, not the Windows
-supervisor authorization boundary. The future native supervisor must pin the
-trust-store policy and independently verify envelope and package. Stage 2A
-installation refusal remains in force.
+No macOS native update supervisor or automatic installation lifecycle exists. The current macOS PKG
+is unsigned and not notarized, as documented in `packaging/macos/README.md`. The signed release
+envelope authenticates package bytes for a verifier; it does not satisfy Gatekeeper requirements.
+Neither x86_64 nor arm64 macOS automatic installation is enabled.
 
 ### Automatic check and compatibility boundary
 
@@ -304,41 +316,32 @@ exists only for compatibility callers and its result must not be used to
 authorize automatic updates. `download_authorized_update()` rechecks the
 envelope and binds download URL, size and digest before returning a package.
 
-There is no launcher or startup call site for update checking today, and no
-update installation is enabled. The checker can be used by a future explicit
-UI action after production trust is configured; the installed app currently
-returns `trust_not_configured` because `PRODUCTION_RELEASE_TRUST_STORE` is
-intentionally unset. Test code may inject generated keys through the checker
-argument, but production builds must not obtain keys from environment or
-writable config.
+Manual check/download call sites exist through the local API and launcher CLI. There is no automatic
+startup scheduler, and installation remains disabled. The payload build generates a trust module
+from the approved public-key workflow variables; the launcher reads that build-pinned module, not
+runtime environment or writable user configuration. Without a key in that build, checks return
+`trust_not_configured`. The native verifier similarly requires a key supplied to the production
+build.
 
-### Intended release signing workflow
+### Release signing workflow and deployment status
 
-The publisher supports generating signed package artifacts locally, but the
-end-to-end signing and publishing workflow is **INCOMPLETE**. The current
-`installers.yml` builds installer artifacts; it does not invoke
-`publish_signed_releases.py`, transfer its output to a signing job, upload
-signed assets, or insert release metadata into `tutor_app_releases`. The draft
-release and Supabase publication sequence described by earlier design text is
-not implemented by the current workflow. Missing or invalid credentials are
-rejected by the standalone publisher, but no CI step currently supplies them
-to that tool.
+The source workflow uses the `production-release` GitHub Actions environment and the `Installers`
+workflow to build/sign packages, upload immutable package and metadata assets, verify their
+downloaded bytes, and then activate Supabase rows. Required reviewers and eligible deployment refs
+must be configured and verified in GitHub settings; this repository cannot establish that external
+state. The workflow also requires the approved Supabase host and matching project URL, signing key
+ID/public-key variables, Ed25519 private-key secret, Supabase service-role secret, and Windows
+Authenticode credentials. No credential values belong in source.
 
-Repository administrators must create the GitHub Actions environment named
-`aitutor-update-signing`, configure required reviewers and tag restrictions,
-and add these environment secrets:
+The private-key/public-key match is checked before package signing and again the signed documents
+are validated against the pinned public key before activation. Actual production key approval and
+environment protection remain pending external administrator confirmation. The migration and Edge
+Function still require deployment and validation against the target project. The release-publishing
+code is implemented in source but has not been validated against a live Supabase project.
 
-- `AITUTOR_UPDATE_SIGNING_PRIVATE_KEY_B64`: Base64 encoding of the 32-byte
-  Ed25519 private seed.
-- `AITUTOR_UPDATE_SIGNING_KEY_ID`: public key identifier that must match a
-  key already pinned by the consuming application.
-
-No key material is included in source. This repository currently has no
-approved production release key and the application trust store is unset. Do
-not configure production signing credentials until the public key has been
-reviewed and pinned in the application/supervisor. Locally generated signed
-files cannot authorize updates on current builds and are not published by the
-current workflow.
+Publishing metadata does not enable update installation. Windows installation remains blocked by
+the disabled supervisor transaction/recovery lifecycle. macOS packages remain unsigned and not
+notarized, and automatic installation is not enabled on either platform.
 
 ### Download behavior
 
@@ -517,25 +520,24 @@ on timeout terminates the job and waits for zero active processes. Its
 test-only build exercises assignment-before-execution, descendants, active
 accounting, breakaway refusal, forced termination and no-trust refusal.
 
-The production executable intentionally returns `recovery_unavailable` before
-reading caller evidence or starting a process. There is no approved/pinned
-production Ed25519 key and there is no native implementation of the Stage 2A
-identity/journal/lock transition protocol yet. Python does not invoke the
-helper; `install_verified_update()` retains the Stage 2A refusal gate. The
-helper is copied into the Windows payload and the Inno Setup script fails if
-it is missing, but this is packaging of a fail-closed foundation, not an
-enabled supervisor.
+The production executable's `--supervise-install` command currently returns
+`recovery_unavailable` before it starts an installer or changes application
+files. The release-auth library implements native Ed25519 envelope and package
+verification using libsodium. A production build accepts a build-pinned key ID
+and public key, but release-key approval and protected GitHub configuration
+must be confirmed externally. The Stage 2A identity/journal/lock transition and
+supervisor-owned install, health-check, and rollback lifecycle are not
+implemented. Python does not invoke an enabled installation transaction;
+`install_verified_update()` retains its refusal gate. The helper is included in
+the Windows payload as a fail-closed foundation, not an enabled updater.
 
 The Windows workflow uses the hosted MSVC developer environment to build both
-production and test-only executables and runs the native tests on
-`windows-latest`. Test modes are compiled only in the test executable and are
-not included in the payload. The C++ component currently has no signature
-verification implementation. Microsoft documents native Windows CNG support
-for ECC curves but does not provide Ed25519 signing support; using the existing
-Ed25519 envelope in the native process will require a separately reviewed,
-maintained Ed25519 implementation/dependency or an approved algorithm
-transition. [CNG named curves](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-named-elliptic-curves),
-[Microsoft cryptography recommendations](https://learn.microsoft.com/en-us/security/engineering/cryptographic-recommendations).
+production and test-only executables and runs native tests on `windows-latest`.
+Test modes and fixture keys are compiled only into the test executable. The
+native release-auth library verifies Ed25519 envelopes and package digests with
+libsodium; the production key is supplied at build time and is not read from
+release metadata or writable user configuration. This verifier is separate
+from the still-disabled production installation transaction described above.
 
 The helper and installer are currently unsigned. A valid Ed25519 update
 signature authenticates package authorization only after a trusted verifier

@@ -10,11 +10,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "launcher"))
 import aitutor_supervisor_broker as broker
 import aitutor_downloader
 
-SESSION_SECRET = b"issue149-v1-test-secret-32-bytes!"
+SESSION_SECRET = b"issue149-v1-test-secret-32-byte!"
 INSTALL_UUID = "ad8ef0a8-8372-4409-9fb5-abbfecdb2407"
 TRANSACTION_UUID = "a48ef0a8-8372-4409-9fb5-abbfecdb2407"
 SESSION_ID = "0123456789abcdef0123456789abcdef"
 SESSION_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "supervisor_session_v1.json"
+
+
+def test_shared_v1_fixture_secret_matches_native_hmac_key_size() -> None:
+    import json
+
+    fixture = json.loads(SESSION_FIXTURE_PATH.read_text(encoding="utf-8"))
+    secret = bytes.fromhex(fixture["secret_hex"])
+    assert len(fixture["secret_hex"]) == 64
+    assert len(secret) == 32
+    assert secret == SESSION_SECRET
 
 
 def test_session_validator_shared_v1_fixtures() -> None:

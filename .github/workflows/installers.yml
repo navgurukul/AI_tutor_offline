@@ -331,6 +331,73 @@ jobs:
           fi
           { echo "### Update package"; echo; echo "The zip's address, for the Supabase rows: $url"; } >> "$GITHUB_STEP_SUMMARY"
 
+  # Adds the release's rows to Supabase's tutor_app_releases (#149; supabase/README.md, "Adding a
+  # release"), so a tag push alone reaches the laptops. Same files and address as publish-update.
+  # A release tag's rows start at rollout 0 (a person raises it); a test tag's at
+  # vars.AITUTOR_TEST_ROLLOUT_PERCENT (default 0). Without vars.SUPABASE_URL and
+  # secrets.SUPABASE_SERVICE_ROLE_KEY it adds nothing and says so. Rows are noted with the tag:
+  #   delete from tutor_app_releases where notes = '<tag>';
+  publish-supabase:
+    needs: [release, publish-update]
+    if: always() && needs.publish-update.result == 'success' && startsWith(github.ref, 'refs/tags/installer-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AITutor-app-${{ github.ref_name }}-windows
+          path: update
+      - name: Add the release's rows in Supabase
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+          IS_RELEASE: ${{ needs.release.outputs.is_release }}
+          TEST_ROLLOUT: ${{ vars.AITUTOR_TEST_ROLLOUT_PERCENT }}
+        run: |
+          set -euo pipefail
+          cd update
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "::warning::SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set: no Supabase rows were added."
+            exit 0
+          fi
+          if [ ! -f release-online.json.sig ] || [ ! -f release-lite.json.sig ]; then
+            echo "::warning::The app package is not signed, so no Supabase rows were added."
+            exit 0
+          fi
+          zips=(AITutor-app-*-windows.zip)
+          url="https://github.com/$GH_REPO/releases/download/$TAG/${zips[0]}"
+          rollout=0
+          if [ "$IS_RELEASE" != "true" ]; then rollout="${TEST_ROLLOUT:-0}"; fi
+          auth=()  # a legacy service_role JWT also goes as Bearer; a new sb_secret_ key only as apikey
+          case "$SUPABASE_SERVICE_ROLE_KEY" in ey*) auth=(-H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY");; esac
+          for variant in online lite; do
+            # release_json is the exact signed text: read as bytes, never re-serialised.
+            python3 - "$variant" "$url" "$rollout" "$TAG" > row.json <<'PY'
+          import json, sys
+          variant, url, rollout, tag = sys.argv[1:]
+          text = open(f"release-{variant}.json", encoding="utf-8").read()
+          release = json.loads(text)
+          print(json.dumps({
+              "release_json": text,
+              "signature": open(f"release-{variant}.json.sig", encoding="ascii").read().strip(),
+              "url": url, "version": release["version"], "platform": release["platform"],
+              "variant": release["variant"], "runtime_id": release["runtime_id"],
+              "min_supported_version": release.get("min_supported_version") or None,
+              "rollout_percent": int(rollout), "notes": tag}))
+          PY
+            curl --fail-with-body -sS -X POST \
+              "${SUPABASE_URL%/}/rest/v1/tutor_app_releases?on_conflict=version,platform,variant" \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" "${auth[@]}" \
+              -H "Content-Type: application/json" -H "Prefer: resolution=merge-duplicates,return=minimal" \
+              --data @row.json
+            echo "$variant: row saved at rollout $rollout%"
+          done
+          { echo "### Supabase"; echo; echo "Rows for $TAG (online, lite) at rollout $rollout%: $url"; } >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or
     # unapproved prompt-prod builds nothing. A test build (prompt-prod skipped) pins none.

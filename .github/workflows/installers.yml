@@ -287,7 +287,8 @@ jobs:
   # until someone adds the release's rows in Supabase (supabase/README.md, "Adding a release").
   publish-update:
     needs: [release, windows]
-    if: needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/installer-')
+    # always(): a test tag skips prompt-prod, and GitHub otherwise skips every job after a skipped one.
+    if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/installer-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

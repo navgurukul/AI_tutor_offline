@@ -228,8 +228,8 @@ when a release is tagged (below), and `publish_prompt` refuses prod elsewhere un
 
 1. Merge dev into main. Every prompt change in it was published to dev and tried (above).
 2. On main: `git tag installer-0.4.0 && git push origin installer-0.4.0`.
-3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, nothing after
-   it, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
+3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, with nothing
+   after it for Windows, or `-Mac` or `-Mac_Intel` for a Mac, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
    `prompt-prod` environment exists, below).
    It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
    copies the dev version holding that text to a new prod version, **not live**, and the run

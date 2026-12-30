@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { handle, restSave, type Row, type Settings, URL_PREFIX } from "./index.ts";
+import { handle, restStore, type Row, type Settings, type Stored, URL_PREFIX } from "./index.ts";
 
 mock.method(console, "log", () => {});
 mock.method(console, "error", () => {});
@@ -24,12 +24,15 @@ function signed(text: string): { release_json: string; signature: string } {
   return { release_json: text, signature: sign(null, Buffer.from(text), privateKey).toString("base64") };
 }
 
-function setup(extra: Partial<Settings> = {}): { settings: Settings; saved: Row[][] } {
+function setup(
+  extra: Partial<Settings> = {},
+  already: Stored[] = [],
+): { settings: Settings; saved: Row[][] } {
   const saved: Row[][] = [];
   return {
     saved,
     settings: { secret: SECRET, publicKey: PUBLIC, urlPrefix: URL_PREFIX,
-      save: async (rows) => { saved.push(rows); }, ...extra },
+      stored: async () => already, save: async (rows) => { saved.push(rows); }, ...extra },
   };
 }
 
@@ -43,7 +46,7 @@ function post(body: unknown, token = SECRET): Request {
 
 const BODY = {
   releases: [signed(releaseText("online")), signed(releaseText("lite"))],
-  url: URL, rollout_percent: 100, notes: "installer-1.1.0-test1",
+  url: URL, channel: "dev", rollout_percent: 100, notes: "installer-1.1.0-dev1",
 };
 
 test("saves one row per signed release text, columns from the signed text", async () => {
@@ -58,7 +61,8 @@ test("saves one row per signed release text, columns from the signed text", asyn
   assert.equal(online.min_supported_version, null);
   assert.equal(online.url, URL);
   assert.equal(online.rollout_percent, 100);
-  assert.equal(online.notes, "installer-1.1.0-test1");
+  assert.equal(online.notes, "installer-1.1.0-dev1");
+  assert.equal(online.channel, "dev");
   assert.equal(lite.variant, "lite");
 });
 
@@ -115,6 +119,8 @@ test("refuses bad bodies", async () => {
   const cases: unknown[] = [
     { ...BODY, releases: [] },
     { ...BODY, rollout_percent: 150 },
+    { ...BODY, channel: "all" },
+    { ...BODY, channel: undefined },
     { ...BODY, rollout_percent: "100" },
     { ...BODY, releases: [BODY.releases[0], BODY.releases[0]] },
     { ...BODY, releases: [signed("not json")] },
@@ -133,22 +139,49 @@ test("a failed save is a 503 with the reason", async () => {
   assert.match((await reply.json()).error.message, /23514/);
 });
 
-test("restSave upserts on version, platform, variant with the right key headers", async () => {
+test("the same package again (a re-run) updates its rows", async () => {
+  const already = BODY.releases.map((r, i) => ({ version: "1.1.0", platform: "windows",
+    variant: i ? "lite" : "online", channel: "dev", release_json: r.release_json }));
+  const { settings, saved } = setup({}, already);
+  assert.equal((await handle(post(BODY), settings)).status, 200);
+  assert.equal(saved.length, 1);
+});
+
+test("another package under a version the channel has is refused: bump the version", async () => {
+  const old = releaseText("online", { sha256: "1".repeat(64) });
+  const already = [{ version: "1.1.0", platform: "windows", variant: "online", channel: "dev",
+    release_json: old }];
+  const { settings, saved } = setup({}, already);
+  const reply = await handle(post(BODY), settings);
+  assert.equal(reply.status, 409);
+  assert.match((await reply.json()).error.message, /Bump the version/);
+  assert.equal(saved.length, 0);
+  // The same version on the other channel is no conflict.
+  const prod = setup({}, [{ ...already[0], channel: "prod" }]);
+  assert.equal((await handle(post(BODY), prod.settings)).status, 200);
+});
+
+test("restStore reads the keys and upserts on version, platform, variant, channel", async () => {
   const calls: { url: string; init: RequestInit }[] = [];
   const fetcher = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
-    return new Response(null, { status: 201 });
+    return init.method === "POST" ? new Response(null, { status: 201 }) : Response.json([]);
   }) as unknown as typeof fetch;
-  await restSave("https://x.supabase.co/", "sb_secret_abc", fetcher)([]);
-  await restSave("https://x.supabase.co", "eyJhbGc", fetcher)([]);
-  assert.equal(calls[0].url,
-    "https://x.supabase.co/rest/v1/tutor_app_releases?on_conflict=version,platform,variant");
-  const h0 = calls[0].init.headers as Record<string, string>;
+  const row = { version: "1.1.0", channel: "dev" } as Row;
+  await restStore("https://x.supabase.co/", "sb_secret_abc", fetcher).stored([row]);
+  await restStore("https://x.supabase.co", "sb_secret_abc", fetcher).save([row]);
+  await restStore("https://x.supabase.co", "eyJhbGc", fetcher).save([]);
+  assert.equal(calls[0].url, "https://x.supabase.co/rest/v1/tutor_app_releases" +
+    "?select=version,platform,variant,channel,release_json&version=in.(1.1.0)&channel=in.(dev)");
+  assert.equal(calls[1].url,
+    "https://x.supabase.co/rest/v1/tutor_app_releases?on_conflict=version,platform,variant,channel");
   const h1 = calls[1].init.headers as Record<string, string>;
-  assert.equal(h0.apikey, "sb_secret_abc");
-  assert.equal(h0.Authorization, undefined);
-  assert.match(h0.Prefer, /merge-duplicates/);
-  assert.equal(h1.Authorization, "Bearer eyJhbGc");
+  const h2 = calls[2].init.headers as Record<string, string>;
+  assert.equal(h1.apikey, "sb_secret_abc");
+  assert.equal(h1.Authorization, undefined);
+  assert.match(h1.Prefer, /merge-duplicates/);
+  assert.equal(h2.Authorization, "Bearer eyJhbGc");
   const failing = (async () => new Response("bad", { status: 400 })) as unknown as typeof fetch;
-  await assert.rejects(restSave("https://x", "k", failing)([]), /400 bad/);
+  await assert.rejects(restStore("https://x", "k", failing).save([row]), /400 bad/);
+  await assert.rejects(restStore("https://x", "k", failing).stored([row]), /400 bad/);
 });

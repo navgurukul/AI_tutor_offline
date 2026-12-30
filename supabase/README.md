@@ -371,7 +371,32 @@ select version from supabase_migrations.schema_migrations where version = '20261
 If that returns a row, run `supabase migration repair --status reverted 20261222120000`, then
 `supabase db push`.
 
-### Adding a release (not live)
+### Channels: dev and prod
+
+Like the prompt's (`migrations/20261231120000_tutor_updates_channels.sql`), every release row is on
+a channel, and a laptop is offered only its own channel's rows. The Installers workflow picks the
+channel from where the tag's commit is, and writes it both into the installer
+(`update_channel` in `config\launcher.json`, which updates never replace) and into the rows:
+
+| Tag | Commit in | Channel | Rows | Rollout |
+|---|---|---|---|---|
+| `installer-1.2.0` | `main` | prod | added | `AITUTOR_RELEASE_ROLLOUT_PERCENT`, default 0 |
+| `installer-1.2.0-dev1` | `dev` | dev | added | `AITUTOR_DEV_ROLLOUT_PERCENT`, default 100 |
+| anything else | | dev installers | none | |
+
+So a student's laptop, installed from a release, only ever gets main's releases, and a team
+laptop installed from any other build gets every dev build. A laptop installed before channels
+sends none and is on prod. The tag's version must be `backend/pyproject.toml`'s, and each dev
+build needs a new version: `tutor-release-publish` refuses another package under a version the
+channel already has, since laptops on it would never take it.
+
+The rows are added by the workflow's `publish-supabase` job through `functions/tutor-release-publish`,
+with the repository secret `PROMPT_PUBLISH_SECRET` (`RELEASE_PUBLISH_SECRET` on the function
+gives releases their own). Deploy it once with JWT verification off:
+`supabase functions deploy tutor-release-publish --no-verify-jwt`. With
+`AITUTOR_RELEASE_PUBLIC_KEY` set on the function it also refuses an unsigned package.
+
+### Adding a release by hand (not live)
 
 After the tag build has attached the update to the tag's GitHub release
 (`packaging/installer/README.md`, "Each release"), add one row per variant from that release's

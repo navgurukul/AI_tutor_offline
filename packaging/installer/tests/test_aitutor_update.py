@@ -208,7 +208,7 @@ def test_a_newer_signed_version_is_downloaded_unpacked_and_staged(site, caplog) 
     path, query, headers = feed.requests[0]
     assert path == "/feed" and query == {
         "install_id": "laptop-1", "version": "1.0.0", "platform": "windows",
-        "variant": "online", "runtimes": "aaa111", "skip": "0.9.0"}
+        "variant": "online", "channel": "prod", "runtimes": "aaa111", "skip": "0.9.0"}
     assert headers["Authorization"] == "Bearer gateway-token"
     for event in ("update.available 1.1.0", "update.downloaded 1.1.0", "update.staged app-1.1.0"):
         assert event in caplog.text
@@ -466,6 +466,11 @@ def test_mac_flat_and_development_runs_have_no_updater(monkeypatch) -> None:
     monkeypatch.setattr(launch, "RUNTIME", launch.APP.parent / "runtime-aaa111")
     monkeypatch.setattr(launch, "laptop_id", lambda: "laptop-1")
     assert launch.updater().variant == "online"
+    assert launch.updater().channel == "prod"  # installed before channels: prod
+    for written, channel in (("dev", "dev"), ("prod", "prod"), ("beta", "prod")):
+        monkeypatch.setattr(launch, "SETTINGS", {"update_endpoint": "https://feed.example.org",
+                                                 "update_channel": written})
+        assert launch.updater().channel == channel
     monkeypatch.setattr(launch, "SETTINGS", {"update_endpoint": ""})
     assert launch.updater() is None  # updates off
 

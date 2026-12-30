@@ -34,6 +34,7 @@ param(
   [int]$Port = 8765,
   [string]$Tag,
   [ValidateRange(0, 100)][int]$Rollout = 100,
+  [ValidateSet("dev", "prod")][string]$Channel = "dev",  # the laptops that get it (update_channel)
   [string]$Notes = "local test"
 )
 $ErrorActionPreference = "Stop"
@@ -118,13 +119,14 @@ foreach ($variant in "online", "lite") {
     variant = $release.variant
     runtime_id = $release.runtime_id
     min_supported_version = $(if ($release.min_supported_version) { $release.min_supported_version } else { $null })
+    channel = $Channel
     rollout_percent = $Rollout
     notes = $Notes
   }
   $body = [Text.Encoding]::UTF8.GetBytes(($row | ConvertTo-Json -Compress))
   try {
     $saved = Invoke-RestMethod -Method Post -Headers $headers -UserAgent $agent -ContentType "application/json; charset=utf-8" `
-      -Uri "$supabase/rest/v1/tutor_app_releases?on_conflict=version,platform,variant" -Body $body
+      -Uri "$supabase/rest/v1/tutor_app_releases?on_conflict=version,platform,variant,channel" -Body $body
   } catch {
     $detail = $_.ErrorDetails.Message
     if ($detail -match "url_check") { throw "Supabase refused the local URL: apply migration 20261230120000_tutor_updates_local_urls.sql first. $detail" }

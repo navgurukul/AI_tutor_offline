@@ -267,6 +267,7 @@ jobs:
         env:
           HTTPS_PROXY: http://127.0.0.1:9
           AITUTOR_RELEASE_PUBLIC_KEY: ${{ vars.AITUTOR_RELEASE_PUBLIC_KEY }}
+          UPDATE_TRACK: ${{ needs.release.outputs.track == 'prod' && 'prod' || 'dev' }}  # what Setup must have written
         run: |
           $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
           $data = "$env:LOCALAPPDATA\AITutor-Test"

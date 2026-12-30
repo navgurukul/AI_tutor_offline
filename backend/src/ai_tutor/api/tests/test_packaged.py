@@ -40,6 +40,25 @@ def test_the_built_ui_is_served_beside_the_api(
     assert client.get("/api/v2/profiles").status_code == 200
 
 
+def test_the_page_is_checked_again_each_load_so_an_update_shows_its_new_screens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client_with: Callable[..., TestClient]
+) -> None:
+    (tmp_path / "index.html").write_text('<script src="/assets/index-aaa.js"></script>')
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-aaa.js").write_text("console.log(1)")
+    monkeypatch.setenv("WEB_DIR", str(tmp_path))
+    client = client_with()
+
+    for page in ("/", "/index.html"):
+        response = client.get(page)
+        assert response.headers["cache-control"] == "no-cache"
+        # Unchanged: the window gets 304 and keeps its copy.
+        again = client.get(page, headers={"If-None-Match": response.headers["etag"]})
+        assert again.status_code == 304
+    # Scripts are named by their content, so they keep the usual caching.
+    assert "cache-control" not in client.get("/assets/index-aaa.js").headers
+
+
 def test_a_web_dir_without_the_ui_stops_the_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

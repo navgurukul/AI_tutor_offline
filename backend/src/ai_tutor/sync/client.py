@@ -23,12 +23,18 @@ class Refused(SyncError):
     """The token is unknown (401) or its laptop was turned off (403)."""
 
 
+class Rejected(SyncError):
+    """The server will never take this request as it is (400, 422): retrying the same one is pointless."""
+
+
 def _classify(error: BaseException) -> SyncError:
     if isinstance(error, urllib.error.HTTPError):
         if error.code in (401, 403):
             return Refused(f"refused ({error.code})")
         if error.code >= 500 or error.code in (408, 429):
             return Unreachable(f"server answered {error.code}")
+        if error.code in (400, 422):
+            return Rejected(f"server answered {error.code}")
         return SyncError(f"server answered {error.code}")
     return Unreachable(type(error).__name__)
 
@@ -84,3 +90,15 @@ class Client:
 
     def prune_zips(self, keep: int) -> None:
         self.call("prune", keep=keep)
+
+    def delete_files(self, names: list[str]) -> None:
+        self.call("delete", names=names)
+
+    def sync_batch(self, source_id: str, batch_id: int, ops: list[dict[str, Any]], drained: bool) -> dict[str, Any]:
+        """Rows to write and delete in the cloud, all or none. `status` is `applied`, or `stale` when
+        the server already holds a newer batch of this source (then `last_batch_id` says which)."""
+        return self.call("sync_batch", source_id=source_id, batch_id=batch_id, ops=ops, drained=drained)
+
+    def sync_purge(self, source_id: str, batch_id: int, digests: list[str]) -> dict[str, Any]:
+        """Deletes the cloud rows of deleted profiles, named by their tombstone hashes."""
+        return self.call("sync_purge", source_id=source_id, batch_id=batch_id, digests=digests)

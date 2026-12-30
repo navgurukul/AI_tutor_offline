@@ -15,13 +15,18 @@ only if you want it gone.
 |---|---|
 | `backend/src/ai_tutor/telemetry/` | The package, its `tests/` and `pricing.toml` |
 | `backend/src/ai_tutor/sync/` | The sync worker, its client, state and fake-server tests |
-| `supabase/functions/telemetry-sync/`, `supabase/migrations/20261229120000_telemetry_sync.sql`, the `[functions.telemetry-sync]` block of `supabase/config.toml`, and the "Telemetry sync" section and table rows of `supabase/README.md` | The cloud side. Deleting the migration file does not drop the bucket or the table from a project that already ran it: drop `telemetry_sync_settings` and empty and delete the `telemetry` bucket there |
+| `supabase/functions/telemetry-sync/`, `supabase/migrations/20261229120000_telemetry_sync.sql`, `supabase/migrations/20261230120000_telemetry_rows.sql`, `supabase/tests/`, the `[functions.telemetry-sync]` block of `supabase/config.toml`, and the "Telemetry sync" section and table rows of `supabase/README.md` | The cloud side. Deleting a migration file does not drop anything from a project that already ran it: drop the views `telemetry_turns_by_laptop`, the functions `telemetry_begin`, `telemetry_apply_batch`, `telemetry_purge_profiles`, `telemetry_pk`, `telemetry_digest`, `telemetry_try_jsonb`, the tables `telemetry_turns`, `telemetry_sessions`, `telemetry_events`, `telemetry_retrieval_hits`, `telemetry_turn_memory_used`, `telemetry_sync_sources` and `telemetry_sync_settings`, and empty and delete the `telemetry` bucket there |
+| `backend/src/ai_tutor/tools/cleanup_legacy_telemetry.py` and its test | The by-hand tool that lists (dry run) or deletes the old `telemetry.db` copies in the bucket |
 | `docs/telemetry/` | These docs |
 | `backend/conftest.py` | Only the block between `# Telemetry's event registry` and `registry.install()`, plus the `import os` it needed; keep the `_own_tutor_db` fixture |
 | `backend/profiles/dev.toml`, `backend/profiles/reference-8gb.toml` | The `[telemetry]` section; and in `[logging]` the keys `debug_log`, `slow_ms` and the `quiet_routes` comment |
 
 Runtime files that telemetry wrote can be deleted too: `telemetry.db*`, `trace.db*`, `device_id`, `purge.json`,
-`sync_state.json` and `sync/` beside `tutor.db`, and `debug.log*` in the log directory. (`docs/architecture/openapi.yaml` also has the
+`sync_state.json` and `sync/` beside `tutor.db`, and `debug.log*` in the log directory. (`telemetry.db` also holds the
+sync's change queue: the tables `sync_queue` and `sync_meta` and the triggers named `sync_<table>_insert`, `_update`
+and `_delete`, added by the migration `store.add_sync_queue`. They live inside the telemetry package and go with it. To
+stop syncing while keeping telemetry, set `sync = false`; the queue then stays small, one entry per changed row.
+`docs/architecture/openapi.yaml` also has the
 `/api/v2/telemetry/*` paths, tag `telemetry`, and the `Telemetry*` schemas: delete those.)
 
 **Keep `backend/src/ai_tutor/common/path_redaction.py`.** It is a privacy fix, not telemetry: `api/telemetry/logs.py`

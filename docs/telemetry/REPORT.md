@@ -103,6 +103,8 @@ The complete list with every field is `REGISTRY` in `registry.py` (92 events).
 * `trace.db`: `turn_trace(turn_id PK, created_ms, profile_id, session_id, student_query, response_text, llm_messages,
   rag_chunks, memories_used, history_message_ids, template_set, template_version, model, model_params, finish_reason,
   raw_error, skip_reason)`.
+* Sync queue (`telemetry.db`, schema 3, `store.add_sync_queue`): `sync_meta(source_id)` names the file;
+  `sync_queue(sequence, table_name, row_key, operation)` has one entry per changed row (see section 15).
 * Views (temp, per read connection, because they use the one `pct()` percentile aggregate): `v_session_summary`,
   `v_profile_summary`.
 
@@ -250,13 +252,73 @@ without its lines. Only hashes are kept, so an unfinished purge is found at the 
 every cloud zip, uploads a clean database and Full zip, and only then clears `purge_pending`.
 
 **Sync** (`ai_tutor/sync/`, started and stopped by the lifespan; stdlib `urllib`, no new dependency): see the module
-docstring in `worker.py`. The endpoint is the online gateway's functions URL (`AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL`
+docstring in `worker.py` and section 15. The endpoint is the online gateway's functions URL (`AITUTOR__CHAT_MODEL__PRIMARY__BASE_URL`
 without `/tutor-llm`, or `config/online.json`), the token is the existing enrollment token. State is
-`sync_state.json` (sets of turn ids, atomic). `/health` shows `sync.state`. In development, `AITUTOR_SYNC_URL` and
+`sync_state.json` (atomic). `/health` shows `sync.state`. In development, `AITUTOR_SYNC_URL` and
 `AITUTOR_SYNC_TOKEN` (both or neither) override the endpoint and token; an installed app ignores them.
+(Section 14 describes the first version, which uploaded `telemetry.db`; section 15 replaces that upload.)
 
 **Supabase**: the private `telemetry` bucket, `telemetry_sync_settings` (global N = 20, per-laptop override), and the
 `telemetry-sync` function. Enrollment is unchanged.
+
+## 15. Rows in Postgres, per laptop (replaces the `telemetry.db` upload)
+
+**What changed.** The app no longer uploads `telemetry.db`. Each laptop's `turns`, `sessions`, `events`,
+`retrieval_hits` and `turn_memory_used` are mirrored as rows in Postgres (`supabase/migrations/20261230120000_telemetry_rows.sql`),
+and the Full export zip is unchanged. Chat, enrollment and the turn pipeline are untouched: nothing in `tutor/` or the
+hooks changed.
+
+**Device.**
+
+* A forward-only migration (`store.add_sync_queue`, schema 3) adds `sync_meta(source_id)`, `sync_queue` and AFTER
+  INSERT/UPDATE/DELETE triggers on the five tables, and queues the rows already there once (the backfill), in the same
+  transaction as the version bump. The triggers see every write, including `INSERT OR REPLACE`, the janitor's `DELETE`
+  and a profile's purge, with no change to the code that writes.
+* The queue holds keys only, one entry per row: a row changed again replaces its entry (a changed key queues a delete of the
+  old one), so a long offline period costs one entry per changed row, never one per change, and a delete is never merged away.
+* `sync/rows.py` reads the oldest entries in one snapshot, with each row as it is now, at most 200 rows and about 400 KB
+  per batch. `COLUMNS` says how every column is sent; a column not listed there is left out and only its name is logged (a
+  test fails when a migration adds one without listing it). Texts are redacted again and stripped of NUL; a value of the wrong
+  type goes to `extra`.
+* The worker sends a batch with a number above any it sent before (saved first), takes the entries out only after the
+  answer and only if they did not change meanwhile, and repeats until the queue is empty. A server that holds a newer
+  number answers `stale` and the number is raised. A request the server refuses for good (400/422) is halved until the
+  one row is found and set aside until restart, so one row never holds back the rest. Failures only raise `SyncError`, which the
+  thread's loop retries with backoff; the tutor never waits on it.
+* A recreated database has a new `source_id`, so its rows are new cloud rows. Nothing is deleted in the cloud because rows
+  are missing locally; a database that cannot be read only makes the pass fail.
+* Profile deletion: the purge deletes the local rows (the triggers turn their queued writes into deletes, so nothing of the
+  profile is left queued to be sent, and the hub's tombstone still refuses new rows). The worker then calls `sync_purge` with the
+  tombstone hashes, which deletes the profile's rows in every database of the laptop and every event whose payload (valid JSON
+  or not) names the profile, a turn or a session of it, then removes the cloud zips and any legacy `telemetry.db`, uploads a
+  clean zip and clears `purge_pending`. A sync running during the deletion stops before its next request (the epoch
+  check), and a batch already on its way is deleted again by the purge, which runs after it.
+
+**Cloud.** Typed tables with `device_id` (references `tutor_devices`) and `source_id` in every primary key, `extra jsonb`,
+indexes on `(device_id, timestamp)`, `(device_id, turn_id)` and so on, RLS on with no policy, nothing granted to `anon` or
+`authenticated`, and the view `telemetry_turns_by_laptop`. `telemetry_apply_batch` and `telemetry_purge_profiles` run in one
+transaction each, lock the source row so one database's requests apply one at a time, ignore a request that is not newer
+than the last, refuse a laptop that is turned off, and write `device_id` and `source_id` into rows themselves. The Edge
+Function takes `device_id` only from the token and accepts only the five tables. `events.payload` is stored as text and in
+`payload_json` only when it is valid JSON. The function still answers the old `telemetry.db` upload, so apps that are not
+updated keep working.
+
+**Cleanup.** The app deletes nothing of the old uploads, except a deleted profile's legacy `telemetry.db`.
+`tools/cleanup_legacy_telemetry.py` (dry run by default) lists or deletes the rest once every database of a laptop is backfilled
+(`telemetry_sync_sources.backfilled_at`) and the old file has not been written for 14 days.
+
+**Tests.** `sync/tests/test_rows.py` (queue, classification, preparation), `sync/tests/test_sync.py` (fake cloud: mirror after
+inserts, updates, deletes and janitor purges; offline, restart, lost answers, partial batches, late and repeated requests, a
+lost counter, a refused row, backfill, a recreated or unreadable database, a laptop turned off, no text, tokens or paths in
+the rows; deletion offline, during a batch, with valid and invalid payloads, and of a legacy file),
+`tools/tests/test_cleanup_legacy_telemetry.py`, and `supabase/tests/test_telemetry_rows.py` (the migration and functions on a real
+Postgres 16: whole-batch atomicity, stale numbers, one laptop cannot touch another's rows, invalid JSON payloads, profile
+purge, RLS and grants).
+
+**Not verified.** The Edge Function was type-checked (`deno check`) but not run, and not against PostgREST or a real
+Supabase project; the migration and functions ran on a local Postgres 16, not Supabase's (whose roles were recreated by
+hand). Nothing was deployed. Two laptop users of one `device_id` can still overwrite each other's old `telemetry.db` (the
+cleanup waits 14 days for that); their new rows are separate (one `source_id` each). Load, size and latency of a large first backfill were not measured.
 
 **Not verified.** The Edge Function and Storage upload (raw `PUT` with `x-upsert`) against a real project; Deno type-check;
 the packaged installer and launcher. The tests use a fake server. An installed laptop can stay unenrolled: it has

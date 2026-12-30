@@ -80,3 +80,5 @@ tree.md
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 .claude/team-lead/
+
+manual_enrolement.md

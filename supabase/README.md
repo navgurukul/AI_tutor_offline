@@ -17,8 +17,8 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
-| `functions/telemetry-sync` | POST with the same token (revoked laptops get 403): returns the laptop's zip interval N, signed upload URLs for its own `telemetry.db` (overwritable) and `export-<timestamp>.zip` (not overwritable), and lists, prunes or deletes only its own files in the private `telemetry` bucket. See [Telemetry sync](#telemetry-sync) |
-| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `telemetry_sync_settings`, the private `telemetry` bucket, and the `tutor_usage_last_30_days` view |
+| `functions/telemetry-sync` | POST with the same token (revoked laptops get 403): returns the laptop's zip interval N, applies the laptop's queued row changes (`sync_batch`) and profile deletions (`sync_purge`) to Postgres, hands out signed upload URLs for its `export-<timestamp>.zip` (not overwritable), and lists, prunes or deletes only its own files in the private `telemetry` bucket. It still answers the old `telemetry.db` upload for apps not yet updated. See [Telemetry sync](#telemetry-sync) |
+| `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, `telemetry_sync_settings`, the private `telemetry` bucket, the `telemetry_*` row tables (`telemetry_turns`, `telemetry_sessions`, `telemetry_events`, `telemetry_retrieval_hits`, `telemetry_turn_memory_used`, `telemetry_sync_sources`) with their functions, and the `tutor_usage_last_30_days` and `telemetry_turns_by_laptop` views |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
 registered laptop; the limits keep what any laptop, or all of them, can spend.
@@ -48,12 +48,40 @@ supabase functions deploy telemetry-sync
 
 ## Telemetry sync
 
-Each laptop sends its telemetry database and a full export zip to the private `telemetry`
-bucket: `{device_id}/telemetry.db` (overwritten) and `{device_id}/export-{timestamp}.zip` (the
-latest two are kept). `device_id` is the laptop's `tutor_devices.device_id`, found from its
-enrollment token, so a laptop can only touch its own folder. The bucket has no storage policy,
-`telemetry_sync_settings` has row level security on and no policy, and the `service_role` key
-stays in the function: laptops never hold it.
+Each laptop keeps its telemetry in a local SQLite file (`telemetry.db`). Its rows are mirrored here, per
+laptop, in typed Postgres tables, and a Full export zip goes to the private `telemetry` bucket every N
+turns.
+
+**Rows.** SQLite triggers queue every insert, update and delete of the laptop's `turns`, `sessions`,
+`events`, `retrieval_hits` and `turn_memory_used` (also the janitor's purges and a profile's deletion);
+the app sends the queue, oldest first, in batches of at most 200 rows. The `telemetry-sync` function
+applies each batch with `telemetry_apply_batch`, whole or not at all, and the app removes queue entries only
+after the answer. Every table has `device_id` (from the token, never from the request, and written into every
+row by the database) and `source_id` (the laptop's database file: a database made anew gets a new one, so
+its rows never replace or delete older ones) in its primary key. What a table has no column for goes into
+`extra jsonb`. `events.payload` is kept as the text the laptop wrote and, only when that text is valid JSON,
+also in `payload_json` (a payload that is not valid JSON fails nothing). Chat text, tokens and folder paths
+are never sent. `telemetry_turns_by_laptop` joins each turn to the laptop's name. The tables, the view and
+the functions have row level security on, no policy, and no grant to `anon` or `authenticated`: only the
+function (`service_role`) reads or writes them. Query them in the dashboard's SQL editor:
+
+```sql
+select laptop_name, started_at, mode, status, total_ms from telemetry_turns_by_laptop order by started_at desc limit 50;
+select * from telemetry_sync_sources;       -- one row per laptop database; backfilled_at is when it was all here
+```
+
+A request carries a number (`batch_id`) that must be above the last one applied for its `source_id`; one that
+is not (repeated, or delayed on the network) is ignored. A laptop that is turned off
+(`tutor_devices.enabled = false`) gets 403, also for a request already on its way.
+
+**Deleting a profile.** The laptop sends the hash of the profile's id; `telemetry_purge_profiles` deletes, in all
+of that laptop's databases, the rows with that profile and those of its turns and sessions, and every event
+whose payload (valid JSON or not) names the profile, a turn or a session of it. It then removes the laptop's
+zips and any old `telemetry.db` copy there. Rows of other laptops are never touched.
+
+**Zips.** `{device_id}/export-{timestamp}.zip`, the latest two kept. The bucket has no storage policy,
+`telemetry_sync_settings` has row level security on and no policy, and the `service_role` key stays in the
+function: laptops never hold it.
 
 A laptop sends a zip every N new turns. The global N is the row of `telemetry_sync_settings`
 with no `device_id` (20 at first); a row with a `device_id` overrides it for that laptop:
@@ -70,11 +98,46 @@ a laptop is enrolled by the app as before. To stop one laptop,
 `update tutor_devices set enabled = false where ...` (it then gets 403 here too). A laptop that
 is not enrolled yet keeps its data and sends it once it is.
 
+### Deploying the row sync
+
+In this order (the migration and the function are compatible with older apps; the app needs both):
+
+1. `supabase db push` (adds `20261230120000_telemetry_rows.sql`; nothing is dropped or deleted).
+2. `supabase functions deploy telemetry-sync` (the old `telemetry.db` upload still works for laptops that are not updated).
+3. Release the app. On its first start a laptop queues the rows it already has (once, the backfill) and sends
+   them; `telemetry_sync_sources.backfilled_at` is set when all of a database's rows are here.
+
+Dashboard instead of the CLI: run `migrations/20261230120000_telemetry_rows.sql` in the SQL editor, then paste
+`functions/telemetry-sync/index.ts` into the function (JWT verification stays off).
+
+Check it with `select laptop_name, count(*) from telemetry_turns_by_laptop group by 1;` and
+`select device_id, source_id, last_sync_at, backfilled_at from telemetry_sync_sources;`.
+
+### Removing the old `telemetry.db` copies
+
+Nothing deletes them automatically (apart from a profile's deletion, which removes that laptop's copy because it
+could hold the profile). When laptops have updated, list what could go, then delete it:
+
+```bash
+cd backend
+export SUPABASE_URL=https://<project-ref>.supabase.co
+export SUPABASE_SERVICE_ROLE_KEY=...
+uv run python -m ai_tutor.tools.cleanup_legacy_telemetry              # dry run: deletes nothing
+uv run python -m ai_tutor.tools.cleanup_legacy_telemetry --apply      # asks, then deletes
+```
+
+It lists a laptop's `{device_id}/telemetry.db` only when every database that laptop has synced is backfilled and
+the file has not been written for 14 days (`--min-age-days`; an old app that still runs would keep rewriting it).
+`--include-zips` adds the laptop's export zips; `--device <id>` limits it to one laptop.
+
 For development and build testing, `AITUTOR_SYNC_URL` (the `…/functions/v1` URL) and
 `AITUTOR_SYNC_TOKEN` (a `tut_` token from `tutor-enroll`) point sync at a test project. Set both
 or neither: with only one, nothing syncs and a warning is logged, and `AITUTOR_LLM_API_KEY` is
 never sent to `AITUTOR_SYNC_URL`. With neither, sync uses the online gateway and its token as
 before. An installed app ignores both variables. Chat and enrollment do not read them.
+
+The SQL is tested against a real Postgres (`pip install pgserver "psycopg[binary]" pytest`, then
+`pytest supabase/tests`).
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
 run `supabase db push` again.
@@ -93,7 +156,9 @@ The same, without the CLI:
    `migrations/20261026120000_tutor_gateway.sql` → Run. Then the same for each later file in
    `migrations/`, oldest first (`20261028120000_tutor_laptop_ip.sql`, then
    `20261116120000_tutor_reserve_tokens.sql`, then `20261123120000_tutor_guardrails.sql`, then
-   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`).
+   `20261208120000_tutor_prompts.sql`, then `20261209120000_tutor_calls_per_question.sql`, then
+   `20261214120000_tutor_prompt_channels.sql`, `20261229120000_telemetry_sync.sql` and
+   `20261230120000_telemetry_rows.sql`).
 2. **DeepSeek key.** Edge Functions → Secrets → add `DEEPSEEK_API_KEY`.
 3. **Functions.** Edge Functions → Deploy a new function → Via Editor. Name it `tutor-enroll`,
    replace the editor's code with all of `functions/tutor-enroll/index.ts`, deploy. The same

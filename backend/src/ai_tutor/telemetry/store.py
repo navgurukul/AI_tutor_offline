@@ -11,6 +11,7 @@ excluded or locked down on its own.
 
 import json
 import sqlite3
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,68 @@ def scrub_paths(conn: sqlite3.Connection) -> None:
 
 
 _SCRUBBED = {"turns": ("turn_id",), "sessions": ("session_id",), "events": ("event_id",)}
+
+# The key columns of every table that syncs to the cloud, in the order the cloud's primary key uses.
+SYNC_KEYS: dict[str, tuple[str, ...]] = {
+    "turns": ("turn_id",),
+    "sessions": ("session_id",),
+    "events": ("event_id",),
+    "retrieval_hits": ("turn_id", "rank"),
+    "turn_memory_used": ("turn_id", "memory_id"),
+}
+
+
+def add_sync_queue(conn: sqlite3.Connection) -> None:
+    """The change queue the sync worker drains (ai_tutor/sync/rows.py).
+
+    `sync_queue` holds one entry per changed row: its table, its key and whether the cloud copy has
+    to be written or deleted. A row changed again replaces its entry, so the queue never holds more
+    than one entry per row, however long the laptop is offline, and a delete is never merged away.
+    Entries hold keys only, never row contents: the worker reads the row when it sends. The triggers
+    see every write, including the janitor's purges and a profile's deletion. Rows already in the
+    database are queued once here (the backfill). `sync_meta.source_id` names this database file:
+    a database created anew gets a new one, so its rows never overwrite or delete older cloud rows.
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("CREATE TABLE sync_meta (source_id TEXT NOT NULL)")
+        conn.execute("INSERT INTO sync_meta VALUES (?)", (str(uuid.uuid4()),))
+        conn.execute(
+            "CREATE TABLE sync_queue ("
+            " sequence INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " table_name TEXT NOT NULL,"
+            " row_key TEXT NOT NULL,"
+            " operation TEXT NOT NULL CHECK (operation IN ('upsert', 'delete')),"
+            " UNIQUE (table_name, row_key))"
+        )
+        for table, keys in SYNC_KEYS.items():
+            def key(prefix: str, keys: tuple[str, ...] = keys) -> str:
+                return "json_array(" + ", ".join(prefix + name for name in keys) + ")"
+
+            def replace(prefix: str, operation: str, table: str = table) -> str:
+                value = key(prefix)
+                return (
+                    f"DELETE FROM sync_queue WHERE table_name = '{table}' AND row_key = {value}; "
+                    f"INSERT INTO sync_queue (table_name, row_key, operation) VALUES ('{table}', {value}, '{operation}'); "
+                )
+
+            moved = " OR ".join(f"OLD.{name} IS NOT NEW.{name}" for name in keys)
+            conn.execute(f"CREATE TRIGGER sync_{table}_insert AFTER INSERT ON {table} BEGIN {replace('NEW.', 'upsert')}END")
+            conn.execute(f"CREATE TRIGGER sync_{table}_delete AFTER DELETE ON {table} BEGIN {replace('OLD.', 'delete')}END")
+            conn.execute(
+                f"CREATE TRIGGER sync_{table}_update AFTER UPDATE ON {table} BEGIN "
+                f"DELETE FROM sync_queue WHERE table_name = '{table}' AND row_key = {key('OLD.')} AND ({moved}); "
+                f"INSERT INTO sync_queue (table_name, row_key, operation) SELECT '{table}', {key('OLD.')}, 'delete' WHERE {moved}; "
+                f"{replace('NEW.', 'upsert')}END"
+            )
+            conn.execute(
+                f"INSERT INTO sync_queue (table_name, row_key, operation) SELECT '{table}', {key('')}, 'upsert' FROM {table}"
+            )
+        conn.execute(f"PRAGMA user_version = {len(TELEMETRY_MIGRATIONS)}")  # with the backfill: all or nothing
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _scrubbed(value: Any, *, as_json: bool) -> Any:
@@ -149,6 +212,7 @@ TELEMETRY_MIGRATIONS: list[Migration] = [
     CREATE INDEX events_session ON events(session_id);
     """,
     scrub_paths,  # privacy: no folder paths or OS user names in what was stored before
+    add_sync_queue,  # the change queue and its triggers, with the backfill of the rows already here
 ]
 
 TRACE_MIGRATIONS: list[str] = [

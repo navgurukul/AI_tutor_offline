@@ -1,32 +1,41 @@
 """The sync worker: one thread, one sync at a time, retrying with backoff.
 
-Every `sync_interval_s` (10 s) it looks, locally and cheaply, for turns that are new since the last
-upload. Only when there is something to send does it touch the network:
+Every `sync_interval_s` (10 s) it looks, locally and cheaply, for something to send. Only when there
+is does it touch the network:
 
-* the database: a `VACUUM INTO` snapshot is uploaded, never the live WAL file, after new turns, at
-  start and after a reconnect;
+* rows: the changes SQLite's triggers queued in telemetry.db (`rows.py`), in order, in batches of a
+  limited size. The cloud applies each batch whole or not at all and ignores one older than what it
+  already holds, so a request that was lost, repeated or delayed does no harm. A queue entry is
+  removed only after its batch was confirmed. A laptop that was offline, or an app that was stopped,
+  simply finds its queue again. Rows that were already in the database when this began were queued
+  once by the migration, so they go up the same way;
 * a Full export zip: every N new turns since the last zip that went up (N comes from Supabase, is
   cached, and is read again every `sync_refresh_s` and after a reconnect), and at start or after a
   reconnect when turns are unsynced. Only the latest two zips stay in the cloud.
 
-Nothing is uploaded until the privacy migration and cleanup have succeeded, and never for a
-profile that was deleted: a deletion bumps a counter that a sync already running checks before
-each upload, and a pending deletion first removes every cloud zip, then uploads a clean database
-and zip, and only then clears `purge_pending`.
+Nothing is sent until the privacy migration and cleanup have succeeded, and never for a profile that
+was deleted: a deletion bumps a counter that a sync already running checks before each request. A
+pending deletion first deletes that profile's rows in the cloud (by the hash of its id, also the
+rows whose events name one of its ids), then every cloud zip and a legacy `telemetry.db` that an
+older app may have uploaded, then uploads a clean zip, and only then clears `purge_pending`.
+
+A database that is recreated gets a new source id and so new cloud rows; nothing is ever deleted
+in the cloud only because rows are missing here.
 """
 
 import logging
 import shutil
+import sqlite3
 import threading
 import time
-import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ai_tutor.sync import endpoint as endpoints
-from ai_tutor.sync.client import Client, Refused, SyncError, Unreachable
+from ai_tutor.sync.client import Client, Refused, Rejected, SyncError, Unreachable
+from ai_tutor.sync.rows import Op, Outbox
 from ai_tutor.sync.state import SyncState
 from ai_tutor.telemetry import export, privacy, purge, store
 from ai_tutor.telemetry.config import DB_FILE
@@ -40,6 +49,9 @@ DEFAULT_ZIP_EVERY_N = 20  # while the server has not yet told this laptop its ow
 KEEP_ZIPS = 2
 BACKOFF_BASE_S = 10.0
 BACKOFF_MAX_S = 300.0
+MAX_BATCHES_PER_PASS = 100
+BATCH_ATTEMPTS = 3
+LEGACY_DATABASE = "telemetry.db"  # what older apps uploaded: only ever deleted, for a deleted profile
 
 
 class Stale(SyncError):
@@ -64,9 +76,11 @@ class SyncWorker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()  # one sync at a time
-        self._needs_full = True  # a start counts as a reconnect: the database goes up, and a zip if turns are unsynced
+        self._needs_full = True  # a start counts as a reconnect: a zip goes up if turns are unsynced
         self._failures = 0
         self._warned: set[str] = set()
+        self._column_warnings: set[str] = set()
+        self._skipped: set[int] = set()  # queue entries the cloud refuses as they are: set aside until a restart
         self.state_name = "starting"
         self.backoff_base_s = BACKOFF_BASE_S
 
@@ -193,25 +207,32 @@ class SyncWorker:
     # --- the two kinds of cycle --------------------------------------------------------------
 
     def _normal_cycle(self, client: Client, epoch: int) -> str:
-        if not self._database().exists():
+        database = self._database()
+        if not database.exists():
             return "idle"
-        ids = self._turn_ids()
+        outbox = Outbox(database)
+        try:
+            source = outbox.source_id()
+            queued = outbox.pending(self._skipped)
+        except sqlite3.Error as error:
+            raise SyncError(f"telemetry.db cannot be read ({type(error).__name__})") from None
         state = self._state
-        db_pending = self._needs_full or ids != state.db_ids
+        rows_due = queued > 0 or (source not in state.confirmed and not self._skipped)
+        ids = self._turn_ids()
         unzipped = len(ids - state.zip_ids)
         n = state.zip_every_n
         refresh_due = n is None or time.time() - state.zip_every_n_at >= self._settings.sync_refresh_s
-        if not (db_pending or refresh_due or (n is not None and unzipped >= n)):
+        if not (rows_due or refresh_due or (n is not None and unzipped >= n) or (self._needs_full and unzipped > 0)):
             return "idle"
         reply = client.config()
         if "zip_every_n" in reply and not state.remember_n(reply["zip_every_n"]):
             logger.warning("the server's zip interval is not a whole number of at least 1; keeping %s", state.zip_every_n or DEFAULT_ZIP_EVERY_N)
         n = state.zip_every_n or DEFAULT_ZIP_EVERY_N
         zip_due = unzipped >= n or (self._needs_full and unzipped > 0)
-        if not (db_pending or zip_due):
+        if not (rows_due or zip_due):
             return "idle"
-        if db_pending:
-            self._upload_database(client, epoch)
+        if rows_due:
+            self._send_rows(client, epoch, outbox)
         if zip_due:
             self._upload_zip(client, epoch, ids)
         self._needs_full = False
@@ -223,31 +244,82 @@ class SyncWorker:
         if not self._telemetry.hub.purges_done():
             return "waiting"  # the local rows are still being deleted
         self._guard(epoch)
+        tombstones = self._telemetry.hub.purge
+        digests = sorted(tombstones.tombstones) if tombstones is not None else []
+        source = self._source_id()
+        if digests and source:
+            self._post(epoch, lambda batch_id: client.sync_purge(source, batch_id, digests))
         client.prune_zips(0)  # every zip of this laptop, old data and all
-        if self._database().exists():
-            self._upload_database(client, epoch)
+        client.delete_files([LEGACY_DATABASE])  # a database file an older app uploaded may hold the profile
         self._upload_zip(client, epoch, self._turn_ids())
-        state = self._telemetry.hub.purge
-        if state is None or state.clear_pending(epoch):
+        if tombstones is None or tombstones.clear_pending(epoch):
             self._needs_full = False
             self._state.last_success = time.time()
             self._state.save()
             return "synced"
         return "stale"  # another profile was deleted meanwhile: the next pass purges again
 
-    # --- uploads -----------------------------------------------------------------------------
+    def _source_id(self) -> str:
+        """The database's source id; when the file is gone, the one last synced (or none)."""
+        if self._database().exists():
+            try:
+                return Outbox(self._database()).source_id()
+            except sqlite3.Error as error:
+                raise SyncError(f"telemetry.db cannot be read ({type(error).__name__})") from None
+        return self._state.last_source
 
-    def _upload_database(self, client: Client, epoch: int) -> None:
-        snapshot = self._work_dir() / f"telemetry-{uuid.uuid4().hex}.db"
+    # --- rows --------------------------------------------------------------------------------
+
+    def _send_rows(self, client: Client, epoch: int, outbox: Outbox) -> None:
+        """Batches in order until the queue is empty (or this pass has sent enough)."""
+        for _ in range(MAX_BATCHES_PER_PASS):
+            batch = outbox.read(self._column_warnings, self._skipped)
+            if not batch.ops and (batch.source_id in self._state.confirmed or not batch.drained):
+                return
+            confirmed = self._deliver(client, epoch, outbox, batch.source_id, batch.ops, batch.drained)
+            if confirmed and batch.drained:
+                self._state.confirmed.add(batch.source_id)
+                self._state.save()
+            if batch.drained or not confirmed:
+                return
+
+    def _deliver(self, client: Client, epoch: int, outbox: Outbox, source: str, ops: list[Op], drained: bool) -> bool:
+        """Sends `ops` and takes confirmed ones out of the queue. A batch the server refuses as it
+        is (a row it cannot take) is halved until the one row is found and set aside, so one bad
+        row never holds back the others. True when all of `ops` were confirmed."""
         try:
-            export.snapshot(self._database(), snapshot)
-            ids = self._ids_in(snapshot)  # what is in the file, not what has arrived since
+            self._post(epoch, lambda batch_id: client.sync_batch(source, batch_id, [op.wire() for op in ops], drained))
+        except Rejected:
+            if not ops:
+                raise
+            if len(ops) == 1:
+                self._skipped.add(ops[0].sequence)
+                logger.warning("the cloud refused one row of %s; it is set aside until the app restarts", ops[0].table)
+                return False
+            middle = len(ops) // 2
+            first = self._deliver(client, epoch, outbox, source, ops[:middle], False)
+            second = self._deliver(client, epoch, outbox, source, ops[middle:], drained and first)
+            return first and second
+        outbox.acknowledge(ops)
+        self._state.last_source = source
+        return True
+
+    def _post(self, epoch: int, send: Callable[[int], dict[str, Any]]) -> None:
+        """One request that changes cloud rows, with a number newer than any before it. A server that
+        already holds a newer one says so and the request is made again with a higher number."""
+        at_least = 0
+        for _ in range(BATCH_ATTEMPTS):
             self._guard(epoch)
-            client.upload("telemetry.db", snapshot)
-            self._state.db_ids = ids
-            self._state.save()
-        finally:
-            _remove(snapshot)
+            reply = send(self._state.next_batch_id(at_least))
+            if reply.get("status") == "applied":
+                return
+            if reply.get("status") != "stale":
+                raise SyncError("unexpected reply")
+            last = reply.get("last_batch_id")
+            at_least = last if isinstance(last, int) and not isinstance(last, bool) else self._state.batch_counter
+        raise SyncError("the server keeps holding a newer batch")
+
+    # --- uploads -----------------------------------------------------------------------------
 
     def _upload_zip(self, client: Client, epoch: int, ids: set[str]) -> None:
         built = export.build_zip(self._telemetry, "full", parent=self._work_dir())
@@ -261,13 +333,6 @@ class SyncWorker:
             client.prune_zips(KEEP_ZIPS)
         finally:
             shutil.rmtree(built.parent, ignore_errors=True)
-
-
-def _remove(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
 
 
 def start(telemetry: "Telemetry | None") -> SyncWorker | None:

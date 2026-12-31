@@ -395,7 +395,13 @@ jobs:
           files=("$zip" release-online.json release-lite.json release-online.json.sig release-lite.json.sig)
           files+=(installer/*.exe)  # the online installer, so a fresh laptop needs no login
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --clobber  # a re-run of the same tag
+            # A rebuilt zip has other bytes (build time inside), while the Supabase rows keep the
+            # first one's sha256: replacing it would make every laptop's check fail.
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$zip"; then
+              echo "::error::$TAG already has $zip, and laptops check the bytes its Supabase rows name. Bump the version and push a new tag. To retry only the Supabase step, use Re-run failed jobs."
+              exit 1
+            fi
+            gh release upload "$TAG" "${files[@]}" --clobber  # an earlier try stopped before the zip
           else
             kind=--prerelease
             if [ "$IS_RELEASE" = "true" ]; then kind=--latest; fi
@@ -409,7 +415,8 @@ jobs:
   # tutor-release-publish, which checks the signatures and writes the rows: GitHub holds no
   # Supabase key. The rows are on the track the release job picked: prod at
   # vars.AITUTOR_RELEASE_ROLLOUT_PERCENT (default 0: a person raises it; 100: every laptop gets
-  # it with no manual step), dev at vars.AITUTOR_DEV_ROLLOUT_PERCENT (default 100). Any other tag
+  # it with no manual step), a prod-track test from vars.AITUTOR_PROD_BRANCH always at 0, dev at
+  # vars.AITUTOR_DEV_ROLLOUT_PERCENT (default 100). Any other tag
   # adds none. Rows are noted with the tag:
   #   delete from tutor_app_releases where notes = '<tag>';
   publish-supabase:
@@ -433,6 +440,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}
           TRACK: ${{ needs.release.outputs.track }}
+          IS_RELEASE: ${{ needs.release.outputs.is_release }}
           RELEASE_ROLLOUT: ${{ vars.AITUTOR_RELEASE_ROLLOUT_PERCENT }}
           DEV_ROLLOUT: ${{ vars.AITUTOR_DEV_ROLLOUT_PERCENT }}
         run: |
@@ -449,7 +457,13 @@ jobs:
           zips=(AITutor-app-*-windows.zip)
           url="https://github.com/$GH_REPO/releases/download/$TAG/${zips[0]}"
           case "$TRACK" in
-            prod) rollout="${RELEASE_ROLLOUT:-0}";;
+            prod)
+              if [ "$IS_RELEASE" = "true" ]; then
+                rollout="${RELEASE_ROLLOUT:-0}"
+              else  # a prod-track test from AITUTOR_PROD_BRANCH: an unmerged build never goes live
+                rollout=0
+                echo "Prod track test: its rows are saved at rollout 0. Raising it offers this build to every prod laptop."
+              fi;;
             dev) rollout="${DEV_ROLLOUT:-100}";;
             *) echo "::error::No update track ('$TRACK')"; exit 1;;
           esac

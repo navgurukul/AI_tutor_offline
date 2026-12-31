@@ -65,6 +65,11 @@
 #ifndef UpdateEndpoint
   #define UpdateEndpoint ""
 #endif
+; Which releases the feed offers this install: prod (a release tag on main) or dev (every other
+; build), from the Installers workflow's release job. Updates keep it: config\ is never replaced.
+#ifndef UpdateTrack
+  #define UpdateTrack "dev"
+#endif
 ; Each version of MITRA has its own folder, app-<version>, beside the runtime-<id> folder (packages
 ; and Ollama) it needs (#149). The shortcuts run start\aitutor_start.py, which opens the version
 ; current.json names. config\layout.ini, which the payload build writes, names the runtime.
@@ -766,7 +771,8 @@ begin
     '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
 #endif
     '  "llm_gateway": ' + JsonString('{#LlmGateway}') + ',' + #13#10 +
-    '  "update_endpoint": ' + JsonString('{#UpdateEndpoint}') + #13#10 + '}' + #13#10, False);
+    '  "update_endpoint": ' + JsonString('{#UpdateEndpoint}') + ',' + #13#10 +
+    '  "update_track": ' + JsonString('{#UpdateTrack}') + #13#10 + '}' + #13#10, False);
 end;
 
 { What the shortcuts run: the starter, which opens the version current.json names. }

@@ -21,6 +21,7 @@ function release(version: string, extra: Partial<Release> = {}): Release {
   return {
     version,
     runtime_id: "rt-a",
+    track: "prod",
     channel: "all",
     release_json: `{"version":"${version}","platform":"windows","variant":"online"}`,
     signature: "c2ln",
@@ -131,6 +132,23 @@ test("only channel 'all' is served: a pilot row reaches nobody yet", async () =>
     "https://downloads.example.org/AITutor-app-1.1.0.zip");
 });
 
+test("a laptop gets only its own track; no track is prod, as every older install", async () => {
+  const fake = store({ releases: [release("1.1.0"), release("1.2.0", { track: "dev" })] });
+  const url = async (query: Record<string, string>) =>
+    (await (await handle(ask(query), fake)).json()).url;
+  assert.equal(await url({}), "https://downloads.example.org/AITutor-app-1.1.0.zip");
+  assert.equal(await url({ track: "prod" }), "https://downloads.example.org/AITutor-app-1.1.0.zip");
+  assert.equal(await url({ track: "dev" }), "https://downloads.example.org/AITutor-app-1.2.0.zip");
+  const devOnly = store({ releases: [release("1.2.0", { track: "dev" })] });
+  assert.equal((await handle(ask(), devOnly)).status, 204); // a dev build never reaches prod
+  assert.equal((await handle(ask({ track: "dev" }), store({ releases: [release("1.2.0")] }))).status,
+    204);
+  // A pilot row stays unserved on either track.
+  const pilot = store({ releases: [release("1.2.0", { track: "dev", channel: "pilot" })] });
+  assert.equal((await handle(ask({ track: "dev" }), pilot)).status, 204);
+  assert.equal((await handle(ask({ track: "beta" }), fake)).status, 400);
+});
+
 test("the bucket is the contract's formula, as Python computes it", async () => {
   // int(hashlib.sha256(b"a1b2c3d4e5f60718:1.1.0").hexdigest()[:8], 16) % 100
   assert.equal(await rolloutBucket("a1b2c3d4e5f60718", "1.1.0"), 74);
@@ -189,7 +207,7 @@ test("restStore reads the switches and releases through PostgREST", async () => 
   assert.ok(asked.some((url) => url.includes(`install_id=eq.${INSTALL}`)));
   assert.ok(asked.some((url) => url.includes("token_hash=eq.abc")));
   assert.ok(asked.some((url) => url.includes("platform=eq.windows&variant=eq.lite")));
-  assert.ok(asked.some((url) => url.includes("select=version,runtime_id,channel,")));
+  assert.ok(asked.some((url) => url.includes("select=version,runtime_id,track,channel,")));
 
   answers.tutor_settings = [];
   assert.equal(await rest.updatesEnabled(), false); // no settings row: off

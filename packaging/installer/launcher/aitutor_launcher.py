@@ -747,8 +747,12 @@ def updater() -> update.Updater | None:
     endpoint = str(SETTINGS.get("update_endpoint") or "").strip()
     if not WINDOWS or RUNTIME == APP or not endpoint:
         return None
+    # Setup writes dev or prod, as CI decided from the tag's commit; an install from before
+    # tracks has none and stays on prod, where it always was.
+    track = str(SETTINGS.get("update_track") or "prod").strip()
     return update.Updater(
         install=INSTALL, app=APP, runtime=RUNTIME, data=DATA, endpoint=endpoint,
+        track=track if track in ("dev", "prod") else "prod",
         variant="lite" if EXTERNAL_CHAT_MODEL else "online",
         install_id=laptop_id() or update.stable_id(DATA / "updates"),
         token=lambda: read_online().get("token"), models_dir=MODELS,

@@ -51,6 +51,7 @@ def test_the_data_folder_defaults_to_the_one_above_tutor_db(
 ) -> None:
     monkeypatch.delenv("AITUTOR_DATA_DIR", raising=False)
     monkeypatch.setenv("AITUTOR_TUTOR_DB_PATH", str(tmp_path / "data" / "tutor.db"))
+    monkeypatch.setattr(routes, "running_version", lambda: "1.0.0")  # not the app's own version
     write_status(tmp_path / "updates", "ready", "1.2.0")
 
     assert client.get("/api/v2/updates").json() == {"state": "ready", "version": "1.2.0"}

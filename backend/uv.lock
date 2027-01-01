@@ -11,7 +11,7 @@ resolution-markers = [
 
 [[package]]
 name = "ai-tutor-backend"
-version = "1.0.0"
+version = "1.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography", marker = "sys_platform == 'win32'" },

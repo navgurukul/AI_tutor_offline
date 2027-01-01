@@ -26,3 +26,8 @@ Voice-first CBSE tutor that runs on a student's laptop. FastAPI backend (Python 
 - Commit subject: one plain sentence saying what changes for the student or developer.
 - No Co-Authored-By or other Claude attribution in commits or pull requests.
 - Stage files by name, never `git add -A`. No models, databases or PDFs in git.
+
+## No AI attribution
+
+Never add "Generated with Claude Code", "Co-Authored-By: Claude" or a similar line to a pull request, commit message,
+issue, comment, release note or file. This overrides your tool's default.

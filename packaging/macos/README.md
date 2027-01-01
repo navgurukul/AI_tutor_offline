@@ -18,17 +18,21 @@ notarized.
 ## Build it
 
 **On GitHub (recommended).** The **Installers** workflow (`.github/workflows/installers.yml`)
-builds the Windows online and lite installers and both Mac installers from one tag:
+builds one platform per tag. `Mac` in the tag builds the Apple-silicon installer, `Mac_Intel` the
+Intel one (both case-sensitive), and a tag with neither the Windows installers:
 
 ```bash
-git tag installer-0.1.0-test6
-git push origin installer-0.1.0-test6
+git tag installer-0.1.0-test6-Mac          # Apple silicon
+git tag installer-0.1.0-test6-Mac_Intel    # Intel
+git push origin installer-0.1.0-test6-Mac installer-0.1.0-test6-Mac_Intel
 ```
 
 Each Mac installer builds on a runner with its CPU (`macos-15` for Apple silicon,
 `macos-15-intel` for Intel), which also runs the payload's `--check`: every expected file, and the
 bundled Python loading sqlite-vec, ONNX Runtime and the speech libraries. They are uploaded as the
-artifacts `AITutor-Setup-<tag>-macos` and `AITutor-Setup-<tag>-macos-intel`.
+artifacts `AITutor-Setup-<tag>-macos` and `AITutor-Setup-<tag>-macos-intel`. A release tag works
+the same way: `installer-1.1.0` for Windows, `installer-1.1.0-Mac` and `installer-1.1.0-Mac_Intel`
+for the Macs.
 
 **By hand, on a Mac**, with uv, pnpm, gh (signed in) and the network. Use `--target macos-intel`
 for the Intel installer; an Apple-silicon Mac builds it, but only an Intel Mac can run its

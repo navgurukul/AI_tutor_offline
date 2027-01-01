@@ -1,6 +1,6 @@
 [project]
 name = "ai-tutor-backend"
-version = "1.0.0"
+version = "1.2.0"
 description = "tutor-api and its components for the offline AI Tutor."
 requires-python = ">=3.12"
 dependencies = [
@@ -17,6 +17,9 @@ dependencies = [
     "tokenizers>=0.21,<1",
     "sqlite-vec>=0.1.9,<0.2",
     "textbook-ingest==1.0.0",
+    # The updater checks release signatures with it, only on Windows (#149): its newer versions
+    # have no Intel Mac wheel, and the Mac payload builds without compiling.
+    "cryptography>=46; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +35,7 @@ dev = [
     "httpx2>=2.13.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "cryptography>=46",  # the updater's tests, on every platform
 ]
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13"]

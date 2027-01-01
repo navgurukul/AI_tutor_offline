@@ -16,6 +16,14 @@ verify_jwt = false
 [functions.tutor-prompt]
 verify_jwt = false
 
+# Laptops ask for updates with their token or, unregistered, with none: no Supabase JWT either way.
+[functions.tutor-release]
+verify_jwt = false
+
 # GitHub Actions sends PROMPT_PUBLISH_SECRET, not a Supabase JWT: the function checks it.
 [functions.tutor-prompt-publish]
+verify_jwt = false
+
+# GitHub Actions sends PROMPT_PUBLISH_SECRET (or RELEASE_PUBLISH_SECRET), not a Supabase JWT.
+[functions.tutor-release-publish]
 verify_jwt = false

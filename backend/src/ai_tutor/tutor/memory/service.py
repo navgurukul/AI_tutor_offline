@@ -442,6 +442,8 @@ class MemoryService:
                     logger,
                     "memory.job_finished",
                     job_id=job.job_id,
+                    profile_id=profile_id,  # telemetry-hook: links the job to its session
+                    turn_id=turn_id,
                     status="done",
                     accepted=accepted,
                     rejected=result.rejected_count,
@@ -467,6 +469,8 @@ class MemoryService:
                     "memory.job_failed",
                     level=logging.WARNING,
                     job_id=job.job_id,
+                    profile_id=profile_id,  # telemetry-hook
+                    turn_id=turn_id,
                     status="failed" if final else "pending",
                     attempts=attempt,
                     reason=type(error).__name__,

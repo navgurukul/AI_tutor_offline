@@ -4,6 +4,7 @@ import type { PracticeHint, PracticeResult } from '../../api/types';
 import Button from '../../shared/components/Button';
 import { Chip } from '../../shared/components/Chip';
 import MarkdownRenderer from '../../shared/components/MarkdownRenderer';
+import { containsLatexMath, formatLatexToUnicode } from '../../shared/utils/formatLatexToUnicode';
 import type { ChatSource } from '../chat/chatTypes';
 import MicButton from '../chat/components/MicButton';
 import SourceLine from '../chat/components/SourceLine';
@@ -22,6 +23,8 @@ export interface PracticeExplanation {
   selfCheck?: 'got_it' | 'missed' | null;
 }
 
+export type CollapseSignal = number | { seq: number; exceptId?: string };
+
 type Props = {
   question: string;
   // Marks the reply. Rejects when the backend cannot be reached: the tutor explains instead.
@@ -37,9 +40,10 @@ type Props = {
   onStopSpeaking?: () => void;
   // Whether the card is waiting for an answer: meanwhile the dock below steps back.
   onWaiting?: (waiting: boolean) => void;
-  // Goes up each time the student starts the dock's mic for a new question: the card folds away,
-  // keeping what they had written.
-  collapseSignal?: number;
+  // Increments to fold the card away, keeping what was written. When `exceptId` matches
+  // `cardId`, this card stays open (used when submitting an answer to this card).
+  collapseSignal?: CollapseSignal;
+  cardId?: string;
   // Inline explanation & self-check state linked to this turn (live or loaded from history).
   explanation?: PracticeExplanation;
   // True when this card belongs to the latest turn (starts expanded; auto-collapses once superseded).
@@ -68,6 +72,7 @@ export default function PracticeCard({
   onStopSpeaking,
   onWaiting,
   collapseSignal = 0,
+  cardId,
   explanation,
   isActiveTurn = true,
   offline = false,
@@ -80,6 +85,7 @@ export default function PracticeCard({
   const [inlineAttemptId, setInlineAttemptId] = useState<string | null>(null);
   const [inlineSelfCheck, setInlineSelfCheck] = useState<'got_it' | 'missed' | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
   const mic = useRef<HTMLButtonElement>(null);
 
   // The answer can be said: what is heard goes into the box after any words already there, and
@@ -186,12 +192,17 @@ export default function PracticeCard({
     prevActiveTurnRef.current = isActiveTurn;
   }, [isActiveTurn, transcriber, explanationPending]);
 
-  const prevCollapseRef = useRef(collapseSignal);
+  const collapseSeq = typeof collapseSignal === 'number' ? collapseSignal : collapseSignal.seq;
+  const collapseExcept = typeof collapseSignal === 'number' ? undefined : collapseSignal.exceptId;
+  const prevCollapseRef = useRef(collapseSeq);
+  const cancelMic = transcriber.cancel;
   useEffect(() => {
-    if (collapseSignal === prevCollapseRef.current) return;
-    prevCollapseRef.current = collapseSignal;
+    if (collapseSeq === prevCollapseRef.current) return;
+    prevCollapseRef.current = collapseSeq;
+    if (collapseExcept && collapseExcept === cardId) return;
+    cancelMic();
     setIsExpanded(false);
-  }, [collapseSignal]);
+  }, [collapseSeq, collapseExcept, cardId, cancelMic]);
 
   // Bring a newly mounted active-turn card into view once (e.g. after a long answer finishes).
   useEffect(() => {
@@ -221,6 +232,13 @@ export default function PracticeCard({
       card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }
   }, [stage.kind, transcriber.status, transcriber.error, isExpanded]);
+
+  useEffect(() => {
+    if (pendingCaret.current === null || !field.current) return;
+    const caret = pendingCaret.current;
+    pendingCaret.current = null;
+    field.current.setSelectionRange?.(caret, caret);
+  }, [reply]);
 
   const statusLabel =
     stage.kind === 'skipped'
@@ -280,9 +298,42 @@ export default function PracticeCard({
 
   const yours = (text: string) => (
     <p className={`text-sm ${styles.yours}`}>
-      <span className={styles.yoursLabel}>Your answer:</span> {text}
+      <span className={styles.yoursLabel}>Your answer:</span> {formatLatexToUnicode(text)}
     </p>
   );
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (listening) return;
+    const pasted = event.clipboardData?.getData('text/plain') ?? '';
+    if (!containsLatexMath(pasted)) return;
+
+    event.preventDefault();
+    const cleaned = formatLatexToUnicode(pasted);
+    const el = event.currentTarget;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+
+    // Prefer execCommand so browsers keep native Undo (Ctrl+Z / Cmd+Z) history.
+    let inserted = false;
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      try {
+        inserted = document.execCommand('insertText', false, cleaned);
+      } catch {
+        inserted = false;
+      }
+    }
+
+    if (inserted) {
+      setReply(el.value);
+      return;
+    }
+
+    const next = el.value.slice(0, start) + cleaned + el.value.slice(end);
+    const maxLen = el.maxLength > 0 ? el.maxLength : undefined;
+    const capped = maxLen !== undefined ? next.slice(0, maxLen) : next;
+    pendingCaret.current = Math.min(start + cleaned.length, capped.length);
+    setReply(capped);
+  };
 
   const micLine =
     transcriber.status === 'starting'
@@ -338,6 +389,7 @@ export default function PracticeCard({
               placeholder="Type or say your answer"
               readOnly={listening}
               onChange={(event) => setReply(event.target.value)}
+              onPaste={handlePaste}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();

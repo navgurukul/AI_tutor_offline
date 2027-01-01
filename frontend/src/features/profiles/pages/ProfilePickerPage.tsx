@@ -12,6 +12,7 @@ import Mascot from '../../../shared/components/Mascot';
 import { useSay } from '../../../shared/hooks/useSay';
 import { animalOf } from '../../../shared/utils/animals';
 import { Figure, type AvatarAct } from '../components/Avatar';
+import UpdateBanner from '../components/UpdateBanner';
 import { useProfileStore } from '../profileStore';
 import type { UserProfile } from '../profileTypes';
 import styles from './ProfilePickerPage.module.css';
@@ -293,6 +294,9 @@ export default function ProfilePickerPage() {
 
       {/* Which release this is, in the top right corner, so a tester can name it. */}
       <AppVersion className={styles.version} />
+
+      {/* A downloaded update, offered here only, never inside a lesson (#149). */}
+      {!leaving && <UpdateBanner />}
 
       {/* Mascot placed on the far right of the hill, behind the hill curves */}
       <div

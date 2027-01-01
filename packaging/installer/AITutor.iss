@@ -29,7 +29,7 @@
   #define Payload "..\..\build\payload"
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.2.0"
 #endif
 #ifndef BuildId
   #define BuildId "local"
@@ -58,6 +58,28 @@
 ; workflow on a release tag). Empty for a test build: the app then gets the live version.
 #ifndef PromptMinVersion
   #define PromptMinVersion ""
+#endif
+; Where the updater asks for new versions (#149): supabase/functions/tutor-release, such as
+; https://<project-ref>.supabase.co/functions/v1/tutor-release, from the repository variable
+; AITUTOR_UPDATE_ENDPOINT. Left empty, this install never updates itself.
+#ifndef UpdateEndpoint
+  #define UpdateEndpoint ""
+#endif
+; Which releases the feed offers this install: prod (a release tag on main) or dev (every other
+; build), from the Installers workflow's release job. Updates keep it: config\ is never replaced.
+#ifndef UpdateTrack
+  #define UpdateTrack "dev"
+#endif
+; Each version of MITRA has its own folder, app-<version>, beside the runtime-<id> folder (packages
+; and Ollama) it needs (#149). The shortcuts run start\aitutor_start.py, which opens the version
+; current.json names. config\layout.ini, which the payload build writes, names the runtime.
+#define LayoutIni Payload + "\config\layout.ini"
+#if !FileExists(LayoutIni)
+  #error The payload has no config\layout.ini. Build the payload again.
+#endif
+#define RuntimeDir ReadIni(LayoutIni, "layout", "runtime", "")
+#if RuntimeDir == ""
+  #error config\layout.ini names no runtime folder.
 #endif
 ; What the first start downloads, from config\models.ini, which the payload build writes.
 #define ModelsIni Payload + "\config\models.ini"
@@ -114,7 +136,7 @@ WizardStyle=modern dynamic windows11
 WizardSmallImageFile=wizard-small-55.bmp,wizard-small-69.bmp,wizard-small-83.bmp,wizard-small-110.bmp
 WizardImageAlphaFormat=premultiplied
 SetupIconFile=aitutor.ico
-UninstallDisplayIcon={app}\launcher\aitutor.ico
+UninstallDisplayIcon={app}\start\aitutor.ico
 UninstallDisplayName={#DisplayName}
 SetupLogging=yes
 OutputDir={#OutputDir}
@@ -142,12 +164,20 @@ Name: "{localappdata}\{#InstallName}\config"; Flags: uninsneveruninstall
 Type: files; Name: "{autoprograms}\AI Tutor (test build).lnk"
 Type: files; Name: "{autoprograms}\AI Tutor (test build) Logs.lnk"
 Type: files; Name: "{autodesktop}\AI Tutor (test build).lnk"
-; An upgrade replaces the program whole, so no file from an older build lingers.
+; An upgrade replaces the program whole, so no file from an older build lingers: the flat
+; layout of builds before #149, and every version and runtime folder, updates' included.
+; The students' data, models and online.json are in {localappdata}, and stay. launcher\ comes
+; back with one file, which hands taskbar and Start pins made before #149 to the starter.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\ollama"
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\profiles"
 Type: filesandordirs; Name: "{app}\launcher"
+Type: filesandordirs; Name: "{app}\config"
+Type: filesandordirs; Name: "{app}\start"
+Type: filesandordirs; Name: "{app}\app-*"
+Type: filesandordirs; Name: "{app}\runtime-*"
+Type: files; Name: "{app}\current.json"
 #ifdef Library
 ; A new library must not meet the old one's -wal file: SQLite would replay it over the new file
 ; and read the library as empty.
@@ -158,7 +188,7 @@ Type: files; Name: "{localappdata}\{#InstallName}\data\user-library.db-shm"; Che
 [Files]
 ; models\ and redist\ only ever appear in a payload folder an older build left behind.
 #ifdef Lite
-Source: "{#Payload}\*"; Excludes: "\library\*,\models\*,\redist\*,\ollama\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#Payload}\*"; Excludes: "\library\*,\models\*,\redist\*,\{#RuntimeDir}\ollama\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #else
 Source: "{#Payload}\*"; Excludes: "\library\*,\models\*,\redist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #endif
@@ -168,9 +198,9 @@ Source: "{#Payload}\library\user-library.db"; DestDir: "{localappdata}\{#Install
 #endif
 
 [Icons]
-Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
-Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher\aitutor_launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
-Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: "-m ai_tutor.api.telemetry.viewer --log-dir ""{localappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\launcher\aitutor.ico"; Comment: "Open MITRA's logs, for support"
+Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\start\aitutor_start.py"""; WorkingDir: "{app}"; IconFilename: "{app}\start\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
+Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\start\aitutor_start.py"""; WorkingDir: "{app}"; IconFilename: "{app}\start\aitutor.ico"; Comment: "Ask questions about your textbooks, offline"
+Name: "{autoprograms}\{#ShortcutName} Logs"; Filename: "{app}\python\python.exe"; Parameters: """{app}\start\aitutor_start.py"" -m ai_tutor.api.telemetry.viewer --log-dir ""{localappdata}\{#InstallName}\logs"""; WorkingDir: "{app}"; IconFilename: "{app}\start\aitutor.ico"; Comment: "Open MITRA's logs, for support"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -715,31 +745,40 @@ end;
 
 { config\launcher.json tells the launcher this install's name, data folder, which Ollama and
   model folder to use (its own, where the first start downloads the chat model, or, for a lite
-  install, the ones on the first page, whose chat model is never downloaded), and the online
-  model's gateway. }
+  install, the ones on the first page, whose chat model is never downloaded), the online
+  model's gateway, and where the updater asks for new versions. Its own Ollama is never named:
+  the launcher finds it in the runtime folder of the version it runs, which an update may change. }
 procedure WriteLauncherConfig(App: String);
 var
-  OllamaExe, OllamaModels, ChatModel: String;
+  OllamaExeLine, OllamaModels, ChatModel: String;
 begin
 #ifdef Lite
-  OllamaExe := Clean(OllamaExeEdit.Text);
+  OllamaExeLine := '  "ollama_exe": ' + JsonString(Clean(OllamaExeEdit.Text)) + ',' + #13#10;
   OllamaModels := Clean(OllamaModelsEdit.Text);
   ChatModel := 'external';
 #else
-  OllamaExe := App + '\ollama\ollama.exe';
+  OllamaExeLine := '';
   OllamaModels := DataDir + '\models\ollama';
   ChatModel := 'download';
 #endif
   SaveStringToFile(App + '\config\launcher.json', '{' + #13#10 +
     '  "name": "{#InstallName}",' + #13#10 +
     '  "data_dir": ' + JsonString(DataDir) + ',' + #13#10 +
-    '  "ollama_exe": ' + JsonString(OllamaExe) + ',' + #13#10 +
+    OllamaExeLine +
     '  "ollama_models": ' + JsonString(OllamaModels) + ',' + #13#10 +
     '  "chat_model": "' + ChatModel + '",' + #13#10 +
 #if PromptMinVersion != ""
     '  "prompt_min_version": {#PromptMinVersion},' + #13#10 +
 #endif
-    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + #13#10 + '}' + #13#10, False);
+    '  "llm_gateway": ' + JsonString('{#LlmGateway}') + ',' + #13#10 +
+    '  "update_endpoint": ' + JsonString('{#UpdateEndpoint}') + ',' + #13#10 +
+    '  "update_track": ' + JsonString('{#UpdateTrack}') + #13#10 + '}' + #13#10, False);
+end;
+
+{ What the shortcuts run: the starter, which opens the version current.json names. }
+function Starter(App: String): String;
+begin
+  Result := AddQuotes(App + '\start\aitutor_start.py');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -760,14 +799,14 @@ begin
 #if LlmGateway != ""
     { Registers under the computer's name and id; nobody is asked anything. }
     WizardForm.StatusLabel.Caption := 'Setting up online answers...';
-    Exec(App + '\python\python.exe', AddQuotes(App + '\launcher\aitutor_launcher.py') +
+    Exec(App + '\python\python.exe', Starter(App) +
       ' --enroll', App, SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Log('register exit code ' + IntToStr(ResultCode));
 #endif
 
     WizardForm.StatusLabel.Caption := 'Checking that MITRA runs. This can take a minute...';
     CheckPassed := Exec(App + '\python\python.exe',
-      AddQuotes(App + '\launcher\aitutor_launcher.py') + ' --check', App, SW_HIDE,
+      Starter(App) + ' --check', App, SW_HIDE,
       ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
     Log('install check exit code ' + IntToStr(ResultCode));
     if not CheckPassed then
@@ -780,13 +819,13 @@ begin
     if not WizardSilent then
       { MITRA downloads its models itself, with a window that shows how far it got. }
       ExecAsOriginalUser(App + '\python\pythonw.exe',
-        AddQuotes(App + '\launcher\aitutor_launcher.py'), App, SW_SHOWNORMAL, ewNoWait, ResultCode)
+        Starter(App), App, SW_SHOWNORMAL, ewNoWait, ResultCode)
     else if CompareText(ExpandConstant('{param:DOWNLOADMODELS|no}'), 'yes') = 0 then
     begin
       { In the background, so the first start finds the models in place. Setup does not wait:
         logs\models.log, and download-status.json in the models folder, say how it goes. }
       Log('starting the model download in the background');
-      Exec(App + '\python\pythonw.exe', AddQuotes(App + '\launcher\aitutor_launcher.py') +
+      Exec(App + '\python\pythonw.exe', Starter(App) +
         ' --download-models', App, SW_HIDE, ewNoWait, ResultCode);
     end;
   end;

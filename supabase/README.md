@@ -17,6 +17,7 @@ Laptop ── Bearer token ─▶ tutor-llm ─────▶ DeepSeek, streame
 | `functions/tutor-enroll` | Registers a laptop (its computer name and laptop id) and returns a token of its own, one per Windows user. Keeps the public IP it registered from. Limited to `max_new_devices_per_hour` new laptops. A GET with the token says whether it still works (200, 401 unknown, 403 turned off): the launcher checks once a day and registers again on a 401, and every laptop registers again when `llm_gateway` changes |
 | `functions/tutor-llm` | OpenAI-compatible `/chat/completions`: checks the token, reserves the question's tokens plus `max_tokens` against the laptop's daily limit and the limit for all laptops together (also limiting questions per minute and answers at once), forces the model, caps `max_tokens`, streams DeepSeek's answer, then records what it cost and the public IP it was asked from |
 | `functions/tutor-prompt` | GET with the token: the live version of the online (DeepSeek) prompt for the laptop's template set, contract and channel (`tutor_prompt_active`; no channel is prod), or the release's own `min_version` while it is newer; 304 when the laptop already has it, `{"version": null}` when none is live |
+| `functions/tutor-release` | GET, with or without the token: the app package a laptop should update MITRA to (200), or 204 for none. Reads `tutor_app_releases` and the two `updates_enabled` switches; see "App updates" |
 | `migrations/` | `tutor_settings`, `tutor_devices`, `tutor_device_tokens`, `tutor_usage`, `tutor_daily_usage`, `tutor_guardrail_daily`, `tutor_prompt_versions`, `tutor_prompt_active`, and the `tutor_usage_last_30_days` view |
 
 Anyone with the installer can register a laptop. The token proves a call comes from a
@@ -42,6 +43,7 @@ supabase secrets set DEEPSEEK_API_KEY=sk-...        # never in Git
 supabase functions deploy tutor-enroll              # config.toml turns JWT verification off
 supabase functions deploy tutor-llm
 supabase functions deploy tutor-prompt
+supabase functions deploy tutor-release            # app updates, see "App updates"
 ```
 
 After a change to a function, deploy that function again. After a new file in `migrations/`,
@@ -226,8 +228,8 @@ when a release is tagged (below), and `publish_prompt` refuses prod elsewhere un
 
 1. Merge dev into main. Every prompt change in it was published to dev and tried (above).
 2. On main: `git tag installer-0.4.0 && git push origin installer-0.4.0`.
-3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, nothing after
-   it, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
+3. The Installers workflow sees a release tag (`installer-<major>.<minor>.<patch>`, with nothing
+   after it for Windows, or `-Mac` or `-Mac_Intel` for a Mac, on a commit on main) and runs `prompt-prod` (which waits for a reviewer where the
    `prompt-prod` environment exists, below).
    It sends the hash of the commit's `templates/deepseek-v2/` to `tutor-prompt-publish`, which
    copies the dev version holding that text to a new prod version, **not live**, and the run
@@ -343,6 +345,129 @@ version until a newer prod version is live. A rollback reaches only laptops with
 
 `tutor-prompt` caches for a minute, and laptops check at every start and every 6 hours. For an
 urgent change, `online_enabled = false` in `tutor_settings` stops all online answers at once.
+
+## App updates
+
+MITRA updates itself (#149): every 3 hours the laptop asks `tutor-release`, downloads the app
+package it is offered, checks it, and the profile picker offers **Update now**. The laptop
+installs nothing unsigned: it checks `release_json` against the public key in its own app folder
+(`packaging/installer/README.md`, "Publishing an update"). So this table decides **who** gets a
+signed release and **when**, never **what** it contains.
+
+Set up once, in this order: run `migrations/20261229120000_tutor_updates.sql` (SQL Editor, or
+`supabase db push`), then deploy `functions/tutor-release` with JWT verification off, like the
+others. The laptops' URL is `https://<project-ref>.supabase.co/functions/v1/tutor-release`, the
+repository variable `AITUTOR_UPDATE_ENDPOINT`. Updates start **off** for every laptop.
+
+An earlier draft of this migration, `20261222120000_tutor_updates.sql`, was never merged but may
+have been applied to the project. The new one is safe either way: it keeps the draft's switches
+and replaces its `tutor_app_releases`. With the CLI, check first, since `db push` would
+otherwise ask for the draft's file:
+
+```sql
+select version from supabase_migrations.schema_migrations where version = '20261222120000';
+```
+
+If that returns a row, run `supabase migration repair --status reverted 20261222120000`, then
+`supabase db push`.
+
+### Tracks: dev and prod
+
+Like the prompt's channels (`migrations/20261231120000_tutor_updates_tracks.sql`), every release
+row is on a **track**, and a laptop is offered only its own track's rows. The Installers workflow
+picks the track from where the tag's commit is, and writes it both into the installer
+(`update_track` in `config\launcher.json`, which updates never replace) and into the rows:
+
+| Tag | Commit in | Track | Rows | Rollout |
+|---|---|---|---|---|
+| `installer-1.2.0` | `main` | prod | added | `AITUTOR_RELEASE_ROLLOUT_PERCENT`, default 0 |
+| `installer-1.2.0-dev1` | `dev` | dev | added | `AITUTOR_DEV_ROLLOUT_PERCENT`, default 100 |
+| anything else | | dev installers | none | |
+
+So a student's laptop, installed from a release, only ever gets main's releases, and a team
+laptop installed from any other build gets every dev build. A laptop installed before tracks
+sends none and is on prod, as is every row added before them. The tag's version must be
+`backend/pyproject.toml`'s, and each dev build needs a new version: `tutor-release-publish`
+refuses another package under a version the track already has, since laptops on it would never
+take it.
+
+`channel` (`pilot` | `all`) is separate: within a track, who gets a release first. Only `all` is
+served until phase 2 brings a list of pilot laptops.
+
+The rows are added by the workflow's `publish-supabase` job through `functions/tutor-release-publish`,
+with the repository secret `PROMPT_PUBLISH_SECRET` (`RELEASE_PUBLISH_SECRET` on the function
+gives releases their own). Deploy it once with JWT verification off:
+`supabase functions deploy tutor-release-publish --no-verify-jwt`. With
+`AITUTOR_RELEASE_PUBLIC_KEY` set on the function it also refuses an unsigned package.
+
+### Adding a release by hand (not live)
+
+After the tag build has attached the update to the tag's GitHub release
+(`packaging/installer/README.md`, "Each release"), add one row per variant from that release's
+`release-online.json`, `release-online.json.sig` and the zip's address, which the run's summary
+prints.
+Paste each file's whole text between the `$json$` and `$sig$` markers. The table refuses a row
+whose columns differ from what `release_json` says.
+
+```sql
+with r(j, sig, url) as (values (
+  $json$<the text of release-online.json>$json$,
+  $sig$<the text of release-online.json.sig>$sig$,
+  'https://github.com/navgurukul/AI_tutor_offline/releases/download/installer-1.1.0/AITutor-app-1.1.0-<commit>-windows.zip'))
+insert into tutor_app_releases (release_json, signature, url, version, platform, variant,
+                                runtime_id, min_supported_version, rollout_percent, notes)
+select j, trim(sig), url, j::jsonb ->> 'version', j::jsonb ->> 'platform', j::jsonb ->> 'variant',
+       j::jsonb ->> 'runtime_id', nullif(j::jsonb ->> 'min_supported_version', ''), 0,
+       'installer-1.1.0'
+from r;
+```
+
+Then the same with `release-lite.json` (the same zip and URL).
+
+### Rolling it out
+
+`rollout_percent` takes effect on each laptop's next check (within 3 hours). Each laptop has a
+fixed place per version (a hash of its install ID and the version, tokenless laptops included),
+so raising the percent keeps every laptop already in.
+
+```sql
+-- pilot: about 1 laptop in 100, then watch launcher.log and Usage (X-Tutor-App-Version)
+update tutor_app_releases set rollout_percent = 1   where version = '1.1.0';
+update tutor_app_releases set rollout_percent = 10  where version = '1.1.0';
+update tutor_app_releases set rollout_percent = 50  where version = '1.1.0';
+update tutor_app_releases set rollout_percent = 100 where version = '1.1.0';
+```
+
+Only rows with `channel = 'all'` (the default) are served. A `pilot` row reaches no laptop until
+phase 2 brings a list of pilot laptops; until then the pilot is the first small percent.
+`required` is stored for phase 2's "important update" screen; nothing reads it yet.
+
+The laptop says which runtimes it has and which versions it rolled back, and the function leaves
+out releases it would refuse: a version that needs another runtime (other packages or Ollama)
+reaches no laptop until a new installer brings that runtime. The newest release that remains is
+offered.
+
+### Stopping it
+
+| What | SQL | Effect |
+|---|---|---|
+| Pause one release | `update tutor_app_releases set paused = true where version = '1.1.0';` | Laptops not yet updated stop getting it; an older release that is still newer than them is offered instead |
+| All laptops off | `update tutor_settings set updates_enabled = false;` | No laptop is offered anything (the default) |
+| One laptop off | `update tutor_devices set updates_enabled = false where label = 'Lab PC 3';` | Only for laptops registered with `tutor-enroll`; matched by install ID or token |
+
+A laptop that already downloaded a release still installs it when the student clicks
+**Update now**, or at its next start. A version that fails to start is rolled back by the
+laptop itself and never tried again.
+
+To turn updates on for every laptop: `update tutor_settings set updates_enabled = true;`
+
+### Testing the function
+
+```bash
+node --test supabase/functions/tutor-release/index.test.ts    # Node 24, nothing to install
+
+curl -i "https://<project-ref>.supabase.co/functions/v1/tutor-release?install_id=dev-laptop-0001&version=1.0.0&platform=windows&variant=online"
+```
 
 ## Usage
 

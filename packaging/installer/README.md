@@ -28,14 +28,15 @@ git tag installer-0.2.0-test1
 git push origin installer-0.2.0-test1
 ```
 
-The **Installers** workflow (`.github/workflows/installers.yml`) builds the Mac installers too (see `packaging/macos/README.md`). For Windows it does the following:
+The **Installers** workflow (`.github/workflows/installers.yml`) builds one platform per tag. A tag without `Mac` builds the Windows installers. A tag with `Mac` or `Mac_Intel` builds a Mac installer instead (see `packaging/macos/README.md`). For Windows it does the following:
 
 1. Tests the model downloader on Windows.
 2. Builds the payload once on a Windows runner.
 3. Compiles both variants from it with Inno Setup.
 4. Uploads each as its own artifact: `AITutor-Setup-<tag>-online` and `AITutor-Setup-<tag>-lite`, each holding one `.exe`.
+5. Uploads the app package an update downloads, signed when the secret is set, as `AITutor-app-<tag>-windows`, and attaches a signed one to the tag's GitHub release, where laptops download it (see "Publishing an update").
 
-A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab.
+A first run downloads about 1.5 GB (Python, Ollama and the library); later runs reuse the cached downloads. Once the workflow is on the default branch, you can also start it from the Actions tab and choose the platform there.
 
 To download an installer, open the run's page, choose **Summary** in the left sidebar, and click the variant you need under **Artifacts**.
 
@@ -54,9 +55,9 @@ Then, on Windows, with [Inno Setup 6.6 or later](https://jrsoftware.org/isdl.php
 ISCC.exe /DPayload=C:\src\build\payload /DAppVersion=0.1.0 /DBuildId=local /DPayloadMB=600 packaging\installer\AITutor.iss
 ```
 
-`build/payload/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and `/DPayloadMB`. For the lite variant, add `/DLite` and reduce `/DPayloadMB` by the size of `ollama\`. Every download is checked against `packaging/pins/` and `backend/uv.lock`, and the build stops on any mismatch.
+`build/payload/app-<version>/config/build.json` holds the values for `/DAppVersion`, `/DBuildId` and `/DPayloadMB` (`build/payload/current.json` names the folder). For the lite variant, add `/DLite` and reduce `/DPayloadMB` by the size of `runtime-<id>\ollama\`. Every download is checked against `packaging/pins/` and `backend/uv.lock`, and the build stops on any mismatch.
 
-**What the laptop downloads** is `config/models.json`. The payload build writes it from the pins:
+**What the laptop downloads** is `app-<version>/config/models.json`. The payload build writes it from the pins:
 - each file's address, at the pinned revision or digest
 - its size and SHA-256
 
@@ -149,7 +150,7 @@ The launcher downloads and checks the models with no window when given `--downlo
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\AITutor-Test"
-& "$app\python\python.exe" "$app\launcher\aitutor_launcher.py" --download-models
+& "$app\python\python.exe" "$app\start\aitutor_start.py" --download-models
 $LASTEXITCODE
 ```
 
@@ -163,7 +164,7 @@ $LASTEXITCODE
 | 14 | Another download into the same folder is running. | Wait for it. |
 | 130 | Stopped with Ctrl+C. | Run it again to carry on. |
 
-`aitutor_launcher.py --check --models` checks the installed program and the models without starting anything (exit code 0 or 1).
+`aitutor_start.py --check --models` checks the installed program and the models without starting anything (exit code 0 or 1).
 
 While a download runs, `%LOCALAPPDATA%\AITutor-Test\models\download-status.json` says how far it is, for a script that wants to watch it: `state`, `done_bytes`, `total_bytes`, `item`, `attempt`, `trouble`. `logs\models.log` has each file's start, resume point, retries and end.
 
@@ -208,7 +209,7 @@ The logs never contain students' questions in a packaged build.
 
 | Where | What |
 |---|---|
-| `%LOCALAPPDATA%\Programs\AITutor-Test\` | The program: `python\` (CPython 3.12, every wheel, and the Visual C++ runtime DLLs), `ollama\` (CPU only; not in lite), `web\`, `profiles\`, `launcher\`, `config\` |
+| `%LOCALAPPDATA%\Programs\AITutor-Test\` | The program: `python\` (CPython 3.12 and the Visual C++ runtime DLLs), `start\` (the starter the shortcuts run), `runtime-<id>\` (every wheel, and `ollama\`, CPU only, not in lite), `app-<version>\` (the backend, `web\`, `profiles\`, `launcher\` and its `config\`), `current.json` (the version the starter opens), and `config\` (what Setup writes) |
 | `%LOCALAPPDATA%\AITutor-Test\` | `data\` (the student library, `user-library.db`, and the students' profiles and chats, `tutor.db`), `logs\`, `cache\`, `models\` (what the first start downloads), and `Browser\` (the app window's own Chrome or Edge profile) |
 
 Everything is per Windows user. Nothing is written to Program Files, ProgramData or HKLM, and nothing is installed system-wide:
@@ -216,12 +217,20 @@ Everything is per Windows user. Nothing is written to Program Files, ProgramData
 - **Uninstall** is in Settings → Apps, and needs no administrator either.
 
 Setup writes `config\launcher.json`: the data folder, and which Ollama and model folder to use.
-- **Online:** its own `ollama\ollama.exe`, with the chat model downloaded into `models\ollama`.
+- **Online:** its own Ollama, which it does not name: the launcher uses the one in the runtime folder of the version it runs. The chat model is downloaded into `models\ollama`.
 - **Lite:** the ones on its first screen, by default the POC's `runtime\ollama\ollama.exe` and `runtime\models\ollama`, and `"chat_model": "external"`, so the chat model is never downloaded.
 
 Ollama always runs on the model folder it wrote itself: a newer Ollama would try to upgrade the folder, which is read-only in the POC's Program Files.
 
-The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`, so no console window appears. It does the following:
+The shortcuts run the starter, `start\aitutor_start.py`, on the bundled `pythonw.exe`, so no console window appears. Each version of MITRA has its own folder (#149): the starter reads `current.json`, which names a version folder and its runtime, and runs that version's launcher, `app-<version>\launcher\aitutor_launcher.py`, in the same process, with the version's packages and its runtime's on the module path. The runtime is the one the version's `config\app.json` names. The backend gets the same folders through `PYTHONPATH`. A broken `current.json`, or a folder it names that is missing, shows an error that says to install MITRA again.
+
+A new version an update put beside the old one is `next` in `current.json`. The starter tries it when the shortcut starts MITRA and no MITRA is running, after copying `tutor.db` to `%LOCALAPPDATA%\AITutor-Test\updates\` before the first try. Once its backend answers and its window is open, it becomes `current`. During a trial `current` never changes. After a failed try (a crash, an error, or no answer within 10 minutes, not counting time spent downloading models), a fresh process opens `current` at once; a later start tries again. Closing the new version before it is ready counts as a try. A second click during a try waits for it to end, so no lesson is started on `current` while the copy is still to be put back; if the new version is still starting after 60 seconds, the second click opens nothing. After two tries, the version is listed in `updates\bad.json` and never tried again. Whatever goes wrong with `next`, `current` opens. However a trial ends short of `current`, `tutor.db` is put back from the copy, and the copy is deleted only once the restored file passes SQLite's integrity check. If it cannot be put back within 30 seconds (a full disk, a file another program holds), the copy stays as `updates\tutor-before-<app>-kept.db`, which the starter never restores or deletes, and the version is given up. `logs\start.log` records `update.trying`, `update.installed`, `update.failed`, `update.rolled_back` and `update.restore_failed`.
+
+A version that was healthy is never restored over, even when `current.json` could not record it then; the next start promotes it.
+
+For support: `updates\tutor-before-<app>-kept.db` is the student's `tutor.db` from just before `<app>` was first tried, kept because putting it back failed (`update.restore_failed` in `logs\start.log` says why) or because the version had already run healthy. The starter never restores or deletes it. If a student lost profiles or chats after such a failure, close MITRA (check that no `pythonw.exe` or `ollama.exe` of MITRA is left in Task Manager), rename `data\tutor.db` to keep it, delete any `data\tutor.db-wal` and `data\tutor.db-shm`, copy the kept file to `data\tutor.db`, and start MITRA. Anything done after that update is lost.
+
+The launcher does the following:
 - downloads whatever the models folder lacks (`launcher\aitutor_models.py`):
   - Each file goes to `<file>.part` and is resumed with an HTTP range request.
   - Each is checked against the SHA-256 pinned at build time, and only then moved into place.
@@ -232,7 +241,7 @@ The launcher, `launcher\aitutor_launcher.py`, runs on the bundled `pythonw.exe`,
 - opens Chrome, or Edge if Chrome is missing, in app mode
 - stops everything when that window closes: it asks tutor-api to stop through `POST /internal/shutdown`, with a token made for that start, so the backend closes its databases; after 10 seconds, or if the request fails, it stops it by force
 
-`aitutor_launcher.py --check` is the install check that Setup runs.
+`aitutor_start.py --check` is the install check that Setup runs. `aitutor_start.py -m <module>` runs one of the version's modules instead, as the Logs shortcut does with the log viewer.
 
 Uninstalling removes the program and asks whether to delete the students' books, profiles, history and logs, and the downloaded models, in `%LOCALAPPDATA%\AITutor-Test`. It keeps them by default, so a reinstall needs no download. It never touches the POC.
 
@@ -242,8 +251,8 @@ Uninstalling removes the program and asks whether to delete the students' books,
 - **Per Windows user.** Each Windows account that uses MITRA installs it and downloads the models (2.5 GB) for itself. Most school laptops share one account.
 - **Internet once.** The first start needs internet, about 2.5 GB of it. A laptop that will never have internet needs its models copied in: copy another laptop's `%LOCALAPPDATA%\AITutor-Test\models` folder into place before the first start, and MITRA checks each file and downloads nothing.
 - **Unsigned.** SmartScreen warns. Code signing is decision D-8.
-- **Interim launcher.** There is no tray icon, idle shutdown or updater. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
-- **No app or content updates.** A new build is installed over the old one, which keeps the students' data and the models. A model the new build pins differently downloads on its first start.
+- **Interim launcher.** There is no tray icon or idle shutdown. The browser window's lifetime is the app's lifetime. `AITutor.exe` (12) replaces this launcher.
+- **App updates only.** A new version reaches laptops by itself ("Publishing an update"), or is installed over the old one, which keeps the students' data and the models. A model the new version pins differently downloads before it is offered. A version that needs a new runtime (other packages or Ollama) is not offered yet; it needs a new installer.
 - **Memory.** On a Mac the full stack used about 3.7 GB after a few questions:
   - the chat model's runner, about 2.3 GB, including the 671 MB vision projector the chat does not need
   - the backend, about 1.35 GB (E5 and the speech models)
@@ -251,3 +260,119 @@ Uninstalling removes the program and asks whether to delete the students' books,
   On an 8 GB laptop this is the number to watch (risk R-1).
 - **Lite runs whichever Ollama it was given**, usually the POC's 0.32.15, while every other test of this backend used 0.40.0. If it misbehaves, the online variant is the comparison. Uninstalling that Ollama, or moving its model folder, breaks a lite install: install lite again and browse to the new place.
 - **Licences are not cleared (D-3).** The Piper voice and espeak-ng (GPL-3.0) ship inside the build or are downloaded by it. This is for internal testing only, not for distribution to schools.
+
+## Publishing an update
+
+MITRA updates itself to new builds (#149). The laptop asks Supabase's `tutor-release` every 3 hours, downloads the app package it is offered, checks it, and installs it in a folder of its own beside the running version, `app-<version>\`. The profile picker then offers **Update now**; without a click, the new version opens at the next start. A version that fails to start is rolled back.
+
+A laptop installs only a package whose `release.json` is signed with the team's Ed25519 key. It checks the signature with the public key in its own `app-<version>\config\release_key.json`, then the zip's SHA-256 and every file in it. A build made without the public key refuses every update and says why in `launcher.log`.
+
+### Once: the key pair, the secret and the variables
+
+1. Make the key pair, on any computer with the repository:
+
+   ```bash
+   uv run --project backend --with cryptography python backend/tools/payload/release_key.py new
+   ```
+
+   It prints both halves and saves nothing. Keep the private half only in GitHub. Every installed laptop trusts this key, and only an update can change it.
+2. In the repository's **Settings → Secrets and variables → Actions**:
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | Secret | `AITUTOR_RELEASE_SIGNING_KEY` | The private half |
+   | Variable | `AITUTOR_RELEASE_PUBLIC_KEY` | The public half |
+   | Variable | `AITUTOR_UPDATE_ENDPOINT` | `https://<project-ref>.supabase.co/functions/v1/tutor-release`. Setup writes it into `config\launcher.json` as `update_endpoint`, beside `update_track`: `prod` for a release tag on main, `dev` for every other build (`supabase/README.md`, "Tracks: dev and prod"). Without it, the installed laptops never ask for updates |
+   | Variable (optional) | `AITUTOR_RELEASE_ROLLOUT_PERCENT` | The rollout a release tag's prod rows start at. Default `0` (a person raises it); `100` sends it to every student laptop with no manual step |
+   | Variable (optional) | `AITUTOR_DEV_ROLLOUT_PERCENT` | The rollout of a dev tag's rows (`installer-X.Y.Z-devN` on dev). Default `100` |
+   | Variable (optional) | `AITUTOR_DEV_BRANCH` | The branch whose tags make dev rows. Default `dev`; another branch only to try the dev track |
+   | Variable (optional) | `AITUTOR_PROD_BRANCH` | A branch whose `installer-X.Y.Z` tags try the prod track: prod rows and prod installers, but no prod prompt and a pre-release. Unset: only `main` makes prod |
+   | Variable (optional) | `AITUTOR_MIN_SUPPORTED_VERSION` | The oldest installed version an update may replace, such as `1.1.0`. Default `1.0.0`, which allows every version |
+
+3. Set up `tutor-release` and its table once, as `supabase/README.md` ("App updates") describes.
+4. Keep the repository **public**. Laptops download the zip from a GitHub release of this repository, which needs no login only on a public repository.
+
+The first build with all three is the one RMS pushes to every laptop. Later builds then reach laptops by themselves.
+
+### Each release
+
+1. **Raise the version** in `backend/pyproject.toml`. A laptop takes only a newer version (1.0.10 is newer than 1.0.9).
+2. **Tag it**, as in "Build it": `installer-1.1.0` on `main` for a release.
+3. **Find the release.** When the run passes, its **publish-update** job attaches the update's files to the GitHub release named after the tag (Releases, on the repository's page). They are also in the run's `AITutor-app-<tag>-windows` artifact:
+   - `AITutor-app-<version>-<commit>-windows.zip`: the `app-<version>` folder exactly as installed, with `manifest.json` at its root
+   - `release-online.json` and `release-lite.json`, the same zip described for each variant
+   - `release-online.json.sig` and `release-lite.json.sig`, the signatures
+
+   No `.sig` files means the secret was not set: the run shows a warning, makes no release, and no laptop would install that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
+4. **Copy the zip's address.** The run's summary prints it: `https://github.com/navgurukul/AI_tutor_offline/releases/download/<tag>/AITutor-app-<version>-<commit>-windows.zip`. Check that it downloads from a browser that is not signed in to GitHub.
+5. **Add the release in Supabase.** The tag build does it: its `publish-supabase` job adds one row per variant on the tag's track (`supabase/README.md`, "Tracks: dev and prod"). By hand, add them at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release by hand") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
+6. **Roll it out.** Raise `rollout_percent` step by step (pilot, then 10, 50 and 100), and watch `launcher.log` on the pilot laptops (`update.staged`, `update.apply_requested`). To stop, pause the release or turn updates off in Supabase.
+
+A test tag (`installer-1.1.0-test1`) makes the same files, signed too when the secret is set, as a pre-release. It reaches no laptop until someone adds its row in Supabase. Running the workflow from the Actions tab, without a tag, makes no release.
+
+## Test an update with GitHub builds
+
+This proves the whole path with a small code change: GitHub builds and signs a newer version, the laptop downloads it from the release, installs it beside the old one, and opens it. It needs the key pair from "Once" above, set **before** the build you install: a build made without `AITUTOR_RELEASE_PUBLIC_KEY` has no `release_key.json` and refuses every update. `AITUTOR_UPDATE_ENDPOINT` and Supabase are not needed: the laptop asks a feed it serves itself.
+
+1. **Version A, installed.** Push a test tag from the branch you test, such as `installer-1.0.0-test10`, and install the run's `-online` installer on a Windows laptop (over 1.0.0, to test the upgrade too). Check that `%LOCALAPPDATA%\Programs\AITutor-Test\app-1.0.0\config\release_key.json` exists. Make a profile and ask a question.
+2. **Version B, a small change.** On a throwaway branch from the same commit:
+   - raise the version in `backend/pyproject.toml`, from `1.0.0` to `1.0.1`;
+   - change something you will see, such as the profile picker's heading in `frontend/src/features/profiles/pages/ProfilePickerPage.tsx`, from `Who&rsquo;s Learning Today?` to `Who&rsquo;s Learning Today? (update test)`;
+   - change no dependency or model pin: the laptop skips a release that needs another runtime or changes a model file.
+
+   Commit, push the branch, and push a tag such as `installer-1.0.1-test1`. When the run passes, its pre-release on the repository's Releases page holds the zip, `release-online.json` and `release-online.json.sig`, and the run's summary prints the zip's address.
+3. **A feed on the laptop.** Download `release-online.json` and `release-online.json.sig` from that pre-release into a new folder, `C:\feed`. Then, in PowerShell, with MITRA's own Python and the zip's address:
+
+   ```powershell
+   $py = "$env:LOCALAPPDATA\Programs\AITutor-Test\python\python.exe"
+   $zip = "https://github.com/navgurukul/AI_tutor_offline/releases/download/installer-1.0.1-test1/AITutor-app-1.0.1-<commit>-windows.zip"
+   & $py -c "import json,pathlib,sys; f=pathlib.Path('C:/feed'); (f/'feed.json').write_text(json.dumps({'manifest_contract':1,'release_json':(f/'release-online.json').read_text('utf-8'),'signature':(f/'release-online.json.sig').read_text('ascii'),'url':sys.argv[1]}),'utf-8')" $zip
+   cd C:\feed; & $py -c "import http.server as h; h.SimpleHTTPRequestHandler.extensions_map['.json']='application/json'; h.test(h.SimpleHTTPRequestHandler, port=8799, bind='127.0.0.1')"
+   ```
+
+   Leave that window open. In `%LOCALAPPDATA%\Programs\AITutor-Test\config\launcher.json`, set `"update_endpoint": "http://127.0.0.1:8799/feed.json"`.
+4. **Update.** Close MITRA and open it. The feed window shows `GET /feed.json`; MITRA downloads the zip from GitHub and checks it, and after a minute or two the profile picker offers **Update now**. Choose it. **Check:** MITRA opens again with the new heading and "Version 1.0.1" under it, the chat is still there, and `current.json` names `app-1.0.1` as `current` and `app-1.0.0` as `previous`. To test without the click, close and reopen MITRA instead. To test going back, use step 6 of the next section with a broken version 1.0.2.
+5. **Clean up.** Delete the throwaway branch, its tag and its pre-release. Never merge them.
+
+## Test an update on one laptop, built by hand
+
+To test updates before any of the above is set up, or without GitHub (no GitHub run or release, Supabase or team key), build two or three versions on one Windows laptop, install the first, and let it update itself from a feed the laptop serves itself. The updater accepts plain HTTP only from `127.0.0.1`.
+
+**Needs:** Windows 10 or 11; Python 3.12 from python.org; uv; Node 24 and pnpm 10; git; `gh auth login` (the build downloads the textbook library); Visual Studio 2022 or its Build Tools with **Desktop development with C++** (the build copies the C++ runtime from it); Inno Setup 6.6 or later; about 15 GB free and internet. The first build downloads about 1.5 GB; later builds reuse it.
+
+1. **Get the code and a test key.** In a clone, `git checkout feature/149-update-now` (the whole of #149). Then make a key pair for this test only, never the team's:
+
+   ```powershell
+   uv run --project backend --with cryptography python backend/tools/payload/release_key.py new
+   $env:AITUTOR_RELEASE_SIGNING_KEY = "<the private key it printed>"
+   $env:AITUTOR_RELEASE_PUBLIC_KEY = "<the public key it printed>"
+   ```
+
+   Keep this PowerShell window for every build below: the builds read both values from it.
+2. **Start from what laptops have.** Install the 1.0.0 online installer (`AITutor-Setup-1.0.0-91d0e8c.exe`), let its first start finish, make a profile and ask a question. Pin MITRA to the taskbar.
+3. **Version 1.0.1, the installer.** In `backend/pyproject.toml`, change `version = "1.0.0"` to `version = "1.0.1"` (don't commit it). Then:
+
+   ```powershell
+   python backend/tools/payload/build_payload.py --out build/payload
+   $cur = (Get-Content build/payload/current.json -Raw | ConvertFrom-Json).current
+   $b = Get-Content "build/payload/$($cur.app)/config/build.json" -Raw | ConvertFrom-Json
+   & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DPayload=$PWD\build\payload" "/DAppVersion=$($b.app_version)" "/DBuildId=$($b.commit)" "/DPayloadMB=$($b.payload_mb)" "/DUpdateEndpoint=http://127.0.0.1:8799/feed.json" packaging\installer\AITutor.iss
+   ```
+
+   Run `build\installer\AITutor-Setup-1.0.1-*.exe` over 1.0.0. **Check:** the chat is still there; the pinned icon still opens MITRA; `%LOCALAPPDATA%\Programs\AITutor-Test\` now has `app-1.0.1\`, a `runtime-<id>\` and `current.json`.
+4. **Version 1.0.2, the update.** Set the version to `1.0.2`, then build, sign and serve it:
+
+   ```powershell
+   python backend/tools/payload/build_payload.py --out build/payload
+   uv run --project backend --frozen --with cryptography python backend/tools/payload/release_key.py sign build/release/release-online.json
+   New-Item -ItemType Directory -Force C:\feed | Out-Null; Remove-Item C:\feed\* -ErrorAction SilentlyContinue
+   Copy-Item build\release\AITutor-app-*-windows.zip C:\feed\
+   python -c "import json,pathlib; r=pathlib.Path('build/release'); z=next(r.glob('AITutor-app-*-windows.zip')); pathlib.Path('C:/feed/feed.json').write_text(json.dumps({'manifest_contract':1,'release_json':(r/'release-online.json').read_text('utf-8'),'signature':(r/'release-online.json.sig').read_text('ascii'),'url':'http://127.0.0.1:8799/'+z.name}),'utf-8')"
+   ```
+
+   In a second window, leave the feed running: `cd C:\feed; python -c "import http.server as h; h.SimpleHTTPRequestHandler.extensions_map['.json']='application/json'; h.test(h.SimpleHTTPRequestHandler, port=8799, bind='127.0.0.1')"`.
+5. **Update.** Close MITRA if it is open (it last asked when the feed was not there yet), then open it. It asks the feed as soon as it starts (the feed window shows `GET /feed.json`, then the zip). When the download is checked, the profile picker shows the update: choose **Update now**. The window closes and MITRA opens again as 1.0.2. **Check:** the chats are all there; in `current.json`, `current` is 1.0.2 and `previous` 1.0.1; `%LOCALAPPDATA%\AITutor-Test\logs\launcher.log` has `update.staged` and `update.apply_requested`. To test the other way in, repeat steps 4 and 5 with 1.0.3, and close and reopen MITRA once more instead of clicking.
+6. **A broken version goes back.** Set the version to `1.0.4` and add `raise SystemExit("broken on purpose")` as the first line of `backend/src/ai_tutor/api/serve.py`. Build, sign and remake the feed as in step 4. Close MITRA, open it, and choose **Update now**: the new version fails to start (close any error it shows), and MITRA opens again as the version before, with the chats as they were. Open MITRA once more: it tries the broken version a second time, then never again (`%LOCALAPPDATA%\AITutor-Test\updates\bad.json` lists it, and the feed window shows no new download). `logs\start.log` tells each step.
+7. **Clean up.** `git checkout backend/pyproject.toml backend/src/ai_tutor/api/serve.py`, and close the feed window.
+
+**Send back:** the Windows edition, whether Smart App Control is on (Windows Security → App & browser control), which checks passed, and for anything that failed, `%LOCALAPPDATA%\AITutor-Test\logs\start.log`, `launcher.log` and `updates\status.json`.

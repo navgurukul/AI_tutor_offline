@@ -125,6 +125,53 @@ describe('dock mascot while a Your turn card waits', () => {
     expect(isSunk(container)).toBe(false);
     expect(screen.queryByText('Ask something new')).toBeNull();
   });
+
+  it('sinks again on the next waiting card after hovering, clicking the mic, moving away, and sending (#123)', () => {
+    const onSend = vi.fn();
+    const { container, rerender } = render(<MessageComposer onSend={onSend} quiet />);
+    expect(isSunk(container)).toBe(true);
+
+    fireEvent.pointerOver(mascot(container), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Speak your question' }));
+    mic.status = 'listening';
+    rerender(<MessageComposer onSend={onSend} quiet={false} />);
+
+    // Pointer leaves while listening (when stepBack is false).
+    fireEvent.pointerLeave(dock(container), mouse);
+
+    act(() => mic.heard('what is gravity'));
+    mic.status = 'idle';
+    rerender(<MessageComposer onSend={onSend} quiet={false} />);
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).toHaveBeenCalledWith('what is gravity', 'voice');
+
+    // Next waiting card arrives without hovering again: mascot must sink back.
+    rerender(<MessageComposer onSend={onSend} quiet />);
+    expect(isSunk(container)).toBe(true);
+  });
+
+  it('resets stale hover when the dock is replaced by the text box before pointerLeave (#123)', () => {
+    const onSend = vi.fn();
+    const { container, rerender } = render(<MessageComposer onSend={onSend} quiet />);
+    fireEvent.pointerOver(mascot(container), mouse);
+    act(() => vi.advanceTimersByTime(200));
+    expect(isSunk(container)).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speak your question' }));
+    mic.status = 'listening';
+    rerender(<MessageComposer onSend={onSend} quiet={false} />);
+    act(() => mic.heard('why does ice float'));
+    mic.status = 'idle';
+    rerender(<MessageComposer onSend={onSend} quiet={false} />);
+    act(() => vi.advanceTimersByTime(100));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    rerender(<MessageComposer onSend={onSend} quiet />);
+    expect(isSunk(container)).toBe(true);
+  });
 });
 
 describe('now reading player while a Your turn card waits (#132)', () => {
@@ -215,8 +262,7 @@ describe('Your turn card when the dock mic starts', () => {
 });
 
 describe('a spoken question cleared to nothing', () => {
-  it('goes back to the mascot and its mic', () => {
-    const { rerender } = render(<MessageComposer onSend={none} />);
+  const openSpokenBox = (rerender: (ui: React.ReactElement) => void) => {
     fireEvent.click(screen.getByRole('button', { name: 'Speak your question' }));
     mic.status = 'listening';
     rerender(<MessageComposer onSend={none} />);
@@ -224,11 +270,42 @@ describe('a spoken question cleared to nothing', () => {
     mic.status = 'idle';
     rerender(<MessageComposer onSend={none} />);
     act(() => vi.advanceTimersByTime(100));
-    const box = screen.getByRole('textbox');
-    expect((box as HTMLTextAreaElement).value).toBe('how does osmosis happen in nature');
+    return screen.getByRole('textbox') as HTMLTextAreaElement;
+  };
+
+  it('goes back to the mascot and its mic when cleared while unfocused', () => {
+    const { rerender } = render(<MessageComposer onSend={none} />);
+    const box = openSpokenBox(rerender);
+    expect(box.value).toBe('how does osmosis happen in nature');
+    act(() => box.blur());
     fireEvent.change(box, { target: { value: '' } });
     // The box fades out first, then the mascot comes back.
     expect(screen.getByRole('textbox')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Tap to speak')).toBeTruthy();
+  });
+
+  it('stays open while focused so the student can type again, and goes back on blur (#123)', () => {
+    const { rerender } = render(<MessageComposer onSend={none} />);
+    const box = openSpokenBox(rerender);
+    expect(document.activeElement).toBe(box);
+
+    fireEvent.change(box, { target: { value: '' } });
+    act(() => vi.advanceTimersByTime(1500));
+    expect(screen.getByRole('textbox')).toBe(box);
+
+    fireEvent.change(box, { target: { value: 'what is diffusion' } });
+    act(() => vi.advanceTimersByTime(1500));
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('what is diffusion');
+
+    // Focusing an internal composer button does not close an empty box; blurring outside does.
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.blur(box, { relatedTarget: screen.getByRole('button', { name: 'Speak your question' }) });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole('textbox')).toBe(box);
+
+    fireEvent.blur(box, { relatedTarget: null });
     act(() => vi.advanceTimersByTime(300));
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByText('Tap to speak')).toBeTruthy();

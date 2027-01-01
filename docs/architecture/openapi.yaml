@@ -100,6 +100,40 @@ paths:
         readiness.changed: { $ref: '#/components/schemas/Readiness' }
         shutdown.pending: { $ref: '#/components/schemas/ShutdownPendingEvent' }
 
+  /api/v2/updates:
+    get:
+      tags: [system]
+      operationId: getUpdateStatus
+      summary: Whether a new version of MITRA is downloaded and ready to install
+      description: |
+        Mirrors `<data>/updates/status.json`, which the launcher's updater writes (#149). `idle` when the
+        file is missing or cannot be read, or when its `version` is not newer than the running app's.
+        The profile picker offers Update now when `state` is `ready`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+
+  /api/v2/updates/apply:
+    post:
+      tags: [system]
+      operationId: applyUpdate
+      summary: Restart MITRA on the version that is ready
+      description: |
+        Writes `<data>/updates/apply.json`; the updater then closes MITRA and starts it on the new version.
+        Only from the app's own origin on a loopback host (403 CROSS_SITE_REJECTED otherwise), and only when `state` is
+        `ready` (409 UPDATE_NOT_READY otherwise).
+      responses:
+        '202':
+          description: The restart was asked for. The body is the status it was asked in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/v2/profiles:
     get:
       tags: [profiles]
@@ -820,6 +854,865 @@ paths:
         '204': { description: Recorded }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /api/v2/telemetry/metrics:
+    get:
+      tags:
+      - telemetry
+      summary: List the metrics /timeseries can draw
+      description: The catalog of valid `metric` ids, each with its label, unit, how it is aggregated, what it means and which `group_by` values it accepts. Read this once to build a chart picker. Loopback only.
+      operationId: telemetryMetrics
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/MetricInfo'
+                type: array
+                title: Response Telemetrymetrics
+              example: {}
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/overview:
+    get:
+      tags:
+      - telemetry
+      summary: Headline numbers for a time window
+      description: 'Counts, fallbacks by reason, error rate, tokens, latency percentiles and cost for turns started in the window. Counts: `turns` = rows in the window; `sessions` and `profiles` = distinct ids among them; `completed`, `failed`, `interrupted` (status cancelled: stopped by the student or never opened) split the turns; `refused` = completed turns whose answer a guardrail refused or withdrew; `refused_requests` = questions rejected before a turn existed (only when no profile/mode filter is given); `fallbacks` = hybrid_fallback turns split by reason (network, limit_refused, timeout, empty, upstream_error, paused, not_ready); `error_rate` = failed / turns. Latency percentiles are over completed turns. Cost: billed for online answers, shadow (estimated, not billed) for local ones; null without a price. Loopback only.'
+      operationId: telemetryOverview
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+          title: From
+        description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+          title: To
+        description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+      - name: profile_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9._:-]{1,80}$
+          - type: 'null'
+          description: Only this student profile (its id, never its name).
+          title: Profile Id
+        description: Only this student profile (its id, never its name).
+      - name: mode
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          - type: 'null'
+          description: Only turns with this mode.
+          title: Mode
+        description: Only turns with this mode.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Telemetryoverview
+              example:
+                window:
+                  from_ms: 0
+                  to_ms: 1766553600000
+                turns: 120
+                sessions: 14
+                profiles: 3
+                completed: 112
+                failed: 3
+                interrupted: 5
+                refused: 1
+                refused_requests: 2
+                fallbacks:
+                  total: 9
+                  by_reason:
+                    network: 6
+                    paused: 3
+                error_rate: 0.025
+                tokens:
+                  prompt: 90311
+                  completion: 11872
+                  cache_hit: 40100
+                latency_ms:
+                  ttft_p50: 1490.0
+                  ttft_p95: 4020.0
+                  total_p50: 5100.0
+                  total_p95: 12100.0
+                cost:
+                  shadow_note: estimated, not billed
+                  unpriced_turns: 120
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/timeseries:
+    get:
+      tags:
+      - telemetry
+      summary: One metric over time
+      description: 'Buckets (UTC) of one metric from /metrics. Each point is `{t_ms, value, count, group}`: `t_ms` is the bucket start, `count` the turns in it. An empty bucket has value 0 with `fill=zero` or null with `fill=null` (default). A range with more than 5000 buckets answers 422. Defaults: the last 2 hours of minutes, 2 days of hours, or 30 days of days. Loopback only.'
+      operationId: telemetryTimeseries
+      parameters:
+      - name: metric
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/MetricId'
+          description: A metric id from /metrics.
+        description: A metric id from /metrics.
+      - name: bucket
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Bucket'
+          description: Bucket size.
+          default: hour
+        description: Bucket size.
+      - name: group_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/GroupBy'
+          - type: 'null'
+          description: Split every bucket by mode, model or profile.
+          title: Group By
+        description: Split every bucket by mode, model or profile.
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+          title: From
+        description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+          title: To
+        description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+      - name: fill
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Fill'
+          description: What an empty bucket holds.
+          default: 'null'
+        description: What an empty bucket holds.
+      - name: profile_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9._:-]{1,80}$
+          - type: 'null'
+          description: Only this student profile (its id, never its name).
+          title: Profile Id
+        description: Only this student profile (its id, never its name).
+      - name: mode
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          - type: 'null'
+          description: Only turns with this mode.
+          title: Mode
+        description: Only turns with this mode.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Telemetrytimeseries
+              example:
+                metric: turns
+                unit: turns
+                bucket: hour
+                group_by: mode
+                from_ms: 1766380800000
+                to_ms: 1766553600000
+                fill: 'null'
+                points:
+                - t_ms: 1766545200000
+                  value: 7
+                  count: 7
+                  group: online
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/turns:
+    get:
+      tags:
+      - telemetry
+      summary: List turns, newest first
+      description: Every recorded turn (one row each, no student text), filterable, with cursor pagination. A turn's `cost` is billed for an online answer, shadow (estimated, not billed) for a local one. Loopback only.
+      operationId: telemetryTurns
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+          title: From
+        description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+          title: To
+        description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          description: Page size, 1 to 200.
+          default: 50
+          title: Limit
+        description: Page size, 1 to 200.
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          description: '`next_cursor` from the previous page; omit for the first page.'
+          title: Cursor
+        description: '`next_cursor` from the previous page; omit for the first page.'
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/StatusEnum'
+          - type: 'null'
+          description: Only turns with this status.
+          title: Status
+        description: Only turns with this status.
+      - name: mode
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          - type: 'null'
+          description: Only turns with this mode.
+          title: Mode
+        description: Only turns with this mode.
+      - name: answered_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/AnsweredEnum'
+          - type: 'null'
+          description: Only turns answered by online, local or none.
+          title: Answered By
+        description: Only turns answered by online, local or none.
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          description: Only turns answered by this model id, as stored (e.g. `ollama:qwen3.5:2b-q4_K_M`).
+          title: Model
+        description: Only turns answered by this model id, as stored (e.g. `ollama:qwen3.5:2b-q4_K_M`).
+      - name: error_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 60
+          - type: 'null'
+          description: Only turns with this error code.
+          title: Error Code
+        description: Only turns with this error code.
+      - name: interaction
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/InteractionEnum'
+          - type: 'null'
+          description: Only turns with this interaction.
+          title: Interaction
+        description: Only turns with this interaction.
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9._:-]{1,80}$
+          - type: 'null'
+          description: Only this session.
+          title: Session Id
+        description: Only this session.
+      - name: profile_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9._:-]{1,80}$
+          - type: 'null'
+          description: Only this student profile (its id, never its name).
+          title: Profile Id
+        description: Only this student profile (its id, never its name).
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^(newest|oldest)$
+          description: '`newest` (default) or `oldest` first.'
+          default: newest
+          title: Order
+        description: '`newest` (default) or `oldest` first.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnPage'
+              example:
+                items:
+                - turn_id: 5d1c0b2f1e4a4e0c9a77b1d1f0aa0001
+                  session_id: 9a1e4c2b5d1c0b2f1e4a4e0c9a77b1d1
+                  profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                  device_id: 8f2c1f4e-0a63-4c1e-9d63-2a5b7e1d9c10
+                  seq: 2
+                  started_ms: 1766550000000
+                  mode: hybrid_fallback
+                  answered_by: local
+                  online_attempted: true
+                  online_error_code: LLM_UNAVAILABLE
+                  fallback_reason: network
+                  model: ollama:qwen3.5:2b-q4_K_M
+                  model_chain: openai_compat:deepseek-flash,ollama:qwen3.5:2b-q4_K_M
+                  status: completed
+                  interaction: learning
+                  template_set: poc-v1
+                  question_chars: 41
+                  answer_chars: 312
+                  history_messages: 2
+                  history_chars: 380
+                  history_truncated: false
+                  passages_found: 4
+                  passages_sent: 2
+                  context_chars: 910
+                  retrieval_ms: 38
+                  top1_distance: 0.11
+                  memories_injected: 0
+                  memory_chars: 0
+                  prompt_build_ms: 3
+                  prompt_tokens: 842
+                  completion_tokens: 96
+                  ttft_ms: 1840
+                  prefill_ms: 1210
+                  generation_ms: 5320
+                  load_ms: 0
+                  total_ms: 7210
+                  tokens_per_sec: 18.0
+                  cost: {}
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/turns/{turn_id}:
+    get:
+      tags:
+      - telemetry
+      summary: One turn in full
+      description: 'The turn''s metrics, its retrieval hits, the ids of the memories used, its event timeline and its cost. With `include_trace=true` and a valid `X-Admin-Token` it also returns the exact text (`trace`): the student''s query, the answer, the prompt messages, the passages and memories. Without the token that is refused with 403 and no text. Loopback only.'
+      operationId: telemetryTurn
+      parameters:
+      - name: turn_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: The turn's id, from /turns.
+          title: Turn Id
+        description: The turn's id, from /turns.
+      - name: include_trace
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Add the exact text. Needs the admin token.
+          default: false
+          title: Include Trace
+        description: Add the exact text. Needs the admin token.
+      - name: X-Admin-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
+          title: X-Admin-Token
+        description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnDetail'
+              example:
+                turn_id: 5d1c0b2f1e4a4e0c9a77b1d1f0aa0001
+                session_id: 9a1e4c2b5d1c0b2f1e4a4e0c9a77b1d1
+                profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                device_id: 8f2c1f4e-0a63-4c1e-9d63-2a5b7e1d9c10
+                seq: 2
+                started_ms: 1766550000000
+                mode: hybrid_fallback
+                answered_by: local
+                online_attempted: true
+                online_error_code: LLM_UNAVAILABLE
+                fallback_reason: network
+                model: ollama:qwen3.5:2b-q4_K_M
+                model_chain: openai_compat:deepseek-flash,ollama:qwen3.5:2b-q4_K_M
+                status: completed
+                interaction: learning
+                template_set: poc-v1
+                question_chars: 41
+                answer_chars: 312
+                history_messages: 2
+                history_chars: 380
+                history_truncated: false
+                passages_found: 4
+                passages_sent: 2
+                context_chars: 910
+                retrieval_ms: 38
+                top1_distance: 0.11
+                memories_injected: 0
+                memory_chars: 0
+                prompt_build_ms: 3
+                prompt_tokens: 842
+                completion_tokens: 96
+                ttft_ms: 1840
+                prefill_ms: 1210
+                generation_ms: 5320
+                load_ms: 0
+                total_ms: 7210
+                tokens_per_sec: 18.0
+                cost: {}
+                retrieval_hits:
+                - rank: 1
+                  chunk_id: c-101
+                  book_id: ncert-9-sci
+                  distance: 0.11
+                  sent_in_prompt: true
+                memory_ids: []
+                events: []
+                trace_status:
+                  captured: true
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/telemetry/sessions:
+    get:
+      tags:
+      - telemetry
+      summary: List chats with their analytics
+      description: 'One summary per chat (session), newest first: turns, duration (last turn''s end minus first turn''s start), interaction mix, follow-up rate (follow_up turns / turns with an interaction), tokens, p50/p95 time to first word and total time (completed turns), retrieval and history averages, memories injected and extracted, fallbacks and failures by reason, models used and cost. Loopback only.'
+      operationId: telemetrySessions
+      parameters:
+      - name: profile_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9._:-]{1,80}$
+          - type: 'null'
+          description: Only this student profile (its id, never its name).
+          title: Profile Id
+        description: Only this student profile (its id, never its name).
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+          title: From
+        description: 'Start of the window, inclusive. UTC epoch milliseconds. Default: the beginning of time (or a bucket-sized span for /timeseries).'
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+          title: To
+        description: 'End of the window, exclusive. UTC epoch milliseconds. Default: now.'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          description: Page size, 1 to 200.
+          default: 50
+          title: Limit
+        description: Page size, 1 to 200.
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          description: '`next_cursor` from the previous page; omit for the first page.'
+          title: Cursor
+        description: '`next_cursor` from the previous page; omit for the first page.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryPage'
+              example:
+                items:
+                - session_id: 9a1e4c2b5d1c0b2f1e4a4e0c9a77b1d1
+                  profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                  turns: 4
+                  duration_ms: 61000
+                  completed: 4
+                  failed: 0
+                  follow_up_rate: 0.25
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/sessions/{session_id}:
+    get:
+      tags:
+      - telemetry
+      summary: One chat, turn by turn
+      description: The chat's summary (as in /sessions) plus `timeline`, one entry per turn in order with its path, latency, tokens and cost, and the chat's events. Loopback only.
+      operationId: telemetrySession
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: The chat's id, from /sessions.
+          title: Session Id
+        description: The chat's id, from /sessions.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+              example:
+                session_id: 9a1e4c2b5d1c0b2f1e4a4e0c9a77b1d1
+                turns: 1
+                timeline:
+                - turn_id: 5d1c0b2f1e4a4e0c9a77b1d1f0aa0001
+                  session_id: 9a1e4c2b5d1c0b2f1e4a4e0c9a77b1d1
+                  profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                  device_id: 8f2c1f4e-0a63-4c1e-9d63-2a5b7e1d9c10
+                  seq: 2
+                  started_ms: 1766550000000
+                  mode: hybrid_fallback
+                  answered_by: local
+                  online_attempted: true
+                  online_error_code: LLM_UNAVAILABLE
+                  fallback_reason: network
+                  model: ollama:qwen3.5:2b-q4_K_M
+                  model_chain: openai_compat:deepseek-flash,ollama:qwen3.5:2b-q4_K_M
+                  status: completed
+                  interaction: learning
+                  template_set: poc-v1
+                  question_chars: 41
+                  answer_chars: 312
+                  history_messages: 2
+                  history_chars: 380
+                  history_truncated: false
+                  passages_found: 4
+                  passages_sent: 2
+                  context_chars: 910
+                  retrieval_ms: 38
+                  top1_distance: 0.11
+                  memories_injected: 0
+                  memory_chars: 0
+                  prompt_build_ms: 3
+                  prompt_tokens: 842
+                  completion_tokens: 96
+                  ttft_ms: 1840
+                  prefill_ms: 1210
+                  generation_ms: 5320
+                  load_ms: 0
+                  total_ms: 7210
+                  tokens_per_sec: 18.0
+                  cost: {}
+                events: []
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/telemetry/profiles:
+    get:
+      tags:
+      - telemetry
+      summary: List student profiles with their analytics
+      description: 'One summary per student profile (by id; names are never recorded here): sessions, turns, active days, tokens, latency percentiles, fallbacks, failures, memories and cost. Most recently active first. Loopback only.'
+      operationId: telemetryProfiles
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          description: Page size, 1 to 200.
+          default: 50
+          title: Limit
+        description: Page size, 1 to 200.
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          description: '`next_cursor` from the previous page; omit for the first page.'
+          title: Cursor
+        description: '`next_cursor` from the previous page; omit for the first page.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryPage'
+              example:
+                items:
+                - profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                  sessions: 5
+                  turns: 31
+                  active_days: 3
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/profiles/{profile_id}:
+    get:
+      tags:
+      - telemetry
+      summary: One student profile in depth
+      description: The profile's summary plus a row per session (`sessions_detail`), interaction mix, fallback and failure patterns, a per-day trend of latency and tokens (`daily`), memory growth, and usage by hour of day and weekday. Hours and days use UTC unless `tz_offset_minutes` shifts them. Loopback only.
+      operationId: telemetryProfile
+      parameters:
+      - name: profile_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: The student profile's id, from /profiles.
+          title: Profile Id
+        description: The student profile's id, from /profiles.
+      - name: tz_offset_minutes
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 840
+          minimum: -840
+          description: Minutes east of UTC, for hour-of-day, weekday and day buckets. IST is 330.
+          default: 0
+          title: Tz Offset Minutes
+        description: Minutes east of UTC, for hour-of-day, weekday and day buckets. IST is 330.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+              example:
+                profile_id: 01a1304d4b95740e91424ac7f7dbbd39
+                sessions: 5
+                turns: 31
+                usage_by_hour:
+                  '9': 4
+                daily: []
+                memory_growth: []
+                sessions_detail: []
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/telemetry/health:
+    get:
+      tags:
+      - telemetry
+      summary: Is telemetry itself healthy?
+      description: Database sizes against their budgets, the writer queue's depth and drop counts, when the janitor last ran and what it purged, free disk and whether trace capture is paused, and the trace capture mode. `status` is `degraded` when a database is not writable or events were dropped. Loopback only.
+      operationId: telemetryHealth
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Telemetryhealth
+              example:
+                status: ok
+                enabled: true
+                trace_capture: all
+                databases:
+                  telemetry:
+                    state: ok
+                    size_bytes: 53248
+                    budget_bytes: 209715200
+                  trace:
+                    state: ok
+                    size_bytes: 20480
+                    budget_bytes: 524288000
+                queue:
+                  depth: 0
+                  capacity: 2000
+                  dropped:
+                    debug: 0
+                    info: 0
+                    other: 0
+                  written:
+                    turn: 12
+                    session: 3
+                    event: 20
+                    trace: 12
+                  write_errors: 0
+                retention:
+                  interval_s: 3600
+                disk:
+                  free_mb: 51200
+                  threshold_mb: 200
+                  trace_paused: false
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+  /api/v2/telemetry/export:
+    get:
+      tags:
+      - telemetry
+      summary: Download everything as a zip
+      description: 'A zip streamed from a consistent snapshot (SQLite backup, then verified with integrity_check): every table of each database as CSV, the databases themselves, and `manifest.json` (device id, app version, schema versions, scope, per-table row counts and the SHA-256 of every file). `scope=redacted` holds telemetry.db only and no student text anywhere. `scope=full` adds trace.db, tutor.db and the log files, and needs the admin token. Secrets and tokens are never included. Loopback only.'
+      operationId: telemetryExport
+      parameters:
+      - name: scope
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Scope'
+          description: '`redacted` (default): telemetry.db only. `full`: also the text and the logs; needs the admin token.'
+          default: redacted
+        description: '`redacted` (default): telemetry.db only. `full`: also the text and the logs; needs the admin token.'
+      - name: X-Admin-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
+          title: X-Admin-Token
+        description: The admin token (AITUTOR_ADMIN_TOKEN). Needed only to receive student text.
+      responses:
+        '200':
+          description: A zip file.
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+              example: '(binary zip: manifest.json, telemetry/turns.csv, ...)'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          description: Not from this computer, or the admin token is missing or wrong (problem+json).
+
   /api/v1/dev/search:
     post:
       tags: [dev]
@@ -920,7 +1813,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
-      description: TURN_IN_PROGRESS, BOOK_DUPLICATE or JOB_NOT_CANCELLABLE.
+      description: TURN_IN_PROGRESS, BOOK_DUPLICATE, JOB_NOT_CANCELLABLE or UPDATE_NOT_READY.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -948,6 +1841,474 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    AnsweredEnum:
+      type: string
+      enum:
+      - online
+      - local
+      - none
+      title: AnsweredEnum
+    Bucket:
+      type: string
+      enum:
+      - minute
+      - hour
+      - day
+      title: Bucket
+    Fill:
+      type: string
+      enum:
+      - zero
+      - 'null'
+      title: Fill
+    GroupBy:
+      type: string
+      enum:
+      - mode
+      - model
+      - profile
+      title: GroupBy
+    InteractionEnum:
+      type: string
+      enum:
+      - learning
+      - learning_practice
+      - follow_up
+      - practice_answer
+      - greeting
+      - revision
+      title: InteractionEnum
+    MetricId:
+      type: string
+      enum:
+      - turns
+      - sessions
+      - profiles
+      - completed
+      - failed
+      - interrupted
+      - refused
+      - fallbacks
+      - error_rate
+      - fallback_rate
+      - ttft_p50_ms
+      - ttft_p95_ms
+      - total_p50_ms
+      - total_p95_ms
+      - ttft_avg_ms
+      - tokens_per_sec_avg
+      - prompt_tokens
+      - completion_tokens
+      - cache_hit_tokens
+      - retrieval_ms_avg
+      - passages_sent_avg
+      - history_messages_avg
+      - memories_injected
+      - cost_billed_usd
+      - cost_shadow_usd
+      title: MetricId
+    MetricInfo:
+      properties:
+        id:
+          type: string
+          title: Id
+          description: Use this as `metric` in /timeseries.
+        label:
+          type: string
+          title: Label
+        unit:
+          type: string
+          title: Unit
+        aggregation:
+          type: string
+          title: Aggregation
+          description: 'How a bucket''s turns become one number: count, sum, avg, ratio, p50, p95, count_distinct.'
+        description:
+          type: string
+          title: Description
+        group_by:
+          items:
+            type: string
+          type: array
+          title: Group By
+          description: Values accepted for `group_by` with this metric.
+      type: object
+      required:
+      - id
+      - label
+      - unit
+      - aggregation
+      - description
+      - group_by
+      title: MetricInfo
+    ModeEnum:
+      type: string
+      enum:
+      - online
+      - hybrid_fallback
+      - offline
+      title: ModeEnum
+    Scope:
+      type: string
+      enum:
+      - redacted
+      - full
+      title: Scope
+    StatusEnum:
+      type: string
+      enum:
+      - completed
+      - cancelled
+      - failed
+      title: StatusEnum
+    Summary:
+      properties: {}
+      additionalProperties: true
+      type: object
+      title: Summary
+    SummaryPage:
+      properties:
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+          description: Pass as `cursor` to get the next page; null on the last page.
+        items:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Items
+      type: object
+      required:
+      - next_cursor
+      - items
+      title: SummaryPage
+    TurnDetail:
+      properties:
+        retrieval_hits:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Retrieval Hits
+          description: 'Passages the search returned: rank, chunk_id, book_id, distance, sent_in_prompt.'
+        memory_ids:
+          items:
+            type: string
+          type: array
+          title: Memory Ids
+          description: Ids of the learned memories that were in the prompt.
+        events:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Events
+          description: Registry events recorded for this turn, oldest first.
+        trace_status:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Trace Status
+          description: 'Whether the exact text was kept: {captured, skip_reason}. Never text.'
+        trace:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Trace
+          description: 'Only with include_trace=true and a valid admin token: the exact query, answer, prompt messages, passages and memories.'
+      additionalProperties: true
+      type: object
+      required:
+      - retrieval_hits
+      - memory_ids
+      - events
+      title: TurnDetail
+    TurnPage:
+      properties:
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+          description: Pass as `cursor` to get the next page; null on the last page.
+        items:
+          items:
+            $ref: '#/components/schemas/TurnRow'
+          type: array
+          title: Items
+      type: object
+      required:
+      - next_cursor
+      - items
+      title: TurnPage
+    TurnRow:
+      properties:
+        turn_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Turn Id
+          description: 'The turn''s id. Filled: always.'
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+          description: 'The chat (session) the turn belongs to. Filled: always.'
+        profile_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile Id
+          description: 'The student profile; an opaque id, never the name. Filled: always.'
+        device_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Device Id
+          description: 'This install''s id (one UUID kept beside tutor.db). Filled: always.'
+        seq:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Seq
+          description: 'Position of the turn in its session, from 1. Filled: always.'
+        started_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Started Ms
+          description: 'UTC epoch milliseconds when the question was accepted. Filled: always.'
+        mode:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Mode
+          description: 'online | hybrid_fallback | offline: the path the turn really took, from the provider, not the switch. Filled: always.'
+        answered_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Answered By
+          description: 'online | local | none (no model wrote a word: a fixed reply, or a failure before the first word). Filled: always.'
+        online_attempted:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Online Attempted
+          description: 'The online model was asked for this turn. Filled: always.'
+        online_error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Online Error Code
+          description: 'The online failure''s code (LLM_UNAVAILABLE, LLM_TIMEOUT, FIRST_WORD_TIMEOUT, EMPTY_ANSWER...). Filled: when_online_failed.'
+        fallback_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fallback Reason
+          description: 'network | limit_refused | timeout | empty | upstream_error | paused | not_ready. Filled: when_fallback.'
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+          description: 'The model that actually answered, or ''none''. Filled: always.'
+        model_chain:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model Chain
+          description: 'Models tried in order, comma separated, such as the online model then the local one. Filled: when_answered.'
+        status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+          description: 'completed | cancelled (stopped, or never opened) | failed. Filled: always.'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'The error code for a failed turn; ''CANCELLED'' for a cancelled one. Filled: on_failure.'
+        failed_stage:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failed Stage
+          description: 'How far a failed turn got: accepted | retrieved (failed before the first word) | streaming | done. Filled: on_failed.'
+        interaction:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Interaction
+          description: 'How the tutor was told to reply (learning, follow_up, greeting...). Filled: when_retrieved.'
+        template_set:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Template Set
+          description: 'The prompt template set of the model that answered (or the local one). Filled: always.'
+        question_chars:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Question Chars
+          description: 'Length of the student''s question in characters. Filled: always.'
+        answer_chars:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Answer Chars
+          description: 'Length of the answer shown, in characters. Filled: when_answered.'
+        history_messages:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: History Messages
+          description: 'Earlier lines carried into the prompt: 2 per exchange (the student''s and the tutor''s). Filled: when_prompted.'
+        history_chars:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: History Chars
+          description: 'Characters of the history block in the prompt. Filled: when_prompted.'
+        history_truncated:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: History Truncated
+          description: 'An older answer in the history was cut to the history limit. Filled: when_prompted.'
+        passages_found:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Passages Found
+          description: 'Textbook passages the search returned. Filled: when_retrieved.'
+        passages_sent:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Passages Sent
+          description: 'Passages given to the model after the budget. Filled: when_retrieved.'
+        context_chars:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Context Chars
+          description: 'Characters of textbook text in the prompt. Filled: when_retrieved.'
+        retrieval_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Retrieval Ms
+          description: 'Time the search took. NULL when no search ran (0 ms is read as ''did not run''). Filled: when_retrieval_ran.'
+        top1_distance:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Top1 Distance
+          description: 'Distance of the closest passage (lower is closer). Filled: when_found.'
+        memories_injected:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Memories Injected
+          description: 'Learned memories whose text is in the prompt the model got; 0 for a local answer (its prompt carries none); NULL if no model answered. Filled: when_answered.'
+        memory_chars:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Memory Chars
+          description: 'Characters of those memories. Filled: when_answered.'
+        prompt_build_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Prompt Build Ms
+          description: 'Time to build the prompts. Filled: when_prompted.'
+        prompt_tokens:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Prompt Tokens
+          description: 'Prompt tokens the engine counted (cached ones included). Filled: when_usage_reported.'
+        completion_tokens:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Completion Tokens
+          description: 'Answer tokens the engine counted. Filled: when_usage_reported.'
+        cache_hit_tokens:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Cache Hit Tokens
+          description: 'Of prompt_tokens, those read from the provider''s cache; NULL when the engine does not report it. Filled: when_cache_reported.'
+        ttft_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ttft Ms
+          description: 'Question accepted to the first word shown. Filled: when_answered.'
+        prefill_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Prefill Ms
+          description: 'Local engine''s prompt-reading time (measured). NULL for online answers. Filled: when_local.'
+        generation_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Generation Ms
+          description: 'Online: total_ms - ttft_ms (derived). Local: the engine''s own measure. Filled: when_answered.'
+        load_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Load Ms
+          description: 'Local engine''s model load time (measured). NULL for online answers. Filled: when_local.'
+        total_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Total Ms
+          description: 'Question accepted to the turn''s end, whatever its end (failed and cancelled turns too). Filled: always.'
+        tokens_per_sec:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Tokens Per Sec
+          description: 'completion_tokens / generation_ms (derived); NULL when the generation time is 0 or unknown. Filled: when_generation_measurable.'
+        guardrail_input:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Guardrail Input
+          description: 'What the input check found, as a label; never text. Filled: never_required.'
+        guardrail_output:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Guardrail Output
+          description: 'What the output check did: withdrawn, refused, dropped_contact, distress_card. Filled: never_required.'
+        cost:
+          additionalProperties: true
+          type: object
+          title: Cost
+          description: 'Computed cost: billed_usd (online turns), shadow_usd (local turns, estimated, not billed). null when no price is configured.'
+      type: object
+      required:
+      - cost
+      title: TurnRow
     HexId:
       type: string
       pattern: '^[0-9a-f]{32}$'
@@ -1068,6 +2429,18 @@ components:
             embedder: { type: string }
             stt: { type: [string, 'null'] }
             tts_voice: { type: [string, 'null'] }
+
+    UpdateStatus:
+      type: object
+      required: [state, version]
+      properties:
+        state:
+          type: string
+          enum: [idle, checking, downloading, ready, failed]
+        version:
+          type: [string, 'null']
+          description: The version being downloaded, or ready.
+          examples: ['1.1.0']
 
     PreferencesStatus:
       type: object

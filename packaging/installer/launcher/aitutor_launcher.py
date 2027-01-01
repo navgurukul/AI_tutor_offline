@@ -18,12 +18,17 @@ without Chrome or Edge. An interrupted download carries on where it stopped at t
 background. `--check` proves an installed copy works without starting it; the installer runs it.
 
 Paths come from where this file is installed (<app>\\launcher\\), and from
-<app>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
+<install>\\config\\launcher.json, which Setup writes: the install's name, its data folder, and which
 Ollama and model folder to use. The data folder, %LOCALAPPDATA%\\<name> by default, holds the
 students' data, the logs and the downloaded models. A lite install points Ollama at the one an
 earlier AI Tutor (the POC) installed, with its chat model, instead of its own. For a smoke test
 outside Windows, AITUTOR_LAUNCHER_PYTHON, AITUTOR_LAUNCHER_OLLAMA, AITUTOR_LAUNCHER_OLLAMA_MODELS
 and AITUTOR_DATA_DIR replace the bundled Python, Ollama, Ollama model folder and data folder.
+
+A Windows install keeps each version in its own folder (#149): this file runs from
+<install>\\app-<version>\\launcher\\, started by <install>\\start\\aitutor_start.py, on
+<install>\\python\\, with the packages and Ollama of the runtime-<id>\\ folder its
+config\\app.json names. Without app.json the install is flat, and <app> is <install>.
 
 The Mac test build (packaging/macos) runs this same file from inside its .app, on the bundled
 python/bin/python3, installed for one user in ~/Applications. Its launcher.json, written by the
@@ -52,23 +57,37 @@ import tomllib
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
 import aitutor_models as models
 import aitutor_setup as setup
+import aitutor_update as update
 
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 APP = Path(__file__).resolve().parents[1]
 
 
-def read_config(name: str) -> dict[str, str]:
+def read_json(path: Path) -> dict:
     try:
-        return json.loads((APP / "config" / name).read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may add a BOM
     except (OSError, ValueError):
         return {}
+    return value if isinstance(value, dict) else {}
+
+
+def layout(app: Path) -> tuple[Path, Path]:
+    """The install folder and the runtime folder (packages, Ollama) of the version in `app`:
+    both are `app` itself for a flat install."""
+    runtime_id = read_json(app / "config" / "app.json").get("runtime_id")
+    if not isinstance(runtime_id, str) or not runtime_id:
+        return app, app
+    return app.parent, app.parent / f"runtime-{runtime_id}"
+
+
+INSTALL, RUNTIME = layout(APP)
 
 
 def local_app_data() -> Path:
@@ -87,10 +106,10 @@ def prompt_min_version(settings: dict) -> int | None:
     return None
 
 
-SETTINGS = read_config("launcher.json")
+SETTINGS = read_json(INSTALL / "config" / "launcher.json")
 # The commit the payload was built from, such as e612ab0. tutor-api adds it to the version the
 # UI shows, so a tester can say which build they used.
-BUILD_ID = str(read_config("build.json").get("commit", ""))
+BUILD_ID = str(read_json(APP / "config" / "build.json").get("commit", ""))
 # The backend asks the gateway for at least this prod prompt, so a release's prompt reaches the
 # laptops it is installed on, and only those.
 PROMPT_MIN_VERSION = prompt_min_version(SETTINGS)
@@ -142,14 +161,24 @@ def python_exe() -> Path:
     if override:
         return Path(override)
     # python.exe, not pythonw.exe: its output is captured into backend.stdio.log.
-    return APP / "python" / ("python.exe" if WINDOWS else "bin/python3")
+    return INSTALL / "python" / ("python.exe" if WINDOWS else "bin/python3")
 
 
 def ollama_exe() -> Path:
+    """The runtime's own, unless a lite install's launcher.json names an earlier AI Tutor's."""
     override = os.environ.get("AITUTOR_LAUNCHER_OLLAMA") or SETTINGS.get("ollama_exe")
     if override:
         return Path(override)
-    return APP / "ollama" / ("ollama.exe" if WINDOWS else "ollama")
+    return RUNTIME / "ollama" / ("ollama.exe" if WINDOWS else "ollama")
+
+
+def python_path() -> dict[str, str]:
+    """The version's packages, then its runtime's, for the Python processes it starts: what the
+    starter put on this process's path. Nothing for a flat install, whose are in python\\."""
+    if RUNTIME == APP:
+        return {}
+    folders = (APP / "site-packages", RUNTIME / "site-packages")
+    return {"PYTHONPATH": os.pathsep.join(map(str, folders))}
 
 
 def ollama_models() -> Path:
@@ -207,6 +236,7 @@ def backend_env(control_token: str | None = None) -> dict[str, str]:
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",  # .pyc files ship prebuilt, matching the manifest
         "PYTHONNOUSERSITE": "1",
+        **python_path(),
     }
 
 
@@ -695,13 +725,73 @@ def wait_for_window_to_close(window: subprocess.Popen[bytes] | None) -> None:
     if window is None:
         if MACOS and control_window():
             return
-        # The default browser cannot be watched; stay up until signed out or killed.
-        threading.Event().wait()
+        # The default browser cannot be watched; stay up until signed out, killed or updated.
+        UPDATING.wait()
+        return
     if MACOS and watch_window_on_macos(window):
         return
-    window.wait()
-    while browser_still_open(browser_profile()):
-        time.sleep(2)
+    while window.poll() is None and not UPDATING.wait(1):  # Update now wakes it up
+        pass
+    while browser_still_open(browser_profile()) and not UPDATING.wait(2):
+        pass
+
+
+# ---------------------------------------------------------------- updates (#149)
+
+UPDATING = threading.Event()  # Update now: run() closes the window and returns update.RESTART
+
+
+def updater() -> update.Updater | None:
+    """On a Windows install with version folders and a release feed; None anywhere else, so a
+    Mac, a flat install and a development run do nothing new."""
+    endpoint = str(SETTINGS.get("update_endpoint") or "").strip()
+    if not WINDOWS or RUNTIME == APP or not endpoint:
+        return None
+    # Setup writes dev or prod, as CI decided from the tag's commit; an install from before
+    # tracks has none and stays on prod, where it always was.
+    track = str(SETTINGS.get("update_track") or "prod").strip()
+    return update.Updater(
+        install=INSTALL, app=APP, runtime=RUNTIME, data=DATA, endpoint=endpoint,
+        track=track if track in ("dev", "prod") else "prod",
+        variant="lite" if EXTERNAL_CHAT_MODEL else "online",
+        install_id=laptop_id() or update.stable_id(DATA / "updates"),
+        token=lambda: read_online().get("token"), models_dir=MODELS,
+        skip_groups=frozenset({"chat_model"} if EXTERNAL_CHAT_MODEL else ()))
+
+
+def start_updates(window: subprocess.Popen[bytes] | None) -> update.UpdateWorker | None:
+    """Started once the window is open, so the models are in place: the first check is now.
+    Whatever goes wrong here leaves updates off for this run, and MITRA running."""
+    try:
+        found = updater()
+        if found is None:
+            return None
+        worker = update.UpdateWorker(found, ready=lambda: True,
+                                     downloading=lambda: models.download_running(MODELS),
+                                     on_apply=UPDATING.set)
+        worker.start()
+        return worker
+    except Exception:
+        log.exception("update.failed: updates are off for this run")
+        return None
+
+
+def close_for_update(window: subprocess.Popen[bytes] | None) -> None:
+    """Closes the app window, which may live in a browser process that had our profile open
+    already, so every process started with our profile is stopped (but not this PowerShell,
+    whose own command line names the profile too). Run, and finished, before run() returns."""
+    if window is not None and window.poll() is None:
+        window.terminate()
+    if not WINDOWS:
+        close_window(browser_profile())
+        return
+    profile = str(browser_profile()).replace("'", "''")
+    script = ("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and "
+              f"$_.CommandLine -and $_.CommandLine.Contains('--user-data-dir={profile}') }} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                       capture_output=True, timeout=30, check=False, creationflags=CREATE_NO_WINDOW)
 
 
 # ---------------------------------------------------------------- the stack
@@ -1110,6 +1200,11 @@ def get_models(ui: Quiet) -> None:
     the first start, later only a file a newer build pins differently. A download Setup started
     in the background is followed, not repeated."""
     groups = model_groups()
+    with busy():
+        get_models_now(ui, groups)
+
+
+def get_models_now(ui: Quiet, groups: list[models.Group]) -> None:
     while True:
         try:
             models.ensure(MODELS, groups, progress=ui.progress, cancel=ui.cancelled)
@@ -1206,7 +1301,7 @@ def run(no_browser: bool) -> int:
         if not no_browser:
             open_window(browser)
         return 0
-    stack = Stack()
+    stack, worker = Stack(), None
     # Registers the laptop if it is not yet, and checks its token once a day, while the splash
     # shows: a network with no internet must not hold up the start.
     stack.online_setup = set_up_online_in_background()
@@ -1216,6 +1311,7 @@ def run(no_browser: bool) -> int:
         if no_browser:
             get_ready(stack, Quiet())
             log.info("ready at %s; --no-browser, so running until stopped", APP_URL)
+            report_healthy()
             threading.Event().wait()
         downloading = bool(models.pending(MODELS, model_groups()))
         state = setup.SetupState()
@@ -1225,7 +1321,13 @@ def run(no_browser: bool) -> int:
         else:
             with_splash(lambda ui: get_ready(stack, ui), downloading)
             window = open_window(browser)
+        report_healthy()
+        worker = start_updates(window)
         wait_for_window_to_close(window)
+        if UPDATING.is_set():
+            close_for_update(window)
+            log.info("window closed for the new version; the starter opens it")
+            return update.RESTART
         log.info("window closed")
         return 0
     except models.Cancelled:
@@ -1239,7 +1341,42 @@ def run(no_browser: bool) -> int:
         show_error(f"{APP_NAME} could not start ({type(error).__name__}).")
         return 1
     finally:
+        if worker is not None:
+            worker.stop()
         stack.stop()
+
+
+@contextlib.contextmanager
+def busy() -> Iterator[None]:
+    """While the models download, or a failed download waits for Try again: a starter trying
+    this version (#149) does not count the time against its wait for the version's health."""
+    marker = os.environ.get("AITUTOR_HEALTH_FILE")
+    done = threading.Event()
+
+    def beat() -> None:
+        while True:
+            with contextlib.suppress(OSError):
+                Path(f"{marker}.busy").touch()
+            if done.wait(10):  # the starter counts a beat as fresh for 30 s
+                return
+
+    if marker:
+        threading.Thread(target=beat, name="busy", daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
+def report_healthy() -> None:
+    """Tells the starter this version works, once its backend answers and the window is open:
+    a version it is trying (#149) then becomes the one it opens."""
+    marker = os.environ.get("AITUTOR_HEALTH_FILE")
+    if marker:
+        try:
+            Path(marker).write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"), encoding="utf-8")
+        except OSError as error:
+            log.warning("could not tell the starter this version is healthy: %s", error)
 
 
 def download_models() -> int:
@@ -1285,8 +1422,8 @@ def check(with_models: bool) -> int:
     setup_logging()
     problems: list[str] = []
     expected = json.loads((APP / "config" / "expected-files.json").read_text(encoding="utf-8"))
-    for relative in expected:
-        if not (APP / relative).is_file():
+    for relative in expected:  # relative to the install
+        if not (INSTALL / relative).is_file():
             problems.append(f"missing {relative}")
     done = subprocess.run(
         [str(python_exe()), "-c", CHECK_IMPORTS], env=backend_env(), capture_output=True,

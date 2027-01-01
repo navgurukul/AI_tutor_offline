@@ -124,8 +124,15 @@ export default function ChatPage() {
       return next;
     });
   }, []);
-  // Starting the dock's mic for a new question folds the waiting card away.
-  const [practiceCollapse, setPracticeCollapse] = useState(0);
+  // Starting the dock's mic, sending a new question, or answering another card folds open cards.
+  const [practiceCollapse, setPracticeCollapse] = useState<{ seq: number; exceptId?: string }>({ seq: 0 });
+  const foldWaitingCards = (exceptId?: string) => {
+    if (practiceWaiting) setPracticeCollapse((prev) => ({ seq: prev.seq + 1, exceptId }));
+  };
+  const askNewQuestion = (...args: Parameters<typeof ask>) => {
+    foldWaitingCards();
+    void ask(...args);
+  };
   const answerCount = shown.filter((message) => message.role === 'tutor').length;
 
   // The answer key is made as the question appears, so the student's answer is marked at once.
@@ -232,7 +239,7 @@ export default function ChatPage() {
       notes: activeProfile.notes.filter((note) => !said('note', note)),
     });
   };
-  const askNext: Ask = (question, options) => void ask(question, 'text', options);
+  const askNext: Ask = (question, options) => askNewQuestion(question, 'text', options);
   // Back after a break: the chat's last message is old, and nothing has been asked since.
   const lastAt = lastMessage?.at ?? 0;
   const welcomeBack =
@@ -345,7 +352,7 @@ export default function ChatPage() {
           onSpeak={speak}
           onStopSpeaking={stopSpeaking}
           onExplainSimpler={(_about, turnId) =>
-            void ask('Can you explain this simpler?', 'text', {
+            askNewQuestion('Can you explain this simpler?', 'text', {
               keepPages: true,
               ...(turnId ? { simplifyTurnId: turnId } : {}),
             })
@@ -353,9 +360,11 @@ export default function ChatPage() {
           onRetry={retryAllowed ? () => {
             const last = messages.at(-1);
             if (last && last.role === 'student') {
-              void (last.practiceTurnId
-                ? ask(last.text, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: last.practiceTurnId })
-                : ask(last.text));
+              if (last.practiceTurnId) {
+                void ask(last.text, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: last.practiceTurnId });
+              } else {
+                askNewQuestion(last.text);
+              }
             }
           } : undefined}
           footer={footer}
@@ -363,6 +372,7 @@ export default function ChatPage() {
             activeChatId && message.turnId ? (
               <PracticeCard
                 key={`practice:${message.id}`}
+                cardId={message.id}
                 question={question}
                 explanation={explanation}
                 isActiveTurn={isActiveTurn}
@@ -371,10 +381,12 @@ export default function ChatPage() {
                 onStopSpeaking={stopSpeaking}
                 onWaiting={(waiting) => setCardWaiting(message.id, waiting)}
                 collapseSignal={practiceCollapse}
-                onAnswer={(reply) =>
-                  answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply)
-                }
+                onAnswer={(reply) => {
+                  foldWaitingCards(message.id);
+                  return answerPractice(activeProfile.id, activeChatId, message.turnId ?? '', question, reply);
+                }}
                 onExplain={(reply, attemptId) => {
+                  foldWaitingCards(message.id);
                   if (attemptId && message.turnId) setPracticeAttempt?.(message.turnId, { attemptId, selfCheck: null });
                   void ask(`My answer: ${reply}`, 'text', { keepPages: true, practiceAnswer: true, practiceTurnId: message.turnId });
                 }}
@@ -413,16 +425,14 @@ export default function ChatPage() {
 
         <MessageComposer
           key={activeChatId ?? 'new'}
-          onSend={(text, mode) => void ask(text, mode)}
+          onSend={(text, mode) => askNewQuestion(text, mode)}
           busy={phase !== 'idle'}
           isEmpty={isEmpty}
           profileName={activeProfile.name}
           isSpeaking={Boolean(speakingId)}
           onStopSpeaking={stopSpeaking}
           quiet={practiceWaiting}
-          onMicStart={() => {
-            if (practiceWaiting) setPracticeCollapse((n) => n + 1);
-          }}
+          onMicStart={() => foldWaitingCards()}
           nowReading={
             // Kept mounted, so it can fade out when the voice stops.
             <NowReading

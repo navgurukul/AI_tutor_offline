@@ -43,12 +43,16 @@ permissions:
   contents: read
 
 jobs:
-  # A release, or a test build? And which platform? Uses no secret, so it decides before any
-  # secret is handed out. It also picks the update track (#149), by where the tag's commit is, as
-  # for the prompt (a -Mac or -Mac_Intel ending, which picks the platform, is allowed on each):
+  # A release, or a test build? And which platform? Reads no secret's value (only whether two are
+  # set), so it decides before any secret is handed out. It also picks the update track (#149), by
+  # where the tag's commit is, as for the prompt (a -Mac or -Mac_Intel ending, which picks the
+  # platform, is allowed on each):
   #   installer-X.Y.Z      on a main commit   prod: a release; prod rows; installers ask for prod
   #   installer-X.Y.Z-devN on a dev commit    dev: dev rows; installers ask for dev
   #   anything else                           none: no rows; installers ask for dev
+  # A tag shaped like the first two that cannot publish fails here, before a prompt is stored or a
+  # release is made (#179): its commit is not on that branch, backend/pyproject.toml has another
+  # version, or (Windows, the only platform with updates) the gateway or a secret is not set.
   # vars.AITUTOR_DEV_BRANCH names another branch as dev, to try the dev track; unset, dev.
   # vars.AITUTOR_PROD_BRANCH names a branch whose installer-X.Y.Z tags try the prod track: prod
   # rows and prod installers, but not a release (no prod prompt, a pre-release). Unset, none.
@@ -71,6 +75,9 @@ jobs:
           CHOSEN: ${{ inputs.platform }}
           DEV_BRANCH: ${{ vars.AITUTOR_DEV_BRANCH || 'dev' }}
           PROD_BRANCH: ${{ vars.AITUTOR_PROD_BRANCH }}
+          GATEWAY: ${{ vars.AITUTOR_LLM_GATEWAY }}
+          HAS_PUBLISH_SECRET: ${{ secrets.PROMPT_PUBLISH_SECRET != '' }}
+          HAS_SIGNING_KEY: ${{ secrets.AITUTOR_RELEASE_SIGNING_KEY != '' }}
         run: |
           # A tag with Mac_Intel builds the Intel Mac installer, one with Mac the Apple-silicon
           # one, any other the Windows installers and the app package. "Mac" is case-sensitive.
@@ -101,23 +108,51 @@ jobs:
           fi
           in_branch() { git rev-parse --verify --quiet "origin/$1" > /dev/null \
                           && git merge-base --is-ancestor "$GITHUB_SHA" "origin/$1"; }
-          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+(-Mac|-Mac_Intel)?$ ]] && in_branch main; then
+          release_shape='^installer-([0-9]+\.[0-9]+\.[0-9]+)(-Mac|-Mac_Intel)?$'
+          dev_shape='^installer-([0-9]+\.[0-9]+\.[0-9]+)-dev[0-9]*(-Mac|-Mac_Intel)?$'
+          tagged=""  # the version a dev or prod tag names
+          if [[ "$REF_TYPE" == tag && ( "$TAG" =~ $release_shape || "$TAG" =~ $dev_shape ) ]]; then
+            tagged=${BASH_REMATCH[1]}
+          fi
+          if [[ -n "$tagged" && "$TAG" =~ $release_shape ]] && in_branch main; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "track=prod" >> "$GITHUB_OUTPUT"
             echo "Release $TAG: its online prompt is stored as prod; its update goes to prod."
-          elif [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+(-Mac|-Mac_Intel)?$ && -n "$PROD_BRANCH" \
+          elif [[ -n "$tagged" && "$TAG" =~ $release_shape && -n "$PROD_BRANCH" \
                   && "$PROD_BRANCH" != main ]] && in_branch "$PROD_BRANCH"; then
             echo "is_release=false" >> "$GITHUB_OUTPUT"
             echo "track=prod" >> "$GITHUB_OUTPUT"
             echo "Prod track test $TAG (on $PROD_BRANCH): prod rows and installers, no prod prompt."
-          elif [[ "$REF_TYPE" == tag && "$TAG" =~ ^installer-[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]*(-Mac|-Mac_Intel)?$ ]] && in_branch "$DEV_BRANCH"; then
+          elif [[ -n "$tagged" && "$TAG" =~ $dev_shape ]] && in_branch "$DEV_BRANCH"; then
             echo "is_release=false" >> "$GITHUB_OUTPUT"
             echo "track=dev" >> "$GITHUB_OUTPUT"
             echo "Dev build $TAG (on $DEV_BRANCH): its update goes to dev laptops."
+          elif [[ -n "$tagged" ]]; then
+            if [[ "$TAG" =~ $dev_shape ]]; then branch=$DEV_BRANCH; else branch=main; fi
+            echo "::error::$TAG must be on a commit in $branch, and this one is not. Merge it into $branch first, or use a test tag such as installer-$tagged-test1."
+            exit 1
           else
             echo "is_release=false" >> "$GITHUB_OUTPUT"
             echo "track=none" >> "$GITHUB_OUTPUT"
             echo "Test build ($REF_TYPE $TAG): the online prompt is not touched; no update rows."
+          fi
+
+          if [[ -n "$tagged" ]]; then
+            version=$(python3 -c "import tomllib; print(tomllib.load(open('backend/pyproject.toml', 'rb'))['project']['version'])")
+            if [[ "$version" != "$tagged" ]]; then
+              echo "::error::The tag says $tagged but backend/pyproject.toml says $version: set it to $tagged, or tag this commit with $version."
+              exit 1
+            fi
+            if [[ "$platform" == windows ]]; then
+              missing=""
+              if [[ -z "$GATEWAY" ]]; then missing+=" AITUTOR_LLM_GATEWAY"; fi
+              if [[ "$HAS_PUBLISH_SECRET" != true ]]; then missing+=" PROMPT_PUBLISH_SECRET"; fi
+              if [[ "$HAS_SIGNING_KEY" != true ]]; then missing+=" AITUTOR_RELEASE_SIGNING_KEY"; fi
+              if [[ -n "$missing" ]]; then
+                echo "::error::$TAG cannot publish its update, not set in the repository's Actions settings:$missing"
+                exit 1
+              fi
+            fi
           fi
 
   # Stores this commit's online prompt as prod, not live, and says which version for the
@@ -376,6 +411,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           IS_RELEASE: ${{ needs.release.outputs.is_release }}
+          TRACK: ${{ needs.release.outputs.track }}
         run: |
           set -euo pipefail
           cd update
@@ -384,8 +420,13 @@ jobs:
             echo "::error::Expected one AITutor-app-*-windows.zip, found: $(ls | tr '\n' ' ')"; exit 1
           fi
           zip=${zips[0]}
-          # Laptops refuse an unsigned package, so it gets no release.
+          # Laptops refuse an unsigned package, so it gets no release. A dev or prod tag must
+          # publish, so there it is a failure.
           if [ ! -f release-online.json.sig ] || [ ! -f release-lite.json.sig ]; then
+            if [ "$TRACK" != "none" ]; then
+              echo "::error::The app package is not signed (AITUTOR_RELEASE_SIGNING_KEY is not set), so $TAG has no update to publish."
+              exit 1
+            fi
             echo "::warning::The app package is not signed (AITUTOR_RELEASE_SIGNING_KEY is not set), so no release was made."
             exit 0
           fi
@@ -417,7 +458,8 @@ jobs:
   # vars.AITUTOR_RELEASE_ROLLOUT_PERCENT (default 0: a person raises it; 100: every laptop gets
   # it with no manual step), a prod-track test from vars.AITUTOR_PROD_BRANCH always at 0, dev at
   # vars.AITUTOR_DEV_ROLLOUT_PERCENT (default 100). Any other tag
-  # adds none. Rows are noted with the tag:
+  # adds none. Those percents are for new rows: a re-run keeps the rollout a row already has, and
+  # anything missing fails the job, since a dev or prod tag must publish. Rows are noted with the tag:
   #   delete from tutor_app_releases where notes = '<tag>';
   publish-supabase:
     needs: [release, publish-update]
@@ -447,12 +489,12 @@ jobs:
           set -euo pipefail
           cd update
           if [ -z "${AITUTOR_LLM_GATEWAY:-}" ] || [ -z "${PROMPT_PUBLISH_SECRET:-}" ]; then
-            echo "::warning::AITUTOR_LLM_GATEWAY or PROMPT_PUBLISH_SECRET is not set: no Supabase rows were added."
-            exit 0
+            echo "::error::AITUTOR_LLM_GATEWAY or PROMPT_PUBLISH_SECRET is not set: no Supabase rows were added."
+            exit 1
           fi
           if [ ! -f release-online.json.sig ] || [ ! -f release-lite.json.sig ]; then
-            echo "::warning::The app package is not signed, so no Supabase rows were added."
-            exit 0
+            echo "::error::The app package is not signed, so no Supabase rows were added."
+            exit 1
           fi
           zips=(AITutor-app-*-windows.zip)
           url="https://github.com/$GH_REPO/releases/download/$TAG/${zips[0]}"
@@ -469,8 +511,8 @@ jobs:
           esac
           case "$rollout" in [0-9]|[1-9][0-9]|100) ;; *) echo "::error::Rollout must be 0 to 100, not '$rollout'"; exit 1;; esac
           # release_json is the exact signed text: read as it is, never re-serialised.
-          # The tag names the version it ships (installer-1.2.0, installer-1.2.0-dev1): a tag
-          # that says another version than backend/pyproject.toml is a mistake, caught here.
+          # The release job already matched the tag to backend/pyproject.toml; this checks the
+          # version that was built and signed.
           python3 - "$url" "$TRACK" "$rollout" "$TAG" > body.json <<'PY'
           import json, re, sys
           url, track, rollout, tag = sys.argv[1:]
@@ -488,9 +530,11 @@ jobs:
           PY
           curl --fail-with-body -sS -X POST "${AITUTOR_LLM_GATEWAY%/}/tutor-release-publish" \
             -H "Authorization: Bearer $PROMPT_PUBLISH_SECRET" -H "Content-Type: application/json" \
-            --data @body.json
+            --data @body.json | tee reply.json
           echo
-          { echo "### Supabase"; echo; echo "Rows for $TAG (online, lite) on $TRACK at rollout $rollout%: $url"; } >> "$GITHUB_STEP_SUMMARY"
+          # The rollout from the reply: a row that was already there kept its own.
+          rows=$(python3 -c "import json; print(', '.join(f\"{r['variant']} at rollout {r['rollout_percent']}%\" for r in json.load(open('reply.json'))['saved']))")
+          { echo "### Supabase"; echo; echo "Rows for $TAG on $TRACK ($rows): $url"; } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
     # A release waits for its prompt to be stored and is built with that version; a failed or

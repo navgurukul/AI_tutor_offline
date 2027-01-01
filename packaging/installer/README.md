@@ -297,13 +297,13 @@ The first build with all three is the one RMS pushes to every laptop. Later buil
 ### Each release
 
 1. **Raise the version** in `backend/pyproject.toml`. A laptop takes only a newer version (1.0.10 is newer than 1.0.9).
-2. **Tag it**, as in "Build it": `installer-1.1.0` on `main` for a release.
+2. **Tag it**, as in "Build it": `installer-1.1.0` on `main` for a release, `installer-1.1.0-dev1` on `dev` for the team's laptops. The run fails at once if the commit is not on that branch, the version is not the one in step 1, or a secret or the gateway is not set.
 3. **Find the release.** When the run passes, its **publish-update** job attaches the update's files to the GitHub release named after the tag (Releases, on the repository's page). They are also in the run's `AITutor-app-<tag>-windows` artifact:
    - `AITutor-app-<version>-<commit>-windows.zip`: the `app-<version>` folder exactly as installed, with `manifest.json` at its root
    - `release-online.json` and `release-lite.json`, the same zip described for each variant
    - `release-online.json.sig` and `release-lite.json.sig`, the signatures
 
-   No `.sig` files means the secret was not set: the run shows a warning, makes no release, and no laptop would install that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
+   No `.sig` files means the secret was not set: a release or dev tag fails, and a test tag shows a warning and makes no release. No laptop would install that package. A failed **Sign the app package** step means the secret is not the public key's pair: fix it before you publish anything.
 4. **Copy the zip's address.** The run's summary prints it: `https://github.com/navgurukul/AI_tutor_offline/releases/download/<tag>/AITutor-app-<version>-<commit>-windows.zip`. Check that it downloads from a browser that is not signed in to GitHub.
 5. **Add the release in Supabase.** The tag build does it: its `publish-supabase` job adds one row per variant on the tag's track (`supabase/README.md`, "Tracks: dev and prod"). By hand, add them at `rollout_percent = 0`, from the `.json`, its `.sig` and the zip's URL, as `supabase/README.md` ("Adding a release by hand") shows. Paste the files' text as it is: the signature covers every byte, so a changed space makes laptops refuse the release.
 6. **Roll it out.** Raise `rollout_percent` step by step (pilot, then 10, 50 and 100), and watch `launcher.log` on the pilot laptops (`update.staged`, `update.apply_requested`). To stop, pause the release or turn updates off in Supabase.

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { handle, restStore, type Row, type Settings, type Stored, URL_PREFIX } from "./index.ts";
+import { handle, restStore, type Row, type SaveRow, type Settings, type Stored, URL_PREFIX } from "./index.ts";
 
 mock.method(console, "log", () => {});
 mock.method(console, "error", () => {});
@@ -27,8 +27,8 @@ function signed(text: string): { release_json: string; signature: string } {
 function setup(
   extra: Partial<Settings> = {},
   already: Stored[] = [],
-): { settings: Settings; saved: Row[][] } {
-  const saved: Row[][] = [];
+): { settings: Settings; saved: SaveRow[][] } {
+  const saved: SaveRow[][] = [];
   return {
     saved,
     settings: { secret: SECRET, publicKey: PUBLIC, urlPrefix: URL_PREFIX,
@@ -139,18 +139,40 @@ test("a failed save is a 503 with the reason", async () => {
   assert.match((await reply.json()).error.message, /23514/);
 });
 
-test("the same package again (a re-run) updates its rows", async () => {
-  const already = BODY.releases.map((r, i) => ({ version: "1.1.0", platform: "windows",
-    variant: i ? "lite" : "online", track: "dev", release_json: r.release_json }));
-  const { settings, saved } = setup({}, already);
-  assert.equal((await handle(post(BODY), settings)).status, 200);
-  assert.equal(saved.length, 1);
+function storedRows(track: string, rollouts: number[]): Stored[] {
+  return rollouts.map((rollout_percent, i) => ({ version: "1.1.0", platform: "windows",
+    variant: i ? "lite" : "online", track, release_json: BODY.releases[i].release_json,
+    rollout_percent }));
+}
+
+test("the same package again (a re-run) updates its rows but keeps the stored rollout", async () => {
+  // A dev row stopped at 0 is not put back to 100, and a prod row raised to 50 is not reset to 0.
+  for (const [track, asked, stored] of [["dev", 100, 0], ["prod", 0, 50]] as const) {
+    const { settings, saved } = setup({}, storedRows(track, [stored, stored]));
+    const reply = await handle(post({ ...BODY, track, rollout_percent: asked, notes: "again" }), settings);
+    assert.equal(reply.status, 200);
+    assert.deepEqual((await reply.json()).saved.map((r: Row) => r.rollout_percent), [stored, stored]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].length, 2);
+    for (const row of saved[0]) {
+      assert.ok(!("rollout_percent" in row)); // not written at all, so the stored one stays
+      assert.equal(row.notes, "again");
+    }
+  }
+});
+
+test("a re-run that finds only one row adds the other at the requested rollout", async () => {
+  const { settings, saved } = setup({}, storedRows("dev", [25]));
+  const reply = await handle(post(BODY), settings);
+  assert.deepEqual((await reply.json()).saved.map((r: Row) => r.rollout_percent), [25, 100]);
+  assert.deepEqual(saved.map((rows) => rows.map((r) => [r.variant, r.rollout_percent])),
+    [[["online", undefined]], [["lite", 100]]]);
 });
 
 test("another package under a version the track has is refused: bump the version", async () => {
   const old = releaseText("online", { sha256: "1".repeat(64) });
   const already = [{ version: "1.1.0", platform: "windows", variant: "online", track: "dev",
-    release_json: old }];
+    release_json: old, rollout_percent: 0 }];
   const { settings, saved } = setup({}, already);
   const reply = await handle(post(BODY), settings);
   assert.equal(reply.status, 409);
@@ -172,7 +194,7 @@ test("restStore reads the keys and upserts on version, platform, variant, track"
   await restStore("https://x.supabase.co", "sb_secret_abc", fetcher).save([row]);
   await restStore("https://x.supabase.co", "eyJhbGc", fetcher).save([]);
   assert.equal(calls[0].url, "https://x.supabase.co/rest/v1/tutor_app_releases" +
-    "?select=version,platform,variant,track,release_json&version=in.(1.1.0)&track=in.(dev)");
+    "?select=version,platform,variant,track,release_json,rollout_percent&version=in.(1.1.0)&track=in.(dev)");
   assert.equal(calls[1].url,
     "https://x.supabase.co/rest/v1/tutor_app_releases?on_conflict=version,platform,variant,track");
   const h1 = calls[1].init.headers as Record<string, string>;

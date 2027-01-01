@@ -382,7 +382,13 @@ picks the track from where the tag's commit is, and writes it both into the inst
 |---|---|---|---|---|
 | `installer-1.2.0` | `main` | prod | added | `AITUTOR_RELEASE_ROLLOUT_PERCENT`, default 0 |
 | `installer-1.2.0-dev1` | `dev` | dev | added | `AITUTOR_DEV_ROLLOUT_PERCENT`, default 100 |
-| anything else | | dev installers | none | |
+| any other tag, such as `installer-1.2.0-test1` | any branch | dev installers | none | |
+
+A tag shaped like the first two that cannot publish fails in the run's first job, before anything
+is public: its commit is not in that branch, its version is not `backend/pyproject.toml`'s, or
+(Windows) `AITUTOR_LLM_GATEWAY`, `PROMPT_PUBLISH_SECRET` or `AITUTOR_RELEASE_SIGNING_KEY` is not
+set. The rollout above is only for new rows: re-running `publish-supabase` keeps the
+`rollout_percent` a row already has.
 
 So a student's laptop, installed from a release, only ever gets main's releases, and a team
 laptop installed from any other build gets every dev build. A laptop installed before tracks
@@ -409,16 +415,20 @@ prints.
 Paste each file's whole text between the `$json$` and `$sig$` markers. The table refuses a row
 whose columns differ from what `release_json` says.
 
+Name the `track` every time: without it a row is on **prod**, for students' laptops. Use `'prod'`
+only for a release tag on `main`.
+
 ```sql
 with r(j, sig, url) as (values (
   $json$<the text of release-online.json>$json$,
   $sig$<the text of release-online.json.sig>$sig$,
-  'https://github.com/navgurukul/AI_tutor_offline/releases/download/installer-1.1.0/AITutor-app-1.1.0-<commit>-windows.zip'))
+  'https://github.com/navgurukul/AI_tutor_offline/releases/download/installer-1.1.0-dev1/AITutor-app-1.1.0-<commit>-windows.zip'))
 insert into tutor_app_releases (release_json, signature, url, version, platform, variant,
-                                runtime_id, min_supported_version, rollout_percent, notes)
+                                runtime_id, min_supported_version, track, rollout_percent, notes)
 select j, trim(sig), url, j::jsonb ->> 'version', j::jsonb ->> 'platform', j::jsonb ->> 'variant',
-       j::jsonb ->> 'runtime_id', nullif(j::jsonb ->> 'min_supported_version', ''), 0,
-       'installer-1.1.0'
+       j::jsonb ->> 'runtime_id', nullif(j::jsonb ->> 'min_supported_version', ''),
+       'dev',  -- the track: 'dev' or 'prod'
+       0, 'installer-1.1.0-dev1'
 from r;
 ```
 
@@ -428,14 +438,15 @@ Then the same with `release-lite.json` (the same zip and URL).
 
 `rollout_percent` takes effect on each laptop's next check (within 3 hours). Each laptop has a
 fixed place per version (a hash of its install ID and the version, tokenless laptops included),
-so raising the percent keeps every laptop already in.
+so raising the percent keeps every laptop already in. The same version can be on both tracks, so
+always name the track (`'dev'` for a dev build).
 
 ```sql
 -- pilot: about 1 laptop in 100, then watch launcher.log and Usage (X-Tutor-App-Version)
-update tutor_app_releases set rollout_percent = 1   where version = '1.1.0';
-update tutor_app_releases set rollout_percent = 10  where version = '1.1.0';
-update tutor_app_releases set rollout_percent = 50  where version = '1.1.0';
-update tutor_app_releases set rollout_percent = 100 where version = '1.1.0';
+update tutor_app_releases set rollout_percent = 1   where version = '1.1.0' and track = 'prod';
+update tutor_app_releases set rollout_percent = 10  where version = '1.1.0' and track = 'prod';
+update tutor_app_releases set rollout_percent = 50  where version = '1.1.0' and track = 'prod';
+update tutor_app_releases set rollout_percent = 100 where version = '1.1.0' and track = 'prod';
 ```
 
 Only rows with `channel = 'all'` (the default) are served. A `pilot` row reaches no laptop until
@@ -451,7 +462,7 @@ offered.
 
 | What | SQL | Effect |
 |---|---|---|
-| Pause one release | `update tutor_app_releases set paused = true where version = '1.1.0';` | Laptops not yet updated stop getting it; an older release that is still newer than them is offered instead |
+| Pause one release | `update tutor_app_releases set paused = true where version = '1.1.0' and track = 'prod';` | Laptops not yet updated stop getting it; an older release that is still newer than them is offered instead |
 | All laptops off | `update tutor_settings set updates_enabled = false;` | No laptop is offered anything (the default) |
 | One laptop off | `update tutor_devices set updates_enabled = false where label = 'Lab PC 3';` | Only for laptops registered with `tutor-enroll`; matched by install ID or token |
 

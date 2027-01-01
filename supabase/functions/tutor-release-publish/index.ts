@@ -21,7 +21,8 @@
 // AITUTOR_RELEASE_PUBLIC_KEY set (base64 of the raw 32-byte Ed25519 key) a signature that does
 // not match is refused. Laptops check the signature themselves too, with the key in their app.
 //
-// The same package again (a re-run job) updates its rows (url, signature, rollout, notes); a row
+// The same package again (a re-run job) updates its rows (url, signature, notes) but never the
+// rollout: rollout_percent is only for a new row, and the reply gives the stored one. A row
 // someone paused stays paused. Another package under a version the track already has is
 // refused: laptops on that version would never take it, so the version must go up.
 //
@@ -43,13 +44,17 @@ export interface Row {
   notes: string;
 }
 
-/** A stored row's key and package, to tell a re-run from a reused version. */
+/** A row as it is written. Without rollout_percent, a row already there keeps its own. */
+export type SaveRow = Omit<Row, "rollout_percent"> & { rollout_percent?: number };
+
+/** A stored row's key, package and rollout, to tell a re-run from a reused version. */
 export interface Stored {
   version: string;
   platform: string;
   variant: string;
   track: string;
   release_json: string;
+  rollout_percent: number;
 }
 
 export interface Settings {
@@ -57,7 +62,7 @@ export interface Settings {
   publicKey: string; // "" skips the server-side signature check
   urlPrefix: string;
   stored: (rows: Row[]) => Promise<Stored[]>; // the rows already saved under these keys
-  save: (rows: Row[]) => Promise<void>;
+  save: (rows: SaveRow[]) => Promise<void>; // every row given has the same fields
 }
 
 function errorReply(status: number, message: string): Response {
@@ -218,13 +223,17 @@ export async function handle(req: Request, settings: Settings): Promise<Response
       return "";
     }
   };
+  const added: SaveRow[] = [];
+  const kept: SaveRow[] = [];
   try {
+    const already = new Map<Row, Stored>();
     for (const old of await settings.stored(rows)) {
       const row = rows.find((r) =>
         r.version === old.version && r.platform === old.platform && r.variant === old.variant &&
         r.track === old.track
       );
-      if (row && packageOf(old.release_json) !== packageOf(row.release_json)) {
+      if (!row) continue;
+      if (packageOf(old.release_json) !== packageOf(row.release_json)) {
         return errorReply(
           409,
           `${row.version} is already on ${row.track} (${row.variant}) with another package: ` +
@@ -232,8 +241,23 @@ export async function handle(req: Request, settings: Settings): Promise<Response
             "and tag again.",
         );
       }
+      already.set(row, old);
     }
-    await settings.save(rows);
+    // A row already there is written without its rollout, not with the one just read: a rollout
+    // someone changes in between is kept too.
+    for (const row of rows) {
+      const old = already.get(row);
+      if (!old) {
+        added.push(row);
+        continue;
+      }
+      const { rollout_percent: _asked, ...rest } = row;
+      kept.push(rest);
+      row.rollout_percent = old.rollout_percent; // what the reply says
+    }
+    // Apart, since one upsert writes the same columns for all its rows.
+    if (kept.length) await settings.save(kept);
+    if (added.length) await settings.save(added);
   } catch (error) {
     console.error("tutor-release-publish: saving failed", String(error));
     return errorReply(503, `could not save the rows: ${String(error).slice(0, 300)}`);
@@ -264,7 +288,7 @@ export function restStore(
       if (rows.length === 0) return [];
       const one = (field: keyof Row) => encodeURIComponent([...new Set(rows.map((r) => r[field]))].join(","));
       const reply = await fetcher(
-        `${table}?select=version,platform,variant,track,release_json` +
+        `${table}?select=version,platform,variant,track,release_json,rollout_percent` +
           `&version=in.(${one("version")})&track=in.(${one("track")})`,
         { headers },
       );

@@ -331,16 +331,17 @@
   padding: 0 var(--space-2xl);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--purple);
-  color: var(--white);
+  /* Solid pale surface when disabled so the mascot behind it cannot bleed through (#188). */
+  background: var(--purple-tint);
+  color: var(--purple-deep);
   font-family: var(--font-text);
   font-size: var(--body-strong-size, 16px);
   line-height: 1.15;
   font-weight: var(--weight-bold);
-  opacity: 0.4;
+  opacity: 1;
   transform: scale(0.96);
   animation: rise 300ms var(--ease-ui) var(--next-delay, 0ms) backwards;
-  transition: transform 380ms var(--spring-pop), opacity 150ms var(--ease-ui), background-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
+  transition: transform 380ms var(--spring-pop), color 150ms var(--ease-ui), background-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
   cursor: pointer;
 }
 
@@ -350,21 +351,26 @@
 }
 
 .nextOn {
+  background: var(--purple);
+  color: var(--white);
   opacity: 1;
   box-shadow: var(--shadow-2);
   transform: none;
 }
 
-.nextOn:hover {
+.nextOn:hover:not(:disabled) {
   background: var(--purple-dark);
 }
 
-.nextOn:active {
+.nextOn:active:not(:disabled) {
   transform: scale(0.96);
 }
 
 .next:disabled {
-  cursor: default;
+  background: var(--purple-tint);
+  color: var(--purple-deep);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 /* Speech bubble */

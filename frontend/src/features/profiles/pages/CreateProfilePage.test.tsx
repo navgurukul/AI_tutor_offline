@@ -313,3 +313,42 @@ describe('mascot clears Next across Steps 1–3 (#181)', () => {
     expect(css).toMatch(/\.mascotStage\s*\{[^}]*pointer-events:\s*none;[^}]*z-index:\s*2;/s);
   });
 });
+
+describe('disabled Next stays solid and readable before picking an avatar (#188)', () => {
+  it('uses opaque solid colors instead of opacity < 1 on the disabled Next rule', () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), 'CreateProfilePage.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+
+    const nextRule = /\.next\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    const disabledRule = /\.next:disabled\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    const nextOnRule = /\.nextOn\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+    expect(nextRule).not.toMatch(/opacity:\s*0?\.\d+/);
+    expect(disabledRule).not.toMatch(/opacity:\s*0?\.\d+/);
+    expect(disabledRule).toMatch(/background:\s*var\(--purple-tint\);/);
+    expect(disabledRule).toMatch(/color:\s*var\(--purple-deep\);/);
+    expect(disabledRule).toMatch(/opacity:\s*1;/);
+    expect(disabledRule).toMatch(/cursor:\s*not-allowed;/);
+    expect(css).toMatch(/\.nextOn:hover:not\(:disabled\)/);
+    expect(css).toMatch(/\.nextOn:active:not\(:disabled\)/);
+    expect(nextOnRule).toMatch(/background:\s*var\(--purple\);/);
+    expect(nextOnRule).toMatch(/color:\s*var\(--white\);/);
+  });
+
+  it('renders Next disabled on Choose Your Avatar until an avatar is picked', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <CreateProfilePage />
+      </MemoryRouter>,
+    );
+
+    const next = screen.getByRole('button', { name: /next/i }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    expect(next.classList.contains(styles.nextOn!)).toBe(false);
+
+    await user.click(within(screen.getByRole('group', { name: 'Avatars' })).getAllByRole('button')[0]!);
+    expect(next.disabled).toBe(false);
+    expect(next.classList.contains(styles.nextOn!)).toBe(true);
+  });
+});

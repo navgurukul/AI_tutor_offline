@@ -258,8 +258,9 @@ describe('mascot clears Next across Steps 1–3 (#181)', () => {
         </MemoryRouter>,
       );
 
+      const main = () => container.querySelector('main') as HTMLElement;
       const mascotStage = () => container.querySelector(`.${styles.mascotStage!}`) as HTMLElement;
-      const sinkPx = () => mascotStage().style.getPropertyValue('--mascot-sink');
+      const sinkPx = () => main().style.getPropertyValue('--mascot-sink');
       const next = () => screen.getByRole('button', { name: /next/i });
 
       // Step 1: dynamic sink (stageTop = 640 - 214 = 426; need = 480 + 24 - 426 = 78px), no hardcoded drop class.
@@ -311,5 +312,86 @@ describe('mascot clears Next across Steps 1–3 (#181)', () => {
     expect(css).toMatch(/\.form\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*3;/s);
     expect(css).toMatch(/\.form\s*\{[^}]*overflow-y:\s*auto;/s);
     expect(css).toMatch(/\.mascotStage\s*\{[^}]*pointer-events:\s*none;[^}]*z-index:\s*2;/s);
+  });
+});
+
+describe('speech bubble moves down with the mascot (#187)', () => {
+  it('exposes --mascot-sink on <main> alongside --stage-fit on Pick Your Class and leaves Step 1 bubble fixed', async () => {
+    const user = userEvent.setup();
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 560 });
+
+    const offsetHeightSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains(styles.mascotStage!) ? 193 : 0;
+    });
+    const offsetTopSpy = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains(styles.seatedHead!) ? -49 : 0;
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains(styles.stepColumn!)) {
+        return { bottom: 420, top: 140, left: 0, right: 0, width: 0, height: 280, x: 0, y: 140, toJSON: () => ({}) };
+      }
+      if (this.classList.contains(styles.classStep!)) {
+        return { bottom: 390, top: 180, left: 0, right: 0, width: 0, height: 210, x: 0, y: 180, toJSON: () => ({}) };
+      }
+      return { bottom: 180, top: 100, left: 200, right: 300, width: 100, height: 80, x: 200, y: 100, toJSON: () => ({}) };
+    });
+
+    try {
+      const { container } = render(
+        <MemoryRouter>
+          <CreateProfilePage />
+        </MemoryRouter>,
+      );
+
+      const main = container.querySelector('main') as HTMLElement;
+      const next = () => screen.getByRole('button', { name: /next/i });
+
+      // Step 1: non-zero --mascot-sink on <main>, but avatar bubble stays fixed above the picked avatar.
+      expect(main.style.getPropertyValue('--stage-fit')).not.toBe('');
+      expect(main.style.getPropertyValue('--mascot-sink')).toBe('77px');
+      await user.click(within(screen.getByRole('group', { name: 'Avatars' })).getAllByRole('button')[0]!);
+      const step1Bubble = screen.getByRole('status');
+      expect(step1Bubble.style.position).toBe('fixed');
+      expect(step1Bubble.style.bottom).toBe('auto');
+      expect(step1Bubble.style.top).toBe('76px');
+
+      // Advance to Pick Your Class (short 560px viewport).
+      await user.click(next());
+      await waitFor(() => expect(enabled(next())).toBe(true));
+      await user.click(next());
+      expect(screen.getByRole('heading', { name: 'Pick Your Class' })).toBeTruthy();
+
+      // stageTop = 560 - 193 = 367; top = 367 - 49 = 318; need = 390 + 24 - 318 = 96px.
+      expect(main.style.getPropertyValue('--mascot-sink')).toBe('96px');
+      await user.click(screen.getByRole('button', { name: 'Class 8' }));
+      const classBubble = screen.getByRole('status');
+      expect(classBubble.textContent).toBe('Class 8, I’m ready!');
+      expect(classBubble.style.bottom).toBe('');
+
+      // Tall viewport: --mascot-sink drops to 0px so .bubble stays at its original height.
+      act(() => {
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(main.style.getPropertyValue('--mascot-sink')).toBe('0px');
+    } finally {
+      offsetHeightSpy.mockRestore();
+      offsetTopSpy.mockRestore();
+      rectSpy.mockRestore();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
+
+  it('tracks --mascot-sink and matches the mascot settle transition in .bubble CSS', () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), 'CreateProfilePage.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+
+    expect(css).toMatch(
+      /\.bubble\s*\{[^}]*bottom:\s*calc\(246px \* var\(--stage-fit, 1\) - var\(--mascot-sink, 0px\)\);/s,
+    );
+    expect(css).toMatch(
+      /\.bubble\s*\{[^}]*transition:\s*bottom 650ms var\(--settle, cubic-bezier\(0\.2, 0\.9, 0\.3, 1\)\);/s,
+    );
   });
 });

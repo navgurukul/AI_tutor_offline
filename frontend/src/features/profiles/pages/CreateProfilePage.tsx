@@ -344,7 +344,7 @@ export default function CreateProfilePage() {
   return (
     <main
       className={[styles.onboarding, isLeaving && styles.leaving].filter(Boolean).join(' ')}
-      style={{ '--stage-fit': fit, '--sink-floor': `${floor}px` } as CSSProperties}
+      style={{ '--stage-fit': fit, '--sink-floor': `${floor}px`, '--mascot-sink': `${sink}px` } as CSSProperties}
       data-inspect="Onboarding"
     >
       <button
@@ -527,7 +527,6 @@ export default function CreateProfilePage() {
       <div
         ref={stage}
         className={[styles.mascotStage, styles.mascotSunk].filter(Boolean).join(' ')}
-        style={{ '--mascot-sink': `${sink}px` } as CSSProperties}
       >
         {animal && step > 1 && (
           <div className={styles.seatedHead} key={step} ref={seated}>

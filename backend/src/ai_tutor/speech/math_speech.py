@@ -405,6 +405,29 @@ def _normalize_contextual_ring_operator(text: str) -> str:
 def _normalize_bare_math(text: str) -> str:
     """Normalize unwrapped math without changing surrounding prose."""
     text = _LATEX_DEGREE_SCRIPT.sub("°", text)
+    text = re.sub(
+        r"(?<![\w])(?P<expression>-?\d+\s*[+\-−×÷*/]\s*½[^\n,.;]*)",
+        lambda match: _ExpressionParser(
+            match["expression"]
+            .replace("½", r"\frac{1}{2}")
+            .replace("−", "-")
+            .replace("×", "*")
+            .replace("÷", "/")
+        ).parse(),
+        text,
+    )
+    text = re.sub(
+        r"(?<![\w])(?P<expression>½(?:\s*[×÷*/]\s*[A-Za-z]+)+)",
+        lambda match: (
+            match["expression"]
+            .replace("½", "one half")
+            .replace("×", " times ")
+            .replace("*", " times ")
+            .replace("/", " divided by ")
+            .replace("÷", " divided by ")
+        ),
+        text,
+    )
     # A nearby explicit "fraction" label disambiguates a plain numeric slash.
     # Otherwise, slash remains the consistent spoken division fallback.
     text = re.sub(
@@ -814,6 +837,13 @@ def classify_dollar_span(text: str, start: int) -> str:
             return "currency"
         if re.match(r"\$\d+(?:,\d{3})*(?:\.\d+)?", text[closing:]):
             return "currency"
+        classification_remainder = remainder
+        classification_remainder = re.sub(r"\n[ \t]*[*+-][ \t]+", " ", classification_remainder)
+        classification_remainder = re.sub(r"\*\*(?=[A-Za-z])|(?<=[A-Za-z])\*\*", "", classification_remainder)
+        classification_remainder = re.sub(r"__(?=[A-Za-z])|(?<=[A-Za-z])__", "", classification_remainder)
+        if classification_remainder != remainder and contains_ordinary_math_prose(classification_remainder):
+            return "currency"
+        remainder = classification_remainder
         if (
             remainder
             and re.search(r"[<>]", remainder)
@@ -928,7 +958,7 @@ class _ExpressionParser:
     """Recursive scanner for basic operators, groups, fractions, roots and powers."""
 
     def __init__(self, source: str) -> None:
-        self.source = source
+        self.source = source.replace("**", "^").replace("½", r"\frac{1}{2}")
         self.index = 0
 
     def parse(self, stop: str | None = None) -> str:

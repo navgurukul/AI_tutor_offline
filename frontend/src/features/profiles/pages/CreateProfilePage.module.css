@@ -134,6 +134,8 @@
 
 /* ---------- The step form ---------- */
 .form {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -141,8 +143,8 @@
   justify-content: flex-start;
   width: 100%;
   min-height: 0;
-  overflow: hidden;
-  /* Notice: no position: relative so .next anchors to .onboarding */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* A step's choice with Next under it. */
@@ -385,16 +387,11 @@
   height: calc(428px * 0.6 * var(--stage-fit, 1));
   pointer-events: none;
   overflow: visible;
-  z-index: 10;
+  z-index: 2;
   transition: transform 650ms var(--settle, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 
-/* The avatar step: a little lower, as no avatar sits on it yet, so Next stays clear of its tufts. */
-.mascotDown {
-  transform: translate(-50%, 18%);
-}
-
-/* Before we start and Tell me about you: sunk by --mascot-sink, measured to clear the step. */
+/* Sunk by --mascot-sink, measured to clear the active step's content and seated avatar. */
 .mascotSunk {
   transform: translate(-50%, var(--mascot-sink, 0px));
 }

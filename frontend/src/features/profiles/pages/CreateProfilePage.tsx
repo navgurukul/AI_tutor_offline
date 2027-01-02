@@ -71,6 +71,7 @@ function useMascotSink(
   content: RefObject<HTMLElement | null>,
   stage: RefObject<HTMLElement | null>,
   head: RefObject<HTMLElement | null>,
+  seatedKey?: string,
 ): { sink: number; floor: number } {
   const [sink, setSink] = useState(0);
   const [floor, setFloor] = useState(0);
@@ -95,6 +96,7 @@ function useMascotSink(
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(el);
+    if (stage.current) watch.observe(stage.current);
     // Again once the step has faded in, as it rises into place.
     el.addEventListener('animationend', measure);
     window.addEventListener('resize', measure);
@@ -103,7 +105,7 @@ function useMascotSink(
       el.removeEventListener('animationend', measure);
       window.removeEventListener('resize', measure);
     };
-  }, [step, content, stage, head]);
+  }, [step, content, stage, head, seatedKey]);
   return { sink, floor };
 }
 
@@ -142,8 +144,14 @@ export default function CreateProfilePage() {
   const stepBox = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const seated = useRef<HTMLDivElement>(null);
-  const sinks = step === PRIVACY_STEP || step === ABOUT_STEP;
-  const { sink, floor } = useMascotSink(sinks ? step : null, stepBox, stage, seated);
+  const animal = animalId ? animalOf(animalId) : undefined;
+  const { sink, floor } = useMascotSink(
+    step,
+    stepBox,
+    stage,
+    seated,
+    animal && step > 1 ? animal.id : undefined,
+  );
 
   const acts = useRef(0);
   const nextAct = (kind: AvatarAct['kind']): AvatarAct => ({ kind, n: ++acts.current });
@@ -167,7 +175,6 @@ export default function CreateProfilePage() {
           ? classNum !== undefined
           : step === ABOUT_STEP && picked; // the privacy step goes on from its own two buttons
 
-  const animal = animalId ? animalOf(animalId) : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
   const firstStep = useRef(true);
 
@@ -388,7 +395,7 @@ export default function CreateProfilePage() {
 
       <form id="create-profile-form" className={styles.form} onSubmit={next}>
         {step === 1 && (
-          <div className={styles.stepColumn} key="avatar">
+          <div className={styles.stepColumn} key="avatar" ref={stepBox}>
             <div className={styles.animals} role="group" aria-label="Avatars">
               {animals.map((option, index) => {
                 const picked = option.id === animalId;
@@ -417,7 +424,7 @@ export default function CreateProfilePage() {
         )}
 
         {step === 2 && (
-          <div className={styles.nameStep} key="name">
+          <div className={styles.nameStep} key="name" ref={stepBox}>
             <div className={styles.nameRow}>
               <NameInput
                 value={name}
@@ -448,7 +455,7 @@ export default function CreateProfilePage() {
         )}
 
         {step === 3 && (
-          <div className={styles.classStep} key="class">
+          <div className={styles.classStep} key="class" ref={stepBox}>
             <div className={styles.classes} role="group" aria-label="Class">
               {classNums.map((number) => (
                 <ClassChip
@@ -516,18 +523,11 @@ export default function CreateProfilePage() {
       </form>
 
       {/* Mascot & Seated Avatar Stage at bottom */}
-      {/* On "Before we start" and "Tell me about you" the mascot sinks just enough to clear what
-          is there (useMascotSink); on the avatar step it sits a little lower too. */}
+      {/* On every step the mascot sinks just enough to clear what is there (useMascotSink). */}
       <div
         ref={stage}
-        className={[
-          styles.mascotStage,
-          step === 1 && styles.mascotDown,
-          sinks && styles.mascotSunk,
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        style={sinks ? ({ '--mascot-sink': `${sink}px` } as CSSProperties) : undefined}
+        className={[styles.mascotStage, styles.mascotSunk].filter(Boolean).join(' ')}
+        style={{ '--mascot-sink': `${sink}px` } as CSSProperties}
       >
         {animal && step > 1 && (
           <div className={styles.seatedHead} key={step} ref={seated}>

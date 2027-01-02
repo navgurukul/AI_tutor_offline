@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +10,7 @@ import type { Profile } from '../../../api/types';
 import { POLICY_VERSION } from '../../privacy/policy';
 import type { CreateProfileInput, UserProfile } from '../profileTypes';
 import CreateProfilePage from './CreateProfilePage';
+import styles from './CreateProfilePage.module.css';
 
 // The privacy rules of making a profile (#73): what "Let me explore first", Skip and Start
 // Learning save, read from what the page asks the store and the backend to save.
@@ -51,10 +55,20 @@ vi.mock('../../../shared/hooks/useSay', () => ({
   default: () => () => {},
 }));
 
+const observed: Element[] = [];
+const resizeCallbacks: ResizeObserverCallback[] = [];
+
 beforeAll(() => {
   // The mascot's sink measures the step as it changes size; jsdom has no ResizeObserver.
-  globalThis.ResizeObserver ??= class {
-    observe() {}
+  globalThis.ResizeObserver = class {
+    callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+      resizeCallbacks.push(callback);
+    }
+    observe(target: Element) {
+      observed.push(target);
+    }
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
@@ -64,6 +78,8 @@ beforeEach(() => {
   addProfile.mockClear();
   replaceProfile.mockClear();
   answerPrivacy.mockClear();
+  observed.length = 0;
+  resizeCallbacks.length = 0;
 });
 
 afterEach(cleanup);
@@ -205,5 +221,95 @@ describe('making a profile keeps out what the student skips or explores past (#7
       const group = within(screen.getByRole('group', { name }));
       expect(group.queryAllByRole('button', { pressed: true })).toEqual([]);
     }
+  });
+});
+
+describe('mascot clears Next across Steps 1–3 (#181)', () => {
+  it('uses dynamic --mascot-sink on Steps 1, 2, and 3 without the hardcoded 18% avatar drop', async () => {
+    const user = userEvent.setup();
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 640 });
+
+    // Stub layout boxes so useMascotSink computes exact clearances in jsdom.
+    const offsetHeightSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains(styles.mascotStage!) ? 214 : 0;
+    });
+    const offsetTopSpy = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      // Seated avatar sits ~54px above the mascot stage top at 1366×640.
+      return this.classList.contains(styles.seatedHead!) ? -54 : 0;
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains(styles.stepColumn!)) {
+        return { bottom: 480, top: 160, left: 0, right: 0, width: 0, height: 320, x: 0, y: 160, toJSON: () => ({}) };
+      }
+      if (this.classList.contains(styles.nameStep!)) {
+        return { bottom: 440, top: 200, left: 0, right: 0, width: 0, height: 240, x: 0, y: 200, toJSON: () => ({}) };
+      }
+      if (this.classList.contains(styles.classStep!)) {
+        return { bottom: 420, top: 200, left: 0, right: 0, width: 0, height: 220, x: 0, y: 200, toJSON: () => ({}) };
+      }
+      return { bottom: 0, top: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) };
+    });
+
+    try {
+      const { container } = render(
+        <MemoryRouter>
+          <CreateProfilePage />
+        </MemoryRouter>,
+      );
+
+      const mascotStage = () => container.querySelector(`.${styles.mascotStage!}`) as HTMLElement;
+      const sinkPx = () => mascotStage().style.getPropertyValue('--mascot-sink');
+      const next = () => screen.getByRole('button', { name: /next/i });
+
+      // Step 1: dynamic sink (stageTop = 640 - 214 = 426; need = 480 + 24 - 426 = 78px), no hardcoded drop class.
+      expect(mascotStage().classList.contains(styles.mascotSunk!)).toBe(true);
+      expect(mascotStage().classList.contains(styles.mascotDown!)).toBe(false);
+      expect(sinkPx()).toBe('78px');
+      // Both step box and mascot stage are observed so resize/zoom/fit changes re-measure.
+      expect(observed).toContain(mascotStage());
+      expect(observed.some((el) => el.classList.contains(styles.stepColumn!))).toBe(true);
+
+      // Step 1 -> pick avatar -> Step 2 (seated head offsetTop = -54 => top = 372; need = 440 + 24 - 372 = 92px).
+      await user.click(within(screen.getByRole('group', { name: 'Avatars' })).getAllByRole('button')[0]!);
+      await user.click(next());
+      expect(screen.getByRole('heading', { name: 'Pick a Name' })).toBeTruthy();
+      expect(mascotStage().classList.contains(styles.mascotSunk!)).toBe(true);
+      expect(sinkPx()).toBe('92px');
+
+      // Step 2 -> Step 3 (seated head offsetTop = -54 => top = 372; need = 420 + 24 - 372 = 72px).
+      await waitFor(() => expect(enabled(next())).toBe(true));
+      await user.click(next());
+      expect(screen.getByRole('heading', { name: 'Pick Your Class' })).toBeTruthy();
+      expect(mascotStage().classList.contains(styles.mascotSunk!)).toBe(true);
+      expect(sinkPx()).toBe('72px');
+
+      // Picking a class keeps the mascot sunk clear of Next.
+      await user.click(screen.getByRole('button', { name: 'Class 9' }));
+      expect(sinkPx()).toBe('72px');
+
+      // Re-measuring on resize updates --mascot-sink cleanly.
+      act(() => {
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+        window.dispatchEvent(new Event('resize'));
+      });
+      // stageTop = 600 - 214 = 386; top = 386 - 54 = 332; need = 420 + 24 - 332 = 112px (clamped to lowest = Math.round(214 * (1 - 205 / 428)) = 111px).
+      expect(sinkPx()).toBe('111px');
+    } finally {
+      offsetHeightSpy.mockRestore();
+      offsetTopSpy.mockRestore();
+      rectSpy.mockRestore();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
+
+  it('layers the step form above a non-interactive mascot and allows scrolling on short screens', () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), 'CreateProfilePage.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+
+    expect(css).not.toContain('.mascotDown');
+    expect(css).toMatch(/\.form\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*3;/s);
+    expect(css).toMatch(/\.form\s*\{[^}]*overflow-y:\s*auto;/s);
+    expect(css).toMatch(/\.mascotStage\s*\{[^}]*pointer-events:\s*none;[^}]*z-index:\s*2;/s);
   });
 });
